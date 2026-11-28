@@ -206,6 +206,8 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
     rejected = [k for k, v in checked.items() if s[k].strip() and not v]
     rejected += [k for k, v in (("buyer", buyer), ("seller", seller)) if v is None]
     payment, card_amount = _split(s, _payment(s["payment"], text), checked["total"], text)
+    # a tender amount that fails its rule contradicts the document like any other field
+    rejected += [k for k in ("card_amount", "voucher_amount") if s[k].strip() and not _total(s[k].strip(), text)]
     return Extraction(
         doc_type=s["doc_type"] if s["doc_type"] in DOC_TYPES else "other",
         buyer=buyer or "",
@@ -225,7 +227,9 @@ def _split(s: dict[str, str], payment: str, total: str, text: str) -> tuple[str,
     its total to the cent; with text, each amount stands on its own tender's line and no cash is printed. The card
     debit a statement shows is then that part, not the total."""
     vouchers, card = _total(s["voucher_amount"].strip(), text), _total(s["card_amount"].strip(), text)
-    if (vouchers or card and card != total) and payment in ("card", "cash"):
+    if vouchers and payment != "voucher":
+        payment = "voucher" if not payment and not card and vouchers == total else "mixed"
+    elif card and card != total and payment in ("card", "cash"):
         payment = "mixed"
     printed = not text or (
         _tendered("card", card, text) and _tendered("voucher", vouchers, text) and not PAID["cash"].search(text)
@@ -235,9 +239,12 @@ def _split(s: dict[str, str], payment: str, total: str, text: str) -> tuple[str,
 
 
 def _tendered(way: str, amount: str, text: str) -> bool:
-    """A line of the text names this way of paying and prints this amount."""
-    lines = text.splitlines()
-    return bool(amount) and any(PAID[way].search(line) and Decimal(amount) in amounts(line) for line in lines)
+    """The text names this way of paying with this amount the first one printed after it on its line."""
+    for m in PAID[way].finditer(text) if amount else ():
+        after = AMOUNT.search(text[m.end() :].split("\n", 1)[0])
+        if after and money(after.group(1), after.group(2)) == Decimal(amount):
+            return True
+    return False
 
 
 def _payment(answer: str, text: str) -> str:

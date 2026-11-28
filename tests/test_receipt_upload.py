@@ -1349,6 +1349,7 @@ def test_how_a_receipt_was_paid_stands_in_its_text(said, text, kept):
         ("50.00", "40.00", "TOTAL 90.00\nCARD 40.00\nVOUCHER 50.00", ("mixed", "")),  # amounts of the other tender
         ("30.00", "60.00", "TOTAL 90.00\nCARD 30.00\nNUMERAR 0.00\nVOUCHER 60.00", ("mixed", "")),  # a third way
         ("40.00", "", "", ("mixed", "")),  # a photo with a card part below the total: never card alone
+        ("50.00", "40.00", "TOTAL 90.00\nCARD 40.00   VOUCHER 50.00", ("mixed", "")),  # swapped on one line
     ],
 )
 def test_a_card_part_stands_on_its_tender(card, vouchers, text, kept):
@@ -1359,6 +1360,19 @@ def test_a_card_part_stands_on_its_tender(card, vouchers, text, kept):
     }
     found = ai_extract.check(raw | {"card_amount": card, "voucher_amount": vouchers}, {}, text)
     assert (found.payment, found.card_amount) == kept
+
+
+@pytest.mark.parametrize(
+    "said, card, vouchers, kept",
+    [
+        ("card", "40,00", "50,00", ("card", ("card_amount", "voucher_amount"))),  # malformed: the reading is refused
+        ("", "", "90.00", ("voucher", ())),  # vouchers for the whole total, whatever the label: off the debits
+    ],
+)
+def test_a_tender_amount_is_checked_like_any_field(said, card, vouchers, kept):
+    raw = {k: "" for k in ai_extract.SCHEMA["properties"]} | {"doc_type": "receipt", "payment": said, "total": "90.00"}
+    found = ai_extract.check(raw | {"card_amount": card, "voucher_amount": vouchers}, {})
+    assert (found.payment, found.rejected) == kept
 
 
 def test_a_receipt_of_another_card_explains_no_debit(ledger, monkeypatch):
