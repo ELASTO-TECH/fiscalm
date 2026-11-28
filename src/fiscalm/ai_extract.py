@@ -220,15 +220,24 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
 
 
 def _split(s: dict[str, str], payment: str, total: str, text: str) -> tuple[str, str]:
-    """(payment, card part). A receipt that reads vouchers is never paid by card or cash alone: "mixed". Its card part
-    is kept only when card and vouchers are both its ways of paying (printed, when there is text) and add up to its
-    total to the cent: the card debit a statement shows is that part, not the total."""
+    """(payment, card part). A receipt that reads vouchers, or a card part other than its total, is never paid by card
+    or cash alone: "mixed". Its card part is kept only when card and vouchers are its only ways of paying and add up to
+    its total to the cent; with text, each amount stands on its own tender's line and no cash is printed. The card
+    debit a statement shows is then that part, not the total."""
     vouchers, card = _total(s["voucher_amount"].strip(), text), _total(s["card_amount"].strip(), text)
-    if vouchers and payment in ("card", "cash"):
+    if (vouchers or card and card != total) and payment in ("card", "cash"):
         payment = "mixed"
-    printed = not text or (PAID["card"].search(text) and PAID["voucher"].search(text))
+    printed = not text or (
+        _tendered("card", card, text) and _tendered("voucher", vouchers, text) and not PAID["cash"].search(text)
+    )
     split = payment == "mixed" and vouchers and card and total and printed
     return payment, card if split and Decimal(card) + Decimal(vouchers) == Decimal(total) else ""
+
+
+def _tendered(way: str, amount: str, text: str) -> bool:
+    """A line of the text names this way of paying and prints this amount."""
+    lines = text.splitlines()
+    return bool(amount) and any(PAID[way].search(line) and Decimal(amount) in amounts(line) for line in lines)
 
 
 def _payment(answer: str, text: str) -> str:

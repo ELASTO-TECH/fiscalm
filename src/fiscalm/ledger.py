@@ -2704,7 +2704,8 @@ class Ledger:
         }[kind]
         cur = db.execute(
             f"UPDATE {table} SET {','.join(c + '=?' for c in cols)} WHERE {key}=? AND company=? AND {settled}",
-            (*(prior[c] for c in cols), ident, company, guard),
+            # a receipt closed before documents.card_amount existed had none to keep
+            (*(({"card_amount": None} | prior)[c] for c in cols), ident, company, guard),
         )
         if not cur.rowcount:
             raise LinkRefused("item_changed")
@@ -2776,14 +2777,14 @@ class Ledger:
             )
 
     def receipts_off_debits(self, company: str) -> set[str]:
-        """The firm's receipts no bank debit may be matched with by amount: an upload read as paid in cash, wholly or in
-        part, or in several ways with no card part known (receipt_header), and a bon that settled its invoice at the till, whose card debit Ledger.settle_bon_card
+        """The firm's receipts no bank debit may be matched with by amount: an upload read as paid in cash or with vouchers,
+        wholly or in part, unless its card part is known (receipt_header), and a bon that settled its invoice at the till, whose card debit Ledger.settle_bon_card
         uses up instead."""
         return {
             r[0]
             for r in self.db.execute(
                 "SELECT h.sha FROM receipt_headers h JOIN documents d USING(sha) WHERE d.company=? "
-                "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.payment') IN ('cash','mixed') "
+                "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.payment') IN ('cash','voucher','mixed') "
                 "AND d.card_amount IS NULL UNION SELECT d.sha "
                 "FROM documents d JOIN efactura e ON e.message_id=d.efactura_id AND e.paid_tx='bon:'||d.sha "
                 f"WHERE d.company=? AND e.{BON_PAID}",

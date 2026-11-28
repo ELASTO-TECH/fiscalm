@@ -928,12 +928,22 @@ def test_a_bon_named_for_its_card_debit_keeps_the_part_vouchers_paid(ledger, ser
     with ledger.tx() as db:
         db.execute("UPDATE receipt_uploads SET uploaded_at='2026-10-07T09:00:00' WHERE sha=?", (sha,))
     reading(ledger, monkeypatch, payment="mixed", total="136.40", card_amount="86.40", voucher_amount="50.00")
+    with monkeypatch.context() as stopped:  # the tick stops after saving the reading: the next one applies it
+        stopped.setattr(receipt_header, "apply", lambda L, sha: False)
+        receipt_header.extract_pending(ledger)
     receipt_header.extract_pending(ledger)
     doc = ledger.document(sha)
     assert (doc["amount"], doc["card_amount"]) == ("136.40", "86.40")  # the whole expense goes in the pack
     (shown,) = api.state(ledger, "NORD")["documents"]
     assert (shown["amount"], shown["card_amount"], shown["voucher_amount"]) == ("136.40", "86.40", "50.00")
-    assert explanation(ledger, key)["document"] == sha
+    said = explanation(ledger, key)
+    assert said["document"] == sha
+    with ledger.tx() as db:  # closed before documents.card_amount existed: undo still gives the bon back
+        prior = json.loads(db.execute("SELECT prior FROM tx_link_items WHERE tx_key=?", (key,)).fetchone()[0])
+        prior.pop("card_amount")
+        db.execute("UPDATE tx_link_items SET prior=? WHERE tx_key=?", (json.dumps(prior), key))
+    links.unlink(ledger, "NORD", key, said["link"]["id"])
+    assert ledger.document(sha)["amount"] is None
 
 
 @pytest.mark.parametrize("case", ["other firm", "credit", "two files", "bon of another debit"])
@@ -1332,6 +1342,25 @@ def test_how_a_receipt_was_paid_stands_in_its_text(said, text, kept):
     assert ai_extract.check(raw, {}, text).payment == kept
 
 
+@pytest.mark.parametrize(
+    "card, vouchers, text, kept",
+    [
+        ("40.00", "50.00", "TOTAL 90.00\nCARD 40.00\nVOUCHER 50.00", ("mixed", "40.00")),
+        ("50.00", "40.00", "TOTAL 90.00\nCARD 40.00\nVOUCHER 50.00", ("mixed", "")),  # amounts of the other tender
+        ("30.00", "60.00", "TOTAL 90.00\nCARD 30.00\nNUMERAR 0.00\nVOUCHER 60.00", ("mixed", "")),  # a third way
+        ("40.00", "", "", ("mixed", "")),  # a photo with a card part below the total: never card alone
+    ],
+)
+def test_a_card_part_stands_on_its_tender(card, vouchers, text, kept):
+    raw = {k: "" for k in ai_extract.SCHEMA["properties"]} | {
+        "doc_type": "receipt",
+        "payment": "card",
+        "total": "90.00",
+    }
+    found = ai_extract.check(raw | {"card_amount": card, "voucher_amount": vouchers}, {}, text)
+    assert (found.payment, found.card_amount) == kept
+
+
 def test_a_receipt_of_another_card_explains_no_debit(ledger, monkeypatch):
     reading(ledger, monkeypatch, card_last4="9876")
     sha = uploaded(ledger)
@@ -1442,7 +1471,7 @@ def test_a_read_receipt_finds_the_one_invoice_of_its_purchase(ledger, monkeypatc
     seeking = [r["message_id"] for r in efactura.bon_paid(ledger, "NORD")]
     assert seeking == (["701"] if paid and fields["payment"] == "card" else [])
     assert [d["sha"] for d in recon._receipts(ledger, "NORD")] == (
-        [] if paid or fields["payment"] in ("cash", "mixed") else [sha]
+        [] if paid or fields["payment"] in ("cash", "mixed", "voucher") else [sha]
     )
 
 

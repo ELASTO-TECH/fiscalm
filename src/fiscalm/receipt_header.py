@@ -212,10 +212,12 @@ def buyer(L: Ledger, sha: str) -> str | None:
 
 
 def extract_pending(L: Ledger) -> None:
-    """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request); then, with an AI
-    integration, the oldest unread uploads, BATCH at a time."""
+    """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request), a linked bon's
+    card part too; then, with an AI integration, the oldest unread uploads, BATCH at a time."""
     for row in L.db.execute(
-        "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND d.amount IS NULL "
+        "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND (d.amount IS NULL "
+        "OR d.card_amount IS NULL AND json_extract(h.header, '$.card_amount')!='' "
+        "AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) "
         "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
     ).fetchall():
         apply(L, row["sha"])
