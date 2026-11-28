@@ -2627,7 +2627,7 @@ class Ledger:
         # a payment's file too: paying it can archive its rolling file, and an undo puts it back there
         "payment": ("payments", "item_id", ("status", "paid_at", "paid_note", "csv_path")),
         # a bon the user named for a card debit takes the debit's month, day, amount and card (links.receipt)
-        "receipt": ("documents", "sha", ("month", "doc_date", "amount", "currency", "card_last4")),
+        "receipt": ("documents", "sha", ("month", "doc_date", "amount", "currency", "card_last4", "card_amount")),
     }
 
     def _close_item(self, db, company: str, item: str, tx_key: str) -> None:
@@ -2777,13 +2777,14 @@ class Ledger:
 
     def receipts_off_debits(self, company: str) -> set[str]:
         """The firm's receipts no bank debit may be matched with by amount: an upload read as paid in cash, wholly or in
-        part (receipt_header), and a bon that settled its invoice at the till, whose card debit Ledger.settle_bon_card
+        part, or in several ways with no card part known (receipt_header), and a bon that settled its invoice at the till, whose card debit Ledger.settle_bon_card
         uses up instead."""
         return {
             r[0]
             for r in self.db.execute(
                 "SELECT h.sha FROM receipt_headers h JOIN documents d USING(sha) WHERE d.company=? "
-                "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.payment') IN ('cash','mixed') UNION SELECT d.sha "
+                "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.payment') IN ('cash','mixed') "
+                "AND d.card_amount IS NULL UNION SELECT d.sha "
                 "FROM documents d JOIN efactura e ON e.message_id=d.efactura_id AND e.paid_tx='bon:'||d.sha "
                 f"WHERE d.company=? AND e.{BON_PAID}",
                 (company, company),
@@ -2797,7 +2798,7 @@ class Ledger:
         with self.tx() as db:
             return (
                 db.execute(
-                    "UPDATE documents SET vendor=?,doc_date=?,amount=?,currency=?,card_last4=?,month=? "
+                    "UPDATE documents SET vendor=?,doc_date=?,amount=?,currency=?,card_last4=?,card_amount=?,month=? "
                     "WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL "
                     "AND doc_date IS NULL AND sent_at IS NULL AND efactura_id IS NULL "
                     "AND NOT EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)",
@@ -2807,10 +2808,35 @@ class Ledger:
                         fields["amount"],
                         fields["currency"],
                         fields["card_last4"],
+                        fields["card_amount"],
                         fields["doc_date"][:7],
                         sha,
                         company,
                     ),
+                ).rowcount
+                == 1
+            )
+
+    def split_linked_upload(self, sha: str, company: str, fields: dict) -> bool:
+        """A bon a person named for its card debit (links.receipt, which gave it the debit's amount) whose reading
+        shows that debit was only its card part, vouchers paying the rest: it takes its whole total as the expense and
+        keeps the debit as its card part. Only while it is still linked, unsent, with that debit's amount, currency
+        and card."""
+        card, total = fields["card_amount"], fields["amount"]
+        with self.tx() as db:
+            row = db.execute(
+                "SELECT amount FROM documents WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
+                "AND card_amount IS NULL AND currency=? AND sent_at IS NULL AND efactura_id IS NULL "
+                "AND (card_last4 IS NULL OR ? IS NULL OR card_last4=?) "
+                "AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)",
+                (sha, company, fields["currency"], fields["card_last4"], fields["card_last4"]),
+            ).fetchone()
+            if not card or not row or Decimal(row["amount"] or "0") != Decimal(card):
+                return False
+            return (
+                db.execute(
+                    "UPDATE documents SET amount=?, card_amount=? WHERE sha=? AND amount=? AND card_amount IS NULL",
+                    (total, row["amount"], sha, row["amount"]),
                 ).rowcount
                 == 1
             )

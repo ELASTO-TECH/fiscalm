@@ -921,6 +921,21 @@ def test_a_bon_uploaded_from_a_card_payment_explains_it_once(ledger, server, hom
     assert ledger.document(sha)["amount"] is None and pack.pending_docs(ledger, "NORD", "2026-10") == []
 
 
+def test_a_bon_named_for_its_card_debit_keeps_the_part_vouchers_paid(ledger, server, monkeypatch):
+    key = card_debit(ledger)  # 86.40 by card: the bon takes it, then its reading shows vouchers paid 50.00 more
+    assert member_post(server, "co=NORD&tx=" + key, [("photo.jpg", JPEG)])[0] == 200
+    sha = hashlib.sha256(JPEG).hexdigest()
+    with ledger.tx() as db:
+        db.execute("UPDATE receipt_uploads SET uploaded_at='2026-10-07T09:00:00' WHERE sha=?", (sha,))
+    reading(ledger, monkeypatch, payment="mixed", total="136.40", card_amount="86.40", voucher_amount="50.00")
+    receipt_header.extract_pending(ledger)
+    doc = ledger.document(sha)
+    assert (doc["amount"], doc["card_amount"]) == ("136.40", "86.40")  # the whole expense goes in the pack
+    (shown,) = api.state(ledger, "NORD")["documents"]
+    assert (shown["amount"], shown["card_amount"], shown["voucher_amount"]) == ("136.40", "86.40", "50.00")
+    assert explanation(ledger, key)["document"] == sha
+
+
 @pytest.mark.parametrize("case", ["other firm", "credit", "two files", "bon of another debit"])
 def test_a_bon_for_a_debit_it_cannot_explain_is_refused(ledger, server, case):
     first = card_debit(ledger)
@@ -1119,6 +1134,8 @@ def reading(ledger, monkeypatch, fail=False, **fields):
         "currency": "RON",
         "card_last4": "1234",
         "payment": "card",
+        "card_amount": "",
+        "voucher_amount": "",
         "confidence": "high",
     } | fields
     sent = []
@@ -1221,7 +1238,8 @@ def test_an_install_wide_upload_goes_to_the_firm_its_reading_names(ledger, monke
 
 def test_two_connections_reading_one_upload_fill_it_once(ledger, monkeypatch):
     sha = uploaded(ledger)
-    found = {"vendor": "Shop", "doc_date": "2026-10-06", "amount": "86.40", "currency": "RON", "card_last4": None}
+    found = {"vendor": "Shop", "doc_date": "2026-10-06", "amount": "86.40", "currency": "RON"}
+    found |= {"card_last4": None, "card_amount": None}
 
     def attempt(_):
         L = Ledger(ledger.path)
@@ -1304,6 +1322,9 @@ def test_a_scanned_pdf_is_read_from_its_first_page(ledger, monkeypatch):
         ("card", "CARD ****1234 DECLINED", ""),  # a refused payment proves nothing
         ("cash", "", "cash"),  # a photo: no text to check against
         ("mixed", "", "mixed"),
+        ("card", "TOTAL LEI 90.00\nTICHETE VALORICE 50.00\nCARD 40.00\nVISA", "mixed"),  # part paid with vouchers
+        ("card", "BONURI VALORICE 90.00", "voucher"),
+        ("voucher", "", "voucher"),
     ],
 )
 def test_how_a_receipt_was_paid_stands_in_its_text(said, text, kept):
@@ -1403,6 +1424,8 @@ def shop_invoice(
         ({"payment": "card"}, True),
         ({"payment": "cash"}, True),
         ({"payment": ""}, False),
+        ({"payment": "mixed"}, False),  # e.g. part card, part vouchers: the card debit is less than the invoice
+        ({"payment": "voucher"}, False),
         ({"payment": "card", "doc_type": "invoice"}, False),  # an uploaded invoice never proves its own payment
     ],
 )
@@ -1418,7 +1441,29 @@ def test_a_read_receipt_finds_the_one_invoice_of_its_purchase(ledger, monkeypatc
     # neither is offered to the amount matcher again
     seeking = [r["message_id"] for r in efactura.bon_paid(ledger, "NORD")]
     assert seeking == (["701"] if paid and fields["payment"] == "card" else [])
-    assert [d["sha"] for d in recon._receipts(ledger, "NORD")] == ([] if paid or fields["payment"] == "cash" else [sha])
+    assert [d["sha"] for d in recon._receipts(ledger, "NORD")] == (
+        [] if paid or fields["payment"] in ("cash", "mixed") else [sha]
+    )
+
+
+@pytest.mark.parametrize(
+    "card, vouchers, split",
+    [
+        ("36.40", "50.00", True),  # card and vouchers add up to the total: its card debit is the card part
+        ("36.40", "40.00", False),  # they don't: nothing is matched on a guess
+        ("", "50.00", False),
+    ],
+)
+def test_a_receipt_paid_partly_with_vouchers_is_matched_on_its_card_part(ledger, monkeypatch, card, vouchers, split):
+    # the AI says "card", but a receipt with vouchers is never till proof of its invoice (receipt_invoice)
+    sha = read_receipt(ledger, monkeypatch, payment="card", card_amount=card, voucher_amount=vouchers)
+    doc = ledger.document(sha)
+    assert (doc["amount"], doc["card_amount"]) == ("86.40", card if split else None)
+    debit = statements.Tx(date(2026, 10, 6), "POS", "", "debit", Decimal("36.40"), "RON", "", card_last4="1234")
+    assert bool(recon.match_receipts([debit], recon._receipts(ledger, "NORD"))) == split
+    shop_invoice(ledger)
+    assert receipt_invoice.associate(ledger, date(2026, 10, 20)) == 1
+    assert ledger.efactura("701")["status"] == "open"
 
 
 @pytest.mark.parametrize(

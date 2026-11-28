@@ -86,6 +86,8 @@ def reading(*, fail=False, **fields):
         "currency": "EUR",
         "card_last4": "",
         "payment": "",
+        "card_amount": "",
+        "voucher_amount": "",
         "confidence": "high",
     } | fields
 
