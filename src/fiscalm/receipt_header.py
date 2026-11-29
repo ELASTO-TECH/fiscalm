@@ -22,7 +22,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from fiscalm import ai_extract, companies, integrations
+from fiscalm import ai, ai_extract, companies, integrations
 from fiscalm.api import receipts
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
@@ -56,12 +56,24 @@ def content(name: str, data: bytes) -> tuple[str, tuple[str, bytes] | None]:
 
 
 def read(L: Ledger, name: str, data: bytes) -> dict | None:
-    """One checked reading: {} when there is nothing to read, None when the request brought no answer."""
+    """One checked reading: {} when there is nothing to read, None when the request brought no answer. Raises
+    ai.Unavailable when no request was made (the AI went unavailable): that costs the upload no try."""
     text, image = content(name, data)
     if not text.strip() and image is None:
         return {}
     firms = list(companies.all(L))
-    x = ai_extract.extract(L, firms, text=text, image=image)
+    unavailable: list[ai.Unavailable] = []
+
+    def ask(system: str, prompt: str, schema: dict, picture: tuple[str, bytes] | None) -> dict:
+        try:
+            return ai.ask_json(L, system, prompt, schema, image=picture)
+        except ai.Unavailable as e:  # extract swallows every failure: keep this one apart
+            unavailable.append(e)
+            raise
+
+    x = ai_extract.extract(L, firms, text=text, image=image, ask=ask)
+    if unavailable:
+        raise unavailable[0]
     if not x:
         return None
     return dataclasses.asdict(x) | {"printed": printed(L, data, text) if text.strip() else {}}
@@ -261,8 +273,9 @@ def extract_pending(L: Ledger) -> None:
     ).fetchall()
     for row in rows:
         raw = stored_file(L, row["sha"])
-        header = read(L, *raw) if raw else {}
-        if header is None and not ai_extract.ready(L):  # it went unavailable mid-tick: no request, no try used
+        try:
+            header = read(L, *raw) if raw else {}
+        except ai.Unavailable:  # it went unavailable mid-tick: no request was made, so no try is used
             _note_ready(L, inst.id, False)
             return
         answer = None if header is None else json.dumps(header, ensure_ascii=False)

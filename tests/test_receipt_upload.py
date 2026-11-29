@@ -1223,10 +1223,12 @@ def test_a_doubtful_reading_fills_nothing_and_is_not_asked_again(ledger, monkeyp
         (None, [""], "no_ai"),
         ("claude-cli", ["not_logged_in"], "ai_unavailable"),
         ("claude-cli", ["ready", "not_logged_in"], "ai_unavailable"),  # logged out between the tick's checks
+        ("claude-cli", ["ready", "not_logged_in", "ready", "not_logged_in"], "ai_unavailable"),  # flapping
     ],
 )
 def test_an_ai_that_cannot_answer_reads_nothing_and_says_why(ledger, monkeypatch, provider, cli, reason):
-    monkeypatch.setattr(ai, "ask_json", lambda *a, **kw: pytest.fail("unavailable AI called"))
+    for request in ("_cli", "_codex", "_anthropic", "_openai"):
+        monkeypatch.setattr(ai, request, lambda *a, **kw: pytest.fail("unavailable AI called"))
     states = iter(cli)
     monkeypatch.setattr(ai, "cli_status", lambda kind: next(states, cli[-1]))
     if provider:

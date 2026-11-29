@@ -44,6 +44,10 @@ class AIError(RuntimeError):
     """The provider gave no usable answer. The message names the provider and the reason, never a key."""
 
 
+class Unavailable(AIError):
+    """No request was made: no provider is configured, or its CLI is missing or logged out."""
+
+
 @dataclass(frozen=True)
 class Provider:
     kind: str  # anthropic | openai | claude-cli
@@ -408,11 +412,11 @@ def ask_json(
     call (tests fake it); the default refuses redirects."""
     p = provider(L)
     if p is None:
-        raise AIError("no AI provider configured (Integrări)")
+        raise Unavailable("no AI provider configured (Integrări)")
     if image and image[0] not in PICTURES:
         raise AIError("picture type not supported")
     if p.kind.endswith("-cli") and cli_status(p.kind) != "ready":
-        raise AIError("CLI unavailable or not logged in")
+        raise Unavailable("CLI unavailable or not logged in")
     try:
         if p.kind == "anthropic":
             out = _anthropic(p, system, prompt, schema, opener, image)
