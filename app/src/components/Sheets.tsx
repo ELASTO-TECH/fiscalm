@@ -468,6 +468,7 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
         <dl className={`${detailListStyle} py-2`}><dt>Sursă</dt><dd>{expenseSource(s, "document", d.id)}</dd></dl>
         {d.number || d.mail?.number ? <dl className={`${detailListStyle} py-2`}><dt>Număr</dt><dd>{d.number || d.mail?.number}</dd></dl> : null}
         {d.card ? <dl className={`${detailListStyle} py-2`}><dt>Plată</dt><dd>Card terminat în {d.card}</dd></dl> : null}
+        {d.card_amount && d.voucher_amount ? <dl className={`${detailListStyle} py-2`}><dt>Plătit</dt><dd>{lei(d.card_amount)} cu cardul, {lei(d.voucher_amount)} cu tichete</dd></dl> : null}
         <dl className={`${detailListStyle} py-2`}><dt>Firma</dt><dd>{coName(s)}</dd></dl>
       </Panel>
       {d.mail ? (

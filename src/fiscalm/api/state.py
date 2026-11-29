@@ -664,11 +664,21 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "held": pack.held_upload(d, named),
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
+                **_vouchers(d),
                 "partner": pack.partner_of(co, d),
                 "files": [{"id": d["sha"], "type": "pdf" if f.suffix.lower() == ".pdf" else "image"}] if f else [],
             }
         )
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
+
+
+def _vouchers(d) -> dict:
+    """A receipt partly paid with vouchers (documents.card_amount): its card part and the rest, paid with vouchers."""
+    card = d["card_amount"]
+    return {
+        "card_amount": money(card) if card else None,
+        "voucher_amount": money(Decimal(d["amount"]) - Decimal(card)) if card and d["amount"] else None,
+    }
 
 
 ISSUED_STATUS = {"neincasata": "open", "incasata": "collected", "marcata": "marked", "stornata": "credited"}

@@ -129,6 +129,9 @@ export type CardInvoice = {
   held: boolean;
   /** The card's last 4 digits, when known. */
   card: string | null;
+  /** Paid partly by card, the rest with vouchers: both parts; null when paid one way. */
+  card_amount: string | null;
+  voucher_amount: string | null;
   /** What the engine can show, bon first; [] when the file is not on the server. */
   files: DocFile[];
   /** A bon linked to the shop's e-Factura: that invoice's id. */

@@ -188,6 +188,13 @@ def schemas() -> dict:
             "anyOf": [MONEY, {"type": "null"}],
             "description": "Null while the document is not read yet: its amount is unknown, not zero.",
         },
+        **{
+            k: {"anyOf": [MONEY, {"type": "null"}], "description": d}
+            for k, d in (
+                ("card_amount", "The part paid by card when vouchers paid the rest; null when paid one way."),
+                ("voucher_amount", "The part paid with vouchers beside the card part; null when paid one way."),
+            )
+        },
         "can_correct": BOOL,
         "sent": BOOL,
         "held": {

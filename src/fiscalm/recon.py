@@ -516,7 +516,7 @@ def _receipts(ledger: Ledger, company: str):
         d for d in ledger.documents(company=company, kind="receipt") if d["amount"] and d["currency"] and d["doc_date"]
     ]
     skip = ledger.linked_receipts(company, out) | ledger.receipts_off_debits(company)
-    return [d for d in out if d["sha"] not in skip]
+    return [dict(d) for d in out if d["sha"] not in skip]
 
 
 def other_card(t: statements.Tx, receipt) -> bool:
@@ -525,7 +525,8 @@ def other_card(t: statements.Tx, receipt) -> bool:
 
 
 def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, dict]]:
-    """Map tx index -> (confidence, receipt row). Exact amount+currency within MATCH_DAYS first,
+    """Map tx index -> (confidence, receipt row). Exact amount+currency within MATCH_DAYS first (a receipt partly paid
+    with vouchers by its card part, documents.card_amount),
     then vendor-name match within MATCH_DAYS (FX-converted charges, e.g. EUR fare billed in RON)."""
     if not txs:
         return {}
@@ -557,7 +558,7 @@ def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, d
             if r["sha"] in used or r["currency"] != cur or other_card(t, r):
                 continue
             if r["sha"] not in amounts:
-                amounts[r["sha"]] = Decimal(r["amount"])
+                amounts[r["sha"]] = Decimal(r.get("card_amount") or r["amount"])
             if amounts[r["sha"]] == amt:
                 matches[i] = ("exact", dict(r))
                 used.add(r["sha"])

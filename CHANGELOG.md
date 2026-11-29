@@ -3,6 +3,16 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.1.8 (2026-11-29)
+
+- Ledger schema 48, upgraded automatically at startup. Back up first.
+- A till receipt paid partly with meal or gift vouchers (TICHETE VALORICE, BONURI
+  VALORICE, TICHET, VOUCHER) is matched to its card debit by the card part printed on it,
+  when card and vouchers add up to the total. The whole total stays the expense in the
+  accountant's pack, and the document shows how much the card and the vouchers paid.
+- A receipt paid with vouchers never marks an e-Factura invoice paid at the till; it can
+  still be linked to it as the invoice's document.
+
 ## 0.1.7 (2026-11-26)
 
 - Ledger schema 47, upgraded automatically at startup. Back up first.
