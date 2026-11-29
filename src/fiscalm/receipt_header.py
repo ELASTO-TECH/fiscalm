@@ -22,7 +22,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from fiscalm import ai_extract, companies
+from fiscalm import ai, ai_extract, companies, integrations
 from fiscalm.api import receipts
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
@@ -35,6 +35,7 @@ TRIES = 3  # requests per upload that brought no answer before it stays unread
 IMAGES = {".jpg": "image/jpeg", ".png": "image/png"}
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
+UNAVAILABLE = "receipt_reader_unavailable"  # meta: the last tick found the AI integration unable to answer
 
 
 def stored_file(L: Ledger, sha: str) -> tuple[str, bytes] | None:
@@ -55,12 +56,24 @@ def content(name: str, data: bytes) -> tuple[str, tuple[str, bytes] | None]:
 
 
 def read(L: Ledger, name: str, data: bytes) -> dict | None:
-    """One checked reading: {} when there is nothing to read, None when the request brought no answer."""
+    """One checked reading: {} when there is nothing to read, None when the request brought no answer. Raises
+    ai.Unavailable when no request was made (the AI went unavailable): that costs the upload no try."""
     text, image = content(name, data)
     if not text.strip() and image is None:
         return {}
     firms = list(companies.all(L))
-    x = ai_extract.extract(L, firms, text=text, image=image)
+    unavailable: list[ai.Unavailable] = []
+
+    def ask(system: str, prompt: str, schema: dict, picture: tuple[str, bytes] | None) -> dict:
+        try:
+            return ai.ask_json(L, system, prompt, schema, image=picture)
+        except ai.Unavailable as e:  # extract swallows every failure: keep this one apart
+            unavailable.append(e)
+            raise
+
+    x = ai_extract.extract(L, firms, text=text, image=image, ask=ask)
+    if unavailable:
+        raise unavailable[0]
     if not x:
         return None
     return dataclasses.asdict(x) | {"printed": printed(L, data, text) if text.strip() else {}}
@@ -211,6 +224,29 @@ def buyer(L: Ledger, sha: str) -> str | None:
     return found if found and not contradicted(header, found) else None
 
 
+def unread_reason(L: Ledger) -> str | None:
+    """Why uploads still to read wait because of the configuration: "no_ai" without an AI integration,
+    "ai_unavailable" when the last tick found this same integration unable to answer (a CLI missing or logged out);
+    None when they are read. An upload already read, or out of tries, is not waiting for the configuration (done)."""
+    inst = integrations.default(L, "ai")
+    if inst is None:
+        return "no_ai"
+    return "ai_unavailable" if L.get_meta(UNAVAILABLE) == inst.id else None
+
+
+def done(L: Ledger) -> set[str]:
+    """Uploads the tick reads no more: an answer is stored, or every try was used."""
+    rows = L.db.execute("SELECT sha FROM receipt_headers WHERE header IS NOT NULL OR tries>=?", (TRIES,))
+    return {r["sha"] for r in rows}
+
+
+def _note_ready(L: Ledger, checked: str, ready: bool) -> None:
+    """Remember which integration the last check found unable to answer ("" when it answered)."""
+    value = "" if ready else checked
+    if (L.get_meta(UNAVAILABLE) or "") != value:
+        L.set_meta(UNAVAILABLE, value)
+
+
 def extract_pending(L: Ledger) -> None:
     """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request), a linked bon's
     card part too; then, with an AI integration, the oldest unread uploads, BATCH at a time."""
@@ -221,7 +257,12 @@ def extract_pending(L: Ledger) -> None:
         "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
     ).fetchall():
         apply(L, row["sha"])
-    if not ai_extract.ready(L):
+    inst = integrations.default(L, "ai")
+    if inst is None:
+        return
+    ready = ai_extract.ready(L)
+    _note_ready(L, inst.id, ready)
+    if not ready:
         return
     rows = L.db.execute(
         "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "
@@ -232,7 +273,11 @@ def extract_pending(L: Ledger) -> None:
     ).fetchall()
     for row in rows:
         raw = stored_file(L, row["sha"])
-        header = read(L, *raw) if raw else {}
+        try:
+            header = read(L, *raw) if raw else {}
+        except ai.Unavailable:  # it went unavailable mid-tick: no request was made, so no try is used
+            _note_ready(L, inst.id, False)
+            return
         answer = None if header is None else json.dumps(header, ensure_ascii=False)
         if L.save_receipt_header(row["sha"], answer, row["tries"]) and answer:
             apply(L, row["sha"])

@@ -677,6 +677,12 @@ def receipt_card_amount(db: sqlite3.Connection) -> None:
     db.execute("ALTER TABLE documents ADD COLUMN card_amount TEXT")
 
 
+def receipt_reads_retried(db: sqlite3.Connection) -> None:
+    # A subscription CLI (claude-cli, codex-cli) refused every picture before it could read one, and each refusal used
+    # one of an upload's tries (receipt_header.TRIES). Uploads that never got an answer are read again from scratch.
+    db.execute("DELETE FROM receipt_headers WHERE header IS NULL")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     baseline,
     transaction_links,
@@ -726,6 +732,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     receipt_headers,
     credit_note_references_reread,
     receipt_card_amount,
+    receipt_reads_retried,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

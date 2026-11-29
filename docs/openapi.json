@@ -11202,6 +11202,14 @@
             "type": "boolean",
             "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
           },
+          "unread": {
+            "enum": [
+              "no_ai",
+              "ai_unavailable",
+              null
+            ],
+            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -11296,6 +11304,7 @@
           "can_correct",
           "sent",
           "held",
+          "unread",
           "files",
           "mail",
           "links"
@@ -13441,6 +13450,14 @@
                   "type": "boolean",
                   "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
                 },
+                "unread": {
+                  "enum": [
+                    "no_ai",
+                    "ai_unavailable",
+                    null
+                  ],
+                  "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+                },
                 "files": {
                   "type": "array",
                   "items": {
@@ -13515,6 +13532,7 @@
                 "can_correct",
                 "sent",
                 "held",
+                "unread",
                 "files",
                 "mail"
               ]
@@ -17455,6 +17473,14 @@
                               "type": "boolean",
                               "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
                             },
+                            "unread": {
+                              "enum": [
+                                "no_ai",
+                                "ai_unavailable",
+                                null
+                              ],
+                              "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+                            },
                             "files": {
                               "type": "array",
                               "items": {
@@ -17529,6 +17555,7 @@
                             "can_correct",
                             "sent",
                             "held",
+                            "unread",
                             "files",
                             "mail"
                           ]
@@ -17949,6 +17976,14 @@
                                       "type": "boolean",
                                       "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
                                     },
+                                    "unread": {
+                                      "enum": [
+                                        "no_ai",
+                                        "ai_unavailable",
+                                        null
+                                      ],
+                                      "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+                                    },
                                     "files": {
                                       "type": "array",
                                       "items": {
@@ -18023,6 +18058,7 @@
                                     "can_correct",
                                     "sent",
                                     "held",
+                                    "unread",
                                     "files",
                                     "mail"
                                   ]

@@ -118,6 +118,8 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             "INSERT INTO documents(sha,company,month,kind,path,created_at) "
             "VALUES('synthetic-receipt','EXAMPLE','2026-01','receipt','/synthetic.jpg','2026-01-01')"
         )
+        if version > m.MIGRATIONS.index(m.receipt_headers):  # a picture a subscription CLI refused TRIES times
+            db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt',NULL,3,'2026-01-01')")
         db.execute(
             "INSERT INTO receipt_uploads VALUES('synthetic-receipt','phone','2026-01-01','jpg')"
             if version < 27
@@ -201,6 +203,7 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
     assert ledger.db.execute("SELECT count(*) FROM tx_awaiting").fetchone()[0] == 0
     assert ledger.db.execute("SELECT count(*) FROM mail_documents").fetchone()[0] == 0
     assert ledger.db.execute("SELECT count(*) FROM history_documents").fetchone()[0] == 0
+    assert ledger.db.execute("SELECT count(*) FROM receipt_headers").fetchone()[0] == 0  # read again from scratch
     assert (
         ledger.db.execute("SELECT count(*) FROM meta WHERE key LIKE 'schema_migration:%'").fetchone()[0]
         == m.SCHEMA_VERSION

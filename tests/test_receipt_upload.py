@@ -1217,11 +1217,35 @@ def test_a_doubtful_reading_fills_nothing_and_is_not_asked_again(ledger, monkeyp
     assert pack.pending_docs(ledger, "NORD", "2026-11") == [] and recon._receipts(ledger, "NORD") == []
 
 
-def test_no_ai_integration_reads_nothing(ledger, monkeypatch):
-    monkeypatch.setattr(ai, "ask_json", lambda *a, **kw: pytest.fail("unconfigured AI called"))
-    uploaded(ledger)
-    receipt_header.extract_pending(ledger)
-    assert not ledger.db.execute("SELECT 1 FROM receipt_headers").fetchone()
+@pytest.mark.parametrize(
+    "provider, cli, reason",
+    [
+        (None, [""], "no_ai"),
+        ("claude-cli", ["not_logged_in"], "ai_unavailable"),
+        ("claude-cli", ["ready", "not_logged_in"], "ai_unavailable"),  # logged out between the tick's checks
+        ("claude-cli", ["ready", "not_logged_in", "ready", "not_logged_in"], "ai_unavailable"),  # flapping
+    ],
+)
+def test_an_ai_that_cannot_answer_reads_nothing_and_says_why(ledger, monkeypatch, provider, cli, reason):
+    for request in ("_cli", "_codex", "_anthropic", "_openai"):
+        monkeypatch.setattr(ai, request, lambda *a, **kw: pytest.fail("unavailable AI called"))
+    states = iter(cli)
+    monkeypatch.setattr(ai, "cli_status", lambda kind: next(states, cli[-1]))
+    if provider:
+        integrations.add(ledger, "ai", "Personal", {"provider": provider})
+    sha, refused = uploaded(ledger), uploaded(ledger, data=JPEG + b"refused")
+    ledger.save_receipt_header(refused, "{}", 0)  # read and refused earlier: no configuration reads it again
+    for _ in range(receipt_header.TRIES + 1):
+        receipt_header.extract_pending(ledger)  # no try used: the upload is read once the configuration can
+    assert not ledger.db.execute("SELECT 1 FROM receipt_headers WHERE sha=?", (sha,)).fetchone()
+    unread = {d["id"]: d["unread"] for d in api._documents(ledger, "NORD")}
+    assert (unread[sha], unread[refused]) == (reason, None)
+    if provider:  # logged in again: the next tick reads it, and the reason goes
+        sent = reading(ledger, monkeypatch)
+        monkeypatch.setattr(ai, "cli_status", lambda kind: "ready")
+        receipt_header.extract_pending(ledger)
+        assert len(sent) == 1 and ledger.document(sha)["amount"] == "86.40"
+        assert receipt_header.unread_reason(ledger) is None
 
 
 @pytest.mark.parametrize(

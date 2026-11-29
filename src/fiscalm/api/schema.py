@@ -203,6 +203,12 @@ def schemas() -> dict:
             "accountant's pack until they are read from it or a person uploads it from its card payment's sheet "
             "(pack.held_upload).",
         },
+        "unread": {
+            "enum": ["no_ai", "ai_unavailable", None],
+            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the "
+            "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when "
+            "it is read, waits for its reading, or was already read or tried in full (no configuration reads it again).",
+        },
         "files": array(obj(strings("id", "type"))),
         "mail": {"anyOf": [obj({**strings("sender", "subject"), **nullable("date", "number")}), {"type": "null"}]},
     }
