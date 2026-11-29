@@ -179,6 +179,7 @@ DOCUMENT = {
     "note",
     "sent",
     "held",
+    "unread",
     "card",
     "card_amount",
     "voucher_amount",

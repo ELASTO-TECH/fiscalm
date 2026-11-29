@@ -645,7 +645,6 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
     out, docs = [], L.documents(company=co, kind="receipt")
     named = L.linked_receipts(co, docs)
-    reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
     for d in docs:
         f = _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))
         held = pack.held_upload(d, named)
@@ -665,7 +664,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "note": d["note"] or "",
                 "sent": bool(d["sent_at"]),
                 "held": held,
-                "unread": reason if held and d["amount"] is None and d["sha"] not in done else None,
+                "unread": None,  # set below, for uploads still to read
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
@@ -673,6 +672,11 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "files": [{"id": d["sha"], "type": "pdf" if f.suffix.lower() == ".pdf" else "image"}] if f else [],
             }
         )
+    waiting = [x for x in out if x["held"] and x["amount"] is None]
+    if waiting:  # the configuration is read only when an upload waits on it
+        reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
+        for x in waiting:
+            x["unread"] = None if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
 
 
