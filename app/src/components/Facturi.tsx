@@ -3,7 +3,7 @@ import { ExpenseUploadButton } from "./ExpenseUpload";
 import { Panel, filterLinkStyle, pageTabStyle, pageTabsStyle } from "./Controls";
 // Cheltuieli (received invoices, and receipts), Vânzări (issued invoices) and Parteneri, for one company or all of them.
 import { useCallback, useState } from "react";
-import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase } from "@/lib/format";
+import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase, UNREAD } from "@/lib/format";
 import type { Route, Tab } from "@/lib/nav";
 import { isAll, parts, type BrowsePurchase, type CardInvoice, type HistoryInvoice, type Invoice, type Issued } from "@/lib/types";
 import { useApp, useCan } from "./context";
@@ -68,7 +68,7 @@ export function ReceivedRow({ r, today, tag, byNumber, both, still, source }: {
 /** A document and its payment details. Only a receipt expecting an invoice may say "Fără factură". */
 export function CardRow({ d, today, tag, alone, source }: { d: CardInvoice; today: string; tag?: boolean; alone?: boolean; source?: string }) {
   return (
-    <Row icon="credit-card" title={docName(d, today)} sub={phrase(alone && d.document_type === "receipt" && receiptState(null), d.card ? `Card terminat în ${d.card}` : "", dm(d.date, today), source)}
+    <Row icon="credit-card" title={docName(d, today)} sub={phrase(alone && d.document_type === "receipt" && receiptState(null), d.unread && UNREAD[d.unread][0], d.card ? `Card terminat în ${d.card}` : "", dm(d.date, today), source)}
       val={docAmount(d)} vsub={tag ? d.company : ""} to={{ doc: d.id }} />
   );
 }

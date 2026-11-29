@@ -22,7 +22,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from fiscalm import ai_extract, companies
+from fiscalm import ai_extract, companies, integrations
 from fiscalm.api import receipts
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
@@ -35,6 +35,7 @@ TRIES = 3  # requests per upload that brought no answer before it stays unread
 IMAGES = {".jpg": "image/jpeg", ".png": "image/png"}
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
+UNAVAILABLE = "receipt_reader_unavailable"  # meta: the last tick found the AI integration unable to answer
 
 
 def stored_file(L: Ledger, sha: str) -> tuple[str, bytes] | None:
@@ -211,6 +212,19 @@ def buyer(L: Ledger, sha: str) -> str | None:
     return found if found and not contradicted(header, found) else None
 
 
+def unread_reason(L: Ledger) -> str | None:
+    """Why uploads wait unread because of the configuration: "no_ai" without an AI integration, "ai_unavailable" when
+    the last tick found the integration unable to answer (a CLI missing or logged out); None when they are read."""
+    if integrations.default(L, "ai") is None:
+        return "no_ai"
+    return "ai_unavailable" if L.get_meta(UNAVAILABLE) else None
+
+
+def _note_ready(L: Ledger, ready: bool) -> None:
+    if bool(L.get_meta(UNAVAILABLE)) == ready:
+        L.set_meta(UNAVAILABLE, "" if ready else "1")
+
+
 def extract_pending(L: Ledger) -> None:
     """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request), a linked bon's
     card part too; then, with an AI integration, the oldest unread uploads, BATCH at a time."""
@@ -221,7 +235,11 @@ def extract_pending(L: Ledger) -> None:
         "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
     ).fetchall():
         apply(L, row["sha"])
-    if not ai_extract.ready(L):
+    if integrations.default(L, "ai") is None:
+        return
+    ready = ai_extract.ready(L)
+    _note_ready(L, ready)
+    if not ready:
         return
     rows = L.db.execute(
         "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "

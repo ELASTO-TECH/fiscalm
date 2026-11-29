@@ -10,6 +10,7 @@ import { MarkPaid } from "@/components/MarkPaid";
 import { parse } from "@/lib/nav";
 import { SESSION_CHANGED, SESSION_ENDED } from "@/lib/api";
 import { fixtureBrowseData, fixtureDetailData } from "@/lib/fixtures";
+import { UNREAD } from "@/lib/format";
 import { coName, type BrowseScreen, type DetailKind, type Invoice, type State } from "@/lib/types";
 import { fixtureIdentity, browseResult, detailResult, summaryResult, deferred, becomeVisible, listLoaded, at, fixture, fixtureAll, json, paymentFile, server, renderApp } from "./helpers";
 
@@ -691,6 +692,19 @@ describe("Bonuri", () => {
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet).toHaveAccessibleName("Bon din 6 oct, Sumă necunoscută");
     expect(within(sheet).getByRole("heading", { level: 2, name: "Sumă necunoscută" })).toBeInTheDocument();
+  });
+
+  it.each(["no_ai", "ai_unavailable"] as const)("says an upload is unread because of the AI configuration (%s)", async (unread) => {
+    const s = fixture(), d = s.documents.find((x) => x.vendor === "Benzinaria Nord")!;
+    Object.assign(d, { vendor: "", date: "2026-10-06", amount: null, held: true, sent: false, unread });
+    at("?co=NORD&tab=cheltuieli&side=bonuri");
+    renderApp({ state: () => json(s) });
+    const row = (await screen.findByText("Bon din 6 oct")).closest("a")!;
+    expect(row).toHaveTextContent(UNREAD[unread][0]);
+    await userEvent.click(row);
+    const sheet = await screen.findByRole("dialog", { busy: false });
+    expect(sheet).toHaveTextContent(UNREAD[unread][1]);
+    expect(within(sheet).getByRole("link", { name: "Integrări" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
   });
 });
 

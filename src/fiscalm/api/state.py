@@ -30,6 +30,7 @@ from fiscalm import (
     home_charts,
     integrations,
     pack,
+    receipt_header,
     recon,
     rules,
     secrets as secret_store,
@@ -644,8 +645,10 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
     out, docs = [], L.documents(company=co, kind="receipt")
     named = L.linked_receipts(co, docs)
+    reason = receipt_header.unread_reason(L)
     for d in docs:
         f = _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))
+        held = pack.held_upload(d, named)
         out.append(
             {
                 "id": d["sha"],
@@ -661,7 +664,8 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "currency": d["currency"] or "RON",
                 "note": d["note"] or "",
                 "sent": bool(d["sent_at"]),
-                "held": pack.held_upload(d, named),
+                "held": held,
+                "unread": reason if held and d["amount"] is None else None,
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
