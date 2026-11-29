@@ -213,16 +213,26 @@ def buyer(L: Ledger, sha: str) -> str | None:
 
 
 def unread_reason(L: Ledger) -> str | None:
-    """Why uploads wait unread because of the configuration: "no_ai" without an AI integration, "ai_unavailable" when
-    the last tick found the integration unable to answer (a CLI missing or logged out); None when they are read."""
-    if integrations.default(L, "ai") is None:
+    """Why uploads still to read wait because of the configuration: "no_ai" without an AI integration,
+    "ai_unavailable" when the last tick found this same integration unable to answer (a CLI missing or logged out);
+    None when they are read. An upload already read, or out of tries, is not waiting for the configuration (done)."""
+    inst = integrations.default(L, "ai")
+    if inst is None:
         return "no_ai"
-    return "ai_unavailable" if L.get_meta(UNAVAILABLE) else None
+    return "ai_unavailable" if L.get_meta(UNAVAILABLE) == inst.id else None
 
 
-def _note_ready(L: Ledger, ready: bool) -> None:
-    if bool(L.get_meta(UNAVAILABLE)) == ready:
-        L.set_meta(UNAVAILABLE, "" if ready else "1")
+def done(L: Ledger) -> set[str]:
+    """Uploads the tick reads no more: an answer is stored, or every try was used."""
+    rows = L.db.execute("SELECT sha FROM receipt_headers WHERE header IS NOT NULL OR tries>=?", (TRIES,))
+    return {r["sha"] for r in rows}
+
+
+def _note_ready(L: Ledger, checked: str, ready: bool) -> None:
+    """Remember which integration the last check found unable to answer ("" when it answered)."""
+    value = "" if ready else checked
+    if (L.get_meta(UNAVAILABLE) or "") != value:
+        L.set_meta(UNAVAILABLE, value)
 
 
 def extract_pending(L: Ledger) -> None:
@@ -235,10 +245,11 @@ def extract_pending(L: Ledger) -> None:
         "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
     ).fetchall():
         apply(L, row["sha"])
-    if integrations.default(L, "ai") is None:
+    inst = integrations.default(L, "ai")
+    if inst is None:
         return
     ready = ai_extract.ready(L)
-    _note_ready(L, ready)
+    _note_ready(L, inst.id, ready)
     if not ready:
         return
     rows = L.db.execute(
@@ -251,6 +262,9 @@ def extract_pending(L: Ledger) -> None:
     for row in rows:
         raw = stored_file(L, row["sha"])
         header = read(L, *raw) if raw else {}
+        if header is None and not ai_extract.ready(L):  # it went unavailable mid-tick: no request, no try used
+            _note_ready(L, inst.id, False)
+            return
         answer = None if header is None else json.dumps(header, ensure_ascii=False)
         if L.save_receipt_header(row["sha"], answer, row["tries"]) and answer:
             apply(L, row["sha"])

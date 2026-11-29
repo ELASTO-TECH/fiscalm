@@ -11208,7 +11208,7 @@
               "ai_unavailable",
               null
             ],
-            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, or waits for its reading."
+            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
           },
           "files": {
             "type": "array",
@@ -13456,7 +13456,7 @@
                     "ai_unavailable",
                     null
                   ],
-                  "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, or waits for its reading."
+                  "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
                 },
                 "files": {
                   "type": "array",
@@ -17479,7 +17479,7 @@
                                 "ai_unavailable",
                                 null
                               ],
-                              "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, or waits for its reading."
+                              "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
                             },
                             "files": {
                               "type": "array",
@@ -17982,7 +17982,7 @@
                                         "ai_unavailable",
                                         null
                                       ],
-                                      "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, or waits for its reading."
+                                      "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
                                     },
                                     "files": {
                                       "type": "array",

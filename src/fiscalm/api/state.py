@@ -645,7 +645,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
     out, docs = [], L.documents(company=co, kind="receipt")
     named = L.linked_receipts(co, docs)
-    reason = receipt_header.unread_reason(L)
+    reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
     for d in docs:
         f = _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))
         held = pack.held_upload(d, named)
@@ -665,7 +665,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "note": d["note"] or "",
                 "sent": bool(d["sent_at"]),
                 "held": held,
-                "unread": reason if held and d["amount"] is None else None,
+                "unread": reason if held and d["amount"] is None and d["sha"] not in done else None,
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
