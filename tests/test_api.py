@@ -180,6 +180,8 @@ DOCUMENT = {
     "sent",
     "held",
     "card",
+    "card_amount",
+    "voucher_amount",
     "files",
     "invoice",
     "mail",

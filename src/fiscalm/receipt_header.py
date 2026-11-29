@@ -178,6 +178,7 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
         "amount": amount,
         "currency": currency,
         "card_last4": header["card_last4"] or (header.get("printed") or {}).get("card") or None,
+        "card_amount": header.get("card_amount") or None,
     }
 
 
@@ -191,7 +192,9 @@ def apply(L: Ledger, sha: str) -> bool:
     if not row or row["company"] == "ALL":
         return False
     found = fields(json.loads(row["header"]), row["company"], row["uploaded_at"])
-    return bool(found) and L.fill_upload(sha, row["company"], found)
+    return bool(found) and (
+        L.fill_upload(sha, row["company"], found) or L.split_linked_upload(sha, row["company"], found)
+    )
 
 
 def proposed_buyer(L: Ledger, sha: str) -> str:
@@ -209,10 +212,12 @@ def buyer(L: Ledger, sha: str) -> str | None:
 
 
 def extract_pending(L: Ledger) -> None:
-    """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request); then, with an AI
-    integration, the oldest unread uploads, BATCH at a time."""
+    """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request), a linked bon's
+    card part too; then, with an AI integration, the oldest unread uploads, BATCH at a time."""
     for row in L.db.execute(
-        "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND d.amount IS NULL "
+        "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND (d.amount IS NULL "
+        "OR d.card_amount IS NULL AND json_extract(h.header, '$.card_amount')!='' "
+        "AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) "
         "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
     ).fetchall():
         apply(L, row["sha"])
@@ -221,7 +226,8 @@ def extract_pending(L: Ledger) -> None:
     rows = L.db.execute(
         "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "
         "LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR h.header IS NULL AND h.tries<?) "
-        "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND d.amount IS NULL ORDER BY u.uploaded_at LIMIT ?",
+        "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR d.card_amount IS NULL AND "
+        "EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) ORDER BY u.uploaded_at LIMIT ?",
         (TRIES, BATCH),
     ).fetchall()
     for row in rows:

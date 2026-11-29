@@ -671,6 +671,12 @@ def credit_note_references_reread(db: sqlite3.Connection) -> None:
     db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('efactura_credit_reread','1')")
 
 
+def receipt_card_amount(db: sqlite3.Connection) -> None:
+    # The part of a receipt paid by card when vouchers paid the rest (ai_extract._split): its card debit is matched on
+    # this part, while `amount` stays the whole expense. NULL: paid by one way, or not known.
+    db.execute("ALTER TABLE documents ADD COLUMN card_amount TEXT")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     baseline,
     transaction_links,
@@ -719,6 +725,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     statement_tx_readings,
     receipt_headers,
     credit_note_references_reread,
+    receipt_card_amount,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

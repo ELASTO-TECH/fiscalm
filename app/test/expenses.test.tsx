@@ -632,6 +632,7 @@ describe("Bonuri", () => {
   it("lists a mailed invoice paid by card as an invoice and never calls it missing", async () => {
     const full = fixture(), d = full.documents.find((x) => x.mail)!;
     Object.assign(d, { card: "4242", number: "SYN-A1234", mail: { ...d.mail, number: "SYN-A1234" } });
+    Object.assign(d, { card_amount: "36.40", voucher_amount: "50.00" });
     at("?co=NORD&tab=cheltuieli");
     renderApp({ state: () => json(full) });
     const row = (await screen.findByText(d.vendor)).closest(".row")!;
@@ -641,6 +642,7 @@ describe("Bonuri", () => {
     expect(sheet).not.toHaveTextContent("Fără factură");
     expect(sheet).toHaveTextContent("NumărSYN-A1234");
     expect(sheet).toHaveTextContent("PlatăCard terminat în 4242");
+    expect(sheet).toHaveTextContent("Plătit36,40 cu cardul, 50,00 cu tichete");
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("link", { name: "Bonuri și chitanțe" }));
     await listLoaded();
