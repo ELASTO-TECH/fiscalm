@@ -1168,9 +1168,16 @@ def uploaded(ledger, company="NORD", data=JPEG, day="2026-10-07"):
     return sha
 
 
-@pytest.mark.parametrize("paid", ["card", "cash"])
-def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid):
-    sent = reading(ledger, monkeypatch, **({} if paid == "card" else {"card_last4": "", "payment": "cash"}))
+@pytest.mark.parametrize(
+    "paid, fields",
+    [
+        ("card", {}),
+        ("cash", {"card_last4": "", "payment": "cash"}),
+        ("card", {"currency": "", "seller_tax_id": "RO12345674"}),  # a bon fiscal prints no currency: lei
+    ],
+)
+def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, fields):
+    sent = reading(ledger, monkeypatch, **fields)
     sha = uploaded(ledger)
     assert pack.held_upload(ledger.document(sha), set())
     receipt_header.extract_pending(ledger)
@@ -1200,6 +1207,9 @@ def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid):
         {"issue_date": "2025-09-30"},  # more than a year before it
         {"total": ""},
         {"currency": "XYZ"},
+        {"currency": ""},  # no currency, and the seller's tax id is no valid Romanian one
+        {"currency": "", "seller_tax_id": "RO12345674", "doc_type": "invoice"},  # an invoice may be in any currency
+        {"currency": "", "seller_tax_id": "HU12345678"},
         {"doc_type": "proforma"},
         {"buyer_name": "Alt Client SRL"},  # a named buyer that is none of the firms
         {"seller_tax_id": "RO11111111"},  # the firm's own sale

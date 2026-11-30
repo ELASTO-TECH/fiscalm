@@ -24,6 +24,7 @@ from pathlib import Path
 
 from fiscalm import ai, ai_extract, companies, integrations
 from fiscalm.api import receipts
+from fiscalm.company_config import valid_cui
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
 from fiscalm.mail import invoices
@@ -181,7 +182,7 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
         return None  # billed to another firm, or to a buyer that is none of the firms
     if header["seller"] == company or contradicted(header, company):
         return None  # the firm's own sale, or a document its text says another firm bought
-    day, amount, currency = header["issue_date"], header["total"], header["currency"]
+    day, amount, currency = header["issue_date"], header["total"], _currency(header)
     upload_day = date.fromisoformat(uploaded[:10])
     if not (day and amount and currency) or not upload_day - OLDEST <= date.fromisoformat(day) <= upload_day:
         return None
@@ -193,6 +194,15 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
         "card_last4": header["card_last4"] or (header.get("printed") or {}).get("card") or None,
         "card_amount": header.get("card_amount") or None,
     }
+
+
+def _currency(header: dict) -> str:
+    """The reading's currency. A Romanian till's bon fiscal is in lei by law and seldom prints it, so a receipt that
+    prints none, from a seller with a valid Romanian tax id, is RON. An invoice may be in any currency: it stays unread."""
+    if header["currency"] or header["doc_type"] != "receipt":
+        return header["currency"]
+    seller = tax_token(header["seller_tax_id"])
+    return "RON" if seller.isdigit() and 2 <= len(seller) <= 10 and valid_cui(seller) else ""
 
 
 def apply(L: Ledger, sha: str) -> bool:
