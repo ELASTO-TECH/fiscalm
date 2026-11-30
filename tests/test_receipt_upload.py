@@ -1203,6 +1203,7 @@ def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, f
     [
         {"currency": "", "seller_tax_id": "DE123456789"},  # a foreign seller's receipt without a currency
         {"currency": "", "doc_type": "invoice"},  # an invoice may be in any currency
+        {"currency": "", "seller_tax_id": ""},  # nothing says it is a Romanian receipt
         {"buyer_tax_id": "RO33333333"},  # billed to the other firm
         {"buyer_tax_id": "RO44444444"},  # billed to a company that is none of the firms
         {"issue_date": "2026-10-08"},  # after its upload
@@ -1263,7 +1264,7 @@ def test_an_ai_that_cannot_answer_reads_nothing_and_says_why(ledger, monkeypatch
         ({"buyer_tax_id": "RO11111111"}, "NORD"),
         ({"buyer_tax_id": "RO33333333"}, "STUDIO9"),
         ({"buyer_tax_id": ""}, "ALL"),
-        ({"buyer_tax_id": "RO11111111", "confidence": "low"}, "NORD"),
+        ({"buyer_tax_id": "RO11111111", "confidence": "low"}, "ALL"),  # a doubtful reading never moves an upload
         ({"buyer_tax_id": "RO11111111", "buyer_name": "Alt Client SRL"}, "ALL"),  # id and name disagree
     ],
 )
@@ -1511,6 +1512,7 @@ def shop_invoice(
     [
         ({"payment": "card"}, True),
         ({"payment": "cash"}, True),
+        ({"payment": "cash", "confidence": "low"}, False),  # a doubtful reading fills the receipt, proves no payment
         ({"payment": ""}, False),
         ({"payment": "mixed"}, False),  # e.g. part card, part vouchers: the card debit is less than the invoice
         ({"payment": "voucher"}, False),

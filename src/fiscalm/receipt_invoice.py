@@ -99,10 +99,12 @@ def _readings(L: Ledger, company: str) -> list[tuple]:
         header = json.loads(row["header"])
         found = receipt_header.fields(header, company, row["uploaded_at"])
         if found:
-            # proof of payment: a till receipt whose AI answer and printed text (when read) agree on card or cash
+            # proof of payment: a till receipt the AI read with confidence, whose AI answer and printed text (when
+            # read) agree on card or cash. A doubtful reading still fills the receipt, but proves no payment.
             said = header.get("payment_said", "")
             pays = (
-                header["doc_type"] == "receipt"
+                bool(header.get("confident"))
+                and header["doc_type"] == "receipt"
                 and header.get("payment") in ("card", "cash")
                 and said == header["payment"]
             )

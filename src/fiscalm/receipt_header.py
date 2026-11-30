@@ -194,11 +194,11 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
 
 def _currency(header: dict) -> str:
     """The reading's currency. A receipt that prints none is RON (a Romanian bon fiscal is in lei by law and seldom
-    prints it), unless its seller has a foreign VAT id. An invoice may be in any currency: none stays none."""
+    prints it) when its seller has a Romanian tax id. Any other document without one stays without: a foreign receipt
+    or an invoice may be in any currency."""
     if header["currency"] or header["doc_type"] != "receipt":
         return header["currency"]
-    seller = tax_token(header["seller_tax_id"])
-    return "" if seller and not seller.isdigit() else "RON"
+    return "RON" if tax_token(header["seller_tax_id"]).isdigit() else ""
 
 
 def apply(L: Ledger, sha: str) -> bool:
@@ -223,10 +223,11 @@ def proposed_buyer(L: Ledger, sha: str) -> str:
 
 
 def buyer(L: Ledger, sha: str) -> str | None:
-    """The firm a reliable stored reading names as buyer, by the engine's own CUI or name match; None otherwise."""
+    """The firm a reliable stored reading the AI was confident of names as buyer, by the engine's own CUI or name match;
+    None otherwise: a doubtful reading never moves an upload to a firm."""
     row = L.db.execute("SELECT header FROM receipt_headers WHERE sha=? AND header IS NOT NULL", (sha,)).fetchone()
     header = json.loads(row["header"]) if row else {}
-    found = header["buyer"] if reliable(header) else ""
+    found = header["buyer"] if reliable(header) and header.get("confident") else ""
     return found if found and not contradicted(header, found) else None
 
 
