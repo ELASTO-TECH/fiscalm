@@ -1168,9 +1168,17 @@ def uploaded(ledger, company="NORD", data=JPEG, day="2026-10-07"):
     return sha
 
 
-@pytest.mark.parametrize("paid", ["card", "cash"])
-def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid):
-    sent = reading(ledger, monkeypatch, **({} if paid == "card" else {"card_last4": "", "payment": "cash"}))
+@pytest.mark.parametrize(
+    "paid, fields",
+    [
+        ("card", {}),
+        ("cash", {"card_last4": "", "payment": "cash"}),
+        ("card", {"currency": ""}),  # a bon fiscal prints no currency: lei
+        ("card", {"confidence": "low"}),  # the AI's doubt gates nothing
+    ],
+)
+def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, fields):
+    sent = reading(ledger, monkeypatch, **fields)
     sha = uploaded(ledger)
     assert pack.held_upload(ledger.document(sha), set())
     receipt_header.extract_pending(ledger)
@@ -1193,7 +1201,11 @@ def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid):
 @pytest.mark.parametrize(
     "fields",
     [
-        {"confidence": "low"},
+        {"currency": "", "seller_tax_id": "DE123456789"},  # a foreign seller's receipt without a currency
+        {"currency": "", "doc_type": "invoice"},  # an invoice may be in any currency
+        {"currency": "", "seller_tax_id": ""},  # nothing says it is a Romanian receipt
+        {"currency": "", "seller_tax_id": "B12345678"},  # a foreign id whose digits look like a CUI
+        {"currency": "", "seller_tax_id": "1234567890123"},  # too long for a CUI
         {"buyer_tax_id": "RO33333333"},  # billed to the other firm
         {"buyer_tax_id": "RO44444444"},  # billed to a company that is none of the firms
         {"issue_date": "2026-10-08"},  # after its upload
@@ -1254,7 +1266,8 @@ def test_an_ai_that_cannot_answer_reads_nothing_and_says_why(ledger, monkeypatch
         ({"buyer_tax_id": "RO11111111"}, "NORD"),
         ({"buyer_tax_id": "RO33333333"}, "STUDIO9"),
         ({"buyer_tax_id": ""}, "ALL"),
-        ({"buyer_tax_id": "RO11111111", "confidence": "low"}, "ALL"),
+        ({"buyer_tax_id": "RO11111111", "confidence": "low"}, "ALL"),  # a doubtful reading never moves an upload
+        ({"buyer_tax_id": "RO11111111", "buyer_name": "Alt Client SRL"}, "ALL"),  # id and name disagree
     ],
 )
 def test_an_install_wide_upload_goes_to_the_firm_its_reading_names(ledger, monkeypatch, fields, expected):
@@ -1268,6 +1281,17 @@ def test_an_install_wide_upload_goes_to_the_firm_its_reading_names(ledger, monke
     assert doc["company"] == expected
     assert doc["amount"] == ("86.40" if expected != "ALL" else None)
     assert [q["key"] for q in upload_assignment.questions(ledger)] == ([sha] if expected == "ALL" else [])
+
+
+def test_a_stored_reading_left_unfilled_fills_on_the_next_tick_without_asking(ledger, monkeypatch):
+    sha = uploaded(ledger)
+    header = {"doc_type": "receipt", "confident": False, "currency": "", "rejected": [], "printed": {}}
+    header |= {"buyer": "", "seller": "", "buyer_name": "", "buyer_tax_id": "", "seller_name": "Benzinaria Exemplu"}
+    header |= {"seller_tax_id": "RO22222222", "issue_date": "2026-10-06", "total": "86.40", "card_last4": "1234"}
+    ledger.save_receipt_header(sha, json.dumps(header), 0)  # read by an earlier version, which filled nothing
+    monkeypatch.setattr(ai, "ask_json", lambda *a, **kw: pytest.fail("a stored reading is not asked again"))
+    receipt_header.extract_pending(ledger)
+    assert (ledger.document(sha)["amount"], ledger.document(sha)["currency"]) == ("86.40", "RON")
 
 
 def test_two_connections_reading_one_upload_fill_it_once(ledger, monkeypatch):
@@ -1490,6 +1514,7 @@ def shop_invoice(
     [
         ({"payment": "card"}, True),
         ({"payment": "cash"}, True),
+        ({"payment": "cash", "confidence": "low"}, False),  # a doubtful reading fills the receipt, proves no payment
         ({"payment": ""}, False),
         ({"payment": "mixed"}, False),  # e.g. part card, part vouchers: the card debit is less than the invoice
         ({"payment": "voucher"}, False),
@@ -1598,7 +1623,7 @@ def test_two_connections_associating_one_purchase_have_one_winner(ledger, monkey
     assert ledger.efactura("701")["paid_tx"] == f"bon:{sha}"
 
 
-@pytest.mark.parametrize("fields", [{"confidence": "low"}, {"fail": True}])
+@pytest.mark.parametrize("fields", [{"total": ""}, {"fail": True}])
 def test_a_receipt_a_person_named_for_its_debit_finds_no_invoice(ledger, monkeypatch, fields):
     sha = read_receipt(ledger, monkeypatch, **fields)
     links.receipt(ledger, "NORD", card_debit(ledger), sha)  # it takes the debit's amount and day
