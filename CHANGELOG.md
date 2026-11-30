@@ -3,6 +3,15 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.1.10 (2026-11-30)
+
+- Uploaded till receipts fill their date, amount and shop whenever the reading passes the engine's
+  checks; the AI's own confidence no longer holds them back. A receipt that prints no currency is
+  RON when its seller has a Romanian tax id. Readings already stored fill on the next run, with no
+  new AI request.
+- A receipt read with doubt still never marks an e-Factura invoice paid and never moves an
+  install-wide upload to a firm.
+
 ## 0.1.9 (2026-11-30)
 
 - Ledger schema 49, upgraded automatically at startup. Back up first.

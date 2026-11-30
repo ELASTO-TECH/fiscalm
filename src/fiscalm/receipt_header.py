@@ -3,8 +3,8 @@
 An upload (Bondrop, Cheltuieli, an install-wide link) arrives as bytes only. The tick reads each one with the AI and
 keeps the answer in `receipt_headers`, so a file is read once: a request that brought no answer (an outage, a refusal)
 is tried again on later ticks, at most TRIES times. A reading fills the document's date, amount, currency, shop and
-card only when it is confident, complete and plausible, is a receipt or an invoice, and names as buyer the upload's own
-firm or no buyer at all (a till receipt rarely names one). Anything else leaves the document as it was: unread, out of
+card only when it is complete, plausible and contradicts nothing, is a receipt or an invoice, and names as buyer the
+upload's own firm or no buyer at all (a till receipt rarely names one). Anything else leaves the document as it was: unread, out of
 the accountant's pack (pack.held_upload), unmatched. A HEIC photo is never read: no provider takes it, and fiscalm has
 no decoder; a person names its card payment instead (links.receipt).
 
@@ -133,12 +133,9 @@ def _negative_amounts(text: str) -> list[str]:
 
 
 def reliable(header: dict) -> bool:
-    return (
-        bool(header.get("confident"))
-        and not header.get("rejected")
-        and header.get("doc_type") in KINDS
-        and not disagrees(header)
-    )
+    """The AI's own confidence gates nothing: it doubts clear receipts over fields no rule needs. Only the engine's checks
+    decide, and settling stays with the strict rules downstream (receipt_invoice, recon)."""
+    return not header.get("rejected") and header.get("doc_type") in KINDS and not disagrees(header)
 
 
 def contradicted(header: dict, company: str) -> bool:
@@ -181,7 +178,7 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
         return None  # billed to another firm, or to a buyer that is none of the firms
     if header["seller"] == company or contradicted(header, company):
         return None  # the firm's own sale, or a document its text says another firm bought
-    day, amount, currency = header["issue_date"], header["total"], header["currency"]
+    day, amount, currency = header["issue_date"], header["total"], _currency(header)
     upload_day = date.fromisoformat(uploaded[:10])
     if not (day and amount and currency) or not upload_day - OLDEST <= date.fromisoformat(day) <= upload_day:
         return None
@@ -193,6 +190,16 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
         "card_last4": header["card_last4"] or (header.get("printed") or {}).get("card") or None,
         "card_amount": header.get("card_amount") or None,
     }
+
+
+def _currency(header: dict) -> str:
+    """The reading's currency. A receipt that prints none is RON (a Romanian bon fiscal is in lei by law and seldom
+    prints it) when its seller has a Romanian tax id. Any other document without one stays without: a foreign receipt
+    or an invoice may be in any currency."""
+    if header["currency"] or header["doc_type"] != "receipt":
+        return header["currency"]
+    romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
+    return "RON" if romanian else ""
 
 
 def apply(L: Ledger, sha: str) -> bool:
@@ -217,10 +224,11 @@ def proposed_buyer(L: Ledger, sha: str) -> str:
 
 
 def buyer(L: Ledger, sha: str) -> str | None:
-    """The firm a reliable stored reading names as buyer, by the engine's own CUI or name match; None otherwise."""
+    """The firm a reliable stored reading the AI was confident of names as buyer, by the engine's own CUI or name match;
+    None otherwise: a doubtful reading never moves an upload to a firm."""
     row = L.db.execute("SELECT header FROM receipt_headers WHERE sha=? AND header IS NOT NULL", (sha,)).fetchone()
     header = json.loads(row["header"]) if row else {}
-    found = header["buyer"] if reliable(header) else ""
+    found = header["buyer"] if reliable(header) and header.get("confident") else ""
     return found if found and not contradicted(header, found) else None
 
 
@@ -254,7 +262,7 @@ def extract_pending(L: Ledger) -> None:
         "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND (d.amount IS NULL "
         "OR d.card_amount IS NULL AND json_extract(h.header, '$.card_amount')!='' "
         "AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) "
-        "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
+        "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.doc_type') IN ('receipt', 'invoice')"
     ).fetchall():
         apply(L, row["sha"])
     inst = integrations.default(L, "ai")
