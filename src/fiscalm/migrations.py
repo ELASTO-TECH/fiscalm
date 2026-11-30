@@ -683,6 +683,15 @@ def receipt_reads_retried(db: sqlite3.Connection) -> None:
     db.execute("DELETE FROM receipt_headers WHERE header IS NULL")
 
 
+def receipt_reads_unfilled_retried(db: sqlite3.Connection) -> None:
+    # Readings that filled nothing are read again: the AI now names the fields it doubts instead of doubting a whole
+    # receipt, and says when it is a bon fiscal (in lei by law, seldom printed).
+    db.execute(
+        "DELETE FROM receipt_headers WHERE header IS NOT NULL AND header!='{}' "
+        "AND sha IN (SELECT sha FROM documents WHERE amount IS NULL)"
+    )
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     baseline,
     transaction_links,
@@ -733,6 +742,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     credit_note_references_reread,
     receipt_card_amount,
     receipt_reads_retried,
+    receipt_reads_unfilled_retried,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -88,6 +88,8 @@ def reading(*, fail=False, **fields):
         "payment": "",
         "card_amount": "",
         "voucher_amount": "",
+        "bon_fiscal": False,
+        "unsure": [],
         "confidence": "high",
     } | fields
 

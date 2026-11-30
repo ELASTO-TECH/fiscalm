@@ -763,6 +763,8 @@ def history_ai(ledger, monkeypatch, fields):
         "payment": "",
         "card_amount": "",
         "voucher_amount": "",
+        "bon_fiscal": False,
+        "unsure": [],
         "confidence": "high",
     } | fields
     monkeypatch.setattr(ai, "ask_json", lambda L, system, prompt, schema, image=None: answer)

@@ -24,7 +24,6 @@ from pathlib import Path
 
 from fiscalm import ai, ai_extract, companies, integrations
 from fiscalm.api import receipts
-from fiscalm.company_config import valid_cui
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
 from fiscalm.mail import invoices
@@ -134,8 +133,11 @@ def _negative_amounts(text: str) -> list[str]:
 
 
 def reliable(header: dict) -> bool:
+    """Sure of what the document's fields need: the AI was confident, or doubted only fields it does not need (emptied
+    when read, ai_extract.check), and no field contradicted the document."""
+    unsure = header.get("unsure") or ()
     return (
-        bool(header.get("confident"))
+        bool(header.get("confident") or unsure and not set(unsure) & set(ai_extract.CORE))
         and not header.get("rejected")
         and header.get("doc_type") in KINDS
         and not disagrees(header)
@@ -197,12 +199,8 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
 
 
 def _currency(header: dict) -> str:
-    """The reading's currency. A Romanian till's bon fiscal is in lei by law and seldom prints it, so a receipt that
-    prints none, from a seller with a valid Romanian tax id, is RON. An invoice may be in any currency: it stays unread."""
-    if header["currency"] or header["doc_type"] != "receipt":
-        return header["currency"]
-    seller = tax_token(header["seller_tax_id"])
-    return "RON" if seller.isdigit() and 2 <= len(seller) <= 10 and valid_cui(seller) else ""
+    """The reading's currency. A bon fiscal (a Romanian till receipt) is in lei by law and seldom prints it."""
+    return header["currency"] or ("RON" if header["doc_type"] == "receipt" and header.get("bon_fiscal") else "")
 
 
 def apply(L: Ledger, sha: str) -> bool:
@@ -264,7 +262,8 @@ def extract_pending(L: Ledger) -> None:
         "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND (d.amount IS NULL "
         "OR d.card_amount IS NULL AND json_extract(h.header, '$.card_amount')!='' "
         "AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) "
-        "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.confident')"
+        "AND d.source LIKE 'upload:%' "
+        "AND (json_extract(h.header, '$.confident') OR json_array_length(h.header, '$.unsure') > 0)"
     ).fetchall():
         apply(L, row["sha"])
     inst = integrations.default(L, "ai")

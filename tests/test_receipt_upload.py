@@ -1146,6 +1146,8 @@ def reading(ledger, monkeypatch, fail=False, **fields):
         "payment": "card",
         "card_amount": "",
         "voucher_amount": "",
+        "bon_fiscal": False,
+        "unsure": [],
         "confidence": "high",
     } | fields
     sent = []
@@ -1173,7 +1175,8 @@ def uploaded(ledger, company="NORD", data=JPEG, day="2026-10-07"):
     [
         ("card", {}),
         ("cash", {"card_last4": "", "payment": "cash"}),
-        ("card", {"currency": "", "seller_tax_id": "RO12345674"}),  # a bon fiscal prints no currency: lei
+        ("card", {"currency": "", "bon_fiscal": True}),  # a bon fiscal prints no currency: lei
+        ("card", {"unsure": ["seller_tax_id", "currency"], "confidence": "low", "bon_fiscal": True}),  # a covered id
     ],
 )
 def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, fields):
@@ -1207,9 +1210,10 @@ def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, f
         {"issue_date": "2025-09-30"},  # more than a year before it
         {"total": ""},
         {"currency": "XYZ"},
-        {"currency": ""},  # no currency, and the seller's tax id is no valid Romanian one
-        {"currency": "", "seller_tax_id": "RO12345674", "doc_type": "invoice"},  # an invoice may be in any currency
-        {"currency": "", "seller_tax_id": "HU12345678"},
+        {"currency": ""},  # no currency, and no bon fiscal
+        {"currency": "", "bon_fiscal": True, "doc_type": "invoice"},  # an invoice may be in any currency
+        {"unsure": ["total"], "confidence": "low"},  # a doubt on what the document's fields need
+        {"unsure": ["buyer_tax_id"], "confidence": "low"},
         {"doc_type": "proforma"},
         {"buyer_name": "Alt Client SRL"},  # a named buyer that is none of the firms
         {"seller_tax_id": "RO11111111"},  # the firm's own sale

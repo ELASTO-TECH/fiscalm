@@ -2,7 +2,7 @@
 
 The install's own AI integration (fiscalm.ai) reads a PDF's text, or a picture of a scanned page, and proposes the
 document's fields. The answer is a proposal, never a decision: every field is checked here and dropped when it
-fails (an unknown field is empty, never guessed):
+fails (an unknown field is empty, never guessed), and a field the AI names as unsure is emptied:
 
 - the date is an ISO day, the total a positive amount with at most two decimals, the currency a known code;
 - with the document's text at hand, the total, the number, the date and each firm must stand in that text: the AI reads, it
@@ -35,6 +35,28 @@ AMOUNT = re.compile(
     r"(?<![\d.,])(\d{1,3}(?:[ .,'\u00a0]\d{3})+|\d+)([.,]\d{2})(?!\d|\s*%|[.,]\d)"
 )  # not a date or rate
 _TEXT = {"type": "string"}
+UNSURE = (  # the fields the AI may say it filled without reading them plainly
+    "doc_type",
+    "buyer_name",
+    "buyer_tax_id",
+    "seller_name",
+    "seller_tax_id",
+    "number",
+    "issue_date",
+    "total",
+    "currency",
+    "card_last4",
+    "payment",
+    "card_amount",
+    "voucher_amount",
+)
+CORE = (
+    "doc_type",
+    "buyer_name",
+    "buyer_tax_id",
+    "issue_date",
+    "total",
+)  # a doubt here leaves the whole reading in doubt
 # How a document says it was paid. With its text at hand the text decides: one printed way is the answer, whatever
 # the AI said; several printed is "mixed" (e.g. part card, part vouchers); none printed, no answer. Only card or cash
 # alone can prove a till payment (receipt_invoice): vouchers were paid for earlier, on their own invoice.
@@ -60,6 +82,8 @@ SCHEMA = {
         "payment",
         "card_amount",
         "voucher_amount",
+        "bon_fiscal",
+        "unsure",
         "confidence",
     ],
     "properties": {
@@ -76,6 +100,8 @@ SCHEMA = {
         "payment": {"type": "string", "enum": ["card", "cash", "voucher", "mixed", ""]},
         "card_amount": _TEXT,
         "voucher_amount": _TEXT,
+        "bon_fiscal": {"type": "boolean"},
+        "unsure": {"type": "array", "items": {"type": "string", "enum": list(UNSURE)}},
         "confidence": {"type": "string", "enum": ["high", "low"]},
     },
     "additionalProperties": False,
@@ -88,8 +114,10 @@ SYSTEM = (
     "4217 code. card_last4: the last four digits of a payment card, if printed. payment: card, cash, voucher (value or meal "
     "vouchers: TICHETE, BONURI VALORICE, VOUCHER) or mixed (more than one of them) when the document prints how it was "
     "paid (a card slip, CARD, NUMERAR), else empty. card_amount and voucher_amount: when it prints more "
-    "than one way, the amounts it prints as paid by card and with vouchers, digits with a dot, else empty. confidence: high only when every "
-    "field you filled is printed plainly on the document."
+    "than one way, the amounts it prints as paid by card and with vouchers, digits with a dot, else empty. bon_fiscal: "
+    "true only when the document prints BON FISCAL (a Romanian till receipt). unsure: the fields you filled that are not "
+    "printed plainly (covered, faint, cut off, or read from another paper in the picture). confidence: high only when "
+    "unsure is empty."
 )
 
 
@@ -114,6 +142,8 @@ class Extraction:
     payment: str = ""  # "card", "cash", "voucher" or "mixed" (several) when the document says how it was paid, else ""
     payment_said: str = ""  # the AI's own answer (one PAID way or ""): proof of payment needs it to agree
     card_amount: str = ""  # the part paid by card when vouchers paid the rest (_split), else ""
+    bon_fiscal: bool = False  # it prints BON FISCAL: a Romanian till receipt, in lei by law
+    unsure: tuple[str, ...] = ()  # fields the AI said it did not read plainly: emptied, a gap rather than a value
 
 
 def money(whole: str, cents: str) -> Decimal | None:
@@ -183,7 +213,9 @@ def _words(text: str) -> str:
 def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Extraction:
     """The answer's fields that pass their rule; the others empty and named in `rejected`. `text` is the document's
     own text, when read."""
+    unsure = tuple(k for k in UNSURE if k in (raw.get("unsure") if isinstance(raw.get("unsure"), list) else ()))
     s: dict[str, str] = {k: v if isinstance(v := raw.get(k), str) else "" for k in SCHEMA["properties"]}
+    s |= {k: "" for k in unsure if k != "doc_type"}  # a value the AI only guessed is no value
     buyer = _firm(s["buyer_name"], s["buyer_tax_id"], firms, text)
     seller = _firm(s["seller_name"], s["seller_tax_id"], firms, text)
     if buyer and buyer == seller:
@@ -213,11 +245,13 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
         buyer=buyer or "",
         seller=seller or "",
         **checked,
-        confident=s["confidence"] == "high",
+        confident=s["confidence"] == "high" and not unsure,
         rejected=tuple(rejected),
         payment=payment,
         payment_said=s["payment"] if s["payment"] in PAID else "",
         card_amount=card_amount,
+        bon_fiscal=raw.get("bon_fiscal") is True,
+        unsure=unsure,
     )
 
 
