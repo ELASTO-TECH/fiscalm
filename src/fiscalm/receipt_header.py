@@ -198,7 +198,8 @@ def _currency(header: dict) -> str:
     or an invoice may be in any currency."""
     if header["currency"] or header["doc_type"] != "receipt":
         return header["currency"]
-    return "RON" if tax_token(header["seller_tax_id"]).isdigit() else ""
+    romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
+    return "RON" if romanian else ""
 
 
 def apply(L: Ledger, sha: str) -> bool:

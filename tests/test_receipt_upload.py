@@ -1204,6 +1204,8 @@ def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, f
         {"currency": "", "seller_tax_id": "DE123456789"},  # a foreign seller's receipt without a currency
         {"currency": "", "doc_type": "invoice"},  # an invoice may be in any currency
         {"currency": "", "seller_tax_id": ""},  # nothing says it is a Romanian receipt
+        {"currency": "", "seller_tax_id": "B12345678"},  # a foreign id whose digits look like a CUI
+        {"currency": "", "seller_tax_id": "1234567890123"},  # too long for a CUI
         {"buyer_tax_id": "RO33333333"},  # billed to the other firm
         {"buyer_tax_id": "RO44444444"},  # billed to a company that is none of the firms
         {"issue_date": "2026-10-08"},  # after its upload
