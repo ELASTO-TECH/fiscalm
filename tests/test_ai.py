@@ -153,6 +153,7 @@ def test_an_openai_compatible_provider_needs_a_model(ledger, sec):
 def fake_cli(tmp_path, monkeypatch):
     settings = tmp_path / "answer.json"
     calls = tmp_path / "calls.jsonl"
+    seen = tmp_path / "seen"  # the picture the CLI was shown
     script = tmp_path / "claude"
     script.write_text(rf"""#!{sys.executable}
 import json, sys, time
@@ -171,6 +172,9 @@ if sys.argv[1] == 'exec':
     assert 'features.shell_tool=false' in sys.argv and 'web_search="disabled"' in sys.argv
     assert json.loads(Path(sys.argv[sys.argv.index('--output-schema') + 1]).read_text())['additionalProperties'] is False
     assert json.loads(sys.stdin.read()) == {{'document': 'untrusted document'}}
+    image = [a.removeprefix('--image=') for a in sys.argv if a.startswith('--image=')]
+    if image:
+        Path({str(seen)!r}).write_bytes(Path(image[0]).read_bytes())
     if not cfg.get('no_output'):
         Path(sys.argv[sys.argv.index('--output-last-message') + 1]).write_text(cfg['codex_output'])
     print('JSONL events are not the final answer')
@@ -179,7 +183,11 @@ if cfg.get('hang'):
     time.sleep(10)
 assert '--tools' in sys.argv and sys.argv[sys.argv.index('--tools') + 1] == ''
 assert '--system-prompt' in sys.argv and '--safe-mode' in sys.argv
-assert json.loads(sys.stdin.read()) == {{'document': 'untrusted document'}}
+content = json.loads(sys.stdin.read())['message']['content']
+assert json.loads(content[0]['text']) == {{'document': 'untrusted document'}}
+if content[1:]:
+    Path({str(seen)!r}).write_text(json.dumps(content[1]))
+print(json.dumps({{'type': 'system'}}))
 print(cfg['output'])
 sys.exit(cfg.get('rc', 0))
 """)
@@ -193,7 +201,7 @@ sys.exit(cfg.get('rc', 0))
             json.dumps(
                 {
                     "ready": ready,
-                    "output": output or json.dumps({"structured_output": OK}),
+                    "output": output or json.dumps({"type": "result", "structured_output": OK}),
                     "rc": rc,
                     "codex_output": codex_output or json.dumps(OK),
                     "no_output": no_output,
@@ -233,7 +241,7 @@ def test_explicit_cli_status_and_answer_in_shadow(ledger, sec, fake_cli, tmp_pat
         (tmp_path / kind.removesuffix("-cli")).unlink()
     configure(
         ready=mode != "not_logged_in",
-        output={"bad_json": "not json", "bad_schema": '{"structured_output": {}}'}.get(mode),
+        output={"bad_json": "not json", "bad_schema": '{"type": "result", "structured_output": {}}'}.get(mode),
         rc=int(mode == "failed"),
         codex_output={"bad_json": "not json", "bad_schema": "{}"}.get(mode),
         no_output=mode == "no_output",
@@ -367,12 +375,15 @@ _real = ai.ask_json
 
 
 @pytest.mark.parametrize("kind", ["anthropic", "openai", "claude-cli", "codex-cli"])
-def test_receipt_image_is_data_and_never_a_tool_call(ledger, monkeypatch, kind):
-    monkeypatch.setattr(ai, "provider", lambda L: ai.Provider(kind, "example", key=KEY))
-    if kind.endswith("-cli"):
-        with pytest.raises(ai.AIError, match="image input unavailable"):
-            ai.ask_json(ledger, "untrusted image", "extract", SCHEMA, image=("image/png", b"fake"))
+def test_receipt_image_is_data_and_never_a_tool_call(ledger, sec, fake_cli, tmp_path, monkeypatch, kind):
+    if kind.endswith("-cli"):  # the CLI gets the picture with the prompt, its tools stay off (fake_cli asserts them)
+        ig.add(ledger, "ai", "Personal", {"provider": kind})
+        assert ai.ask_json(ledger, "untrusted image", "untrusted document", SCHEMA, image=("image/png", b"fake")) == OK
+        seen = (tmp_path / "seen").read_bytes()
+        inline = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "ZmFrZQ=="}}
+        assert (seen if kind == "codex-cli" else json.loads(seen)) == (b"fake" if kind == "codex-cli" else inline)
         return
+    monkeypatch.setattr(ai, "provider", lambda L: ai.Provider(kind, "example", key=KEY))
     answer = (
         anthropic_answer(OK)
         if kind == "anthropic"

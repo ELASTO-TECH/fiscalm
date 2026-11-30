@@ -4,7 +4,7 @@ import { formTypography, fadeOut, motion, reveal, revealAfter, ActionColumn, But
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { actionRole, docFile, mailFile } from "@/lib/api";
 import { AddToFile, useCanFile } from "./AddToFile";
-import { curOf, dm, dmt, docAmount, docName, isRon, lei, lunaName, phrase, UNKNOWN_AMOUNT } from "@/lib/format";
+import { curOf, dm, dmt, docAmount, docName, isRon, lei, lunaName, phrase, UNKNOWN_AMOUNT, UNREAD } from "@/lib/format";
 import { PRODUCT } from "@/lib/product";
 import { coName, type CardInvoice, type CollectedMethod, type DetailKind, type Invoice, type Issued } from "@/lib/types";
 import { DocumentDetail, DetailPages } from "./DocumentDetail";
@@ -457,6 +457,7 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
       <CloseX onClose={onClose} />
       <DetailPages />
       {d.amount === null ? <SheetHead title={UNKNOWN_AMOUNT} sub={name} /> : <SheetHead amount={d.amount} cur={cur} sub={name} />}
+      {d.unread ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]} <L to={{ tab: "setari", sec: "integrari" }} className="font-semibold text-ink underline">Integrări</L>.</p> : null}
       <DocumentFields d={d} preview={<DocFiles d={d} />} />
       {invoice ? <Actions><L to={{ inv: invoice.id }} className="btn g">Vezi factura</L></Actions> : null}
       {d.files.length ? <DocFiles d={d} /> : (

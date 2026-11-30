@@ -62,6 +62,12 @@ export function docAmount(d: { amount: string | null; currency: string | null })
 }
 export const UNKNOWN_AMOUNT = "Sumă necunoscută";
 
+/** Why an upload is not read, by its configuration: [list fragment, sheet sentence before the Integrări link]. */
+export const UNREAD: Record<"no_ai" | "ai_unavailable", [string, string]> = {
+  no_ai: ["necitit, fără AI", "Documentul nu se citește automat fără o integrare AI. Configurează una în"],
+  ai_unavailable: ["necitit, AI indisponibil", "Documentul nu se citește automat deoarece integrarea AI este indisponibilă. Verific-o în"],
+};
+
 /** "2026-10-26T14:30:11" -> "26 oct, 14:30" */
 export function dmt(s: string | null | undefined, today: string): string {
   if (!s) return "niciodată";

@@ -30,6 +30,7 @@ from fiscalm import (
     home_charts,
     integrations,
     pack,
+    receipt_header,
     recon,
     rules,
     secrets as secret_store,
@@ -646,6 +647,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
     named = L.linked_receipts(co, docs)
     for d in docs:
         f = _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))
+        held = pack.held_upload(d, named)
         out.append(
             {
                 "id": d["sha"],
@@ -661,7 +663,8 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "currency": d["currency"] or "RON",
                 "note": d["note"] or "",
                 "sent": bool(d["sent_at"]),
-                "held": pack.held_upload(d, named),
+                "held": held,
+                "unread": None,  # set below, for uploads still to read
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
@@ -669,6 +672,11 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "files": [{"id": d["sha"], "type": "pdf" if f.suffix.lower() == ".pdf" else "image"}] if f else [],
             }
         )
+    waiting = [x for x in out if x["held"] and x["amount"] is None]
+    if waiting:  # the configuration is read only when an upload waits on it
+        reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
+        for x in waiting:
+            x["unread"] = None if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
 
 
