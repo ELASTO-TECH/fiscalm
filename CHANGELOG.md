@@ -3,6 +3,14 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.1.9 (2026-11-30)
+
+- Ledger schema 49, upgraded automatically at startup. Back up first.
+- Receipt photos are read with the subscription CLIs (Claude, Codex) too. Uploads that
+  never got an answer are read again after the upgrade.
+- An unread upload in Cheltuieli says why: no AI integration, or AI unavailable, with a
+  link to Integrări.
+
 ## 0.1.8 (2026-11-29)
 
 - Ledger schema 48, upgraded automatically at startup. Back up first.
