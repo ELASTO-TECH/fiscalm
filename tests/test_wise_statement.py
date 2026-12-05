@@ -11,7 +11,7 @@ from decimal import Decimal
 
 import pytest
 from firms import iban, set_firm
-from pdf_fake import _pages, wise_page
+from pdf_fake import _pages, bt_statement, wise_page
 
 from fiscalm import companies, migrations, recon
 from fiscalm.bank import catalogue as banks, intake, statements, upload as su, wise
@@ -126,6 +126,10 @@ def test_a_stored_wise_statement_is_settlement_evidence(nord, tmp_path):
     su.accept(nord, "NORD", "", pdf(tmp_path, page()), "application/pdf")
     evidence = settlements.bank_evidence(nord, "NORD", months={"2026-10"})
     assert [t.amount for t in evidence.txs] == [Decimal("2.15")]  # the month's credits
+    (doc,) = nord.documents(kind="statement")  # replaced by a BT PDF naming the firm: not what was recorded
+    bt_statement(doc["path"], companies.get("NORD").cui, ("01/10/2026", "31/10/2026"), [], password=None)
+    with pytest.raises(settlements.SettlementError, match="statement_unavailable"):
+        settlements.bank_evidence(nord, "NORD", months={"2026-10"})
 
 
 @pytest.mark.parametrize(
@@ -236,21 +240,26 @@ def test_a_zip_is_stored_whole_or_not_at_all(nord, tmp_path):
     assert not nord.db.execute("SELECT 1 FROM statement_txs WHERE iban=?", (WISE,)).fetchone()
 
 
-def test_a_zip_refused_while_storing_records_nothing(nord, tmp_path, monkeypatch):
-    """Storage full at its second balance: no document, no line, no file and no journal of the ZIP remain."""
-    store, calls = intake._store, []
+@pytest.mark.parametrize("after", [False, True])
+def test_a_zip_refused_while_storing_records_nothing(nord, tmp_path, monkeypatch, after):
+    """Storage failing at its second balance, before or after its file is in place: no document, no line, no file
+    and no journal of the ZIP remain."""
+    replace, calls = intake.os.replace, []
 
-    def full(L, r, csv):
-        calls.append(r)
-        if len(calls) == 2:
+    def failing(*a, **kw):
+        calls.append(a)
+        if len(calls) == 2 and not after:
             raise OSError("no space")
-        store(L, r, csv)
+        replace(*a, **kw)
+        if len(calls) == 2:
+            raise OSError("fsync failed")
 
-    monkeypatch.setattr(intake, "_store", full)
+    monkeypatch.setattr(intake.os, "replace", failing)
     with pytest.raises(su.Refused):
         su.accept(nord, "NORD", "", zipped(tmp_path, page(), page(own_iban=False, currency="USD")), "application/zip")
     assert not nord.documents(kind="statement") and not nord.db.execute("SELECT 1 FROM statement_txs").fetchone()
-    assert not calls[0].dest.exists() and not nord.get_meta("statement_import:" + calls[0].digest)
+    assert not list((tmp_path / "NORD").rglob("*.pdf")) and not list((tmp_path / "NORD").rglob(".statement-*"))
+    assert not nord.db.execute("SELECT 1 FROM meta WHERE key LIKE 'statement_import:%' AND value!=''").fetchone()
 
 
 def test_a_zip_of_two_months_is_refused(nord, tmp_path):

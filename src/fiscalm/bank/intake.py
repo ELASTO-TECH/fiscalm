@@ -545,8 +545,8 @@ def ingest_all(L: Ledger, paths: list[Path], company: str = "", check=None, csv_
             placed: list[_Read] = []
             try:
                 for r in read:
+                    placed.append(r)  # before it is written: a failure halfway is undone too
                     _store(L, r, csv_account)
-                    placed.append(r)
                 _record(L, read)
             except (Refused, OSError, statements.StatementError):  # refused, not a crash: a crash's journals stay
                 for r in placed:
@@ -576,6 +576,7 @@ class _Read:
     issues: list[str]
     dest: Path
     new: bool = False  # its stored file was written by this import
+    temp: str = ""  # its file while being written
     added: bool = False
 
 
@@ -614,7 +615,7 @@ def _store(L: Ledger, r: _Read, csv_account) -> None:
     """Write the statement under its content name, journalled first so a crash is finished by `recover`."""
     day, name = r.st.period_start.isoformat(), r.dest.name
     with directory(r.st.company, day) as fd:
-        temp = ".statement-" + secrets.token_hex(16)
+        temp = r.temp = ".statement-" + secrets.token_hex(16)
         out = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         with os.fdopen(out, "wb") as stream:
             stream.write(r.data)
@@ -663,9 +664,11 @@ def _record(L: Ledger, read: list[_Read]) -> None:
 
 def _unstore(L: Ledger, r: _Read) -> None:
     """A set that isn't recorded: the files it wrote go, its journal is closed (the bytes were never recorded)."""
-    if r.new and not L.document(r.digest):
-        with directory(r.st.company, r.st.period_start.isoformat()) as fd, suppress(FileNotFoundError):
-            os.unlink(r.dest.name, dir_fd=fd)
+    names = [r.temp] + ([r.dest.name] if r.new and not L.document(r.digest) else [])
+    with directory(r.st.company, r.st.period_start.isoformat()) as fd:
+        for name in filter(None, names):
+            with suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=fd)
     L.set_meta("statement_import:" + r.digest, "")
 
 
