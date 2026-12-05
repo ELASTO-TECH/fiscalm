@@ -1422,7 +1422,8 @@
                 "invoices",
                 "payments",
                 "selected",
-                "receipts"
+                "receipts",
+                "history"
               ]
             }
           },
@@ -10096,6 +10097,7 @@
     "user-setup-link": "local",
     "user-reset": "local",
     "session-close": "local",
+    "history-track": "local",
     "history-review": "local",
     "setup-card-dismiss": "local",
     "setup-card-show": "local",
@@ -10189,6 +10191,7 @@
     "user-setup-link": "manage_users",
     "user-reset": "manage_users",
     "session-close": "manage_users",
+    "history-track": "manage_firms",
     "history-review": "manage_firms",
     "setup-card-dismiss": "manage_firms",
     "setup-card-show": "manage_firms",
@@ -10305,6 +10308,7 @@
     "user-setup-link": "Account administration; fresh administrator session required. id.",
     "user-reset": "Account administration; fresh administrator session required. id.",
     "session-close": "Account administration; fresh administrator session required. id.",
+    "history-track": "Track one history invoice (dated before the start date) by digest: it opens for its full total, so statement transactions can be linked to it. The owner claims a debt, never a payment; a received invoice needs its XML. Local only.",
     "history-review": "Review one pending history PDF by digest, correcting invoice fields or excluding it. Local only; never confirms payment.",
     "setup-card-dismiss": "Close the selected firm's Configurează card on Acasă; the items it listed stay in Setări, and `setup-card-show` reopens it. Administrator only; repeating it changes nothing.",
     "setup-card-show": "Show the selected firm's closed Configurează card on Acasă again, while something is left to set up. Administrator only; repeating it changes nothing.",
@@ -20874,6 +20878,32 @@
                   "total",
                   "next_cursor"
                 ]
+              },
+              "history": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/State/properties/history/items"
+                    },
+                    "maxItems": 200
+                  },
+                  "total": {
+                    "type": "integer"
+                  },
+                  "next_cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "data",
+                  "total",
+                  "next_cursor"
+                ]
               }
             },
             "required": []
@@ -20882,7 +20912,7 @@
         "required": [
           "pages"
         ],
-        "description": "Current transaction-form choices, without linking or settling anything. Without collection, one full owner projection returns initial partners, invoices, payments, selected and receipts pages; with collection, just that page. Each has an exact matching total and offset cursor (default 50, maximum 200). Only partners of the transaction's direction are offered, including a credit holder's complete exposure. Invoices retain the existing open/marked, SPV-ready, non-rejected, positive-left and account/original-currency filters; amounts restore this link's own contribution before editing. Closed items selected by the current link remain available. selected pages all existing invoice choices independently of the primary row's nested-list cap; position preserves invoice order across pages/search. Invoices sort by date then case-folded number; partners by case-folded display name. Prepared payments retain held/in-file/lost/imported order, for debits with RON account or original currency only. Payment page IDs are keyed opaque identifiers; raw item_id is private and never appears in a cursor. receipts lists, for a debit only, the firm's uploaded files with no amount yet (held, unsent, without an invoice), in the documents order: the bon a person may name for it with tx-receipt. q is an accent-insensitive display-text substring (maximum 200 characters); it excludes private payment keys. partner applies only to invoices or the initial bundle; selected always uses the current link's partner. Only the initial bundle has proposed: at most the one open invoice of either partner whose number the bank details name, when the transaction equals its remaining amount in its currency (never for an explained transaction); else the open invoices of an AI proposal whose remaining amounts add up to the transaction in one currency. Its partner is the default partner before the one the bank text points to. A proposal is never applied: the user confirms it. Reads are current, not a cross-request snapshot; replace choices after writes."
+        "description": "Current transaction-form choices, without linking or settling anything. Without collection, one full owner projection returns initial partners, invoices, payments, selected and receipts pages; with collection, just that page. Each has an exact matching total and offset cursor (default 50, maximum 200). Only partners of the transaction's direction are offered, including a credit holder's complete exposure. Invoices retain the existing open/marked, SPV-ready, non-rejected, positive-left and account/original-currency filters; amounts restore this link's own contribution before editing. Closed items selected by the current link remain available. selected pages all existing invoice choices independently of the primary row's nested-list cap; position preserves invoice order across pages/search. Invoices sort by date then case-folded number; partners by case-folded display name. Prepared payments retain held/in-file/lost/imported order, for debits with RON account or original currency only. Payment page IDs are keyed opaque identifiers; raw item_id is private and never appears in a cursor. receipts lists, for a debit only, the firm's uploaded files with no amount yet (held, unsent, without an invoice), in the documents order: the bon a person may name for it with tx-receipt. history lists, for a credit only, the partner's issued history invoices (dated before the start date) in the transaction's currencies, by date then number: never collected as they are; history-track opens one. q is an accent-insensitive display-text substring (maximum 200 characters); it excludes private payment keys. partner applies only to invoices, history or the initial bundle; selected always uses the current link's partner. Only the initial bundle has proposed: at most the one open invoice of either partner whose number the bank details name, when the transaction equals its remaining amount in its currency (never for an explained transaction); else the open invoices of an AI proposal whose remaining amounts add up to the transaction in one currency. Its partner is the default partner before the one the bank text points to. A proposal is never applied: the user confirms it. Reads are current, not a cross-request snapshot; replace choices after writes."
       },
       "CoveredRow": {
         "oneOf": [

@@ -2,18 +2,22 @@
 
 import json
 import socket
+from datetime import date
 
 import pytest
 from pdf_fake import text_pdf
 from test_api import (
+    _api,
     _req,  # noqa: F401
     server as server,
 )
 from test_history_import import export, unpaid_xlsx, zipped
-from test_issued import ubl
+from test_issued import _credit, _st, ubl
 
-from fiscalm import company_config, history, history_pdf
-from fiscalm.api import web
+from fiscalm import company_config, history, history_pdf, links
+from fiscalm.api import state as api, web
+from fiscalm.bank import statements
+from fiscalm.invoicing.engine import import_id
 
 
 def _post(port, data, ctype="application/zip", query="co=NORD&start=2026-10-01", **headers):
@@ -165,3 +169,27 @@ def test_xlsx_uses_same_admin_history_upload_and_detects_bytes(server, ledger):
     code, result = _post(server, unpaid_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     assert code == 200 and result["done"]["records"] == 1
     assert not ledger.db.execute("SELECT 1 FROM settled_tx").fetchone()
+
+
+def test_an_old_issued_invoice_opens_from_the_app_and_takes_each_partial_credit(server, ledger):
+    """A payment for an invoice dated before the start date: an admin opens it for its full total, then each partial
+    credit (the first one before the invoice's own date) is linked with the rest still owed, and the last closes it."""
+    assert _post(server, ubl(number="TEST-42", issue="2026-08-31", total="300.00"), "application/xml")[0] == 200
+    sha = history.rows(ledger, "NORD")[0]["xml_sha"]
+    txs = [_credit(amount, day) for amount, day in (("50.00", date(2026, 8, 19)), ("250.00", date(2026, 10, 26)))]
+    ledger.record_statement(_st(*txs))
+    for user in ("member", "readonly"):
+        assert _api(server, "history-track", {"co": "NORD", "sha": sha}, user=user)[0] == 403
+    code, r = _api(server, "history-track", {"co": "NORD", "sha": "0" * 64})
+    assert code == 200 and not r["ok"] and history.rows(ledger, "NORD")
+    code, r = _api(server, "history-track", {"co": "NORD", "sha": sha})
+    assert code == 200 and r["ok"] and not history.rows(ledger, "NORD")
+    mid = import_id("issued", sha)
+    assert (ledger.issued(mid)["status"], ledger.issued(mid)["total"]) == ("open", "300.00")
+    assert not ledger.db.execute("SELECT 1 FROM settled_tx").fetchone()  # tracking claims a debt, never a payment
+    partners = api.item_partners(ledger, "NORD")
+    first, last = (statements.tx_key(t) for t in txs)
+    links.link(ledger, "NORD", first, partners=partners, invoices=[mid], reason="rest")
+    assert ledger.issued(mid)["status"] == "open"
+    links.link(ledger, "NORD", last, partners=partners, invoices=[mid])
+    assert ledger.issued(mid)["status"] == "collected"

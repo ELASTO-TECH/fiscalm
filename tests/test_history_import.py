@@ -1345,6 +1345,14 @@ def test_sync_history_can_be_explicitly_tracked(ledger, way):
     assert ledger.db.execute(f"SELECT status FROM {table}").fetchone()[0] == "open"
 
 
+def test_an_issued_history_invoice_read_from_a_pdf_is_tracked_for_its_total(ledger):
+    assert run(ledger, archive_pdf(["Factura TEST-42", "Data emitere: 12.09.2026"])).history_issued == 1
+    history.track(ledger, "NORD", history.rows(ledger, "NORD")[0]["xml_sha"])
+    (row,) = ledger.issued_rows(company="NORD")
+    assert [row[k] for k in ("number", "total", "status")] == ["TEST-42", "119.00", "open"]
+    assert not history.rows(ledger, "NORD")
+
+
 def test_import_sets_start_while_sync_is_parsing(ledger, monkeypatch):
     ready, resume = threading.Event(), threading.Event()
     original = issued.invoice_from_zip

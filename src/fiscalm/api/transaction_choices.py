@@ -10,7 +10,7 @@ from fiscalm import links
 from fiscalm.api import search, state as api
 from fiscalm.api.responses import bounded, fail, page
 
-COLLECTIONS = ("partners", "invoices", "payments", "selected", "receipts")
+COLLECTIONS = ("partners", "invoices", "payments", "selected", "receipts", "history")
 
 
 def options(query: dict) -> tuple[str, int, int]:
@@ -19,7 +19,7 @@ def options(query: dict) -> tuple[str, int, int]:
         set(query) - {"id", "collection", "partner", "q", "cursor", "limit"}
         or not query.get("id")
         or collection not in ("", *COLLECTIONS)
-        or ("partner" in query and collection not in ("", "invoices"))
+        or ("partner" in query and collection not in ("", "invoices", "history"))
         or ("q" in query and collection not in ("partners", "invoices", "payments"))
         or len(query.get("q", "")) > 200
     ):
@@ -80,10 +80,28 @@ def records(full: dict, tx: dict, collection: str, partner: str, searched: bool 
         return [] if credit else prepared(full, tx, searched)
     if collection == "receipts":  # uploads with no data of their own yet: a debit's bon to name (tx-receipt)
         return [] if credit else [d for d in full["documents"] if unread_upload(d)]
+    if collection == "history":
+        return earlier(full, tx, partner)
     if collection == "selected":
         link = (tx.get("explanation") or {}).get("link") or {}
         return [r for r in invoices(full, tx, link.get("partner") or "") if r["selected"]]
     return invoices(full, tx, partner)
+
+
+def earlier(full: dict, tx: dict, partner: str) -> list[dict]:
+    """A credit's partner's issued invoices from history (dated before the start date) in its currencies: never
+    collected as they are, offered so a person who manages firms can track the one paid (history-track)."""
+    if tx["direction"] != "credit" or not partner:
+        return []
+    rows = [
+        r
+        for r in full["history"]
+        if r["direction"] == "issued"
+        and not r["credit_note"]
+        and r["partner"] == partner
+        and r["currency"] in _currencies(tx)
+    ]
+    return sorted(rows, key=lambda r: (r["issue_date"] or "", r["number"].casefold()))
 
 
 def prepared(full: dict, tx: dict, searched: bool) -> list[dict]:

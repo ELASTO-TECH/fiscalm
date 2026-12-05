@@ -197,8 +197,10 @@ export function fixtureTransactionChoicesData(view: View, query: TransactionChoi
     invoices: offered, selected, proposed, payments: credit || !lei ? []
       : payments.map((payment, i) => ({ id: `fixture-payment-${s.co}-${i}`, payment })).filter((r) => query.q?.trim() || cents(r.payment.amount) === cents(lei)),
     receipts: credit ? [] : s.documents.filter((d) => d.held && d.amount === null && !d.sent && !d.invoice),
+    history: !credit || !partner ? [] : s.history.filter((r) => r.direction === "issued" && !r.credit_note && r.partner === partner
+      && [t.currency, t.orig?.currency].includes(r.currency)).sort((a, b) => a.issue_date < b.issue_date ? -1 : a.issue_date > b.issue_date ? 1 : textOrder(a.number, b.number)),
   };
-  const names = query.collection ? [query.collection] : ["proposed", "partners", "invoices", "payments", "selected", "receipts"] as const;
+  const names = query.collection ? [query.collection] : ["proposed", "partners", "invoices", "payments", "selected", "receipts", "history"] as const;
   const q = fold((query.q ?? "").trim()), start = Number(query.cursor || 0), take = Number(query.limit ?? 50);
   return { pages: Object.fromEntries(names.map((name) => {
     const rows = records[name].filter((r) => !q || fold(name === "partners" ? `${(r as Partner).name || `CUI ${(r as Partner).cui}`} ${(r as Partner).cui || ""}`

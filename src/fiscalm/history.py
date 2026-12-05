@@ -430,21 +430,32 @@ def _track_credits(L: Ledger, company: str, way: str, target: dict) -> None:
 
 
 def track(L: Ledger, company: str, sha: str) -> None:
-    """Owner claims an old invoice is unpaid, never that it has been paid."""
+    """Owner claims an old invoice is unpaid, never that it has been paid: it opens for its full total, and what was
+    already collected comes only from statement credits linked to it. An issued invoice, from its XML or a reviewed
+    PDF, opens as an unpaid list would open it (_promotion_source); a received one needs its XML."""
+    row = next((r for r in rows(L, company) if r["xml_sha"] == sha), None)
+    if not row or row["doc_type"] != "invoice" or (row["pdf"] and row["direction"] != "issued"):
+        raise ValueError("Choose a history invoice.")
+    if row["direction"] == "issued":
+        source = _promotion_source(L, company, row)  # files are read before the write lock
+        with pay_lock(), L.tx():
+            now = next((r for r in rows(L, company, "issued") if r["xml_sha"] == sha), None)
+            if now is None or any(now[k] != row[k] for k in ("number", "issue_date", "total", "currency")):
+                raise ValueError("The history invoice changed; nothing changed.")
+            _store_promotion(L, company, source)
+        return
     with pay_lock(), L.tx():
-        row = next((r for r in rows(L, company) if r["xml_sha"] == sha), None)
-        if not row or row["pdf"] or row["doc_type"] != "invoice":
-            raise ValueError("Choose an XML history invoice.")
-        way = row["direction"]
+        row = next((r for r in rows(L, company, "received") if r["xml_sha"] == sha and not r["pdf"]), None)
+        if row is None:
+            raise ValueError("Choose a history invoice.")
         raw = _history_xml(L, company, row)
-        _track_credits(L, company, way, row)
-        mid = L.get_meta(f"history_archived:{company}:{way}:{sha}")
+        _track_credits(L, company, "received", row)
+        mid = L.get_meta(f"history_archived:{company}:received:{sha}")
         if mid:
-            L.reopen_history_twin(company, way, mid, sha)
+            L.reopen_history_twin(company, "received", mid, sha)
             return
-        msg = {"id": import_id(way, sha), "id_solicitare": IMPORTED}
-        store = issued.store if way == "issued" else efactura.store_locked
-        store(L, company, msg, raw, track_history=True)
+        msg = {"id": import_id("received", sha), "id_solicitare": IMPORTED}
+        efactura.store_locked(L, company, msg, raw, track_history=True)
 
 
 def _history_path(company: str, issue_date: str, sha: str) -> Path:
