@@ -192,6 +192,8 @@ def test_a_document_already_sent_stands_and_two_never_join(ledger, monkeypatch, 
         ("Order number 5555\nCustomer number 777", ""),
         ("Invoice number " + "A1" * 16, ""),  # longer than a number is read: never a part of it
         ("Invoice number SE-2026:100", ""),  # going on with another sign
+        ("Invoice number AB12 0007\nInvoice number AB12 0008", ""),  # or with another group of digits
+        ("Invoice number AB12-0007   Date paid 2026-10-28", "AB12-0007"),  # a label beside it on the line
     ],
 )
 def test_only_the_labelled_invoice_number_counts(text, number):

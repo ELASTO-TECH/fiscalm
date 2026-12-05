@@ -33,12 +33,13 @@ from fiscalm.mail import invoices
 from fiscalm.storage import read_file
 
 # "Invoice number X", "Invoice no. X", "Factura nr. X", "Nr. factură X", "Rechnungsnummer X": the invoice's own number,
-# never a receipt's, an order's or a customer's number printed beside it. The number ends at a space or a line's end:
-# a longer token, or one going on with another sign ("SE-2026:100"), is never read in part.
+# never a receipt's, an order's or a customer's number printed beside it. The number ends at a line's end or before a
+# word without digits: a longer token, one going on with another sign ("SE-2026:100") or another group of digits
+# ("AB12 0007") is never read in part.
 INVOICE_NUMBER = re.compile(
     r"\b(?:(?:invoice|factur[aăi]|rechnung|facture|fattura)[ \t]*(?:number|no\.?|nr\.?|num[aă]r(?:ul)?|nummer|"
     r"n[°ºo]\.?|num[ée]ro|#)|nr\.?[ \t]*factur[aă]|rechnungsnummer)[ \t]*[:#.]?[ \t]*"
-    r"([A-Z0-9][A-Z0-9/._-]{2,30})(?=[.,;]?(?:\s|\Z))",
+    r"([A-Z0-9][A-Z0-9/._-]{2,30})(?=[.,;]?(?:[ \t]*(?:\n|\Z)|[ \t]+(?![A-Z0-9/._-]*\d)))",
     re.I,
 )
 LEGAL_FORMS = {"inc", "llc", "ltd", "limited", "pbc", "plc", "corp", "gmbh", "ag", "bv", "sa", "sas", "sarl", "srl"}
