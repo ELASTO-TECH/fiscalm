@@ -731,7 +731,11 @@ def _section(a: Account) -> tuple:
 
 
 def parse_pdf(path: Path, company: str) -> Statement:
-    return parse_text(pdf_text(path.read_bytes()), company)
+    """A statement PDF, by its text: a Wise balance's (`bank.wise`), else BT's."""
+    from fiscalm.bank import wise
+
+    text = pdf_text(path.read_bytes())
+    return wise.parse_text(text, company) if wise.is_wise_statement(text) else parse_text(text, company)
 
 
 def parse(path: Path, company: str) -> Statement:
@@ -756,7 +760,7 @@ def parse(path: Path, company: str) -> Statement:
     if looks_like(prefix):
         with Path(path).open("rb") as stream:
             return parse_mt940(stream.read(MAX_MT940 + 1), company)
-    raise StatementError("Unsupported statement: use a BT PDF, CAMT.053 XML or MT940 export")
+    raise StatementError("Unsupported statement: use a BT or Wise PDF, CAMT.053 XML or MT940 export")
 
 
 # ------------------------------------------------------------------ classify

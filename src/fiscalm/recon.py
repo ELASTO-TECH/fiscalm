@@ -15,7 +15,7 @@ from functools import cache
 from pathlib import Path
 
 from fiscalm import companies
-from fiscalm.bank import coverage, statements
+from fiscalm.bank import coverage, statements, wise
 from fiscalm.bank.intake import (
     StoredStatementUnavailable,
     combine,
@@ -52,8 +52,8 @@ def ingest_file(
     operator: bool = False,
     allowed_companies: list[str] | None = None,
 ) -> dict:
-    """Route one file: a BT statement PDF, a CAMT or MT940 (operator only), or a treasury OP. Anything else is reported
-    back."""
+    """Route one file: a BT statement PDF, a CAMT, MT940 or Wise PDF (operator only), or a treasury OP. Anything else is
+    reported back."""
     path = Path(path)
     home = home or finance_home()
     if path.is_symlink():
@@ -77,9 +77,13 @@ def ingest_file(
 
     prefix = raw.lstrip(b"\xef\xbb\xbf \t\r\n")
 
-    if prefix.startswith(b"<") or path.suffix.lower() == ".xml" or looks_like(prefix):
+    if prefix.startswith(b"<") or path.suffix.lower() == ".xml" or looks_like(prefix) or _wise_pdf(path, raw):
         if not operator:
-            return {"file": str(path), "status": "refused", "errors": ["CAMT and MT940 require operator CLI import"]}
+            return {
+                "file": str(path),
+                "status": "refused",
+                "errors": ["CAMT, MT940 and Wise statements require operator CLI import"],
+            }
         from fiscalm.bank.intake import StoredStatementUnavailable, ingest
 
         try:
@@ -97,7 +101,7 @@ def ingest_file(
 
 
 _NOT_ACCOUNT_CSV = "A CSV statement names no account: upload it on its account in the app"
-_UNSUPPORTED = "Unsupported file: use a BT PDF, CAMT.053 XML, MT940 or a payment order PDF"
+_UNSUPPORTED = "Unsupported file: use a BT or Wise PDF, CAMT.053 XML, MT940 or a payment order PDF"
 
 
 def ingest_files(ledger: Ledger, paths: list[Path], home: Path | None = None, password_lookup=None) -> list[dict]:
@@ -107,6 +111,14 @@ def ingest_files(ledger: Ledger, paths: list[Path], home: Path | None = None, pa
     pdfs = [Path(p) for p in paths if _bt_pdf(Path(p))]
     rest = [ingest_file(ledger, Path(p), home, password_lookup, operator=True) for p in paths if Path(p) not in pdfs]
     return rest + (ingest_statements(ledger, pdfs, home, password_lookup, plain=True) if pdfs else [])
+
+
+def _wise_pdf(path: Path, head: bytes) -> bool:
+    """A Wise statement PDF, by its text (no password, stored as it came, `intake.ingest`)."""
+    try:
+        return head.startswith(b"%PDF-") and wise.is_wise_statement(pdf_text(path))
+    except RuntimeError:  # unreadable: the payment order reader refuses it on its own
+        return False
 
 
 def _bt_pdf(path: Path) -> bool:

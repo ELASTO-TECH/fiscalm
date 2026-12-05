@@ -587,7 +587,7 @@ text is supplied as document data. A failed call or invalid JSON produces no dec
 
 ## Statement imports
 
-Supported bank statements: BT monthly PDF (encrypted or unprotected) and ISO 20022 CAMT.053 XML
+Supported bank statements: BT monthly PDF (encrypted or unprotected), Wise statement PDFs (below) and ISO 20022 CAMT.053 XML
 (camt.053.001.02 through .08), selected by content. Older BT exports come as one PDF per account, or as daily PDFs
 of one account: pass all of a month's files to one `fiscalm ingest FILE...`, or pick them together in Încarcă extras. They are checked as one statement (the
 whole calendar month, each account's days once, no gap, balances chaining from file to file) and stored together, or
@@ -631,6 +631,17 @@ another document. MT940 needs final opening and closing balances (60F, 62F), no 
 statements, and lines that add up to the balances. MT940 and CSV are accepted from the operator CLI (MT940) and from an administrator's upload
 in fiscalm (both); never from mail or public receipt links. A stored CSV keeps its account and columns beside it, so
 it can be read again.
+
+Wise statement PDFs (one per balance and month, `statement_<id>_<CUR>_<from>_<to>.pdf`, or the ZIP Wise gives of a
+month's) are accepted from an administrator's upload (alone, several together or the ZIP) and from `fiscalm ingest`;
+never from mail. Wise prints only the closing balance and the balance after each line: a statement is imported only
+when every line follows from the one before and the newest equals the closing balance, for one whole calendar month,
+and when the holder's name names the firm (Wise prints no tax id). The balance with an IBAN (normally EUR) is that
+account; add it in Setări › Firme › Bănci și conturi first. A balance without account details of its own (USD, RON, a
+jar) is kept under that IBAN followed by its currency (and, for a jar, `J` and four characters of its name's digest),
+and joins the firm's accounts with its first statement, from that month on: every later month owes its statement,
+with or without movement, until it is closed in Date cont. A month is complete for the accountant's pack only with a
+statement of every account the firm held that month, at every bank.
 
 ## Backup and restore
 

@@ -58,7 +58,7 @@ def statement_evidence(L: Ledger, co: str, company: companies.Company, today: da
     history = [
         {
             "company": co,
-            "iban_last4": iban[-4:],
+            "iban_last4": companies.account_tail(iban),
             "currency": a.currency,
             "bank": a.bank,
             "points": [
@@ -84,7 +84,7 @@ def _current_balances(co: str, accounts: dict, closings: dict) -> tuple[list[dic
         balances.append(
             {
                 "company": co,
-                "iban_last4": iban[-4:],
+                "iban_last4": companies.account_tail(iban),
                 "currency": account.currency,
                 "bank": account.bank,
                 "balance": dashboard.money(next(iter(values))) if len(values) == 1 else None,

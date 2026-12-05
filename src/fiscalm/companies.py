@@ -15,6 +15,7 @@ from fiscalm import PRODUCT, backup
 from fiscalm.bank import catalogue as _banks
 from fiscalm.config_errors import ConfigError
 from fiscalm.ledger import Ledger, finance_home
+from fiscalm.validate import IBAN_LENGTHS, iban_valid
 
 # The app's colour schemes (app/src/app/globals.css, :root[data-pal=...]). A company without one gets the next in turn.
 PALETTES = ("amber", "green", "blue", "violet", "rose", "slate")
@@ -31,6 +32,30 @@ KEY_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,19}$")
 
 def normalize_iban(iban: str) -> str:
     return re.sub(r"\s+", "", iban or "").upper()
+
+
+_BALANCE_TAG = re.compile(r"(?:J[0-9A-F]{4})?([A-Z]{3})")
+
+
+def balance_parts(iban: str) -> tuple[str, str] | None:
+    """A balance without account details of its own, at a bank whose account holds several (`Bank.balances`), is kept
+    as its account's IBAN followed by its currency (`J` and four hex digits before it for a named jar, whose name
+    they digest): (account IBAN, currency). None for anything else, an IBAN included."""
+    s = normalize_iban(iban)
+    base = s[: IBAN_LENGTHS.get(s[:2], 0)]
+    tag = _BALANCE_TAG.fullmatch(s[len(base) :]) if base and iban_valid(base) else None
+    return (base, tag.group(1)) if tag else None
+
+
+def _identifies(iban: str) -> bool:
+    """A real account's IBAN, or a balance of one (`balance_parts`)."""
+    return iban_valid(iban) or balance_parts(iban) is not None
+
+
+def account_tail(iban: str) -> str:
+    """What people read of an account: its last four characters, its account's for a balance (`balance_parts`)."""
+    parts = balance_parts(iban)
+    return (parts[0] if parts else normalize_iban(iban))[-4:]
 
 
 def fold(text: str) -> str:
@@ -239,9 +264,14 @@ class Company:
         return {a.iban for a in self.accounts}
 
     def account(self, iban: str) -> Account | None:
-        """The company's account with this IBAN, current or retired."""
+        """The company's account with this IBAN, current or retired, or a balance of one (`balance_parts`) at a bank
+        whose accounts hold balances, as that account: its bank and retirement, the balance's currency."""
         iban = normalize_iban(iban)
-        return next((a for a in self.accounts if a.iban == iban), None)
+        found = next((a for a in self.accounts if a.iban == iban), None)
+        parts = None if found else balance_parts(iban)
+        base = next((a for a in self.accounts if parts and a.iban == parts[0]), None)
+        bank = base and (_banks.BY_ID.get(base.bank) or _banks.for_iban(base.iban))
+        return found or (Account(iban, parts[1], bank.id, retired=base.retired) if bank and bank.balances else None)
 
     @property
     def paying_account(self) -> Account | None:
@@ -365,8 +395,6 @@ def accounts_from(c: dict, key: str) -> tuple[Account, ...]:
     rows = c.get("accounts", [])
     if not isinstance(rows, list):
         raise bad("accounts must be a list")
-    from fiscalm.validate import iban_valid
-
     out: list[Account] = []
     for r in rows:
         if not isinstance(r, dict) or set(r) - _ACCOUNT_KEYS or not isinstance(r.get("iban"), str):
@@ -381,7 +409,7 @@ def accounts_from(c: dict, key: str) -> tuple[Account, ...]:
             retired_on = date.fromisoformat(retired_on).isoformat() if retired_on else ""
         except (TypeError, ValueError):
             raise bad("invalid retired account date") from None
-        if retired_on and not iban_valid(iban):
+        if retired_on and not _identifies(iban):
             raise bad("invalid retired IBAN")
         derived = _banks.for_iban(iban)
         bank = r.get("bank", derived.id if derived else "")

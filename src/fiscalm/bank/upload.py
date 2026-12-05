@@ -10,20 +10,23 @@ imported, and the answer names those still to come."""
 from __future__ import annotations
 
 import calendar
+import io
 import os
 import secrets
 import shutil
 import time
+import zipfile
 from datetime import date
 from pathlib import Path
 
 import pikepdf
 
 from fiscalm import companies
-from fiscalm.bank import catalogue as banks, statements
+from fiscalm.bank import catalogue as banks, intake, statements, wise
 from fiscalm.bank.camt import MAX_XML
 from fiscalm.ledger import Ledger, finance_home
 from fiscalm.pack import LUNI
+from fiscalm.pdftext import pdf_text
 
 MAX_PDF = 20 * 1024 * 1024
 MAX_FILES = 100  # PDFs uploaded together: a month of daily statements for a few accounts
@@ -35,11 +38,13 @@ TYPES = {
     "application/octet-stream": "mt940",
     "text/csv": "csv",
     "application/vnd.ms-excel": "csv",
+    "application/zip": "zip",
+    "application/x-zip-compressed": "zip",
 }
 
 ADDED = "Extrasul a fost încărcat."
 DUPLICATE = "Extrasul era deja încărcat."
-NOT_A_STATEMENT = "Fișierul nu este un extras de cont PDF, CAMT (XML), MT940 sau CSV."
+NOT_A_STATEMENT = "Fișierul nu este un extras de cont PDF, CAMT (XML), MT940, CSV sau o arhivă ZIP de extrase Wise."
 PICK_ACCOUNT = "Un extras CSV se încarcă pe un cont: trebuie ales contul din banca lui."
 NEEDS_COLUMNS = "E primul CSV al acestui cont: trebuie alese coloanele pentru dată, sumă și detalii."
 TOO_BIG = "Fișierul este prea mare pentru un extras."
@@ -67,7 +72,7 @@ class Refused(Exception):
 
 
 def kind_of(data: bytes, content_type: str) -> str:
-    """'pdf' or 'xml', from the content; the declared type has to agree."""
+    """'pdf', 'zip', 'xml', 'mt940' or 'csv', from the content; the declared type has to agree."""
     declared = TYPES.get((content_type or "").split(";")[0].strip().lower())
     head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
     from fiscalm.bank.csv import MAX_CSV
@@ -76,6 +81,8 @@ def kind_of(data: bytes, content_type: str) -> str:
     found = (
         "pdf"
         if head.startswith(b"%PDF-")
+        else "zip"
+        if data.startswith(b"PK\x03\x04")
         else "xml"
         if head.startswith(b"<")
         else "mt940"
@@ -86,7 +93,7 @@ def kind_of(data: bytes, content_type: str) -> str:
     )
     if not declared or found is None or found != declared:
         raise Refused(415, NOT_A_STATEMENT)
-    if len(data) > {"pdf": MAX_PDF, "xml": MAX_XML, "mt940": MAX_MT940, "csv": MAX_CSV}[found]:
+    if len(data) > {"pdf": MAX_PDF, "zip": MAX_PDF, "xml": MAX_XML, "mt940": MAX_MT940, "csv": MAX_CSV}[found]:
         raise Refused(413, TOO_BIG)
     return found
 
@@ -142,6 +149,13 @@ KNOWN = (
         "CSV columns not found",
         "Fișierul CSV nu are coloanele alese pentru acest cont. Descarcă-l din bancă în același format.",
     ),
+    ("holder is not the selected company", WRONG_COMPANY),
+    (
+        "add the firm's Wise account",
+        "Pentru extrasele Wise, adaugă întâi contul Wise al firmei (IBAN-ul lui) în Setări › Firme › Bănci.",
+    ),
+    ("Wise statement: a line", "Extrasul Wise are rânduri care nu pot fi citite. Descarcă-l din nou din Wise."),
+    ("Wise statement: account IBAN missing", "Extrasul Wise nu arată IBAN-ul contului. Descarcă-l din nou din Wise."),
     ("several months", "Extrasul cuprinde mai multe luni. Încarcă din bancă extrasul fiecărei luni."),
     ("files of different months", "Fișierele sunt din luni diferite. Încarcă împreună extrasele unei singure luni."),
     ("appears twice", "Un cont apare de două ori pentru aceleași zile. Încarcă fiecare extras o singură dată."),
@@ -222,6 +236,8 @@ def accept(L: Ledger, company: str, bank: str, data: bytes, content_type: str, a
     if company not in companies.all(L) or (bank and bank not in banks.BY_ID):
         raise Refused(400, NOT_A_STATEMENT)
     kind = kind_of(data, content_type)
+    if kind == "zip":
+        return accept_pdfs(L, company, bank, _unzip(data))
     if kind == "pdf" and bank and not banks.BY_ID[bank].reads_pdf:
         raise Refused(422, pdf_support())
     csv_account = None
@@ -244,17 +260,9 @@ def accept(L: Ledger, company: str, bank: str, data: bytes, content_type: str, a
         # fiscalm names the file; nothing from the request reaches a path. The BT parser reads the month from a
         # bank-style name or, failing that, from the text.
         path = _write(staging / f"upload-allmerge.{kind}", data)
-        if kind == "pdf":
+        if kind == "pdf" and not _wise(data):
             return _answer(_pdfs(L, company, bank, staging, [path]), company)
-        from fiscalm.bank.intake import StoredStatementUnavailable, ingest
-
-        try:
-            result = ingest(L, path, company, _checks(company, bank), csv_account)
-        except StoredStatementUnavailable as e:
-            raise Refused(409, _refusal(e)) from None
-        except statements.StatementError as e:
-            raise Refused(422, _refusal(e)) from None
-        return _answer(result, company)
+        return _answer(_ingest(L, path, company, bank, csv_account), company)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -272,9 +280,74 @@ def accept_pdfs(L: Ledger, company: str, bank: str, files: list[bytes]) -> dict:
     staging = _confined(company)
     try:
         paths = [_write(staging / f"upload-{i}-allmerge.pdf", data) for i, data in enumerate(files)]
-        return _answer(_pdfs(L, company, bank, staging, paths), company)
+        if not any(map(_wise, files)):
+            return _answer(_pdfs(L, company, bank, staging, paths), company)
+        if not all(map(_wise, files)):
+            raise Refused(422, MIXED)
+        return _answer(_wise_set(L, company, bank, paths), company)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+MIXED = "Extrasele Wise se încarcă separat de extrasele altor bănci."
+MAX_UNZIPPED = 4 * MAX_PDF  # every member read, together
+
+
+def _unzip(data: bytes) -> list[bytes]:
+    """The PDFs of a ZIP, as Wise gives one month's statements: members are read only as bytes (their names never
+    reach a path), at most MAX_FILES of them and MAX_UNZIPPED together; anything but PDFs (a folder, a Mac's
+    `__MACOSX` copy) is left out, and a ZIP holding none is no statement."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            members = [
+                m
+                for m in z.infolist()
+                if not m.is_dir() and not m.filename.startswith("__MACOSX/") and m.filename.lower().endswith(".pdf")
+            ]
+            if not 0 < len(members) <= MAX_FILES or sum(m.file_size for m in members) > MAX_UNZIPPED:
+                raise Refused(413 if members else 415, TOO_BIG if members else NOT_A_STATEMENT)
+            out = []
+            for m in members:
+                with z.open(m) as f:
+                    out.append(f.read(MAX_PDF + 1))
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, ValueError, EOFError):
+        raise Refused(415, NOT_A_STATEMENT) from None
+    if any(len(b) > MAX_PDF for b in out):
+        raise Refused(413, TOO_BIG)
+    return out
+
+
+def _wise(data: bytes) -> bool:
+    """A Wise statement PDF, by its text."""
+    try:
+        return data.startswith(b"%PDF-") and wise.is_wise_statement(pdf_text(data))
+    except RuntimeError:
+        return False
+
+
+def _ingest(L: Ledger, path: Path, company: str, bank: str, csv_account=None) -> dict:
+    """A statement stored as it came (CAMT, MT940, CSV, a Wise PDF), through the import every statement takes."""
+    try:
+        return intake.ingest(L, path, company, _checks(company, bank), csv_account)
+    except intake.StoredStatementUnavailable as e:
+        raise Refused(409, _refusal(e)) from None
+    except statements.StatementError as e:
+        raise Refused(422, _refusal(e)) from None
+
+
+def _wise_set(L: Ledger, company: str, bank: str, paths: list[Path]) -> dict:
+    """Wise PDFs uploaded together (a month's balances): each is a statement of its own, all read and checked
+    before the first is stored, then stored one by one. The answer is the last one's, added when any was."""
+    check = _checks(company, bank)
+    for path in paths:
+        try:
+            check(intake.parse_structured(path.read_bytes(), company)[0])
+        except statements.StatementError as e:
+            raise Refused(422, _refusal(e)) from None
+    results = [_ingest(L, path, company, bank) for path in paths]
+    added = any(r["status"] == "added" for r in results)
+    missing = intake.month_missing(L, company, results[-1]["month"]) or []
+    return results[-1] | {"status": "added" if added else "duplicate", "missing": missing}
 
 
 def _write(path: Path, data: bytes) -> Path:

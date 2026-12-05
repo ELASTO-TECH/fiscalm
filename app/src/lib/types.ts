@@ -422,6 +422,8 @@ export type Bank = {
   card: CardPayment[];
   efactura_suppliers: number;
   advances: { date: string; amount: string }[];
+  /** Accounts, at any bank, whose statement for the month is still to come: "USD 0001" (currency, last four). */
+  missing: string[];
 };
 
 export type ReportStatus = "preparing" | "ready" | "prepared" | "sent";

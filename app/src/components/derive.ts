@@ -1,7 +1,7 @@
 // Display helpers over the API state: lookups and words. Every rule about money comes from the engine.
 import type { Bank, CardInvoice, CardPayment, Expense, ExpenseSource, Invoice, Issued, PaidMethod, Refused, Report, ReportStatus, State, View } from "@/lib/types";
 import { parts } from "@/lib/types";
-import { dm, dueText, luna, previousMonth, nOf, phrase, type Tone } from "@/lib/format";
+import { andList, dm, dueText, luna, previousMonth, nOf, phrase, type Tone } from "@/lib/format";
 
 export const openInvoices = (s: State) => s.invoices.filter((r) => r.status === "open");
 /** Paid by the user ("Marchează ca plătită"), not yet confirmed by a statement or a mail. */
@@ -226,7 +226,7 @@ export const past = (s: State, r: Report) => r.month < s.today.slice(0, 7);
 /** "Mai lipsesc: 2 facturi, o factură din e-mail de verificat", or "" */
 export function missing(s: State, r: Report): string {
   const out = [];
-  if (past(s, r) && !r.bank?.statement) out.push("extrasul");
+  if (past(s, r) && (!r.bank?.statement || r.bank.missing.length)) out.push("extrasul");
   const n = r.counts ? r.counts.card - r.counts.matched : r.bank?.card.filter((t) => !t.doc).length ?? 0;
   if (n) out.push(nOf(n, "o factură", "facturi"));
   const mails = r.counts?.to_check ?? r.to_check.length;
@@ -264,6 +264,7 @@ const UNREAD: Partial<Record<NonNullable<Bank["error"]>, string>> = {
 export function bankLine(b: Bank | null): [string, "" | "ok" | "late"] {
   if (!b || !b.statement) return ["Extrasul nu a sosit încă", ""];
   if (b.error) return [UNREAD[b.error] ?? "Primit, dar nu poate fi citit", "late"];
+  if (b.missing.length) return [`Mai lipsește extrasul pentru ${andList(b.missing.map((a) => a.replace(" ", " ••••")))}`, ""];
   return b.balanced ? ["Primit. Totalurile se potrivesc", "ok"] : b.balanced === false ? ["Primit. Diferențe de verificat", "late"]
     : ["Primit, neverificat încă", ""];
 }

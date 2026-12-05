@@ -108,7 +108,7 @@ export function UploadMenu({ c, accounts, reload, label = "Încarcă" }: { c: Co
   );
 }
 
-const NOT_STATEMENT = "Se acceptă extrase PDF, CAMT (XML), MT940 sau CSV.";
+const NOT_STATEMENT = "Se acceptă extrase PDF, CAMT (XML), MT940, CSV sau arhiva ZIP de extrase Wise.";
 const SEVERAL_PDFS = "Mai multe fișiere se încarcă împreună doar ca extrase PDF ale aceleiași luni.";
 const DATE_FORMATS: [string, string][] = [["%d.%m.%Y", "31.10.2026"], ["%Y-%m-%d", "2026-10-31"], ["%d/%m/%Y", "31/10/2026"],
   ["%d-%m-%Y", "31-10-2026"], ["%m/%d/%Y", "10/31/2026"]];
@@ -145,7 +145,7 @@ export function StatementUpload({ co, accounts, reload }: { co: string; accounts
     if (input.current) input.current.value = "";
     const f = files[0];
     if (!f) return;
-    if (files.length > 1) { // one month's BT PDFs, one per account or one per day: imported together or not at all
+    if (files.length > 1) { // one month's PDFs (BT's per account or per day, Wise's per balance), checked together
       setSaid(null);
       setCsv(null);
       const pdfs = files.every((x) => statementType(x) === "application/pdf");
@@ -163,7 +163,7 @@ export function StatementUpload({ co, accounts, reload }: { co: string; accounts
   return (
     <>
       <Button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}><I n="bank" />Încarcă extras</Button>
-      <Input ref={input} type="file" hidden accept=".pdf,.xml,.sta,.mt940,.940,.txt,.csv,application/pdf,application/xml,text/xml,text/csv"
+      <Input ref={input} type="file" hidden accept=".pdf,.zip,.xml,.sta,.mt940,.940,.txt,.csv,application/pdf,application/zip,application/xml,text/xml,text/csv"
         multiple onChange={(e) => picked(Array.from(e.target.files ?? []))} tabIndex={-1} aria-hidden="true" />
       {/* the engine's answer stays beside the button until the next upload; the toast alone was gone before it was read */}
       {said ? <div className="flex items-start gap-3 rounded-control bg-inset p-4 text-sm leading-relaxed" role={said.ok ? "status" : "alert"}>

@@ -683,6 +683,15 @@ def receipt_reads_retried(db: sqlite3.Connection) -> None:
     db.execute("DELETE FROM receipt_headers WHERE header IS NULL")
 
 
+def wise_accounts(db: sqlite3.Connection) -> None:
+    # Wise joined the bank catalogue (Belgian IBANs, bank codes 905 and 967). An account saved before then has no
+    # bank, which the catalogue would now contradict: it gets Wise.
+    db.execute(
+        "UPDATE firm_accounts SET bank='wise' WHERE bank='' AND substr(iban,1,2)='BE' AND substr(iban,5,3) IN "
+        "('905','967')"
+    )
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     baseline,
     transaction_links,
@@ -733,6 +742,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     credit_note_references_reread,
     receipt_card_amount,
     receipt_reads_retried,
+    wise_accounts,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

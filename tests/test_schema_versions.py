@@ -118,7 +118,9 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             "INSERT INTO documents(sha,company,month,kind,path,created_at) "
             "VALUES('synthetic-receipt','EXAMPLE','2026-01','receipt','/synthetic.jpg','2026-01-01')"
         )
-        if version > m.MIGRATIONS.index(m.receipt_headers):  # a picture a subscription CLI refused TRIES times
+        if (
+            m.MIGRATIONS.index(m.receipt_headers) < version <= m.MIGRATIONS.index(m.receipt_reads_retried)
+        ):  # refused TRIES times
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt',NULL,3,'2026-01-01')")
         db.execute(
             "INSERT INTO receipt_uploads VALUES('synthetic-receipt','phone','2026-01-01','jpg')"

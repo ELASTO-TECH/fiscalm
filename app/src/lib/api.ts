@@ -362,9 +362,10 @@ export async function postLogo(co: Co, file: File, type: "image/png" | "image/jp
 }
 
 /** The type the engine reads a statement as, from its name: it checks the content agrees. */
-export type StatementType = "application/pdf" | "application/xml" | "text/plain" | "text/csv";
+export type StatementType = "application/pdf" | "application/xml" | "text/plain" | "text/csv" | "application/zip";
 export const statementType = (f: File): StatementType | null =>
   /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? "application/pdf"
+    : /\.zip$/i.test(f.name) || /zip/.test(f.type) ? "application/zip"
     : /\.xml$/i.test(f.name) || /xml$/.test(f.type) ? "application/xml"
       : /\.(sta|mt940|940|txt)$/i.test(f.name) ? "text/plain"
         : /\.csv$/i.test(f.name) || f.type === "text/csv" ? "text/csv" : null;

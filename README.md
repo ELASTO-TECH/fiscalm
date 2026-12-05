@@ -50,7 +50,7 @@ Limits:
   unverified. No prebuilt container image is published.
 - Payment files: one format, BT Go CSV for RON accounts at Banca Transilvania
   ([payment files](docs/payment-files.md)). Payments from other banks are listed for a person to pay by hand.
-- Statements: BT monthly PDF, CAMT.053 XML, MT940 and CSV with columns mapped per account
+- Statements: BT monthly PDF, Wise statement PDFs, CAMT.053 XML, MT940 and CSV with columns mapped per account
   (a CSV is a partial import), plus transactions read through Enable Banking.
 - It does not replace the accountant.
 

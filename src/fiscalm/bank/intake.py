@@ -19,7 +19,7 @@ from pathlib import Path
 
 from fiscalm import companies
 from fiscalm.api.receipts import directory
-from fiscalm.bank import banking_days, coverage, statements
+from fiscalm.bank import banking_days, coverage, statements, wise
 from fiscalm.bank.camt import MAX_XML, parse_camt
 from fiscalm.ledger import Ledger, finance_home
 from fiscalm.pdftext import pdf_text
@@ -36,9 +36,20 @@ def identity(data: bytes, csv_account: tuple[str, dict] | None = None) -> str:
 
 
 def parse_structured(data: bytes, company: str = "") -> tuple[statements.Statement, str]:
-    """A bank's structured export, CAMT.053 (XML) or MT940, with the extension its stored copy gets."""
+    """A statement stored as the bank sent it, with the extension its stored copy gets: CAMT.053 (XML), MT940, or a
+    Wise statement PDF (no password; its text is read)."""
     from fiscalm.bank.mt940 import looks_like, parse_mt940
 
+    if data.startswith(b"%PDF-"):
+        if len(data) > MAX_XML:
+            raise statements.StatementError("Statement too large")
+        try:
+            text = pdf_text(data)
+        except RuntimeError:
+            raise statements.StatementError("Unsupported statement: cannot read the PDF") from None
+        if not wise.is_wise_statement(text):
+            raise statements.StatementError("Unsupported statement: use CAMT.053 XML, MT940 or a Wise PDF")
+        return wise.parse_text(text, company), ".pdf"
     if data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<"):
         return parse_camt(data, company), ".xml"
     if looks_like(data):
@@ -249,7 +260,7 @@ def missing_accounts(st: statements.Statement, L: Ledger | None = None) -> list[
     if not st.one_period or (first and last and last < first):  # periods that disagree or run backwards: all owed
         first = last = None
     expected = {(a.iban, a.currency) for a in co.accounts if bank_of(a.iban) in held and a.held_between(first, last)}
-    return sorted(f"{ccy} {iban[-4:]}" for iban, ccy in expected - present)
+    return sorted(f"{ccy} {companies.account_tail(iban)}" for iban, ccy in expected - present)
 
 
 def combine(parts: list[statements.Statement]) -> statements.Statement:
@@ -444,17 +455,18 @@ def _read_evidence(L: Ledger, doc, company: str) -> statements.Statement:
     root = finance_home().resolve() / company
     data = read_file(doc["path"], [root], 32 * 1024 * 1024)
     pdf = bool(data) and data[1].startswith(b"%PDF-")
-    expected = L.get_meta("statement_stored_sha:" + doc["sha"]) if pdf else doc["sha"]
-    if not data or not expected or identity(data[1]) != expected:
-        raise StoredStatementUnavailable("Cannot read a stored statement; restore the stored document and retry")
-    if not pdf:
-        return parse_structured(data[1], company)[0]
     try:
-        text = pdf_text(data[1])
+        text = pdf_text(data[1]) if pdf else ""
     except RuntimeError as exc:
         raise StoredStatementUnavailable(
             "Cannot read a stored statement; restore the stored document and retry"
         ) from exc
+    bt = pdf and not wise.is_wise_statement(text)  # a BT PDF is stored decrypted: its copy's digest is kept apart
+    expected = L.get_meta("statement_stored_sha:" + doc["sha"]) if bt else doc["sha"]
+    if not data or not expected or identity(data[1]) != expected:
+        raise StoredStatementUnavailable("Cannot read a stored statement; restore the stored document and retry")
+    if not bt:
+        return parse_structured(data[1], company)[0]
     if not statements.names_cui(text, companies.get(company, L=L).cui):
         raise StoredStatementUnavailable("Cannot read a stored statement; restore the stored document and retry")
     return statements.parse_text(text, company)
@@ -486,10 +498,12 @@ def _refuse_break(before: statements.Account, after: statements.Account, numbere
 
 
 def month_missing(L: Ledger, company: str, month: str) -> list[str] | None:
-    """The accounts the month's stored statements leave out at their banks (missing_accounts of them together); a
-    statement of one account is imported on its own, and this says which ones are still to come. None when a stored
-    statement names no account (stored before accounts were recorded) or one that isn't the firm's, or the firm is
-    unknown: nobody can say the month is complete. Reads only the ledger, never a stored file."""
+    """The firm's accounts, at every bank, held in the month whose statement for it isn't stored yet: a statement of
+    one account (or one bank) is imported on its own, and this says which ones are still to come; a month with no
+    movement still owes its statement. [] while the month has no statement at all (nothing arrived yet, the callers'
+    own case). None when a stored statement names no account (stored before accounts were recorded) or one that isn't
+    the firm's, or the firm is unknown: nobody can say the month is complete. Reads only the ledger, never a stored
+    file."""
     if company not in companies.all(L):
         return None
     co = companies.get(company, L=L)
@@ -498,10 +512,12 @@ def month_missing(L: Ledger, company: str, month: str) -> list[str] | None:
     owned = [co.account(i) for ibans in learned for i in ibans]
     if not all(learned) or not all(owned):
         return None
+    if not owned:
+        return []
     first = date.fromisoformat(month + "-01")
-    accounts = [statements.Account(a.iban, a.currency) for a in owned]
-    st = statements.Statement(company, first, _month_end(first), accounts)
-    return missing_accounts(st, L) if accounts else []
+    present = {(companies.normalize_iban(a.iban), a.currency) for a in owned}
+    held = [a for a in co.accounts if a.held_between(first, _month_end(first))]
+    return sorted(f"{a.currency} {companies.account_tail(a.iban)}" for a in held if (a.iban, a.currency) not in present)
 
 
 def ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: tuple[str, dict] | None = None) -> dict:
@@ -587,16 +603,18 @@ def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: t
             os.unlink(side, dir_fd=fd)
         os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
-        added = L.add_document(
-            digest,
-            st.company,
-            st.month,
-            "statement",
-            str(dest),
-            issues=issues,
-            source="statement-import",
-            accounts=statement_ibans(st),
-        )
+        with L.tx():
+            learn_balances(L, st)
+            added = L.add_document(
+                digest,
+                st.company,
+                st.month,
+                "statement",
+                str(dest),
+                issues=issues,
+                source="statement-import",
+                accounts=statement_ibans(st),
+            )
     if not st.partial:
         hold_csv_days(L, st)
     from fiscalm import recon
@@ -618,6 +636,24 @@ def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: t
         "payments_marked_paid": paid,
         "efactura_marked_paid": ef_paid,
     }
+
+
+def learn_balances(L: Ledger, st: statements.Statement) -> None:
+    """A balance read for the first time (`companies.balance_parts`) joins the firm's accounts from the month its
+    statement covers, so every later month owes its statement too; a statement of an earlier month moves that first
+    month back. A balance of a closed account is not added: no month after it owes anything."""
+    own = companies.get(st.company, L=L)
+    accounts = list(own.accounts)
+    for a in st.accounts:
+        month = (a.period or (st.period_start,))[0].strftime("%Y-%m")
+        known = next((n for n, x in enumerate(accounts) if x.iban == a.iban), None)
+        balance = own.account(a.iban) if companies.balance_parts(a.iban) else None
+        if known is None and balance and not balance.retired:
+            accounts.append(dataclasses.replace(balance, opened=month))
+        elif known is not None and balance and accounts[known].opened[:7] > month:
+            accounts[known] = dataclasses.replace(accounts[known], opened=month)
+    if accounts != list(own.accounts):
+        L.save_company(dataclasses.replace(own, accounts=tuple(accounts)), expected=own)
 
 
 def recover(L: Ledger) -> None:
@@ -642,7 +678,7 @@ def _recover_one(L: Ledger, row) -> None:
         raise statements.StatementError("Invalid statement recovery journal")
     ext = job.get("ext", ".xml")
     csv_account = tuple(job["csv"]) if job.get("csv") else None
-    if ext not in (".xml", ".sta", ".csv") or (ext == ".csv") != bool(csv_account):
+    if ext not in (".xml", ".sta", ".pdf", ".csv") or (ext == ".csv") != bool(csv_account):
         raise statements.StatementError("Invalid statement recovery journal")
     with directory(company, day) as fd:
         for name in (digest + ext, temp):
