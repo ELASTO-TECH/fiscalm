@@ -38,7 +38,7 @@ INVOICE = pdf("Invoice", "AB12CD34-0007", "Amount due 180.00 EUR")
 RECEIPT = pdf("Receipt", "AB12CD34-0007", "Receipt number 2400-1111-2222", "Amount paid 180.00 EUR")
 
 
-def arrive(ledger, monkeypatch, home, how, data, *, vendor="Example Cloud", n=0, day="2026-10-28"):
+def arrive(ledger, monkeypatch, home, how, data, *, vendor="Example Cloud", n=0, day="2026-10-28", payment="card"):
     """One document stored the way `how` stores it: added by hand (CLI), filed from a mail, or uploaded and read."""
     sha = hashlib.sha256(data).hexdigest()
     if how == "manual":
@@ -51,7 +51,7 @@ def arrive(ledger, monkeypatch, home, how, data, *, vendor="Example Cloud", n=0,
     else:
         fields = {"buyer_name": "Atelier Nord SRL", "buyer_tax_id": "RO11111111", "seller_name": vendor}
         fields |= {"seller_tax_id": "", "number": "", "issue_date": day, "total": "180.00", "currency": "EUR"}
-        reading(ledger, monkeypatch, card_last4="", **fields)
+        reading(ledger, monkeypatch, card_last4="", payment=payment, **fields)
         token = upload_links.create(ledger, "NORD", "Phone")["path"][3:]
         assert intake.accept(ledger, token, [("pdf", data)])[0]["sha"] == sha
         receipt_header.extract_pending(ledger)
@@ -157,11 +157,16 @@ def test_a_later_document_never_brings_a_second_supplier_into_a_join(ledger, mon
     assert same_invoice.join(ledger, "NORD") == 0 and ledger.document(other)["same_as"] is None
 
 
-def test_the_bank_match_sees_the_payment_date_of_a_joined_receipt(ledger, monkeypatch, home):
+@pytest.mark.parametrize("paid", ["card", "cash", "sent"])
+def test_the_bank_match_sees_the_payment_of_a_joined_receipt(ledger, monkeypatch, home, paid):
+    data = pdf("Receipt", "AB12CD34-0007", "Paid in CASH") if paid == "cash" else RECEIPT
+    receipt = arrive(ledger, monkeypatch, home, "mail" if paid == "card" else "upload", data, payment=paid)
+    if paid == "sent":  # the receipt stands, the invoice joins it: the receipt keeps its own payment date
+        ledger.mark_documents_sent([receipt], "2026-11-01")
     invoice = arrive(ledger, monkeypatch, home, "manual", INVOICE, day="2026-10-01")
-    arrive(ledger, monkeypatch, home, "mail", RECEIPT)  # paid on 2026-10-28
     assert same_invoice.join(ledger, "NORD") == 1
-    assert [(r["sha"], r["doc_date"]) for r in recon._receipts(ledger, "NORD")] == [(invoice, "2026-10-28")]
+    stands = {"card": [invoice], "cash": [], "sent": [receipt]}[paid]  # paid in cash: no debit to explain
+    assert [(r["sha"], r["doc_date"]) for r in recon._receipts(ledger, "NORD")] == [(s, "2026-10-28") for s in stands]
 
 
 @pytest.mark.parametrize("sent", [["receipt"], ["receipt", "invoice"]])

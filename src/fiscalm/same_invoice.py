@@ -13,8 +13,9 @@ legal forms in the group (documents joined earlier count too), a receipt paid pa
 what a debit matches, documents.card_amount). Ledger.join_document re-checks what was read in its write, and a later
 change of a document's firm, supplier, total or date undoes its joins (migration trigger), as does a person's
 correction. A joined document leaves every list and pack (Ledger.documents) and shows as another file of the one it
-joined (api.state); its payment date and card still serve the bank match of the one it joined (recon._receipts), and
-a receipt that proves an e-Factura invoice paid leaves the join (receipt_invoice, Ledger.link_bon).
+joined (api.state); a joined receipt's payment date and card serve its invoice's bank match, and a receipt paid in
+cash keeps its invoice off debits too (recon._receipts). A receipt that proves an e-Factura invoice paid leaves the
+join (receipt_invoice, Ledger.link_bon).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from fiscalm.identity import firm_name
-from fiscalm.ledger import Ledger, finance_home
+from fiscalm.ledger import INVOICE_READING, Ledger, finance_home
 from fiscalm.mail import invoices
 from fiscalm.storage import read_file
 
@@ -62,7 +63,7 @@ def supplier(name: str | None) -> tuple[str, str]:
 def reading(L: Ledger, d) -> dict:
     """The document's invoice number and type ("invoice" or "receipt"), read once from its stored PDF inside its own
     firm's storage, only when the bytes are the document's own, and kept in meta; {} while it can't be read."""
-    kept = L.get_meta("invoice-number:" + d["sha"])
+    kept = L.get_meta(INVOICE_READING + d["sha"])
     if kept:
         return json.loads(kept) | _corrected(d)
     raw = read_file(d["path"], [(finance_home() / d["company"]).resolve()], FILE_MAX)
@@ -75,7 +76,7 @@ def reading(L: Ledger, d) -> dict:
         "number": invoice_number(text),
         "type": invoices.document_type(raw[1], text, accepted=True) if text else "",
     }
-    L.set_meta("invoice-number:" + d["sha"], json.dumps(found))
+    L.set_meta(INVOICE_READING + d["sha"], json.dumps(found))
     return found | _corrected(d)
 
 

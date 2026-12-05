@@ -42,6 +42,7 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL AND COALESCE(source,'') NOT LIKE 'uplo
             AND NOT EXISTS (SELECT 1 FROM efactura WHERE paid_tx='bon:'||documents.sha
                 OR message_id=documents.efactura_id AND (paid_tx IS NOT NULL OR status='paid'))"""
 
+INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
 DOCUMENT_COUNTED = """(sent_at IS NOT NULL OR efactura_id IS NOT NULL
             OR EXISTS (SELECT 1 FROM settled_tx WHERE tx_key='bon:'||documents.sha OR what='receipt '||documents.sha)
