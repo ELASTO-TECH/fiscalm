@@ -86,7 +86,8 @@ def _section(text: str, co: companies.Company) -> Account:
     iban = _account(text, co, currency, title.group("jar"), (first, last))
     acct = Account(iban=iban, currency=currency, period=(first, last))
     closing, rows = _rows(text, currency, last)
-    acct.txs = [_tx(r, acct) for r in rows]
+    own = {companies.name_core(n) for n in (co.legal_name, *co.aliases)} - {""}
+    acct.txs = [_tx(r, acct, own) for r in rows]
     if any(not first <= t.date <= last for t in acct.txs):
         raise StatementError("Wise statement: a line dated outside its period; download the statement again")
     _prove(acct, closing, [r[3] for r in rows])
@@ -102,13 +103,14 @@ def _holder_firm(text: str) -> str:
 
 def _named(text: str, co: companies.Company) -> bool:
     """The whole line under `Account Holder`, up to its next column, is the firm's legal name or one of its other
-    names (legal forms and punctuation aside): a longer name that contains it is another firm."""
+    names, word for word with its legal form (punctuation and case aside): a longer name, or another legal form, is
+    another firm."""
     lines = text.splitlines()
     at = next((i for i, ln in enumerate(lines) if ln.strip().startswith("Account Holder")), None)
     if at is None or at + 1 >= len(lines):
         return False
-    holder = companies.name_core(re.split(r"\s{2,}", lines[at + 1].strip())[0])
-    return bool(holder) and holder in {companies.name_core(n) for n in (co.legal_name, *co.aliases)}
+    holder = tuple(companies.name_words(re.split(r"\s{2,}", lines[at + 1].strip())[0]))
+    return bool(holder) and holder in {tuple(companies.name_words(n)) for n in (co.legal_name, *co.aliases)}
 
 
 def _wise_accounts(co: companies.Company) -> list[companies.Account]:
@@ -184,13 +186,15 @@ def _table(text: str, currency: str, last: date) -> tuple[Decimal, list[tuple[st
             lines.append((ln, columns))
         elif not columns and (_ROW.match(ln) or _DETAILS.match(ln)):
             raise StatementError("Wise statement: a line that can't be read; download the statement again")
-    count = pages[-1][1] if pages else 0
+    count = len(pages)  # the pages read, never a count the file claims
     if closing is None or not count or pages != [(n, count) for n in range(1, count + 1)]:
         raise StatementError("Wise statement: a page or its balance is missing; download the statement again")
     return closing, lines
 
 
-def _tx(row: tuple[str, list[str], Decimal, Decimal], acct: Account) -> Tx:
+def _tx(row: tuple[str, list[str], Decimal, Decimal], acct: Account, own: set[str]) -> Tx:
+    """A line as a statement line. A transfer with the holder itself (to its own account at another bank) is its own
+    money, like any line that isn't a card payment or a transfer with someone else."""
     what, (day, rest, ident), amount, _ = row
     t = Tx(
         date=_day(day),
@@ -208,7 +212,7 @@ def _tx(row: tuple[str, list[str], Decimal, Decimal], acct: Account) -> Tx:
         t.counterparty = m.group("who").strip()
         card = re.search(r"\bCard ending in (\d{4})\b", rest)
         t.card_last4 = card.group(1) if card else ""
-    elif m := _TRANSFER.match(what):
+    elif (m := _TRANSFER.match(what)) and companies.name_core(m.group("who")) not in own:
         t.counterparty = m.group("who").strip()
     else:  # cashback, a conversion, a jar: Wise's own money or the holder's, never an invoice's payment
         t.category = statements.OWN_FUNDS

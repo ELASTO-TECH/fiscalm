@@ -17,6 +17,7 @@ from fiscalm import companies, migrations, recon
 from fiscalm.bank import catalogue as banks, intake, statements, upload as su, wise
 from fiscalm.ledger import Ledger
 from fiscalm.pdftext import pdf_text
+from fiscalm.settlements import engine as settlements
 
 WISE = iban("BE00905000000001")
 BE_SHOWN = " ".join(WISE[i : i + 4] for i in range(0, 16, 4))
@@ -108,11 +109,23 @@ def test_a_balance_keeps_its_account_after_the_wise_account_is_replaced(nord, tm
 
 
 def test_wise_own_moves_pay_and_collect_nothing(nord, tmp_path):
-    """Cashback, a conversion, a jar move (any line that isn't a card payment or a transfer with someone) never
-    settles an invoice or collects one."""
-    moves = (CASHBACK, ("6 October 2026", "Moved money to Jar", Decimal("-12.34"), "Transaction: BALANCE-1000000004"))
+    """Cashback, a conversion, a jar move, a transfer to the firm itself (any line that isn't a card payment or a
+    transfer with someone else) never settles an invoice or collects one."""
+    moves = (
+        CASHBACK,
+        ("6 October 2026", "Moved money to Jar", Decimal("-12.34"), "Transaction: BALANCE-1000000004"),
+        ("7 October 2026", "Sent money to ATELIER NORD S.R.L.", Decimal("-5.00"), "Transaction: TRANSFER-1000000005"),
+        SENT,
+    )
     st = wise.parse_text(pdf_text(pdf(tmp_path, page(moves=moves))), "NORD")
-    assert [statements.pays_nothing(t) for t in st.txs] == [True, True]
+    assert [statements.pays_nothing(t) for t in sorted(st.txs, key=lambda t: t.date)] == [True, True, True, False]
+
+
+def test_a_stored_wise_statement_is_settlement_evidence(nord, tmp_path):
+    """Settlement reports read every stored statement of their months: a Wise PDF among them, as stored."""
+    su.accept(nord, "NORD", "", pdf(tmp_path, page()), "application/pdf")
+    evidence = settlements.bank_evidence(nord, "NORD", months={"2026-10"})
+    assert [t.amount for t in evidence.txs] == [Decimal("2.15")]  # the month's credits
 
 
 @pytest.mark.parametrize(
@@ -120,6 +133,7 @@ def test_wise_own_moves_pay_and_collect_nothing(nord, tmp_path):
     [
         ({"holder": "ALTA FIRMA S.R.L."}, "holder is not the selected company"),
         ({"holder": "GRUP ATELIER NORD S.R.L."}, "holder is not the selected company"),  # a name holding the firm's
+        ({"holder": "ATELIER NORD S.A."}, "holder is not the selected company"),  # another legal form
         ({"period": ("1 October 2026", "15 October 2026")}, "full calendar month"),
         ({"period": ("1 October 2026", "30 November 2026")}, "several months"),
         ({"jar": "Jar"}, "IBAN missing"),  # a jar never prints an IBAN: one that does isn't a jar
@@ -220,6 +234,30 @@ def test_a_zip_is_stored_whole_or_not_at_all(nord, tmp_path):
         su.accept(nord, "NORD", "", zipped(tmp_path, page(), usd_again), "application/zip")
     assert len(nord.documents(kind="statement")) == 1
     assert not nord.db.execute("SELECT 1 FROM statement_txs WHERE iban=?", (WISE,)).fetchone()
+
+
+def test_a_zip_refused_while_storing_records_nothing(nord, tmp_path, monkeypatch):
+    """Storage full at its second balance: no document, no line, no file and no journal of the ZIP remain."""
+    store, calls = intake._store, []
+
+    def full(L, r, csv):
+        calls.append(r)
+        if len(calls) == 2:
+            raise OSError("no space")
+        store(L, r, csv)
+
+    monkeypatch.setattr(intake, "_store", full)
+    with pytest.raises(su.Refused):
+        su.accept(nord, "NORD", "", zipped(tmp_path, page(), page(own_iban=False, currency="USD")), "application/zip")
+    assert not nord.documents(kind="statement") and not nord.db.execute("SELECT 1 FROM statement_txs").fetchone()
+    assert not calls[0].dest.exists() and not nord.get_meta("statement_import:" + calls[0].digest)
+
+
+def test_a_zip_of_two_months_is_refused(nord, tmp_path):
+    nov = ("1 November 2026", "30 November 2026")
+    with pytest.raises(su.Refused):
+        su.accept(nord, "NORD", "", zipped(tmp_path, page(), page(moves=(), period=nov)), "application/zip")
+    assert not nord.documents(kind="statement")
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fiscalm import companies
-from fiscalm.bank import statements
+from fiscalm.bank import statements, wise
 from fiscalm.bank.csv import parse_csv
 from fiscalm.bank.intake import identity as statement_identity, parse_structured
 from fiscalm.company_config import CompanyError, normalize_cui
@@ -784,15 +784,16 @@ def bank_evidence(L: Ledger, company: str, *, months: set[str] | None = None) ->
             raise SettlementError("statement_unavailable")
         csv_account = csv_evidence(d["path"], root) if data[0].endswith(".csv") else None
         actual_sha = statement_identity(data[1], csv_account)
-        # CAMT is stored unchanged; PDFs have a separate decrypted-copy digest.
-        expected_sha = L.get_meta("statement_stored_sha:" + d["sha"]) if data[1].startswith(b"%PDF-") else d["sha"]
+        try:
+            text = pdf_text(data[1]) if data[1].startswith(b"%PDF-") else ""
+        except RuntimeError as exc:
+            raise SettlementError("statement_unavailable") from exc
+        bt = data[1].startswith(b"%PDF-") and not wise.is_wise_statement(text)
+        # CAMT and Wise PDFs are stored unchanged; a BT PDF has a separate decrypted-copy digest.
+        expected_sha = L.get_meta("statement_stored_sha:" + d["sha"]) if bt else d["sha"]
         if expected_sha and actual_sha != expected_sha:
             raise SettlementError("statement_unavailable")
-        if data[1].startswith(b"%PDF-"):
-            try:
-                text = pdf_text(data[1])
-            except RuntimeError as exc:
-                raise SettlementError("statement_unavailable") from exc
+        if bt:
             if not statements.names_cui(text, companies.get(company, L=L).cui):
                 raise SettlementError("statement_unavailable")
             st = statements.parse_text(text, company)

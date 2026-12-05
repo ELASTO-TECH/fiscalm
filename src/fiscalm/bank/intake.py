@@ -521,21 +521,38 @@ def month_missing(L: Ledger, company: str, month: str) -> list[str] | None:
 
 
 def ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: tuple[str, dict] | None = None) -> dict:
-    """One stored-as-it-came statement (`_ingest`), under the import lock."""
+    """One statement stored as it came (`ingest_all` of one file)."""
     return ingest_all(L, [path], company, check, csv_account)[0]
 
 
 def ingest_all(L: Ledger, paths: list[Path], company: str = "", check=None, csv_account=None) -> list[dict]:
-    """Statements stored as they came, together (a month's Wise balances): under one import lock each is read,
-    checked, and shown to overlap neither a stored statement nor another of the set, before the first is stored.
-    One result per file."""
+    """Statements stored as they came (CAMT, MT940, CSV, Wise PDFs), several together as one set (a month's Wise
+    balances): under one import lock each is read and checked, the set is one month with no account twice, every file
+    is written to storage, and only then are all recorded in one ledger transaction and matched. A refusal before that
+    (storage full or unsafe) records none of them and leaves no file of theirs that wasn't there; a crash leaves the
+    journals `recover` finishes. One result per file."""
     from fiscalm.api.receipts import Refused
 
     try:
         with import_lock():
-            if len(paths) > 1:
-                _refuse_set(L, paths, company, check)
-            return [_ingest(L, path, company, check, csv_account) for path in paths]
+            read = [_read(L, path, company, check, csv_account) for path in paths]
+            if len({r.st.month for r in read}) > 1:
+                raise statements.StatementError("Statement set: files of different months or companies")
+            if len({(i, r.st.month) for r in read for i in statement_ibans(r.st)}) < sum(
+                len(statement_ibans(r.st)) for r in read
+            ):
+                raise statements.StatementError("Statement: an account appears twice for the same days")
+            placed: list[_Read] = []
+            try:
+                for r in read:
+                    _store(L, r, csv_account)
+                    placed.append(r)
+                _record(L, read)
+            except (Refused, OSError, statements.StatementError):  # refused, not a crash: a crash's journals stay
+                for r in placed:
+                    _unstore(L, r)
+                raise
+            return [_matched(L, r) for r in read]
     except Refused as exc:
         message = (
             "Not enough storage space; free space and retry"
@@ -549,23 +566,21 @@ def ingest_all(L: Ledger, paths: list[Path], company: str = "", check=None, csv_
         ) from exc
 
 
-def _refuse_set(L: Ledger, paths: list[Path], company: str, check) -> None:
-    seen: set[tuple[str, str]] = set()
-    for path in paths:
-        data = path.read_bytes()
-        st = parse_structured(data, company)[0]
-        if check:
-            check(st)
-        refuse_overlap(L, st, identity(data))
-        refuse_unchained(L, st)
-        mine = {(i, st.month) for i in statement_ibans(st)}
-        if mine & seen:
-            raise statements.StatementError("Statement: an account appears twice for the same days")
-        seen |= mine
+@dataclasses.dataclass
+class _Read:
+    path: Path
+    st: statements.Statement
+    data: bytes
+    digest: str
+    ext: str
+    issues: list[str]
+    dest: Path
+    new: bool = False  # its stored file was written by this import
+    added: bool = False
 
 
-def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: tuple[str, dict] | None = None) -> dict:
-    """Validate before writing; retrying a crash publishes the same immutable document."""
+def _read(L: Ledger, path: Path, company: str, check, csv_account) -> _Read:
+    """A statement's bytes, read once from `path`, parsed and checked against the ledger before anything is written."""
     source = os.open(path, os.O_RDONLY | (0 if str(path).startswith("/proc/self/fd/") else os.O_NOFOLLOW))
     try:
         with os.fdopen(os.dup(source), "rb") as stream:
@@ -584,9 +599,6 @@ def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: t
     refuse_overlap(L, st, digest)
     if not st.partial:  # a CAMT or MT940 month next to a BT month that starts after the 1st
         refuse_unchained(L, st)
-    day = st.period_start.isoformat()
-    name = digest + ext
-    dest = finance_home().resolve() / st.company / "documents" / "inbox" / day / name
     from fiscalm.bank.csv import NO_TOTALS
 
     issues = (
@@ -594,26 +606,23 @@ def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: t
         if ext == ".csv"
         else ["parser totals mismatch on " + a.iban[-4:] for a in st.accounts if not a.balanced]
     )
-    job = "statement_import:" + digest
-    with directory(st.company, day) as fd:
+    dest = finance_home().resolve() / st.company / "documents" / "inbox" / st.period_start.isoformat() / (digest + ext)
+    return _Read(path, st, data, digest, ext, issues, dest)
+
+
+def _store(L: Ledger, r: _Read, csv_account) -> None:
+    """Write the statement under its content name, journalled first so a crash is finished by `recover`."""
+    day, name = r.st.period_start.isoformat(), r.dest.name
+    with directory(r.st.company, day) as fd:
         temp = ".statement-" + secrets.token_hex(16)
         out = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         with os.fdopen(out, "wb") as stream:
-            stream.write(data)
+            stream.write(r.data)
             stream.flush()
             os.fsync(stream.fileno())
+        job = {"company": r.st.company, "day": day, "sha": r.digest, "temp": temp, "ext": r.ext}
         L.set_meta(
-            job,
-            json.dumps(
-                {
-                    "company": st.company,
-                    "day": day,
-                    "sha": digest,
-                    "temp": temp,
-                    "ext": ext,
-                    **({"csv": list(csv_account)} if csv_account else {}),
-                }
-            ),
+            "statement_import:" + r.digest, json.dumps(job | ({"csv": list(csv_account)} if csv_account else {}))
         )
         if csv_account:  # what the stored CSV needs to be read again: its account and columns, beside it, first.
             # Its identity includes them, so a sidecar of this name always says the same: never rewritten.
@@ -626,20 +635,43 @@ def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: t
             with suppress(FileExistsError):
                 os.link(side, name + ".json", src_dir_fd=fd, dst_dir_fd=fd)
             os.unlink(side, dir_fd=fd)
+        try:
+            os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            r.new = True
         os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
-        with L.tx():
-            learn_balances(L, st)
-            added = L.add_document(
-                digest,
-                st.company,
-                st.month,
+
+
+def _record(L: Ledger, read: list[_Read]) -> None:
+    """Every stored file of the set on record, with the balances it brings, in one ledger transaction."""
+    with L.tx():
+        for r in read:
+            learn_balances(L, r.st)
+            accounts = statement_ibans(r.st)
+            r.added = L.add_document(
+                r.digest,
+                r.st.company,
+                r.st.month,
                 "statement",
-                str(dest),
-                issues=issues,
+                str(r.dest),
+                issues=r.issues,
                 source="statement-import",
-                accounts=statement_ibans(st),
+                accounts=accounts,
             )
+
+
+def _unstore(L: Ledger, r: _Read) -> None:
+    """A set that isn't recorded: the files it wrote go, its journal is closed (the bytes were never recorded)."""
+    if r.new and not L.document(r.digest):
+        with directory(r.st.company, r.st.period_start.isoformat()) as fd, suppress(FileNotFoundError):
+            os.unlink(r.dest.name, dir_fd=fd)
+    L.set_meta("statement_import:" + r.digest, "")
+
+
+def _matched(L: Ledger, r: _Read) -> dict:
+    """A recorded statement's lines matched, then its days counted as covered, then its journal closed."""
+    st = r.st
     if not st.partial:
         hold_csv_days(L, st)
     from fiscalm import recon
@@ -647,16 +679,16 @@ def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: t
 
     paid = recon.auto_mark_paid(L, st)
     ef_paid = efactura.match_statement(L, st)
-    coverage.record(L, digest, coverage.recorded(st))  # last: its days count only once its lines are matched
-    L.set_meta(job, "")
+    coverage.record(L, r.digest, coverage.recorded(st))  # last: its days count only once its lines are matched
+    L.set_meta("statement_import:" + r.digest, "")
     return {
-        "file": str(path),
-        "status": "added" if added else "duplicate",
+        "file": str(r.path),
+        "status": "added" if r.added else "duplicate",
         "company": st.company,
         "month": st.month,
-        "unprotected": str(dest),
+        "unprotected": str(r.dest),
         "transactions": len(st.txs),
-        "balanced": not issues,
+        "balanced": not r.issues,
         "missing": [] if st.partial else month_missing(L, st.company, st.month) or [],
         "payments_marked_paid": paid,
         "efactura_marked_paid": ef_paid,
