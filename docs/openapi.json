@@ -13486,7 +13486,8 @@
                       "id",
                       "type"
                     ]
-                  }
+                  },
+                  "description": "The document's own file first, then the files of documents of the same supplier invoice (its receipt beside its invoice: same supplier, invoice number and total), which are not listed or packed on their own (same_invoice)."
                 },
                 "mail": {
                   "anyOf": [
@@ -17517,7 +17518,8 @@
                                   "id",
                                   "type"
                                 ]
-                              }
+                              },
+                              "description": "The document's own file first, then the files of documents of the same supplier invoice (its receipt beside its invoice: same supplier, invoice number and total), which are not listed or packed on their own (same_invoice)."
                             },
                             "mail": {
                               "anyOf": [
@@ -18020,7 +18022,8 @@
                                           "id",
                                           "type"
                                         ]
-                                      }
+                                      },
+                                      "description": "The document's own file first, then the files of documents of the same supplier invoice (its receipt beside its invoice: same supplier, invoice number and total), which are not listed or packed on their own (same_invoice)."
                                     },
                                     "mail": {
                                       "anyOf": [

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -28,7 +29,7 @@ from fiscalm.bank.intake import (
     statement_ibans,
 )
 from fiscalm.efactura import inbox as efactura
-from fiscalm.ledger import Ledger, finance_home
+from fiscalm.ledger import INVOICE_READING, Ledger, finance_home
 from fiscalm.payments.orders import parse_payment_pdf
 from fiscalm.pdftext import pdf_text, sha256
 from fiscalm.storage import read_file
@@ -524,11 +525,31 @@ def auto_mark_paid(ledger: Ledger, st: statements.Statement) -> list[str]:
 def _receipts(ledger: Ledger, company: str):
     """Receipts a matcher may still give to a debit: dated and priced, not an upload the user named for one, not one
     read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits)."""
-    out = [
-        d for d in ledger.documents(company=company, kind="receipt") if d["amount"] and d["currency"] and d["doc_date"]
-    ]
-    skip = ledger.linked_receipts(company, out) | ledger.receipts_off_debits(company)
-    return [dict(d) for d in out if d["sha"] not in skip]
+    rows = ledger.documents(company=company, kind="receipt", joined=True)
+    out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
+    off = ledger.receipts_off_debits(company)
+    paid: dict[str, dict] = {}  # an invoice whose receipt joined it (same_invoice): the receipt's date and card
+    for r in rows:
+        if not r["same_as"] or _reading(ledger, r["same_as"]).get("type") != "invoice":
+            continue  # an invoice joined to its receipt that stands: the receipt keeps its own payment date
+        if r["sha"] in off:
+            off.add(r["same_as"])  # paid in cash or with vouchers: the invoice explains no debit either
+        if r["doc_date"] and r["doc_date"] >= paid.get(r["same_as"], {}).get("doc_date", ""):
+            paid[r["same_as"]] = {"doc_date": r["doc_date"], "card_last4": r["card_last4"]}
+    skip = ledger.linked_receipts(company, out) | off
+    return [_paid(d, paid.get(d["sha"])) for d in out if d["sha"] not in skip]
+
+
+def _reading(ledger: Ledger, sha: str) -> dict:
+    """A document's invoice number and type as same_invoice read them from its PDF; {} if never read."""
+    return json.loads(ledger.get_meta(INVOICE_READING + sha) or "{}")
+
+
+def _paid(d, receipt: dict | None) -> dict:
+    """A debit's candidate: the payment's own date and card, its joined receipt's, stand for that one expense."""
+    if receipt is None:
+        return dict(d)
+    return dict(d) | {"doc_date": receipt["doc_date"], "card_last4": d["card_last4"] or receipt["card_last4"]}
 
 
 def other_card(t: statements.Tx, receipt) -> bool:
