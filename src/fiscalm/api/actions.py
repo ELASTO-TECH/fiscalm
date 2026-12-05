@@ -24,6 +24,7 @@ from fiscalm import (
     companies,
     company_config as cc,
     docs,
+    history,
     history_pdf,
     integrations as ig,
     ledger,
@@ -942,6 +943,22 @@ def history_review(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     )
 
 
+def history_track(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
+    """An invoice from before the start date opens for its full total (history.track): the owner's claim that it is
+    still owed, never that it was paid. Statement transactions are then linked to it as for any open invoice."""
+    try:
+        mid = history.track(L, co, args.get("sha", ""))
+    except history.Refused as e:
+        return _res(False, history.message_ro(e))
+    except ValueError:
+        return _res(False, "Factura nu mai este în istoric sau nu se poate urmări. Reîncarcă pagina.")
+    ctx.log(f"web: {ctx.action} {co}")
+    # a private client's partner is keyed by the invoice row, new now: the sheet selects it to link the payment
+    partners = api.item_partners(L, co)
+    partner = partners.get(f"issued {mid}") or partners.get(f"efactura {mid}")
+    return _res(True, "Încasarea este urmărită. Asociază tranzacțiile din extras.", done={"partner": partner})
+
+
 def _telemetry_settings(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     if args.get("on") not in ("0", "1"):
         return _res(False, BAD)
@@ -1262,6 +1279,7 @@ ACTIONS = {
     'user-setup-link': Action(_account_action, 'id', role='manage_users', firm=False, public=False, strings=True, actor=True, errors=(ValueError,), message='Linkul de configurare a fost creat.', description='Account administration; fresh administrator session required. id.'),
     'user-reset': Action(_account_action, 'id', role='manage_users', firm=False, public=False, strings=True, actor=True, errors=(ValueError,), message='Autentificarea a fost resetată.', description='Account administration; fresh administrator session required. id.'),
     'session-close': Action(_account_action, 'id', role='manage_users', firm=False, public=False, strings=True, actor=True, errors=(ValueError,), message='Sesiunea a fost închisă.', description='Account administration; fresh administrator session required. id.'),
+    'history-track': Action(history_track, 'sha', role='manage_firms', public=False, strings=True, description='Track one history invoice (dated before the start date) by digest: it opens for its full total, so statement transactions can be linked to it. The owner claims a debt, never a payment; a received invoice needs its XML. Local only.'),
     'history-review': Action(history_review, 'sha target direction number issue_date total currency party_name party_tax_id', role='manage_firms', public=False, strings=True, errors=(history_pdf.ReviewError,), description='Review one pending history PDF by digest, correcting invoice fields or excluding it. Local only; never confirms payment.'),
     'setup-card-dismiss': Action(_setup_card_dismiss, '', role='manage_firms', public=False, strings=True, description='Close the selected firm\'s Configurează card on Acasă; the items it listed stay in Setări, and `setup-card-show` reopens it. Administrator only; repeating it changes nothing.'),
     'setup-card-show': Action(_setup_card_show, '', role='manage_firms', public=False, strings=True, description='Show the selected firm\'s closed Configurează card on Acasă again, while something is left to set up. Administrator only; repeating it changes nothing.'),

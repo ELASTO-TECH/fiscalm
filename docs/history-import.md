@@ -88,10 +88,13 @@ it, and later imports reuse the same date.
   rows with identical XML history copies: `fiscalm history archive-open COMPANY issued ID1 ID2` and
   `fiscalm history archive-open COMPANY received ID3 ID4`. Each command is atomic and refuses rows with payment
   evidence or explanations. No payment is recorded; the original rows and files remain.
-- To track an XML history invoice that really is unpaid, use `fiscalm history list COMPANY --json` to find its
-  `xml_sha`, then `fiscalm history track COMPANY SHA`. This works for received and issued invoices, including
-  rows archived above. It opens the full XML amount; no partial payment is inferred. There is no equivalent
-  action in the app yet; the smallest addition would expose this same decision on a history invoice.
+- To track a history invoice that really is unpaid, open the credit that pays it in Tranzacții: with Factură emisă
+  and the payer chosen, the payer's history invoices in the credit's currency are listed under the open ones, and
+  **Urmărește încasarea** (Setări › Firme permission) opens one. From the command line: `fiscalm history list COMPANY
+  --json` gives its `xml_sha`, then `fiscalm history track COMPANY SHA`. Issued invoices track from XML or from an
+  accepted PDF; received ones need their XML. Rows archived above reopen the same way. The invoice opens for its full
+  total; no payment is inferred. Earlier partial payments count once their statement credits are linked to it, each
+  with Rest de încasat, so they need those statements in fiscalm.
 
 Credit notes are corrections, not new debts. XML credit notes and negative XML invoices remain in the existing
 credit state regardless of the start date, so they still reduce a tracked invoice and block an obsolete payment

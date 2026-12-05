@@ -42,7 +42,7 @@ from fiscalm import (
 from fiscalm.api import dashboard_rows, tasks, upload_assignment
 from fiscalm.api.receipts import inbox
 from fiscalm.api.responses import fail, page
-from fiscalm.bank import connections as bank_connect, statements
+from fiscalm.bank import connections as bank_connect, intake, statements
 from fiscalm.commerce import emag_sync, state as commerce_state
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura, partners as partner_anaf
 from fiscalm.identity import firm_id, firm_name, partner_id, partner_identity
@@ -643,10 +643,10 @@ def _documents(L: Ledger, co: str) -> list[dict]:
         for sha, fields in metadata.items():
             if fields["mail"]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
-    out, docs = [], L.documents(company=co, kind="receipt")
+    out, (docs, joined) = [], _rows_and_joined(L.documents(company=co, kind="receipt", joined=True))
     named = L.linked_receipts(co, docs)
     for d in docs:
-        f = _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))
+        files = _doc_files([d, *joined.get(d["sha"], [])], roots, originals)
         held = pack.held_upload(d, named)
         out.append(
             {
@@ -669,7 +669,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
                 "partner": pack.partner_of(co, d),
-                "files": [{"id": d["sha"], "type": "pdf" if f.suffix.lower() == ".pdf" else "image"}] if f else [],
+                "files": files,
             }
         )
     waiting = [x for x in out if x["held"] and x["amount"] is None]
@@ -678,6 +678,23 @@ def _documents(L: Ledger, co: str) -> list[dict]:
         for x in waiting:
             x["unread"] = None if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
+
+
+def _rows_and_joined(documents: list) -> tuple[list, dict[str, list]]:
+    """The documents that are rows, and those that joined one of them (same_invoice) by the row they joined."""
+    rows, joined = [], {}
+    for d in documents:
+        if d["same_as"]:
+            joined.setdefault(d["same_as"], []).append(d)
+        else:
+            rows.append(d)
+    return rows, joined
+
+
+def _doc_files(docs: list, roots: list[Path], originals: dict[str, Path]) -> list[dict]:
+    """The files of a row's documents that can be served, its own first."""
+    found = [(d["sha"], _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))) for d in docs]
+    return [{"id": sha, "type": "pdf" if f.suffix.lower() == ".pdf" else "image"} for sha, f in found if f]
 
 
 def _vouchers(d) -> dict:
@@ -1164,7 +1181,15 @@ def _payment(p: dict, waits_statement: bool = False) -> dict:
 
 def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dict:
     """Statement checks and all monthly transactions, explained by the same projection as Tranzacții."""
-    unread = {"statement": True, "balanced": None, "card": [], "efactura_suppliers": 0, "advances": []}
+    missing = intake.month_missing(L, co, mo) or []
+    unread = {
+        "statement": True,
+        "balanced": None,
+        "card": [],
+        "efactura_suppliers": 0,
+        "advances": [],
+        "missing": missing,
+    }
     try:
         v = _month_view(L, co, mo, tx_rows)
     except Exception as e:  # a statement that can't be read must not take the app down
@@ -1194,6 +1219,7 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
         ),
         "efactura_suppliers": v["domestic"],
         "advances": [{"date": x["date"], "amount": money(x["amount"])} for x in v["advances"]],
+        "missing": missing,
     }
 
 
@@ -1739,7 +1765,8 @@ class _StateReads:
 
     def _read_rows(self, name: str) -> dict:
         grouped: dict = {}
-        for row in getattr(self._ledger, name)():
+        read = getattr(self._ledger, name)
+        for row in read(joined=True) if name == "documents" else read():  # documents() leaves the joined out itself
             grouped.setdefault(row["company"], []).append(row)
         return grouped
 
@@ -1758,11 +1785,12 @@ class _StateReads:
     def payments(self, status=None, company=None) -> list:
         return self._filtered("payments", status, company)
 
-    def documents(self, company=None, month=None, kind=None, unsent_only=False, up_to_month=None) -> list:
+    def documents(self, company=None, month=None, kind=None, unsent_only=False, up_to_month=None, joined=False) -> list:
         return [
             r
             for r in self._filtered("documents", company=company)
-            if (not month or r["month"] == month)
+            if (joined or r["same_as"] is None)
+            and (not month or r["month"] == month)
             and (not kind or r["kind"] == kind)
             and (not unsent_only or r["sent_at"] is None)
             and (not up_to_month or r["month"] <= up_to_month)

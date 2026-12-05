@@ -1345,6 +1345,36 @@ def test_sync_history_can_be_explicitly_tracked(ledger, way):
     assert ledger.db.execute(f"SELECT status FROM {table}").fetchone()[0] == "open"
 
 
+@pytest.mark.parametrize("xml_total", ["119.00", "191.00"])  # the same reading, or one that disagrees
+def test_an_issued_history_invoice_read_from_a_pdf_is_tracked_for_its_total(ledger, xml_total):
+    assert run(ledger, archive_pdf(["Factura TEST-42", "Data emitere: 12.09.2026"])).history_issued == 1
+    history.track(ledger, "NORD", history.rows(ledger, "NORD")[0]["xml_sha"])
+    (row,) = ledger.issued_rows(company="NORD")
+    assert [row[k] for k in ("number", "total", "status")] == ["TEST-42", "119.00", "open"]
+    assert not history.rows(ledger, "NORD")
+    # its XML, spelled without the dash, stays history and never opens the same invoice a second time
+    run(ledger, ubl(number="TEST42", issue="2026-09-12", total=xml_total, client_cui="RO77777777"))
+    with pytest.raises(ValueError):
+        history.track(ledger, "NORD", history.rows(ledger, "NORD")[0]["xml_sha"])
+    assert [r["status"] for r in ledger.issued_rows(company="NORD")] == ["open"]
+
+
+def test_an_archived_invoice_never_reopens_beside_its_tracked_twin(ledger):
+    xml = ubl(number="TEST42", issue="2026-09-12", total="119.00", client_cui="RO77777777")
+    issued.store(ledger, "NORD", {"id": "8701"}, anaf_zip(xml))  # synced before the firm had a start date
+    inv, sha = efactura.invoice_from_zip(anaf_zip(xml))
+    run(ledger, xml)
+    with ledger.tx():
+        history_invoices.store(ledger, "NORD", "issued", inv, sha, Path(ledger.issued("8701")["raw_path"]))
+    history.archive_open(ledger, "NORD", "issued", ["8701"])
+    run(ledger, ubl(number="TEST-42", issue="2026-09-12", total="119.00", client_cui="RO77777777"))
+    twin = next(r for r in history.rows(ledger, "NORD") if r["number"] == "TEST-42")
+    history.track(ledger, "NORD", twin["xml_sha"])
+    with pytest.raises(ValueError):
+        history.track(ledger, "NORD", sha)
+    assert [r["status"] for r in ledger.issued_rows(company="NORD")].count("open") == 1
+
+
 def test_import_sets_start_while_sync_is_parsing(ledger, monkeypatch):
     ready, resume = threading.Event(), threading.Event()
     original = issued.invoice_from_zip

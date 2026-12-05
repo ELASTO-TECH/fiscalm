@@ -29,13 +29,17 @@ class Bank:
     id: str  # what fiscalm stores (integrations, config); never shown
     name: str  # what people read
     country: str  # ISO 3166 alpha-2, the IBAN's first two letters
-    iban_codes: tuple[str, ...]  # the IBAN's bank code (characters 5 to 8)
+    iban_codes: tuple[str, ...]  # the IBAN's bank code: characters 5 to 8, or 5 to 7 where the country's code has 3
     open_banking: tuple[tuple[str, str], ...] = ()  # (provider, the provider's name for this bank)
     statement_formats: tuple[str, ...] = ("camt053",)
     statement_senders: tuple[str, ...] = ()  # addresses its statement mails come from
     payment_file: str = ""  # its payment file format (payfiles.FORMATS id); "" when none: its payments are held
     short: str = ""  # how people abbreviate it, e.g. in the accountant's mail; the name when empty
     wording: Wording = Wording()  # its own lines' names in its PDF and CSV statements
+    statement_password: bool = False  # its PDF statements open only with the firm's password
+    # one account holds balances in several currencies, each with its own statement; a balance without account details
+    # of its own is the firm's through the account's IBAN (companies.balance_parts)
+    balances: bool = False
 
     @property
     def label(self) -> str:
@@ -72,6 +76,7 @@ CATALOGUE: tuple[Bank, ...] = (
             own_terminal_titles=("Plata la POS",),
             other_terminal_marks=("non-BT",),
         ),
+        statement_password=True,
     ),
     Bank("bcr", "BCR", "RO", ("RNCB",), ((_EB, "Banca Comerciala Romana"),)),
     Bank("brd", "BRD", "RO", ("BRDE",), ((_EB, "BRD"),)),
@@ -84,6 +89,8 @@ CATALOGUE: tuple[Bank, ...] = (
     # BRMA: the former Banca Românească's code, which Exim's accounts carry; EXIM: Eximbank's own
     Bank("exim", "Exim Banca Românească", "RO", ("BRMA", "EXIM"), ((_EB, "Exim Banca Românească"),)),
     Bank("revolut", "Revolut", "RO", ("REVO",), ((_EB, "Revolut"),)),
+    # Wise Europe SA: Belgian IBANs, bank codes 905 and 967; one statement PDF per balance, no password
+    Bank("wise", "Wise", "BE", ("905", "967"), statement_formats=("wise-pdf",), balances=True),
 )
 
 BY_ID: dict[str, Bank] = {b.id: b for b in CATALOGUE}
@@ -98,4 +105,4 @@ def for_iban(iban: str) -> Bank | None:
     s = re.sub(r"\s+", "", iban or "").upper()
     if len(s) < 8 or not s[:2].isalpha():
         return None
-    return _BY_CODE.get((s[:2], s[4:8]))
+    return _BY_CODE.get((s[:2], s[4:8])) or _BY_CODE.get((s[:2], s[4:7]))

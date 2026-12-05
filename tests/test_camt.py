@@ -656,4 +656,8 @@ def test_offline_scale_tick_reads_synthetic_inputs_without_money_changes(ledger,
     measured = tick_benchmark.run(ledger, datetime(2026, 10, 27, 9, 30), legacy_registry=legacy, mail_count=1)
     assert measured["mode"] == "shadow"
     assert measured["mail_messages"] == 1 and measured["receipt_extractions"] == 0
-    assert measured["external_connections"] == 0 and measured["pdf_subprocesses"] == 1
+    # the mailed PDF, and the 4 unsent uploads of one supplier and total, each read once for its invoice number
+    # (same_invoice keeps the reading, so no later tick reads them again)
+    assert measured["external_connections"] == 0 and measured["pdf_subprocesses"] == 5
+    kept = ledger.db.execute("SELECT count(*) FROM meta WHERE key LIKE 'invoice-number:%'").fetchone()[0]
+    assert kept == 4

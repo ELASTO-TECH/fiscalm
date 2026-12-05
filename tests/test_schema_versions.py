@@ -44,7 +44,7 @@ def test_fresh_schema_matches_dev_before_migrations(ledger):
     )
     # Core product schema, including removal of legacy mappings and per-firm account permissions; upgrades are checked separately.
     assert hashlib.sha256(json.dumps(rows).encode()).hexdigest() == (
-        "7322ceb557c616bf524ec1317ea809f61a49d009ed9b60b1b5f42d14498ce176"
+        "0e2b9936927a6c471e9c01f6820dc653ba2c7ad90eec7eda2eead7fcee204d0d"
     )
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='user_firms'").fetchone()
     assert m.read_version(ledger.path) == m.SCHEMA_VERSION
@@ -118,7 +118,9 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             "INSERT INTO documents(sha,company,month,kind,path,created_at) "
             "VALUES('synthetic-receipt','EXAMPLE','2026-01','receipt','/synthetic.jpg','2026-01-01')"
         )
-        if version > m.MIGRATIONS.index(m.receipt_headers):  # a picture a subscription CLI refused TRIES times
+        if (
+            m.MIGRATIONS.index(m.receipt_headers) < version <= m.MIGRATIONS.index(m.receipt_reads_retried)
+        ):  # refused TRIES times
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt',NULL,3,'2026-01-01')")
         db.execute(
             "INSERT INTO receipt_uploads VALUES('synthetic-receipt','phone','2026-01-01','jpg')"

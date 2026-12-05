@@ -166,14 +166,6 @@ def add_receipt(
             "month": existing["month"],
             "sent_at": existing["sent_at"],
         }
-    if amount and currency and doc_date:
-        dup = ledger.db.execute(
-            "SELECT path, sent_at FROM documents WHERE company=? AND amount=? AND currency=? AND doc_date=? "
-            "AND kind='receipt' AND sha!=?",  # an upload of these same bytes is taken over below, not a duplicate
-            (co.key, amount, currency, doc_date, digest),
-        ).fetchone()
-        if dup:
-            return {"status": "duplicate", "sha": digest, "same_as": dup["path"], "sent_at": dup["sent_at"]}
     ddate = datetime.strptime(doc_date, "%Y-%m-%d").date() if doc_date else None
     if month is None:
         if ddate is None:
@@ -188,8 +180,10 @@ def add_receipt(
     dest = dest_dir / f"{doc_date or month}_{safe_vendor}_{src.name}"
     if existing and (existing["source"] or "").startswith("upload:"):
         dest = Path(existing["path"])
-    if not dest.exists():
-        shutil.copy2(src, dest)
+        if not dest.exists():
+            shutil.copy2(src, dest)
+    else:
+        dest = _place(src, digest, [dest, dest.with_name(f"{dest.stem}_{digest}{dest.suffix}")])
     if not ledger.add_document(
         digest,
         co.key,
@@ -213,6 +207,20 @@ def add_receipt(
             "sent_at": kept["sent_at"],
         }
     return {"status": "added", "sha": digest, "company": co.key, "month": month, "path": str(dest), "issues": issues}
+
+
+def _place(src: Path, digest: str, names: list[Path]) -> Path:
+    """The first of `names` that holds exactly these bytes: one already there with them, or a new file created for them
+    (never an existing file of other bytes: two documents never share a path)."""
+    for dest in names:
+        try:
+            with dest.open("xb") as out, src.open("rb") as data:
+                shutil.copyfileobj(data, out)
+            return dest
+        except FileExistsError:
+            if sha256(dest) == digest:
+                return dest
+    raise DocRefused("another file already has this document's name")
 
 
 CURRENCIES = ("EUR", "USD", "RON", "GBP", "CHF", "HUF", "PLN", "CZK", "SEK", "NOK", "DKK", "BGN", "CAD", "AUD")

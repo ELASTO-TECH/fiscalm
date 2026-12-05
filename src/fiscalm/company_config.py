@@ -85,7 +85,7 @@ def _banks_status(L: Ledger, c, inboxes: bool) -> list[dict]:
 
     out = bank_connect.status(L, c, date.today(), all_banks=True, inboxes=inboxes)
     for b in out:
-        if (bank := banks.BY_ID.get(b["bank"])) and bank.reads_pdf:
+        if (bank := banks.BY_ID.get(b["bank"])) and bank.statement_password:
             b["statement_password"] = integrations.statement_instance(L, c.key, b["bank"]) is not None
     return out
 
@@ -150,7 +150,7 @@ def accounts_out(L: Ledger, c) -> list[dict]:
     return [
         dict(
             id=account_id(c.key, a.iban),
-            iban_last4=a.iban[-4:],
+            iban_last4=companies.account_tail(a.iban),
             currency=a.currency,
             bank=a.bank,
             bank_name=banks.BY_ID[a.bank].name if a.bank in banks.BY_ID else "",
@@ -502,4 +502,6 @@ def set_dates(
         f"company-account-dates {key} {account.currency} iban_last4={account.iban[-4:]} "
         f"opened={opened or '-'} retired={retired or '-'}"
     )
-    return dict(key=key, iban_last4=account.iban[-4:], opened=opened or None, retired=retired or None)
+    return dict(
+        key=key, iban_last4=companies.account_tail(account.iban), opened=opened or None, retired=retired or None
+    )

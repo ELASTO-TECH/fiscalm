@@ -3,6 +3,24 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.2.0 (2026-12-05)
+
+- Ledger schema 51, upgraded automatically at startup. Back up first.
+- Wise Business statements: PDFs (one per balance and month) or the month's ZIP, uploaded in
+  the app or with `fiscalm ingest`. Every balance, jars included, becomes an account of the
+  firm. A statement is imported only when its balances add up, every page is there and it covers
+  one whole month. Card payments reach the matchers; conversions, cashback and the firm's own
+  transfers never pay anything.
+- A month is complete only with the statement of every account the firm held, at every bank.
+  The report and Extrase lunare say which statement is still missing.
+- An invoice issued before the firm's start date can be tracked from the transaction sheet
+  (Urmărește încasarea), from its PDF too, and its payment linked right away. The same invoice
+  is never tracked twice.
+- A supplier's invoice and its receipt (same supplier, invoice number and total), whether added
+  by hand, mailed or uploaded, in either order, are one expense: the receipt shows as a second
+  file of the invoice and the accountant's pack holds the invoice once. Different invoices that
+  only share an amount stay apart.
+
 ## 0.1.10 (2026-11-30)
 
 - Uploaded till receipts fill their date, amount and shop whenever the reading passes the engine's

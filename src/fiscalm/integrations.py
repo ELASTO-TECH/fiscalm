@@ -695,7 +695,7 @@ def set_statement_password(L: Ledger, company: str, bank: str, password: str) ->
     two saves racing leave one setting, holding the password saved last, and that is the one statements are opened with.
     The new secret is a new file; files the row no longer names are deleted after the commit (see `update`)."""
     b = banks.BY_ID.get(bank)
-    if not b or not b.reads_pdf:
+    if not b or not b.statement_password:
         raise IntegrationError("Banca: una dintre băncile cu extrase PDF protejate prin parolă")
     field_ = next(f for f in KINDS["bank"].fields if f.key == "statement_password")
     value = _clean(KINDS["bank"], field_, password)

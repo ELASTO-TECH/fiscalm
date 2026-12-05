@@ -28,7 +28,7 @@ export type TransactionInvoiceChoice = { id: string; number: string; date: strin
   currency: string; partner: string | null; selected: boolean; position: number };
 export type TransactionChoiceRows = { partners: Partner; invoices: TransactionInvoiceChoice; selected: TransactionInvoiceChoice;
   proposed: TransactionInvoiceChoice;
-  payments: { id: string; payment: Payment }; receipts: CardInvoice };
+  payments: { id: string; payment: Payment }; receipts: CardInvoice; history: HistoryInvoice };
 /** What can be paged on its own; `proposed` comes only with the first bundle. */
 export type TransactionChoiceCollection = Exclude<keyof TransactionChoiceRows, "proposed">;
 export type TransactionChoices = { pages: { [K in keyof TransactionChoiceRows]?: Page<TransactionChoiceRows[K]> } };
@@ -422,6 +422,8 @@ export type Bank = {
   card: CardPayment[];
   efactura_suppliers: number;
   advances: { date: string; amount: string }[];
+  /** Accounts, at any bank, whose statement for the month is still to come: "USD 0001" (currency, last four). */
+  missing: string[];
 };
 
 export type ReportStatus = "preparing" | "ready" | "prepared" | "sent";
@@ -725,7 +727,8 @@ export const parts = (v: View): State[] => (isAll(v) ? v.parts : [v]);
 /** The name the app shows for a company's state (its key if the config has no name for it). */
 export const coName = (s: State): string => s.companies.find((c) => c.key === s.co)?.name ?? s.co;
 
-export type Done = { id: string; held: string };
+/** `partner`: history-track's newly tracked invoice's partner. */
+export type Done = { id: string; held: string; partner?: string | null };
 
 /** Integrări (GET api/integrations): what can be added, and what is configured. Secrets only as set or not set. */
 export type IntegrationField = {

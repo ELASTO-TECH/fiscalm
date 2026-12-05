@@ -118,7 +118,7 @@ describe("state signs", () => {
   it("Tranzacții, Extrase lunare: a statement whose totals agree =, totals that differ ≠, unread, unchecked or missing none", async () => {
     const s = bare();
     const bank = (x: Partial<Bank>): Bank => ({ statement: true, error: null, balanced: null, card: [], efactura_suppliers: 0,
-      advances: [], ...x });
+      advances: [], missing: [], ...x });
     const report = s.reports[0];
     const cases: [string, Bank, string][] = [
       ["2026-05", bank({ balanced: true }), "="],
@@ -126,6 +126,7 @@ describe("state signs", () => {
       ["2026-07", bank({ balanced: null }), ""],
       ["2026-08", bank({ error: "format" }), ""],
       ["2026-09", bank({ statement: false }), ""],
+      ["2026-10", bank({ balanced: true, missing: ["USD 0001"] }), ""],
     ];
     s.reports = cases.map(([month, b]) => ({ ...report, month, bank: b }));
     at("?co=NORD&tab=tranzactii");
@@ -134,6 +135,7 @@ describe("state signs", () => {
     const month = (m: string) => row(within(card).getByText(cap(luna(m))));
     for (const [m, , want] of cases) expect(sign(month(m)), m).toBe(want);
     expect(month("2026-06").querySelector(".ic.g")).toHaveClass("ne");
+    expect(month("2026-10")).toHaveTextContent("Mai lipsește extrasul pentru USD ••••0001");
   });
 });
 

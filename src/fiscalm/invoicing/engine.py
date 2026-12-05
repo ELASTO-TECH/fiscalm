@@ -562,7 +562,7 @@ def seller_account(L: Ledger, company: str, profile: dict) -> dict:
     if not isinstance(profile, dict) or not isinstance(profile.get("iban"), str) or not profile["iban"].strip():
         return profile  # _party says what is missing
     account = companies.get(company, L=L).account(profile["iban"])
-    if not account or account.retired:
+    if not account or account not in companies.get(company, L=L).payable_accounts:
         raise InvoiceError(NOT_AN_ACCOUNT)
     return profile | {"iban": account.iban, "bank": _bank_name(account.bank, profile)}
 
@@ -584,7 +584,7 @@ def issuing_account(L: Ledger, company: str, seller: dict, iban: str | None = No
     from fiscalm import companies
 
     account = companies.get(company, L=L).account(iban or seller.get("iban", ""))
-    if not account or account.retired:
+    if not account or account not in companies.get(company, L=L).payable_accounts:
         raise InvoiceError(ACCOUNT_GONE)
     own = account.iban == companies.normalize_iban(seller.get("iban", ""))
     bank = _bank_name(account.bank, seller if own else {})
@@ -602,7 +602,7 @@ def account_choices(L: Ledger, company: str, seller: dict) -> dict:
 
     own = companies.normalize_iban(seller.get("iban", ""))
     named = [
-        (a, _bank_name(a.bank, seller if a.iban == own else {})) for a in companies.get(company, L=L).current_accounts
+        (a, _bank_name(a.bank, seller if a.iban == own else {})) for a in companies.get(company, L=L).payable_accounts
     ]
     accounts = [(a, bank) for a, bank in named if bank]
     by_currency = {a.currency: a.iban for a, _ in reversed(accounts)} | {

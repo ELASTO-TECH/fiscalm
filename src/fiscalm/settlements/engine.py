@@ -784,11 +784,14 @@ def bank_evidence(L: Ledger, company: str, *, months: set[str] | None = None) ->
             raise SettlementError("statement_unavailable")
         csv_account = csv_evidence(d["path"], root) if data[0].endswith(".csv") else None
         actual_sha = statement_identity(data[1], csv_account)
-        # CAMT is stored unchanged; PDFs have a separate decrypted-copy digest.
-        expected_sha = L.get_meta("statement_stored_sha:" + d["sha"]) if data[1].startswith(b"%PDF-") else d["sha"]
+        # What the ledger recorded decides the checksum, never the file: a statement stored as it came (CAMT, MT940,
+        # CSV, a Wise PDF) is named by its digest; a BT PDF is a decrypted copy with its own digest kept apart.
+        as_came = Path(d["path"]).stem == d["sha"]
+        bt = not as_came and data[1].startswith(b"%PDF-")
+        expected_sha = L.get_meta("statement_stored_sha:" + d["sha"]) if bt else d["sha"]
         if expected_sha and actual_sha != expected_sha:
             raise SettlementError("statement_unavailable")
-        if data[1].startswith(b"%PDF-"):
+        if bt:
             try:
                 text = pdf_text(data[1])
             except RuntimeError as exc:

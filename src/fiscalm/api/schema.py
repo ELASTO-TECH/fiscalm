@@ -209,7 +209,12 @@ def schemas() -> dict:
             "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when "
             "it is read, waits for its reading, or was already read or tried in full (no configuration reads it again).",
         },
-        "files": array(obj(strings("id", "type"))),
+        "files": {
+            **array(obj(strings("id", "type"))),
+            "description": "The document's own file first, then the files of documents of the same supplier invoice "
+            "(its receipt beside its invoice: same supplier, invoice number and total), which are not listed or packed "
+            "on their own (same_invoice).",
+        },
         "mail": {"anyOf": [obj({**strings("sender", "subject"), **nullable("date", "number")}), {"type": "null"}]},
     }
     bank = obj(
@@ -231,6 +236,11 @@ def schemas() -> dict:
             ),
             "efactura_suppliers": INTEGER,
             "advances": array(obj({"date": STRING, "amount": MONEY})),
+            "missing": {
+                **array(STRING),
+                "description": "Accounts, at any bank, whose statement for the month is still to come once one "
+                'statement arrived ("USD 0001": currency and last four); a month with no movement owes it too.',
+            },
         }
     )
     stale = {
@@ -1085,6 +1095,7 @@ def schemas() -> dict:
         "proposed": ref("TransactionInvoiceChoice"),
         "payments": obj({"id": STRING, "payment": ref("PaymentRow")}),
         "receipts": ref("State/properties/documents/items"),
+        "history": ref("State/properties/history/items"),
     }
     choice_pages = obj(
         {
@@ -1107,8 +1118,10 @@ def schemas() -> dict:
         "Payment page IDs are keyed opaque identifiers; raw item_id is private and never appears in a cursor. "
         "receipts lists, for a debit only, the firm's uploaded files with no amount yet (held, unsent, without an "
         "invoice), in the documents order: the bon a person may name for it with tx-receipt. "
+        "history lists, for a credit only, the partner's issued history invoices (dated before the start date) in the "
+        "transaction's currencies, by date then number: never collected as they are; history-track opens one. "
         "q is an accent-insensitive display-text substring (maximum 200 characters); it excludes private payment keys. "
-        "partner applies only to invoices or the initial bundle; selected always uses the current link's partner. "
+        "partner applies only to invoices, history or the initial bundle; selected always uses the current link's partner. "
         "Only the initial bundle has proposed: at most the one open invoice of either partner whose number the bank details "
         "name, when the transaction equals its remaining amount in its currency (never for an explained transaction); "
         "else the open invoices of an AI proposal whose remaining amounts add up to the transaction in one currency. "

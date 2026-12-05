@@ -301,7 +301,7 @@ export async function getPaymentFile(id: number, signal?: AbortSignal): Promise<
 }
 
 export type UserAction = "user-create" | "user-update" | "user-disable" | "user-enable" | "user-unlock" | "user-setup-link" | "user-reset" | "session-close";
-export type Action = "upload-assign" | "document-correct" | "mode-switch" | UserAction | "history-review" | "emag-refund" | "emag-resolve" | "mark-paid" | "reopen" | "withdraw" | "pack-prepare" | "pack-sent" | "pack-unsent" | "check" | "mail-answer"
+export type Action = "upload-assign" | "document-correct" | "mode-switch" | UserAction | "history-review" | "history-track" | "emag-refund" | "emag-resolve" | "mark-paid" | "reopen" | "withdraw" | "pack-prepare" | "pack-sent" | "pack-unsent" | "check" | "mail-answer"
   | "settlement-confirm" | "settlement-withdraw" | "settlement-format-delete" | "settlement-format-senders" | "issued-mark" | "issued-unmark" | "resolve-debit" | "mail-proof" | "credit-pick" | "card-owner" | "tx-link" | "tx-unlink" | "tx-await" | "tx-receipt" | "memory-forget" | ProductAction | ConfigAction;
 export type ProductAction = "product-add" | "product-update" | "product-archive" | "product-delete";
 
@@ -362,9 +362,10 @@ export async function postLogo(co: Co, file: File, type: "image/png" | "image/jp
 }
 
 /** The type the engine reads a statement as, from its name: it checks the content agrees. */
-export type StatementType = "application/pdf" | "application/xml" | "text/plain" | "text/csv";
+export type StatementType = "application/pdf" | "application/xml" | "text/plain" | "text/csv" | "application/zip";
 export const statementType = (f: File): StatementType | null =>
   /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? "application/pdf"
+    : /\.zip$/i.test(f.name) || /zip/.test(f.type) ? "application/zip"
     : /\.xml$/i.test(f.name) || /xml$/.test(f.type) ? "application/xml"
       : /\.(sta|mt940|940|txt)$/i.test(f.name) ? "text/plain"
         : /\.csv$/i.test(f.name) || f.type === "text/csv" ? "text/csv" : null;

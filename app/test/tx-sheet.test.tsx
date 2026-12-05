@@ -53,7 +53,7 @@ it.each([false, true])("keeps transaction detail and choice fixtures equal to co
   const full = manyInvoices(explained), q = { kind: "transaction", id: POPESCU };
   const actual = fixtureDetailData(full, "transaction", POPESCU), expected = detailResult(full, q);
   expect(actual.transaction).toEqual(expected.transaction); expect(actual.related).toEqual(expected.related);
-  for (const collection of ["partners", "invoices", "payments", "selected", "receipts"] as const) {
+  for (const collection of ["partners", "invoices", "payments", "selected", "receipts", "history"] as const) {
     const cursor = expected.transaction.choices[collection].total > 50 ? "50" : "";
     expect(fixtureTransactionChoicesData(full, { id: POPESCU, collection, cursor })).toEqual(choicesResult(full, { id: POPESCU, collection, cursor }));
   }
@@ -588,4 +588,28 @@ it.each(["NORD", "personal"])("asks for an unknown card owner without confirming
   await waitFor(() => expect(fake.posts().map((c) => [c.url, c.body])).toEqual([
     ["/web/api/card-owner", { co: "NORD", tx: NIMBUS, owner }],
   ]));
+});
+
+it("offers the payer's invoices from history to track and says where an older invoice is imported", async () => {
+  const s0 = fixture(), old = s0.history.filter((r) => r.direction === "issued" && !r.credit_note), tracked = deferred<Response>();
+  s0.transactions.rows.find((r) => r.id === POPESCU)!.partner = old[0].partner;
+  s0.issued = s0.issued.filter((r) => r.partner !== old[0].partner); // nothing of theirs is open
+  at(`?co=NORD&tab=tranzactii&tx=${POPESCU}`);
+  const api = renderApp({ state: () => json(summaryResult(s0)), detail: (url) => json(detailResult(s0, query(url))),
+    transactionChoices: (url) => json(choicesResult(s0, query(url))), onPost: () => tracked.promise });
+  const s = await sheet();
+  expect(s.getByText(/^Clientul nu are facturi de încasat în lei\./)).toHaveTextContent(
+    "Clientul nu are facturi de încasat în lei. Importă facturi emise înainte de fiscalm (XML sau PDF) în Facturi anterioare.");
+  expect(s.getByRole("link", { name: "Facturi anterioare" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#hist-NORD");
+  const tracks = s.getAllByRole("button", { name: "Urmărește încasarea" });
+  expect(tracks).toHaveLength(old.length);
+  await userEvent.click(tracks[0]);
+  await waitFor(() => expect(api.posts()).toHaveLength(1));
+  // no other payer can be chosen while the answer is pending: it selects the tracked invoice's partner
+  expect(s.getByRole("combobox", { name: "Plătitor" })).toBeDisabled();
+  await act(async () => tracked.resolve(json({ ok: true, message: "Încasarea este urmărită.", done: { partner: "NORD.issued-9001" } })));
+  expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/history-track", { co: "NORD", sha: old[0].id.replace("history:", "") }]]);
+  // the sheet stays to link the payment and reads the invoices again, under the tracked invoice's partner
+  await waitFor(() => expect(api.calls.filter((c) => c.url.includes("collection=invoices") && c.url.includes("partner=NORD.issued-9001"))).not.toHaveLength(0));
+  expect(s.getByRole("combobox", { name: "Plătitor" })).toHaveValue("NORD.issued-9001");
 });

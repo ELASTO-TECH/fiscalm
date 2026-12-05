@@ -279,19 +279,19 @@ describe("Tranzacții", () => {
     expect(api.posts()).toEqual([]);
   });
 
-  it("uploads a statement from Încarcă: the file as it is, for that company, no bank named, and says what the engine answered", async () => {
+  it.each([["extras.xml", "text/xml", "application/xml"], ["statement_2026-10.zip", "application/zip", "application/zip"]])("uploads a statement from Încarcă (%s): the file as it is, for that company, no bank named, and says what the engine answered", async (name, declared, sent) => {
     at("?co=NORD&tab=tranzactii");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], has_ron_account: true, iban_last4: "0001", accounts: [
       { id: "acc5", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania", pays: true, retired: null, opened: null, statement_senders: ["EmailExtrase@btrl.ro"], last_statement: null }] };
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => json({ ok: true, message: "Extrasul a fost încărcat.", next: null, done: { status: "added" }, state: null }) });
     const input = (await openUpload("Încarcă extras"))!;
-    const file = new File(["<Document/>"], "extras.xml", { type: "text/xml" });
+    const file = new File(["<Document/>"], name, { type: declared });
     await userEvent.upload(input, file);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     const post = api.posts()[0];
     expect(post.url).toBe("/web/api/statement-upload?co=NORD");
-    expect(post.type).toBe("application/xml");
+    expect(post.type).toBe(sent);
     // the answer stays beside the button, in the sheet, until the next upload
     expect(await within(p.getByRole("dialog", { name: "Încarcă" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
   });
@@ -341,7 +341,7 @@ describe("Tranzacții", () => {
     const { api } = await page({ companies: () => json(cfg) });
     const input = (await openUpload("Încarcă extras"))!;
     await userEvent.upload(input, new File(["x"], "poza.png", { type: "image/png" }), { applyAccept: false });
-    expect(await within(screen.getByRole("dialog", { name: "Încarcă" })).findByRole("alert")).toHaveTextContent("Se acceptă extrase PDF, CAMT (XML), MT940 sau CSV.");
+    expect(await within(screen.getByRole("dialog", { name: "Încarcă" })).findByRole("alert")).toHaveTextContent("Se acceptă extrase PDF, CAMT (XML), MT940, CSV sau arhiva ZIP de extrase Wise.");
     expect(api.posts()).toHaveLength(0);
   });
 

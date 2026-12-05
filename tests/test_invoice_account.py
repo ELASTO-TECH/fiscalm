@@ -34,10 +34,22 @@ def series_next(L):
     return L.db.execute("SELECT next_number FROM invoice_series WHERE company='NORD' AND code='TEST'").fetchone()[0]
 
 
-@pytest.mark.parametrize("iban,retired", [(STUDIO9_RON, False), ("RO00ZZZZ0000000000000001", False), (NORD_EUR, True)])
+WISE = "BE42905000000001"
+
+
+@pytest.mark.parametrize(
+    "iban,retired",
+    [(STUDIO9_RON, False), ("RO00ZZZZ0000000000000001", False), (NORD_EUR, True), (WISE + "USD", False)],
+)
 def test_an_iban_that_isnt_the_companys_current_account_is_refused(ledger, monkeypatch, iban, retired):
+    """...nor a Wise balance kept under its account's IBAN: an invoice never asks to be paid into one."""
     if retired:
         retire(monkeypatch, iban, "2026-10-01")
+    if iban.startswith(WISE):
+        nord = companies.get("NORD")
+        added = (companies.Account(WISE, "EUR", "wise"), companies.Account(iban, "USD", "wise", opened="2026-10"))
+        set_firm("NORD", dataclasses.replace(nord, accounts=nord.accounts + added))
+        assert iban not in [a["iban"] for a in invoicing_api.workspace(ledger, "NORD", "2026-11-03")["accounts"]]
     with pytest.raises(i.InvoiceError, match="trebuie să fie un cont al firmei"):
         i.save_seller(ledger, "NORD", PARTY | {"iban": iban})
     assert not ledger.db.execute("SELECT 1 FROM invoice_sellers").fetchone()

@@ -12,6 +12,7 @@
   "user-setup-link": "local",
   "user-reset": "local",
   "session-close": "local",
+  "history-track": "local",
   "history-review": "local",
   "setup-card-dismiss": "local",
   "setup-card-show": "local",

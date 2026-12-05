@@ -44,6 +44,7 @@ def test_each_bank_has_its_published_iban_codes():
         "otp": ("OTPV",),
         "exim": ("BRMA", "EXIM"),
         "revolut": ("REVO",),
+        "wise": ("905", "967"),  # Belgian bank codes have three digits
     }
     assert banks.for_iban("RO00BRMA0000000000000001").id == "exim"
 
@@ -52,7 +53,7 @@ def test_every_catalogue_row_is_usable():
     assert len({b.id for b in banks.CATALOGUE}) == len(banks.CATALOGUE)
     for b in banks.CATALOGUE:
         assert b.name and len(b.country) == 2 and b.iban_codes and b.statement_formats
-        assert all(code.isalnum() and len(code) == 4 for code in b.iban_codes)
+        assert all(code.isalnum() and len(code) == (3 if b.country == "BE" else 4) for code in b.iban_codes)
         assert all(provider and name for provider, name in b.open_banking)
     bt = banks.BY_ID["bt"]
     assert "bt-allmerge-pdf" in bt.statement_formats and bt.payment_file == "btgo-csv"
