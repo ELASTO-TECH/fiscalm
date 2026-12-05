@@ -1085,6 +1085,7 @@ def schemas() -> dict:
         "proposed": ref("TransactionInvoiceChoice"),
         "payments": obj({"id": STRING, "payment": ref("PaymentRow")}),
         "receipts": ref("State/properties/documents/items"),
+        "history": ref("State/properties/history/items"),
     }
     choice_pages = obj(
         {
@@ -1107,8 +1108,10 @@ def schemas() -> dict:
         "Payment page IDs are keyed opaque identifiers; raw item_id is private and never appears in a cursor. "
         "receipts lists, for a debit only, the firm's uploaded files with no amount yet (held, unsent, without an "
         "invoice), in the documents order: the bon a person may name for it with tx-receipt. "
+        "history lists, for a credit only, the partner's issued history invoices (dated before the start date) in the "
+        "transaction's currencies, by date then number: never collected as they are; history-track opens one. "
         "q is an accent-insensitive display-text substring (maximum 200 characters); it excludes private payment keys. "
-        "partner applies only to invoices or the initial bundle; selected always uses the current link's partner. "
+        "partner applies only to invoices, history or the initial bundle; selected always uses the current link's partner. "
         "Only the initial bundle has proposed: at most the one open invoice of either partner whose number the bank details "
         "name, when the transaction equals its remaining amount in its currency (never for an explained transaction); "
         "else the open invoices of an AI proposal whose remaining amounts add up to the transaction in one currency. "

@@ -175,14 +175,16 @@ function Covered({ t, link }: { t: Transaction; link: TxLink }) {
 }
 
 /** Options are replaced page by page; the parent retains only explicitly selected records. */
-function Covers({ initial, initialPartner, picked, payment, partner, t, currency, disabled, onPick, onPay }: {
+function Covers({ initial, initialPartner, picked, payment, partner, t, currency, disabled, fresh, onPick, onPay, onTracked }: {
   initial: TransactionChoices["pages"]; initialPartner: string; picked: string[]; payment: string; partner: string;
-  t: Transaction; currency?: string; disabled: boolean; onPick: (row: TransactionInvoiceChoice) => void;
-  onPay: (row: TransactionChoiceRows["payments"]) => void;
+  t: Transaction; currency?: string; disabled: boolean; fresh: boolean; onPick: (row: TransactionInvoiceChoice) => void;
+  onPay: (row: TransactionChoiceRows["payments"]) => void; onTracked: (partner?: string) => void;
 }) {
   const s = useCompany();
   const [q, setQ] = useState(""), [payQ, setPayQ] = useState("");
-  const offered = useChoicePage(t.id, "invoices", !q && partner === initialPartner ? initial.invoices : undefined, q, partner, !partner);
+  // after an invoice from history is tracked, the sheet's first pages are stale: both lists are read again
+  const first = partner === initialPartner && !fresh;
+  const offered = useChoicePage(t.id, "invoices", !q && first ? initial.invoices : undefined, q, partner, !partner);
   const prepared = useChoicePage(t.id, "payments", !payQ ? initial.payments : undefined, payQ);
   // none of exactly this amount: the section stays hidden, a search over the whole file finds one paid with a fee
   const [look, setLook] = useState(false);
@@ -192,13 +194,14 @@ function Covers({ initial, initialPartner, picked, payment, partner, t, currency
     <ChoiceSearch id="tx-invoice-search" label="Caută facturile" total={offered.total} value={q} onChange={setQ} />
     <PageNav page={offered} label="Facturi" />
     {!partner ? <p className={noteLeftStyle}>Alege partenerul.</p>
-      : !offered.loading && !offered.error && !offered.total ? <p className={noteLeftStyle}>Partenerul nu are facturi deschise în {curOf(t.currency)}.</p> : null}
+      : !offered.loading && !offered.error && !offered.total && !q ? <Missing t={t} /> : null}
     {offered.data.map((r) => <Label key={r.id} className={transactionChoiceStyle} htmlFor={`tx-i-${r.id}`}>
       <Input id={`tx-i-${r.id}`} type="checkbox" checked={picked.includes(r.id) && !payment} onChange={() => onPick(r)}
         disabled={!!currency && currency !== r.currency} />
       <span className="min-w-0 flex-1 wrap-anywhere">{`Factura ${r.number}${r.date ? `, ${dm(r.date, s.today)}` : ""}`}</span>{" "}
       <span className="ml-auto shrink-0 text-xs text-muted tabular-nums">{`${cents(r.left) !== cents(r.total) ? "rest " : ""}${lei(r.left)} ${curOf(r.currency)}`}</span>
     </Label>)}
+    {t.direction === "credit" && partner ? <Earlier t={t} partner={partner} first={first ? initial.history : undefined} onTracked={onTracked} /> : null}
     {!prepared.total && !payQ && !look && searchable && !prepared.loading
       ? <p className="mt-3"><Button type="button" className="btn g" onClick={() => setLook(true)}>Caută o plată pregătită</Button></p> : null}
     {prepared.total || payQ || look ? <><p className="mt-5 mb-3 text-base font-semibold">Plăți pregătite</p>
@@ -210,6 +213,45 @@ function Covers({ initial, initialPartner, picked, payment, partner, t, currency
         <span className="ml-auto shrink-0 text-xs text-muted tabular-nums">{`${lei(row.payment.amount)} lei`}</span>
       </Label>)}</> : null}
   </fieldset>;
+}
+
+/** No open invoice of the partner in the transaction's currency: what is missing and, for a credit, where an invoice
+ * issued before fiscalm comes in (Setări › Firme, Facturi anterioare: SPV XML or PDF). */
+function Missing({ t }: { t: Transaction }) {
+  const s = useCompany();
+  const manage = useCan("manage_firms");
+  if (t.direction !== "credit") return <p className={noteLeftStyle}>{`Partenerul nu are facturi deschise în ${curOf(t.currency)}.`}</p>;
+  return <p className={`${noteLeftStyle} [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
+    {`Clientul nu are facturi de încasat în ${curOf(t.currency)}. `}
+    {manage ? <>Importă facturi emise înainte de fiscalm (XML sau PDF) în{" "}
+      <L to={{ co: s.co, tab: "setari", sec: "firme" }} at={`hist-${s.co}`}>Facturi anterioare</L>.</>
+      : "Facturile emise înainte de fiscalm le importă un administrator."}
+  </p>;
+}
+
+/** The partner's invoices from history (before the start date) in the credit's currency: never collected as they are.
+ * A person who manages firms opens one for its full total (`history-track`); it then shows above, like any open
+ * invoice, and the payments already received are linked to it one by one. */
+function Earlier({ t, partner, first, onTracked }: {
+  t: Transaction; partner: string; first?: TransactionChoices["pages"]["history"]; onTracked: (partner?: string) => void;
+}) {
+  const s = useCompany();
+  const { run, busy } = useApp();
+  const manage = useCan("manage_firms");
+  const rows = useChoicePage(t.id, "history", first, "", partner);
+  if (!rows.total) return null;
+  return <section aria-labelledby="tx-history" className="mt-5">
+    <p id="tx-history" className="mb-1 text-base font-semibold">Facturi din istoric</p>
+    <p className={`${noteLeftStyle} mb-3`}>{manage ? "Nu se încasează până nu le urmărești. Devin de încasat pentru suma integrală."
+      : "Nu se încasează. Doar un administrator poate urmări încasarea."}</p>
+    <PageNav page={rows} label="Facturi din istoric" />
+    <div className="grid gap-2">{rows.data.map((r) => <div key={r.id} className="flex items-center justify-between gap-3 rounded-control bg-inset px-3 py-2">
+      <div className="min-w-0"><p className="wrap-anywhere">{`Factura ${r.number}`}</p>
+        <p className="text-xs text-muted tabular-nums">{`${dm(r.issue_date, s.today)}, ${lei(r.total)} ${curOf(r.currency)}`}</p></div>
+      {manage ? <Button type="button" className="btn g shrink-0" disabled={busy} onClick={() => void run(s.co, () => post("history-track",
+        { co: s.co, sha: r.id.replace(/^history:/, "") }), undefined, (res) => { if (res.ok) onTracked(res.done?.partner ?? undefined); return false; })}>Urmărește încasarea</Button> : null}
+    </div>)}</div>
+  </section>;
 }
 
 /** The amounts side by side and, when they differ, what the difference is: only the reasons the engine says fit it. */
@@ -271,6 +313,7 @@ function LinkForm({ t, link, onDone, onCancel }: {
   const [reason, setReason] = useState<Reason | "">(link?.kind === "documents" ? (link.reason as Reason | null) ?? "" : "");
   const [note, setNote] = useState(link?.kind === "documents" ? link.note : "");
   const [keep, setKeep] = useState(false);
+  const [tracked, setTracked] = useState(0); // invoices from history tracked from this form: its lists are read again
   const credit = t.direction === "credit", by = keyFor(t, "documents", "");
   // a card's original amount by its size, as the engine reads it (links.plan)
   const amountIn = (c: string) => t.currency === c ? t.amount : t.orig?.currency === c ? t.orig.amount.replace("-", "") : null;
@@ -288,7 +331,7 @@ function LinkForm({ t, link, onDone, onCancel }: {
     <fieldset><legend>{credit ? "Plătitor" : "Beneficiar"}</legend>
       <ChoiceSearch id="tx-partner-search" label="Caută partenerul" total={partners.total} value={q} onChange={setQ} />
       <PageNav page={partners} label="Parteneri" />
-      <Select id="tx-partner" aria-label={credit ? "Plătitor" : "Beneficiar"} value={partner} disabled={!readySelection} onChange={(e) => {
+      <Select id="tx-partner" aria-label={credit ? "Plătitor" : "Beneficiar"} value={partner} disabled={!readySelection || busy} onChange={(e) => {
         setPartner(e.target.value); setPartnerChoice(partners.data.find((p) => p.id === e.target.value)); setChosen([]);
       }}>
         <option value="">Alege partenerul</option>
@@ -298,7 +341,11 @@ function LinkForm({ t, link, onDone, onCancel }: {
       {credit ? null : <p className="mt-3"><L to={{ p: NEW }}>Furnizor nou</L></p>}
     </fieldset>
     {!readySelection ? <PageNav page={restored} /> : null}
-    <Covers key={partner} initial={initial} initialPartner={initialPartner} picked={chosen.map((r) => r.id)} payment={payment?.id ?? ""}
+    <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={(p) => {
+      // a private client's partner follows the invoice's new row: select it, keeping the name shown
+      if (p && p !== partner) { setPartner(p); setChosen([]); }
+      setTracked((n) => n + 1);
+    }} initial={initial} initialPartner={initialPartner} picked={chosen.map((r) => r.id)} payment={payment?.id ?? ""}
       partner={partner} t={t} currency={chosen[0]?.currency} disabled={!readySelection}
       onPick={(row) => { setPayment(null); setChosen((old) => (old.some((r) => r.id === row.id) ? old.filter((r) => r.id !== row.id) : [...old, row]).sort((a, b) => a.position - b.position)); }}
       onPay={(row) => { setChosen([]); setPayment(payment?.id === row.id ? null : row); }} />

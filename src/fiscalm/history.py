@@ -429,22 +429,36 @@ def _track_credits(L: Ledger, company: str, way: str, target: dict) -> None:
         (issued.store if way == "issued" else efactura.store_locked)(L, company, msg, raw, track_history=True)
 
 
-def track(L: Ledger, company: str, sha: str) -> None:
-    """Owner claims an old invoice is unpaid, never that it has been paid."""
+def track(L: Ledger, company: str, sha: str) -> str:
+    """Owner claims an old invoice is unpaid, never that it has been paid: it opens for its full total, and what was
+    already collected comes only from statement credits linked to it. An issued invoice, from its XML or a reviewed
+    PDF, opens as an unpaid list would open it (_promotion_source); a received one needs its XML. Returns the
+    tracked row's message id."""
+    row = next((r for r in rows(L, company) if r["xml_sha"] == sha), None)
+    if not row or row["doc_type"] != "invoice" or (row["pdf"] and row["direction"] != "issued"):
+        raise ValueError("Choose a history invoice.")
+    if row["direction"] == "issued":
+        source = _promotion_source(L, company, row)  # files are read before the write lock
+        with pay_lock(), L.tx():
+            now = next((r for r in rows(L, company, "issued") if r["xml_sha"] == sha), None)
+            if now is None or any(now[k] != row[k] for k in ("number", "issue_date", "total", "currency")):
+                raise ValueError("The history invoice changed; nothing changed.")
+            if not _store_promotion(L, company, source):
+                raise ValueError("The invoice is already tracked; nothing changed.")
+        return L.get_meta(f"history_archived:{company}:issued:{sha}") or import_id("issued", source["xml_sha"])
     with pay_lock(), L.tx():
-        row = next((r for r in rows(L, company) if r["xml_sha"] == sha), None)
-        if not row or row["pdf"] or row["doc_type"] != "invoice":
-            raise ValueError("Choose an XML history invoice.")
-        way = row["direction"]
+        row = next((r for r in rows(L, company, "received") if r["xml_sha"] == sha and not r["pdf"]), None)
+        if row is None:
+            raise ValueError("Choose a history invoice.")
         raw = _history_xml(L, company, row)
-        _track_credits(L, company, way, row)
-        mid = L.get_meta(f"history_archived:{company}:{way}:{sha}")
+        _track_credits(L, company, "received", row)
+        mid = L.get_meta(f"history_archived:{company}:received:{sha}")
         if mid:
-            L.reopen_history_twin(company, way, mid, sha)
-            return
-        msg = {"id": import_id(way, sha), "id_solicitare": IMPORTED}
-        store = issued.store if way == "issued" else efactura.store_locked
-        store(L, company, msg, raw, track_history=True)
+            L.reopen_history_twin(company, "received", mid, sha)
+            return mid
+        msg = {"id": import_id("received", sha), "id_solicitare": IMPORTED}
+        efactura.store_locked(L, company, msg, raw, track_history=True)
+        return msg["id"]
 
 
 def _history_path(company: str, issue_date: str, sha: str) -> Path:
@@ -522,8 +536,24 @@ def _promotion_source(L: Ledger, company: str, row: dict) -> dict:
     return dict(raw=raw, xml_sha=sha, invoice=inv, issue_date=inv.issue_date, read_size=len(original) + len(xml))
 
 
+def _tracked_twin(L: Ledger, company: str, inv: Invoice) -> bool:
+    """The firm already tracks an invoice with this number (any spelling: a PDF read 'AB-0042', the XML 'AB0042')
+    and date, whatever amount it was read with: one invoice is never owed twice, and amounts that disagree are not
+    settled by opening a second debt."""
+    return any(
+        history_pdf.number_key(r["number"]) == history_pdf.number_key(inv.number)
+        for r in L.db.execute(
+            "SELECT number FROM issued WHERE company=? AND issue_date=? AND doc_type='invoice' "
+            "AND status!='duplicate' AND parse_error IS NULL",
+            (company, inv.issue_date),
+        )
+    )
+
+
 def _store_promotion(L: Ledger, company: str, source: dict) -> bool:
     inv = source["invoice"]
+    if _tracked_twin(L, company, inv):  # before an archived row reopens too: an archived row is 'duplicate'
+        return False
     _track_credits(
         L, company, "issued", {"number": inv.number, "party_tax_id": inv.buyer_tax_id, "currency": inv.currency}
     )
@@ -531,7 +561,7 @@ def _store_promotion(L: Ledger, company: str, source: dict) -> bool:
     if archived:
         L.reopen_history_twin(company, "issued", archived, source["xml_sha"])
         return True
-    if already_issued(L.db, company, source["invoice"], source["xml_sha"]):
+    if already_issued(L.db, company, inv, source["xml_sha"]):
         return False
     msg = {
         "id": import_id("issued", source["xml_sha"]),

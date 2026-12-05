@@ -12,6 +12,7 @@
   "user-setup-link": "manage_users",
   "user-reset": "manage_users",
   "session-close": "manage_users",
+  "history-track": "manage_firms",
   "history-review": "manage_firms",
   "setup-card-dismiss": "manage_firms",
   "setup-card-show": "manage_firms",
