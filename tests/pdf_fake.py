@@ -1,4 +1,4 @@
-"""Minimal one-page text PDFs that pdftotext reads: synthetic invoices and BT statements for tests."""
+"""Minimal one-page text PDFs that pdftotext reads: synthetic invoices, BT and Wise statements for tests."""
 
 from __future__ import annotations
 
@@ -88,4 +88,66 @@ def bt_statement(
             page.Contents = pdf.make_stream(text.encode())
         crypt = pikepdf.Encryption(owner="synthetic-owner", user=password, R=6) if password else False
         pdf.save(path, encryption=crypt)
+    return path
+
+
+def wise_statement(path, holder: str, period: tuple[str, str], currency: str, opening, moves, *, iban=None, jar=None):
+    """A synthetic Wise statement PDF of one balance, laid out as pdftotext reads Wise's: issuer block, title, period,
+    holder (with the IBAN beside it when given), closing balance, then the lines newest first with the balance after
+    each. `moves`: oldest first, (day as "5 October 2026", description, signed Decimal, details after the day)."""
+    return _pages(path, [wise_page(holder, period, currency, opening, moves, iban=iban, jar=jar)])
+
+
+def wise_page(holder, period, currency, opening, moves, *, iban=None, jar=None) -> list[str]:
+    def right(text: str, value: str, end: int) -> str:
+        return text.ljust(end - len(value)) + value
+
+    name = f"'{jar}' {currency}" if jar else currency
+    tz = " [GMT+02:00]"
+    lines = ["  Wise Europe SA", "  Rue du Trone 100, 3rd floor", "  Brussels", "  1050", "  Belgium", ""]
+    lines += [f"  {name} statement", f"  {period[0]}{tz} - {period[1]}{tz}", "", "  Generated on: 3 November 2026", ""]
+    lines += ["   Account Holder".ljust(75) + "IBAN".ljust(36) + "Swift/BIC" if iban else "   Account Holder"]
+    lines += [(f"   {holder}".ljust(75) + iban.ljust(36) + "TRWIBEB1XXX") if iban else f"   {holder}"]
+    lines += ["   STR. EXEMPLU NR. 1", "   EXEMPLU", "   123456", "   Romania", ""]
+    balance, rows = opening, []
+    for day, what, amount, rest in moves:
+        balance += amount
+        shown = f"{amount:,.2f}"
+        rows.append(
+            [
+                right(right(f"  {what}", shown, 107 if amount > 0 else 126), f"{balance:,.2f}", 144),
+                f"  {day} | {rest}",
+                "",
+            ]
+        )
+    lines += [right(f"   {name} on {period[1]}{tz}", f"{balance:,.2f} {currency}", 141), ""]
+    lines += [right(right(right("  Description", "Incoming", 106), "Outgoing", 125), "Amount", 143), ""]
+    lines += [ln for row in reversed(rows) for ln in row]
+    lines += [
+        "   Wise is the trading name of Wise Europe SA, a Payment Institution authorised by the National Bank of Belgium",
+        "   registered number 0713629988 and registered office at Rue Du Trone 100, 3rd floor, 1050, Brussels, Belgium.",
+        "   Need help? Visit wise.com/help",
+        "",
+        "ref:00000000-0000-4000-8000-000000000001".ljust(140) + "1/1",
+    ]
+    return lines
+
+
+def _pages(path, sheets):
+    with pikepdf.Pdf.new() as pdf:
+        font = pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Courier,
+            Encoding=pikepdf.Name.WinAnsiEncoding,
+        )
+        font = pdf.make_indirect(font)
+        for lines in sheets:
+            page = pdf.add_blank_page(page_size=(960, 72 + 12 * len(lines)))
+            page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+            top = 36 + 12 * len(lines)
+            esc = [ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for ln in lines]
+            text = f"BT /F1 10 Tf 12 TL 40 {top} Td " + " ".join("(" + ln + ") Tj T*" for ln in esc) + " ET"
+            page.Contents = pdf.make_stream(text.encode("latin-1"))
+        pdf.save(path)
     return path

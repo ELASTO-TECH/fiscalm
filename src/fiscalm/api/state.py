@@ -42,7 +42,7 @@ from fiscalm import (
 from fiscalm.api import dashboard_rows, tasks, upload_assignment
 from fiscalm.api.receipts import inbox
 from fiscalm.api.responses import fail, page
-from fiscalm.bank import connections as bank_connect, statements
+from fiscalm.bank import connections as bank_connect, intake, statements
 from fiscalm.commerce import emag_sync, state as commerce_state
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura, partners as partner_anaf
 from fiscalm.identity import firm_id, firm_name, partner_id, partner_identity
@@ -1164,7 +1164,15 @@ def _payment(p: dict, waits_statement: bool = False) -> dict:
 
 def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dict:
     """Statement checks and all monthly transactions, explained by the same projection as Tranzacții."""
-    unread = {"statement": True, "balanced": None, "card": [], "efactura_suppliers": 0, "advances": []}
+    missing = intake.month_missing(L, co, mo) or []
+    unread = {
+        "statement": True,
+        "balanced": None,
+        "card": [],
+        "efactura_suppliers": 0,
+        "advances": [],
+        "missing": missing,
+    }
     try:
         v = _month_view(L, co, mo, tx_rows)
     except Exception as e:  # a statement that can't be read must not take the app down
@@ -1194,6 +1202,7 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
         ),
         "efactura_suppliers": v["domestic"],
         "advances": [{"date": x["date"], "amount": money(x["amount"])} for x in v["advances"]],
+        "missing": missing,
     }
 
 

@@ -128,7 +128,7 @@ def _line_out(line: dict) -> dict:
 
 
 def accounts_out(co: str) -> list[dict]:
-    """The company's current accounts: the only IBANs a new invoice may carry (engine.seller_account at save,
+    """The company's current accounts clients can pay into: the only IBANs a new invoice may carry (engine.seller_account at save,
     engine.issuing_account at issue; issued invoices and their stornos keep the seller they were issued with)."""
 
     return [
@@ -139,7 +139,7 @@ def accounts_out(co: str) -> list[dict]:
             pays=a.pays,
             bank_name=banks.BY_ID[a.bank].name if a.bank in banks.BY_ID else "",
         )
-        for a in companies.get(co).current_accounts
+        for a in companies.get(co).payable_accounts
     ]
 
 

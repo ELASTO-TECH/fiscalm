@@ -112,6 +112,18 @@ def test_the_pack_takes_a_months_statements_only_with_every_account_of_their_ban
     assert "dec" not in {d["sha"] for d in pack.pending_docs(ledger, "NORD", "2027-01")}  # nor rides along later
 
 
+def test_a_month_is_complete_only_with_every_banks_statement(ledger, monkeypatch):
+    """BT's statement alone leaves the month waiting for ING's, even when nothing moved there."""
+    nord_with(monkeypatch, (ING, "EUR", "ing"), (Y, "EUR", "", {"opened": "2026-11"}))
+    nord = companies.get("NORD")
+    ledger.add_document(
+        "bt", "NORD", "2026-10", "statement", "/x/bt.xml", accounts=[nord.ibans["RON"], nord.ibans["EUR"]]
+    )
+    assert statement_intake.month_missing(ledger, "NORD", "2026-10") == ["EUR 0009"]  # Y opened later: not owed
+    ledger.add_document("ing", "NORD", "2026-10", "statement", "/x/ing.xml", accounts=[ING])
+    assert statement_intake.month_missing(ledger, "NORD", "2026-10") == []
+
+
 @pytest.mark.parametrize(
     "accounts,data,missing",
     [

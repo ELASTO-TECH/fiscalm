@@ -167,7 +167,7 @@ function Statements({ s }: { s: State }) {
         {months.length ? months.map(({ month, v }) => {
           const name = cap(luna(month));
           if (v.error) return <Row key={month} icon="bank" title={name} sub={bankLine(v)[0]} subcls="late" />;
-          if (!v.statement) return <Row key={month} icon="bank" title={name} sub="Extrasul nu a sosit încă" />;
+          if (!v.statement || v.missing.length) return <Row key={month} icon="bank" title={name} sub={bankLine(v)[0]} />;
           const [c, t]: [Tone, string] = v.balanced ? ["ok", "Totalurile se potrivesc"]
             : v.balanced === false ? ["late", "Diferențe de verificat"] : ["", "Neverificat încă"];
           return <Row key={month} icon="bank" title={name} sub={`Primit. ${t}`} subcls={c} badge={c} sign={bankSign(v)} />;

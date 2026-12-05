@@ -11608,6 +11608,13 @@
                         "amount"
                       ]
                     }
+                  },
+                  "missing": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Accounts, at any bank, whose statement for the month is still to come once one statement arrived (\"USD 0001\": currency and last four); a month with no movement owes it too."
                   }
                 },
                 "required": [
@@ -11616,7 +11623,8 @@
                   "balanced",
                   "card",
                   "efactura_suppliers",
-                  "advances"
+                  "advances",
+                  "missing"
                 ]
               },
               {
@@ -14788,6 +14796,13 @@
                               "amount"
                             ]
                           }
+                        },
+                        "missing": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Accounts, at any bank, whose statement for the month is still to come once one statement arrived (\"USD 0001\": currency and last four); a month with no movement owes it too."
                         }
                       },
                       "required": [
@@ -14796,7 +14811,8 @@
                         "balanced",
                         "card",
                         "efactura_suppliers",
-                        "advances"
+                        "advances",
+                        "missing"
                       ]
                     },
                     {
@@ -18541,6 +18557,13 @@
                                   "amount"
                                 ]
                               }
+                            },
+                            "missing": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "Accounts, at any bank, whose statement for the month is still to come once one statement arrived (\"USD 0001\": currency and last four); a month with no movement owes it too."
                             }
                           },
                           "required": [
@@ -18549,7 +18572,8 @@
                             "balanced",
                             "card",
                             "efactura_suppliers",
-                            "advances"
+                            "advances",
+                            "missing"
                           ]
                         }
                       },
@@ -20131,6 +20155,13 @@
                               "amount"
                             ]
                           }
+                        },
+                        "missing": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Accounts, at any bank, whose statement for the month is still to come once one statement arrived (\"USD 0001\": currency and last four); a month with no movement owes it too."
                         }
                       },
                       "required": [
@@ -20139,7 +20170,8 @@
                         "balanced",
                         "card",
                         "efactura_suppliers",
-                        "advances"
+                        "advances",
+                        "missing"
                       ]
                     },
                     {
