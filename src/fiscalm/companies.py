@@ -53,9 +53,10 @@ def _identifies(iban: str) -> bool:
 
 
 def account_tail(iban: str) -> str:
-    """What people read of an account: its last four characters, its account's for a balance (`balance_parts`)."""
-    parts = balance_parts(iban)
-    return (parts[0] if parts else normalize_iban(iban))[-4:]
+    """What people read of an account: its last four characters; its account's for a balance (`balance_parts`), or
+    for a jar its own `J` tag, so it never reads as the account's balance in the same currency."""
+    s, parts = normalize_iban(iban), balance_parts(iban)
+    return s[len(parts[0]) : -3] or parts[0][-4:] if parts else s[-4:]
 
 
 def fold(text: str) -> str:

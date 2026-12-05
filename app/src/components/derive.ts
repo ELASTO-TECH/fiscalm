@@ -252,9 +252,10 @@ export function receivedSign(r: Invoice): Sign | "" {
 export const issuedSign = (r: Issued): Sign | "" =>
   r.rejected ? "≠" : r.days_overdue > 0 ? "" : r.status === "collected" ? "=" : r.status === "marked" ? "≈" : "";
 
-/** A month's statement: totals that agree "=", totals that differ "≠"; unread or not checked yet, none. */
+/** A month's statement: totals that agree "=", totals that differ "≠"; unread, not checked yet or another account's
+ * still to come, none. */
 export const bankSign = (b: Bank | null): Sign | "" =>
-  !b?.statement || b.error ? "" : b.balanced ? "=" : b.balanced === false ? "≠" : "";
+  !b?.statement || b.error || b.missing.length ? "" : b.balanced ? "=" : b.balanced === false ? "≠" : "";
 
 const UNREAD: Partial<Record<NonNullable<Bank["error"]>, string>> = {
   missing: "Primit, dar fișierul lipsește de pe server", password: "Primit, dar nu se deschide cu parola firmei",

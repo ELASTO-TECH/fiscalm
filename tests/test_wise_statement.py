@@ -83,6 +83,7 @@ def test_balances_without_account_details_are_kept_under_the_firms_wise_account(
     usd, jar = wise.parse_text(text, "NORD").accounts
     assert (usd.iban, usd.currency, usd.txs, usd.closing) == (WISE + "USD", "USD", [], Decimal("100.00"))
     assert jar.iban.startswith(WISE + "J") and jar.iban.endswith("EUR") and len(jar.iban) == len(WISE) + 8
+    assert companies.account_tail(jar.iban) == jar.iban[-8:-3]  # never read as the EUR balance's
     nord_co = companies.get("NORD")
     assert nord_co.account(usd.iban) == companies.Account(WISE + "USD", "USD", "wise")
     assert nord_co.account(iban("RO00BTRL0000000000000001") + "USD") is None  # a BT account holds no balances
