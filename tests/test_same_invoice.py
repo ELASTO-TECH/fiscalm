@@ -124,7 +124,6 @@ def test_only_the_labelled_invoice_number_counts(text, number):
     assert same_invoice.invoice_number(text) == number
 
 
-def test_same_supplier_ignores_one_trailing_legal_form():
-    assert same_invoice.same_supplier("Example Cloud", "Example Cloud, Inc.")
-    assert not same_invoice.same_supplier("Example Cloud", "Example Cloud Services")
-    assert not same_invoice.same_supplier("", "")
+def test_a_supplier_is_its_name_without_one_trailing_legal_form():
+    assert same_invoice.supplier("Example Cloud") == same_invoice.supplier("Example Cloud, Inc.") == "example-cloud"
+    assert same_invoice.supplier("Example Cloud Services") != "example-cloud"

@@ -3,8 +3,8 @@ receipt of the same invoice (same invoice number, same total), by mail or upload
 
 A document joins another (documents.same_as) only when both belong to the same firm, have the exact same total and
 currency, print the same labelled invoice number (INVOICE_NUMBER, exactly one on each) and name the same supplier
-(identity.firm_name, a trailing legal form aside: "Alfa" is "Alfa, Inc."). A shared amount or date alone proves nothing,
-and a document in doubt (no number, two numbers, two suppliers, two documents already counted) stays on its own.
+(`supplier`: identity.firm_name, one trailing legal form aside). A shared amount or date alone proves nothing, and a
+document in doubt (no number, two numbers, two documents already counted) stays on its own.
 
 The invoice stands for the expense and the receipt joins it as proof of payment; a document already sent to the
 accountant, matched or linked to a bank payment or to an e-Factura invoice always stands (Ledger.document_counted),
@@ -42,10 +42,10 @@ def invoice_number(text: str) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
-def same_supplier(a: str | None, b: str | None) -> bool:
-    """The same supplier's name, case, punctuation and one trailing legal form aside."""
-    x, y = sorted((firm_name(a), firm_name(b)), key=len)
-    return bool(x) and (x == y or y.startswith(x + "-") and y[len(x) + 1 :] in LEGAL_FORMS)
+def supplier(name: str | None) -> str:
+    """A supplier's name as one token (identity.firm_name) without one trailing legal form: "Alfa" is "Alfa, Inc."."""
+    words = firm_name(name).split("-")
+    return "-".join(words[:-1] if len(words) > 1 and words[-1] in LEGAL_FORMS else words)
 
 
 def reading(L: Ledger, co: str, sha: str) -> dict:
@@ -67,24 +67,25 @@ def reading(L: Ledger, co: str, sha: str) -> dict:
 
 
 def _join_group(L: Ledger, company: str, docs: list) -> int:
-    """Join the documents of one firm, total and invoice number that name the same supplier; the number joined."""
+    """Join the documents of one firm, supplier, total and invoice number; the number joined."""
     stand = [d for d in docs if L.document_counted(d["sha"])]
-    if len(stand) > 1 or any(not same_supplier(docs[0]["vendor"], d["vendor"]) for d in docs):
-        return 0  # two documents already counted, or two suppliers: doubt
+    if len(stand) > 1:
+        return 0  # two documents already counted: doubt
     invoice = [d for d in docs if reading(L, company, d["sha"]).get("type") == "invoice"]
     keep = stand[0] if stand else invoice[0] if len(invoice) == 1 else min(docs, key=lambda d: d["created_at"])
     return sum(L.join_document(d, keep) for d in docs if d["sha"] != keep["sha"])
 
 
 def join(L: Ledger, company: str) -> int:
-    """Join the firm's documents of the same supplier invoice; returns how many joined another."""
+    """Join the firm's documents of the same supplier invoice; returns how many joined another. Only documents of one
+    supplier and total, one of them not sent yet (only such a one may join), are ever read."""
     by_total = defaultdict(list)
     for d in L.documents(company=company, kind="receipt"):
         with contextlib.suppress(InvalidOperation, TypeError):
-            by_total[(Decimal(d["amount"]), d["currency"])].append(d)
+            by_total[(supplier(d["vendor"]), Decimal(d["amount"]), d["currency"])].append(d)
     joined = 0
-    for docs in by_total.values():
-        if len(docs) < 2:
+    for (name, _, _), docs in by_total.items():
+        if not name or len(docs) < 2 or all(d["sent_at"] for d in docs):
             continue
         by_number = defaultdict(list)
         for d in docs:

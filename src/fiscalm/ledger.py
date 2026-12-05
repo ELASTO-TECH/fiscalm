@@ -2949,12 +2949,6 @@ class Ledger:
                 == 1
             )
 
-    def joined_documents(self, company: str) -> list:
-        """The firm's documents that joined another of the same supplier invoice (same_invoice), oldest first."""
-        return self.db.execute(
-            "SELECT * FROM documents WHERE company=? AND same_as IS NOT NULL ORDER BY created_at", (company,)
-        ).fetchall()
-
     def linked_receipts(self, company: str, docs: list | None = None) -> set[str]:
         """The uploads the user named as a card debit's bon (links.receipt): each explains that debit and no other.
         Given the documents a caller is about to filter, it reads nothing when none of them is an upload."""

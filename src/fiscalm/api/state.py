@@ -643,11 +643,8 @@ def _documents(L: Ledger, co: str) -> list[dict]:
         for sha, fields in metadata.items():
             if fields["mail"]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
-    out, docs = [], L.documents(company=co, kind="receipt")
+    out, (docs, joined) = [], _rows_and_joined(L.documents(company=co, kind="receipt", joined=True))
     named = L.linked_receipts(co, docs)
-    joined: dict[str, list] = {}  # a receipt of the same supplier invoice (same_invoice) is another file of its row
-    for j in L.joined_documents(co):
-        joined.setdefault(j["same_as"], []).append(j)
     for d in docs:
         files = _doc_files([d, *joined.get(d["sha"], [])], roots, originals)
         held = pack.held_upload(d, named)
@@ -681,6 +678,17 @@ def _documents(L: Ledger, co: str) -> list[dict]:
         for x in waiting:
             x["unread"] = None if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
+
+
+def _rows_and_joined(documents: list) -> tuple[list, dict[str, list]]:
+    """The documents that are rows, and those that joined one of them (same_invoice) by the row they joined."""
+    rows, joined = [], {}
+    for d in documents:
+        if d["same_as"]:
+            joined.setdefault(d["same_as"], []).append(d)
+        else:
+            rows.append(d)
+    return rows, joined
 
 
 def _doc_files(docs: list, roots: list[Path], originals: dict[str, Path]) -> list[dict]:
@@ -1757,7 +1765,8 @@ class _StateReads:
 
     def _read_rows(self, name: str) -> dict:
         grouped: dict = {}
-        for row in getattr(self._ledger, name)():
+        read = getattr(self._ledger, name)
+        for row in read(joined=True) if name == "documents" else read():  # documents() leaves the joined out itself
             grouped.setdefault(row["company"], []).append(row)
         return grouped
 
@@ -1776,11 +1785,12 @@ class _StateReads:
     def payments(self, status=None, company=None) -> list:
         return self._filtered("payments", status, company)
 
-    def documents(self, company=None, month=None, kind=None, unsent_only=False, up_to_month=None) -> list:
+    def documents(self, company=None, month=None, kind=None, unsent_only=False, up_to_month=None, joined=False) -> list:
         return [
             r
             for r in self._filtered("documents", company=company)
-            if (not month or r["month"] == month)
+            if (joined or r["same_as"] is None)
+            and (not month or r["month"] == month)
             and (not kind or r["kind"] == kind)
             and (not unsent_only or r["sent_at"] is None)
             and (not up_to_month or r["month"] <= up_to_month)
