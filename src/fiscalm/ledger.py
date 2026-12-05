@@ -42,6 +42,7 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL AND COALESCE(source,'') NOT LIKE 'uplo
             AND NOT EXISTS (SELECT 1 FROM efactura WHERE paid_tx='bon:'||documents.sha
                 OR message_id=documents.efactura_id AND (paid_tx IS NOT NULL OR status='paid'))"""
 
+CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
 DOCUMENT_COUNTED = """(sent_at IS NOT NULL OR efactura_id IS NOT NULL
             OR EXISTS (SELECT 1 FROM settled_tx WHERE tx_key='bon:'||documents.sha OR what='receipt '||documents.sha)
             OR EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)
@@ -1995,7 +1996,8 @@ class Ledger:
         )
         if cur.rowcount:
             cur = db.execute(
-                "UPDATE documents SET efactura_id=? WHERE sha=? AND kind='receipt' AND efactura_id IS NULL",
+                # a bon proving its e-Factura paid is that invoice's proof: it never stays joined (same_invoice)
+                "UPDATE documents SET efactura_id=?,same_as=NULL WHERE sha=? AND kind='receipt' AND efactura_id IS NULL",
                 (message_id, sha),
             )
         if not cur.rowcount:
@@ -2007,7 +2009,7 @@ class Ledger:
         with self.tx() as db:
             return (
                 db.execute(
-                    "UPDATE documents SET efactura_id=? WHERE sha=? AND company=? AND kind='receipt' "
+                    "UPDATE documents SET efactura_id=?,same_as=NULL WHERE sha=? AND company=? AND kind='receipt' "
                     "AND efactura_id IS NULL AND NOT EXISTS (SELECT 1 FROM documents WHERE efactura_id=?) "
                     "AND EXISTS (SELECT 1 FROM efactura WHERE message_id=? AND company=? AND doc_type='invoice')",
                     (message_id, sha, company, message_id, message_id, company),
@@ -2932,18 +2934,19 @@ class Ledger:
 
     def join_document(self, doc, keep) -> bool:
         """`doc` is the same supplier invoice as `keep` (same_invoice): it joins it, unless either changed since read
-        (firm, supplier, total, currency), `doc` counts by now (DOCUMENT_COUNTED), or a document joined either already."""
+        (firm, supplier, total, currency, a person's corrections), `doc` counts by now (DOCUMENT_COUNTED), or a document
+        joined `doc` already."""
         with self.tx() as db:
             return (
                 db.execute(
                     f"""UPDATE documents SET same_as=? WHERE sha=? AND company=? AND amount=? AND currency=? AND vendor IS ?
-                    AND same_as IS NULL AND NOT {DOCUMENT_COUNTED}
+                    AND same_as IS NULL AND NOT {DOCUMENT_COUNTED} AND {CORRECTIONS.format("documents")} IS ?
                     AND NOT EXISTS (SELECT 1 FROM documents j WHERE j.same_as=documents.sha)
                     AND EXISTS (SELECT 1 FROM documents k WHERE k.sha=? AND k.company=documents.company
                         AND k.amount=? AND k.currency=documents.currency AND k.vendor IS ? AND k.same_as IS NULL
-                        AND k.kind='receipt')""",
+                        AND k.kind='receipt' AND {CORRECTIONS.format("k")} IS ?)""",
                     (keep["sha"], doc["sha"], keep["company"], doc["amount"], doc["currency"], doc["vendor"])
-                    + (keep["sha"], keep["amount"], keep["vendor"]),
+                    + (doc["corrections"], keep["sha"], keep["amount"], keep["vendor"], keep["corrections"]),
                 ).rowcount
                 == 1
             )

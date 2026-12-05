@@ -93,8 +93,7 @@ def _readings(L: Ledger, company: str) -> list[tuple]:
     for row in L.db.execute(
         "SELECT d.*, h.header, u.uploaded_at, EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha) AS named "
         "FROM documents d JOIN receipt_headers h USING(sha) JOIN receipt_uploads u USING(sha) "
-        "WHERE d.company=? AND d.kind='receipt' AND d.source LIKE 'upload:%' AND h.header IS NOT NULL "
-        "AND d.same_as IS NULL",  # a receipt that joined its invoice's document (same_invoice) is that document
+        "WHERE d.company=? AND d.kind='receipt' AND d.source LIKE 'upload:%' AND h.header IS NOT NULL",
         (company,),
     ):
         header = json.loads(row["header"])

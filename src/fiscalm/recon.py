@@ -524,11 +524,21 @@ def auto_mark_paid(ledger: Ledger, st: statements.Statement) -> list[str]:
 def _receipts(ledger: Ledger, company: str):
     """Receipts a matcher may still give to a debit: dated and priced, not an upload the user named for one, not one
     read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits)."""
-    out = [
-        d for d in ledger.documents(company=company, kind="receipt") if d["amount"] and d["currency"] and d["doc_date"]
-    ]
+    rows = ledger.documents(company=company, kind="receipt", joined=True)
+    out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
     skip = ledger.linked_receipts(company, out) | ledger.receipts_off_debits(company)
-    return [dict(d) for d in out if d["sha"] not in skip]
+    paid: dict[str, dict] = {}  # an invoice whose receipt joined it (same_invoice): the receipt's date and card
+    for r in rows:
+        if r["same_as"] and r["doc_date"] and r["doc_date"] >= paid.get(r["same_as"], {}).get("doc_date", ""):
+            paid[r["same_as"]] = {"doc_date": r["doc_date"], "card_last4": r["card_last4"]}
+    return [_paid(d, paid.get(d["sha"])) for d in out if d["sha"] not in skip]
+
+
+def _paid(d, receipt: dict | None) -> dict:
+    """A debit's candidate: the payment's own date and card, its joined receipt's, stand for that one expense."""
+    if receipt is None:
+        return dict(d)
+    return dict(d) | {"doc_date": receipt["doc_date"], "card_last4": d["card_last4"] or receipt["card_last4"]}
 
 
 def other_card(t: statements.Tx, receipt) -> bool:

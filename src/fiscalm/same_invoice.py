@@ -8,12 +8,13 @@ and exactly one of them is the invoice, the others its receipts. A shared amount
 
 The invoice stands for the expense and the receipt joins it as proof of payment, unless the receipt already counts
 (Ledger.document_counted: sent or frozen in a pack for the accountant, matched or linked to a payment or an e-Factura
-invoice): then the invoice joins it. Anything in doubt stays on its own: two documents that count, two invoices, a
-till receipt of a Romanian seller (its e-Factura invoice may still come, receipt_invoice), a receipt paid partly with
-vouchers (its card part is what a debit matches, documents.card_amount). Ledger.join_document re-checks what was read in
-its write, and a later change of a document's firm, supplier, total or date undoes its joins (migration trigger).
-A joined document leaves every list, match and pack (Ledger.documents) and shows as another file of the one it joined
-(api.state).
+invoice): then the invoice joins it. Anything in doubt stays on its own: two documents that stand, two invoices, two
+legal forms in the group (documents joined earlier count too), a receipt paid partly with vouchers (its card part is
+what a debit matches, documents.card_amount). Ledger.join_document re-checks what was read in its write, and a later
+change of a document's firm, supplier, total or date undoes its joins (migration trigger), as does a person's
+correction. A joined document leaves every list and pack (Ledger.documents) and shows as another file of the one it
+joined (api.state); its payment date and card still serve the bank match of the one it joined (recon._receipts), and
+a receipt that proves an e-Factura invoice paid leaves the join (receipt_invoice, Ledger.link_bon).
 """
 
 from __future__ import annotations
@@ -25,18 +26,18 @@ import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
-from fiscalm import receipt_header
 from fiscalm.identity import firm_name
 from fiscalm.ledger import Ledger, finance_home
 from fiscalm.mail import invoices
 from fiscalm.storage import read_file
 
 # "Invoice number X", "Invoice no. X", "Factura nr. X", "Nr. factură X", "Rechnungsnummer X": the invoice's own number,
-# never a receipt's, an order's or a customer's number printed beside it; a longer token is not read in part.
+# never a receipt's, an order's or a customer's number printed beside it. The number ends at a space or a line's end:
+# a longer token, or one going on with another sign ("SE-2026:100"), is never read in part.
 INVOICE_NUMBER = re.compile(
     r"\b(?:(?:invoice|factur[aăi]|rechnung|facture|fattura)[ \t]*(?:number|no\.?|nr\.?|num[aă]r(?:ul)?|nummer|"
     r"n[°ºo]\.?|num[ée]ro|#)|nr\.?[ \t]*factur[aă]|rechnungsnummer)[ \t]*[:#.]?[ \t]*"
-    r"([A-Z0-9][A-Z0-9/._-]{2,30})(?![A-Z0-9/_-])",
+    r"([A-Z0-9][A-Z0-9/._-]{2,30})(?=[.,;]?(?:\s|\Z))",
     re.I,
 )
 LEGAL_FORMS = {"inc", "llc", "ltd", "limited", "pbc", "plc", "corp", "gmbh", "ag", "bv", "sa", "sas", "sarl", "srl"}
@@ -63,7 +64,7 @@ def reading(L: Ledger, d) -> dict:
     firm's storage, only when the bytes are the document's own, and kept in meta; {} while it can't be read."""
     kept = L.get_meta("invoice-number:" + d["sha"])
     if kept:
-        return json.loads(kept) | _corrected(L, d["sha"])
+        return json.loads(kept) | _corrected(d)
     raw = read_file(d["path"], [(finance_home() / d["company"]).resolve()], FILE_MAX)
     if raw is None or hashlib.sha256(raw[1]).hexdigest() != d["sha"]:
         return {}
@@ -75,42 +76,48 @@ def reading(L: Ledger, d) -> dict:
         "type": invoices.document_type(raw[1], text, accepted=True) if text else "",
     }
     L.set_meta("invoice-number:" + d["sha"], json.dumps(found))
-    return found | _corrected(L, d["sha"])
+    return found | _corrected(d)
 
 
-def _corrected(L: Ledger, sha: str) -> dict:
-    history = json.loads(L.get_meta("document-corrections:" + sha) or "[]")
+def _corrected(d: dict) -> dict:
+    """The number a person's last correction gave (`corrections`, read with the document), which wins over the PDF's."""
+    history = json.loads(d["corrections"] or "[]")
     number = history[-1]["value"].get("number", "") if history else ""
     return {"number": number.upper()} if number else {}
 
 
-def _apart(L: Ledger, d) -> bool:
-    """A document that never joins nor is joined: paid partly with vouchers, or a Romanian seller's till receipt."""
-    header = receipt_header.stored(L, d["sha"])
-    return bool(d["card_amount"]) or bool(header) and receipt_header.romanian_seller(header)
-
-
-def _join_group(L: Ledger, docs: list) -> int:
-    """Join the documents of one firm, supplier, total and invoice number; the number joined."""
+def _keep(L: Ledger, docs: list[dict]) -> str | None:
+    """The one document of the group that stands for the expense, or None in doubt: two legal forms, not exactly one
+    invoice, two documents that stand (joined to, counted), or a receipt with a card part."""
     forms = {supplier(d["vendor"])[1] for d in docs} - {""}
-    invoice = [d for d in docs if reading(L, d).get("type") == "invoice"]
-    stand = [d for d in docs if L.document_counted(d["sha"])]
-    if len(forms) > 1 or len(invoice) != 1 or len(stand) > 1 or any(_apart(L, d) for d in docs):
-        return 0  # two legal forms, not exactly one invoice, two documents already counted, or a till's proof: doubt
-    keep = stand[0] if stand else invoice[0]
-    return sum(L.join_document(d, keep) for d in docs if d["sha"] != keep["sha"])
+    invoice = [d["sha"] for d in docs if reading(L, d).get("type") == "invoice"]
+    parents = {d["same_as"] for d in docs if d["same_as"]}
+    stand = {d["sha"] for d in docs if not d["same_as"] and L.document_counted(d["sha"])}
+    keep = parents | stand or set(invoice)
+    if len(forms) > 1 or len(invoice) != 1 or len(keep) != 1 or any(d["card_amount"] for d in docs):
+        return None
+    return keep.pop()
+
+
+def _join_group(L: Ledger, docs: list[dict]) -> int:
+    """Join the documents of one firm, supplier, total and invoice number, those joined already included; the number
+    joined now."""
+    sha = _keep(L, docs)
+    stays = next((d for d in docs if d["sha"] == sha), None)
+    return sum(L.join_document(d, stays) for d in docs if stays and d["sha"] != sha and not d["same_as"])
 
 
 def join(L: Ledger, company: str) -> int:
     """Join the firm's documents of the same supplier invoice; returns how many joined another. Only documents of one
-    supplier and total, one of them not sent yet (only such a one may join), are ever read."""
+    supplier and total, one of them neither sent nor joined yet (only such a one may join), are ever read."""
     by_total = defaultdict(list)
-    for d in L.documents(company=company, kind="receipt"):
+    for d in L.documents(company=company, kind="receipt", joined=True):
+        row = dict(d) | {"corrections": L.get_meta("document-corrections:" + d["sha"])}  # re-checked when joining
         with contextlib.suppress(InvalidOperation, TypeError):
-            by_total[(supplier(d["vendor"])[0], Decimal(d["amount"]), d["currency"])].append(d)
+            by_total[(supplier(d["vendor"])[0], Decimal(d["amount"]), d["currency"])].append(row)
     joined = 0
     for (name, _, _), docs in by_total.items():
-        if not name or len(docs) < 2 or all(d["sent_at"] for d in docs):
+        if not name or all(d["sent_at"] or d["same_as"] for d in docs) or len(docs) < 2:
             continue
         by_number = defaultdict(list)
         for d in docs:
