@@ -180,6 +180,8 @@ def add_receipt(
     dest = dest_dir / f"{doc_date or month}_{safe_vendor}_{src.name}"
     if existing and (existing["source"] or "").startswith("upload:"):
         dest = Path(existing["path"])
+    elif dest.exists() and sha256(dest) != digest:  # another file of the same name: never point at its bytes
+        dest = dest.with_name(f"{dest.stem}_{digest[:12]}{dest.suffix}")
     if not dest.exists():
         shutil.copy2(src, dest)
     if not ledger.add_document(

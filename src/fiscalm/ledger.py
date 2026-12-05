@@ -44,7 +44,10 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL AND COALESCE(source,'') NOT LIKE 'uplo
 
 DOCUMENT_COUNTED = """(sent_at IS NOT NULL OR efactura_id IS NOT NULL
             OR EXISTS (SELECT 1 FROM settled_tx WHERE tx_key='bon:'||documents.sha OR what='receipt '||documents.sha)
-            OR EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha))"""
+            OR EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)
+            OR EXISTS (SELECT 1 FROM packs p JOIN meta m ON m.key='pack_shas:'||p.company||':'||p.month
+                JOIN json_each(m.value) f WHERE p.status='prepared' AND p.company=documents.company
+                AND f.value=documents.sha))"""
 
 
 def is_live() -> bool:
@@ -2751,6 +2754,8 @@ class Ledger:
             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, json.dumps(history)))
             if number:
                 db.execute("UPDATE mail_documents SET number=? WHERE sha=?", (number, sha))
+            # a person's answer undoes the document's joins (same_invoice): the next tick judges it again
+            db.execute("UPDATE documents SET same_as=NULL WHERE same_as=? OR sha=?", (sha, sha))
 
     def set_document_note(self, sha: str, note: str) -> bool:
         note = audit.note(note)
@@ -2920,31 +2925,25 @@ class Ledger:
         return True
 
     def document_counted(self, sha: str) -> bool:
-        """The document already stands for its expense: sent to the accountant, linked to an e-Factura invoice, or
-        matched or linked to a bank payment (same_invoice: such a document never joins another)."""
+        """The document already stands for its expense: sent to the accountant or frozen in a pack prepared for them,
+        linked to an e-Factura invoice, or matched or linked to a bank payment (same_invoice: it never joins another)."""
         row = self.db.execute(f"SELECT 1 FROM documents WHERE sha=? AND {DOCUMENT_COUNTED}", (sha,)).fetchone()
         return row is not None
 
     def join_document(self, doc, keep) -> bool:
         """`doc` is the same supplier invoice as `keep` (same_invoice): it joins it, unless either changed since read
-        (firm, total, currency), `doc` counts by now (DOCUMENT_COUNTED), or a document joined either already."""
+        (firm, supplier, total, currency), `doc` counts by now (DOCUMENT_COUNTED), or a document joined either already."""
         with self.tx() as db:
             return (
                 db.execute(
-                    f"""UPDATE documents SET same_as=? WHERE sha=? AND company=? AND amount=? AND currency=?
+                    f"""UPDATE documents SET same_as=? WHERE sha=? AND company=? AND amount=? AND currency=? AND vendor IS ?
                     AND same_as IS NULL AND NOT {DOCUMENT_COUNTED}
                     AND NOT EXISTS (SELECT 1 FROM documents j WHERE j.same_as=documents.sha)
                     AND EXISTS (SELECT 1 FROM documents k WHERE k.sha=? AND k.company=documents.company
-                        AND k.amount=? AND k.currency=documents.currency AND k.same_as IS NULL AND k.kind='receipt')""",
-                    (
-                        keep["sha"],
-                        doc["sha"],
-                        keep["company"],
-                        doc["amount"],
-                        doc["currency"],
-                        keep["sha"],
-                        keep["amount"],
-                    ),
+                        AND k.amount=? AND k.currency=documents.currency AND k.vendor IS ? AND k.same_as IS NULL
+                        AND k.kind='receipt')""",
+                    (keep["sha"], doc["sha"], keep["company"], doc["amount"], doc["currency"], doc["vendor"])
+                    + (keep["sha"], keep["amount"], keep["vendor"]),
                 ).rowcount
                 == 1
             )

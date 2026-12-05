@@ -44,7 +44,7 @@ def test_fresh_schema_matches_dev_before_migrations(ledger):
     )
     # Core product schema, including removal of legacy mappings and per-firm account permissions; upgrades are checked separately.
     assert hashlib.sha256(json.dumps(rows).encode()).hexdigest() == (
-        "88d29fd123da3bb96ade747d262c9b335d679e585199fb4c580afb7c514841e0"
+        "0e2b9936927a6c471e9c01f6820dc653ba2c7ad90eec7eda2eead7fcee204d0d"
     )
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='user_firms'").fetchone()
     assert m.read_version(ledger.path) == m.SCHEMA_VERSION

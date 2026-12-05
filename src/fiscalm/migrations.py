@@ -696,6 +696,13 @@ def document_same_as(db: sqlite3.Connection) -> None:
     # A document of the same supplier invoice as another (its receipt beside its invoice, same_invoice): the sha of
     # the document that stands for the expense. NULL: the document stands on its own.
     db.execute("ALTER TABLE documents ADD COLUMN same_as TEXT REFERENCES documents(sha)")
+    # A change of a document's firm, supplier, total or date, by any writer, undoes its joins in the same write.
+    db.execute(
+        "CREATE TRIGGER documents_unjoin AFTER UPDATE OF company,vendor,amount,currency,doc_date ON documents "
+        "WHEN OLD.company IS NOT NEW.company OR OLD.vendor IS NOT NEW.vendor OR OLD.amount IS NOT NEW.amount "
+        "OR OLD.currency IS NOT NEW.currency OR OLD.doc_date IS NOT NEW.doc_date "
+        "BEGIN UPDATE documents SET same_as=NULL WHERE same_as=NEW.sha OR sha=NEW.sha AND same_as IS NOT NULL; END"
+    )
 
 
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (

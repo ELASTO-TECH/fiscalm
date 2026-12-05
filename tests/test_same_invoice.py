@@ -2,6 +2,8 @@
 Synthetic data only: the firm is NORD (Atelier Nord SRL, CUI 11111111), the supplier an invented cloud service."""
 
 import hashlib
+import json
+from contextlib import closing
 
 import pytest
 from pdf_fake import text_pdf
@@ -10,6 +12,7 @@ from test_receipt_upload import reading
 
 from fiscalm import docs, expenses, pack, receipt_header, same_invoice
 from fiscalm.api import receipts as intake, state as api, uploads as upload_links
+from fiscalm.ledger import Ledger
 from fiscalm.mail import invoices as mi
 
 BUYER = "Bill to: Atelier Nord SRL, VAT RO11111111"
@@ -33,7 +36,7 @@ INVOICE = pdf("Invoice", "AB12CD34-0007", "Amount due 180.00 EUR")
 RECEIPT = pdf("Receipt", "AB12CD34-0007", "Receipt number 2400-1111-2222", "Amount paid 180.00 EUR")
 
 
-def arrive(ledger, monkeypatch, home, how, data, *, vendor="Example Cloud", n=0):
+def arrive(ledger, monkeypatch, home, how, data, *, vendor="Example Cloud", n=0, tax_id=""):
     """One document stored the way `how` stores it: added by hand (CLI), filed from a mail, or uploaded and read."""
     sha = hashlib.sha256(data).hexdigest()
     if how == "manual":
@@ -47,7 +50,13 @@ def arrive(ledger, monkeypatch, home, how, data, *, vendor="Example Cloud", n=0)
         assert mi.handle(ledger, message(("pdf", data), mid=f"m{n}", name=f'"{vendor}"')) == "filed:1"
     else:
         fields = {"buyer_name": "Atelier Nord SRL", "buyer_tax_id": "RO11111111", "seller_name": vendor}
-        fields |= {"seller_tax_id": "", "number": "", "issue_date": "2026-10-28", "total": "180.00", "currency": "EUR"}
+        fields |= {
+            "seller_tax_id": tax_id if b"RO22222222" in data else "",
+            "number": "",
+            "issue_date": "2026-10-28",
+            "total": "180.00",
+            "currency": "EUR",
+        }
         reading(ledger, monkeypatch, card_last4="", **fields)
         token = upload_links.create(ledger, "NORD", "Phone")["path"][3:]
         assert intake.accept(ledger, token, [("pdf", data)])[0]["sha"] == sha
@@ -83,18 +92,53 @@ def test_a_receipt_joins_its_invoice_in_either_order(ledger, monkeypatch, home, 
 
 
 @pytest.mark.parametrize(
-    "other, vendor",
+    "how, other, vendor",
     [
-        (pdf("Invoice", "AB12CD34-0008", "Amount due 180.00 EUR"), "Example Cloud"),  # next month's invoice
-        (RECEIPT, "Other Cloud"),  # the same number from another supplier
-        (pdf("Receipt", "AB12CD34-0007", "Invoice number AB12CD34-0009"), "Example Cloud"),  # two numbers: doubt
+        ("mail", pdf("Invoice", "AB12CD34-0008", "Amount due 180.00 EUR"), "Example Cloud"),  # next month's invoice
+        ("mail", RECEIPT, "Other Cloud"),  # the same number from another supplier
+        ("mail", RECEIPT, "Example Cloud SA"),  # another legal form than the invoice's
+        ("mail", pdf("Receipt", "AB12CD34-0007", "Invoice number AB12CD34-0009"), "Example Cloud"),  # two numbers
+        ("mail", pdf("Invoice", "AB12CD34-0007", "Thank you"), "Example Cloud"),  # two invoices: no receipt
+        ("manual", pdf("Invoice", "AB12CD34-0008"), "Example Cloud SRL"),  # a file of the same name, other bytes
+        ("upload", pdf("Receipt", "AB12CD34-0007", "CUI RO22222222"), "Example Cloud"),  # a Romanian till's proof
     ],
 )
-def test_a_shared_amount_alone_joins_nothing(ledger, monkeypatch, home, other, vendor):
-    arrive(ledger, monkeypatch, home, "manual", INVOICE)
-    arrive(ledger, monkeypatch, home, "mail", other, vendor=vendor)
+def test_a_shared_amount_alone_joins_nothing(ledger, monkeypatch, home, how, other, vendor):
+    arrive(ledger, monkeypatch, home, "manual", INVOICE, vendor="Example Cloud SRL")
+    arrive(ledger, monkeypatch, home, how, other, vendor=vendor, tax_id="RO22222222")
     assert same_invoice.join(ledger, "NORD") == 0
-    assert len(pack.pending_docs(ledger, "NORD", "2026-10")) == 2
+    assert len({d["path"] for d in pack.pending_docs(ledger, "NORD", "2026-10")}) == 2
+
+
+def test_a_receipt_frozen_for_the_accountant_stands(ledger, monkeypatch, home):
+    receipt = arrive(ledger, monkeypatch, home, "mail", RECEIPT)
+    ledger.set_meta("pack_shas:NORD:2026-10", json.dumps([receipt]))
+    ledger.set_pack("NORD", "2026-10", "prepared", str(home / "pack.zip"))
+    invoice = arrive(ledger, monkeypatch, home, "manual", INVOICE)
+    assert same_invoice.join(ledger, "NORD") == 1 and ledger.document(invoice)["same_as"] == receipt
+
+
+@pytest.mark.parametrize("change", ["invoice total", "receipt number", "supplier read before", "receipt moved"])
+def test_a_later_change_undoes_or_refuses_the_join(ledger, monkeypatch, home, change):
+    invoice = arrive(ledger, monkeypatch, home, "manual", INVOICE)
+    receipt = arrive(ledger, monkeypatch, home, "mail", RECEIPT, n=1)
+    if change == "supplier read before":  # another connection changes the receipt between reading and joining
+        doc, keep = ledger.document(receipt), ledger.document(invoice)
+        with closing(Ledger(ledger.path)) as other, other.tx() as db:
+            db.execute("UPDATE documents SET vendor='Other Cloud' WHERE sha=?", (receipt,))
+        assert not ledger.join_document(doc, keep)
+    elif change == "receipt moved":  # any writer moving it to another firm (a takeover) undoes the join
+        assert same_invoice.join(ledger, "NORD") == 1
+        with ledger.tx() as db:
+            db.execute("UPDATE documents SET company='STUDIO9' WHERE sha=?", (receipt,))
+        with ledger.tx() as db:
+            db.execute("UPDATE documents SET company='NORD' WHERE sha=?", (receipt,))
+    else:
+        assert same_invoice.join(ledger, "NORD") == 1
+        sha, amount, number = (invoice, "250.00", "") if change == "invoice total" else (receipt, "180.00", "ZZ-1")
+        ledger.correct_document("NORD", sha, amount, "EUR", "", number, "user:synthetic")
+        assert same_invoice.join(ledger, "NORD") == 0
+    assert ledger.document(receipt)["same_as"] is None and len(pack.pending_docs(ledger, "NORD", "2026-10")) == 2
 
 
 @pytest.mark.parametrize("sent", [["receipt"], ["receipt", "invoice"]])
@@ -118,12 +162,13 @@ def test_a_document_already_sent_stands_and_two_never_join(ledger, monkeypatch, 
         ("Factura nr. 123/2026\nNr. comanda 555", "123/2026"),
         ("Invoice no: X-1\nInvoice number X-2", ""),
         ("Order number 5555\nCustomer number 777", ""),
+        ("Invoice number " + "A1" * 16, ""),  # longer than a number is read: never a part of it
     ],
 )
 def test_only_the_labelled_invoice_number_counts(text, number):
     assert same_invoice.invoice_number(text) == number
 
 
-def test_a_supplier_is_its_name_without_one_trailing_legal_form():
-    assert same_invoice.supplier("Example Cloud") == same_invoice.supplier("Example Cloud, Inc.") == "example-cloud"
-    assert same_invoice.supplier("Example Cloud Services") != "example-cloud"
+def test_a_supplier_is_its_name_and_its_legal_form_apart():
+    assert same_invoice.supplier("Example Cloud, Inc.") == ("example-cloud", "inc")
+    assert same_invoice.supplier("Example Cloud Services") == ("example-cloud-services", "")

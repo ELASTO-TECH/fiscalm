@@ -198,8 +198,12 @@ def _currency(header: dict) -> str:
     or an invoice may be in any currency."""
     if header["currency"] or header["doc_type"] != "receipt":
         return header["currency"]
-    romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
-    return "RON" if romanian else ""
+    return "RON" if romanian_seller(header) else ""
+
+
+def romanian_seller(header: dict) -> bool:
+    """The reading's seller has a Romanian tax id (with or without RO)."""
+    return bool(re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", (header.get("seller_tax_id") or "").upper())))
 
 
 def apply(L: Ledger, sha: str) -> bool:
@@ -217,17 +221,21 @@ def apply(L: Ledger, sha: str) -> bool:
     )
 
 
+def stored(L: Ledger, sha: str) -> dict:
+    """The upload's stored reading, reliable or not; {} for none."""
+    row = L.db.execute("SELECT header FROM receipt_headers WHERE sha=? AND header IS NOT NULL", (sha,)).fetchone()
+    return json.loads(row["header"]) if row else {}
+
+
 def proposed_buyer(L: Ledger, sha: str) -> str:
     """The firm any stored reading names as buyer, reliable or not; "" for none."""
-    row = L.db.execute("SELECT header FROM receipt_headers WHERE sha=? AND header IS NOT NULL", (sha,)).fetchone()
-    return json.loads(row["header"]).get("buyer", "") if row else ""
+    return stored(L, sha).get("buyer", "")
 
 
 def buyer(L: Ledger, sha: str) -> str | None:
     """The firm a reliable stored reading the AI was confident of names as buyer, by the engine's own CUI or name match;
     None otherwise: a doubtful reading never moves an upload to a firm."""
-    row = L.db.execute("SELECT header FROM receipt_headers WHERE sha=? AND header IS NOT NULL", (sha,)).fetchone()
-    header = json.loads(row["header"]) if row else {}
+    header = stored(L, sha)
     found = header["buyer"] if reliable(header) and header.get("confident") else ""
     return found if found and not contradicted(header, found) else None
 
