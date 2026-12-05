@@ -209,7 +209,12 @@ def schemas() -> dict:
             "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when "
             "it is read, waits for its reading, or was already read or tried in full (no configuration reads it again).",
         },
-        "files": array(obj(strings("id", "type"))),
+        "files": {
+            **array(obj(strings("id", "type"))),
+            "description": "The document's own file first, then the files of documents of the same supplier invoice "
+            "(its receipt beside its invoice: same supplier, invoice number and total), which are not listed or packed "
+            "on their own (same_invoice).",
+        },
         "mail": {"anyOf": [obj({**strings("sender", "subject"), **nullable("date", "number")}), {"type": "null"}]},
     }
     bank = obj(

@@ -105,7 +105,7 @@ def archive_all(ledger: Ledger, dry_run: bool = False, drive_factory=Drive) -> l
     folder_cache: dict[tuple[str, str, str], str] = {}
     registry = companies.all(ledger)
     named: dict[str, set[str]] = {}
-    for doc in ledger.documents():
+    for doc in ledger.documents(joined=True):
         if (doc["source"] or "").startswith("upload:"):
             if doc["company"] not in named:
                 named[doc["company"]] = ledger.linked_receipts(doc["company"])

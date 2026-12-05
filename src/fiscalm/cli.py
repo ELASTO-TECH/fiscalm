@@ -31,6 +31,7 @@ from fiscalm import (
     receipt_header,
     receipt_invoice,
     recon,
+    same_invoice,
     scheduler,
     setup,
     telemetry,
@@ -104,6 +105,8 @@ def cmd_sync(a, L: Ledger) -> int:
                 )
     receipt_header.extract_pending(L)
     upload_assignment.process_pending(L)
+    for co in companies.all(L):  # a receipt that came after its invoice (or before it) joins it: one expense
+        same_invoice.join(L, co)
     receipt_invoice.associate(L, date.today())
     _out(
         {
@@ -164,6 +167,9 @@ def cmd_doc_add(a, L: Ledger) -> int:
     except docs.DocRefused as e:
         _out({"status": "refused", "reason": str(e)})
         return 2
+    if res["status"] == "added":
+        same_invoice.join(L, res["company"])
+        res["same_as"] = L.document(res["sha"])["same_as"]
     _out(res)
     return 0
 

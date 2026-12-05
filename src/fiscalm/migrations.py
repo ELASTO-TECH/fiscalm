@@ -692,6 +692,12 @@ def wise_accounts(db: sqlite3.Connection) -> None:
     )
 
 
+def document_same_as(db: sqlite3.Connection) -> None:
+    # A document of the same supplier invoice as another (its receipt beside its invoice, same_invoice): the sha of
+    # the document that stands for the expense. NULL: the document stands on its own.
+    db.execute("ALTER TABLE documents ADD COLUMN same_as TEXT REFERENCES documents(sha)")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     baseline,
     transaction_links,
@@ -743,6 +749,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     receipt_card_amount,
     receipt_reads_retried,
     wise_accounts,
+    document_same_as,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

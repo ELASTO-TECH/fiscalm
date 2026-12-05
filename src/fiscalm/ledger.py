@@ -42,6 +42,10 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL AND COALESCE(source,'') NOT LIKE 'uplo
             AND NOT EXISTS (SELECT 1 FROM efactura WHERE paid_tx='bon:'||documents.sha
                 OR message_id=documents.efactura_id AND (paid_tx IS NOT NULL OR status='paid'))"""
 
+DOCUMENT_COUNTED = """(sent_at IS NOT NULL OR efactura_id IS NOT NULL
+            OR EXISTS (SELECT 1 FROM settled_tx WHERE tx_key='bon:'||documents.sha OR what='receipt '||documents.sha)
+            OR EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha))"""
+
 
 def is_live() -> bool:
     """Outward effects (Drive archive, notifications, SPV uploads) only once the install is live:
@@ -2915,6 +2919,42 @@ class Ledger:
                 )
         return True
 
+    def document_counted(self, sha: str) -> bool:
+        """The document already stands for its expense: sent to the accountant, linked to an e-Factura invoice, or
+        matched or linked to a bank payment (same_invoice: such a document never joins another)."""
+        row = self.db.execute(f"SELECT 1 FROM documents WHERE sha=? AND {DOCUMENT_COUNTED}", (sha,)).fetchone()
+        return row is not None
+
+    def join_document(self, doc, keep) -> bool:
+        """`doc` is the same supplier invoice as `keep` (same_invoice): it joins it, unless either changed since read
+        (firm, total, currency), `doc` counts by now (DOCUMENT_COUNTED), or a document joined either already."""
+        with self.tx() as db:
+            return (
+                db.execute(
+                    f"""UPDATE documents SET same_as=? WHERE sha=? AND company=? AND amount=? AND currency=?
+                    AND same_as IS NULL AND NOT {DOCUMENT_COUNTED}
+                    AND NOT EXISTS (SELECT 1 FROM documents j WHERE j.same_as=documents.sha)
+                    AND EXISTS (SELECT 1 FROM documents k WHERE k.sha=? AND k.company=documents.company
+                        AND k.amount=? AND k.currency=documents.currency AND k.same_as IS NULL AND k.kind='receipt')""",
+                    (
+                        keep["sha"],
+                        doc["sha"],
+                        keep["company"],
+                        doc["amount"],
+                        doc["currency"],
+                        keep["sha"],
+                        keep["amount"],
+                    ),
+                ).rowcount
+                == 1
+            )
+
+    def joined_documents(self, company: str) -> list:
+        """The firm's documents that joined another of the same supplier invoice (same_invoice), oldest first."""
+        return self.db.execute(
+            "SELECT * FROM documents WHERE company=? AND same_as IS NOT NULL ORDER BY created_at", (company,)
+        ).fetchall()
+
     def linked_receipts(self, company: str, docs: list | None = None) -> set[str]:
         """The uploads the user named as a card debit's bon (links.receipt): each explains that debit and no other.
         Given the documents a caller is about to filter, it reads nothing when none of them is an upload."""
@@ -2936,8 +2976,11 @@ class Ledger:
         kind: str | None = None,
         unsent_only: bool = False,
         up_to_month: str | None = None,
+        joined: bool = False,
     ):
-        q, args = "SELECT * FROM documents WHERE 1=1", []
+        """The documents, without those that joined another of the same supplier invoice (same_invoice) unless
+        `joined`: a joined one is never listed, matched or packed on its own."""
+        q, args = "SELECT * FROM documents WHERE 1=1" + ("" if joined else " AND same_as IS NULL"), []
         for col, val in (("company", company), ("month", month), ("kind", kind)):
             if val:
                 q += f" AND {col}=?"

@@ -645,8 +645,11 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
     out, docs = [], L.documents(company=co, kind="receipt")
     named = L.linked_receipts(co, docs)
+    joined: dict[str, list] = {}  # a receipt of the same supplier invoice (same_invoice) is another file of its row
+    for j in L.joined_documents(co):
+        joined.setdefault(j["same_as"], []).append(j)
     for d in docs:
-        f = _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))
+        files = _doc_files([d, *joined.get(d["sha"], [])], roots, originals)
         held = pack.held_upload(d, named)
         out.append(
             {
@@ -669,7 +672,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
                 "partner": pack.partner_of(co, d),
-                "files": [{"id": d["sha"], "type": "pdf" if f.suffix.lower() == ".pdf" else "image"}] if f else [],
+                "files": files,
             }
         )
     waiting = [x for x in out if x["held"] and x["amount"] is None]
@@ -678,6 +681,12 @@ def _documents(L: Ledger, co: str) -> list[dict]:
         for x in waiting:
             x["unread"] = None if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
+
+
+def _doc_files(docs: list, roots: list[Path], originals: dict[str, Path]) -> list[dict]:
+    """The files of a row's documents that can be served, its own first."""
+    found = [(d["sha"], _servable(d["path"], _receipt_roots(roots, originals, d["sha"]))) for d in docs]
+    return [{"id": sha, "type": "pdf" if f.suffix.lower() == ".pdf" else "image"} for sha, f in found if f]
 
 
 def _vouchers(d) -> dict:
