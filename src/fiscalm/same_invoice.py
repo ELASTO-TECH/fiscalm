@@ -33,22 +33,29 @@ from fiscalm.mail import invoices
 from fiscalm.storage import read_file
 
 # "Invoice number X", "Invoice no. X", "Factura nr. X", "Nr. factură X", "Rechnungsnummer X": the invoice's own number,
-# never a receipt's, an order's or a customer's number printed beside it. The number ends at a space or a line's end:
-# a longer token, or one going on with another sign ("SE-2026:100"), is never read in part.
+# never a receipt's, an order's or a customer's number printed beside it; what follows the label on its line.
 INVOICE_NUMBER = re.compile(
     r"\b(?:(?:invoice|factur[aăi]|rechnung|facture|fattura)[ \t]*(?:number|no\.?|nr\.?|num[aă]r(?:ul)?|nummer|"
-    r"n[°ºo]\.?|num[ée]ro|#)|nr\.?[ \t]*factur[aă]|rechnungsnummer)[ \t]*[:#.]?[ \t]*"
-    r"([A-Z0-9][A-Z0-9/._-]{2,30})(?=[.,;]?(?:\s|\Z))",
+    r"n[°ºo]\.?|num[ée]ro|#)|nr\.?[ \t]*factur[aă]|rechnungsnummer)[ \t]*[:#.]?[ \t]*([^\n]*)",
     re.I,
 )
+# A number read whole: one token, then the line's end or a word without digits. A longer token, one going on with
+# another sign ("SE-2026:100") or another group of digits ("AB12 0007") is never read in part.
+WHOLE_NUMBER = re.compile(r"([A-Z0-9][A-Z0-9/._-]{2,30})[.,;]?(?:[ \t]*\Z|[ \t]+(?![^ \t]*\d))", re.I)
 LEGAL_FORMS = {"inc", "llc", "ltd", "limited", "pbc", "plc", "corp", "gmbh", "ag", "bv", "sa", "sas", "sarl", "srl"}
 FILE_MAX = 20 * 1024 * 1024
 
 
 def invoice_number(text: str) -> str:
-    """The one invoice number the text labels as such; "" for none, or for two different ones."""
-    found = {m.group(1).strip("._-/").upper() for m in INVOICE_NUMBER.finditer(text)}
-    found = {n for n in found if re.search(r"\d", n)}
+    """The one invoice number the text labels as such; "" for none, for two different ones, or beside one it can't read
+    whole."""
+    found = set()
+    for m in INVOICE_NUMBER.finditer(text):
+        whole = WHOLE_NUMBER.match(m.group(1))
+        if whole and re.search(r"\d", whole.group(1)):
+            found.add(whole.group(1).strip("._-/").upper())
+        elif re.match(r"[^ \t]*\d", m.group(1)):
+            return ""  # a labelled number it can't read whole: any number it did read proves nothing
     return found.pop() if len(found) == 1 else ""
 
 
