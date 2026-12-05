@@ -596,7 +596,7 @@ it("offers the payer's invoices from history to track and says where an older in
   s0.issued = s0.issued.filter((r) => r.partner !== old[0].partner); // nothing of theirs is open
   at(`?co=NORD&tab=tranzactii&tx=${POPESCU}`);
   const api = renderApp({ state: () => json(summaryResult(s0)), detail: (url) => json(detailResult(s0, query(url))),
-    transactionChoices: (url) => json(choicesResult(s0, query(url))), onPost: () => json({ ok: true, message: "Încasarea este urmărită." }) });
+    transactionChoices: (url) => json(choicesResult(s0, query(url))), onPost: () => json({ ok: true, message: "Încasarea este urmărită.", done: { partner: "NORD.issued-9001" } }) });
   const s = await sheet();
   expect(s.getByText(/^Clientul nu are facturi de încasat în lei\./)).toHaveTextContent(
     "Clientul nu are facturi de încasat în lei. Importă facturi emise înainte de fiscalm (XML sau PDF) în Facturi anterioare.");
@@ -606,7 +606,7 @@ it("offers the payer's invoices from history to track and says where an older in
   await userEvent.click(tracks[0]);
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/history-track", { co: "NORD", sha: old[0].id.replace("history:", "") }]]);
-  // the sheet stays to link the payment, and reads the payer's invoices again
-  await waitFor(() => expect(api.calls.filter((c) => c.url.includes("collection=invoices"))).not.toHaveLength(0));
-  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  // the sheet stays to link the payment and reads the invoices again, under the tracked invoice's partner
+  await waitFor(() => expect(api.calls.filter((c) => c.url.includes("collection=invoices") && c.url.includes("partner=NORD.issued-9001"))).not.toHaveLength(0));
+  expect(s.getByRole("combobox", { name: "Plătitor" })).toHaveValue("NORD.issued-9001");
 });

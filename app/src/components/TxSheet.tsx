@@ -178,7 +178,7 @@ function Covered({ t, link }: { t: Transaction; link: TxLink }) {
 function Covers({ initial, initialPartner, picked, payment, partner, t, currency, disabled, fresh, onPick, onPay, onTracked }: {
   initial: TransactionChoices["pages"]; initialPartner: string; picked: string[]; payment: string; partner: string;
   t: Transaction; currency?: string; disabled: boolean; fresh: boolean; onPick: (row: TransactionInvoiceChoice) => void;
-  onPay: (row: TransactionChoiceRows["payments"]) => void; onTracked: () => void;
+  onPay: (row: TransactionChoiceRows["payments"]) => void; onTracked: (partner?: string) => void;
 }) {
   const s = useCompany();
   const [q, setQ] = useState(""), [payQ, setPayQ] = useState("");
@@ -194,7 +194,7 @@ function Covers({ initial, initialPartner, picked, payment, partner, t, currency
     <ChoiceSearch id="tx-invoice-search" label="Caută facturile" total={offered.total} value={q} onChange={setQ} />
     <PageNav page={offered} label="Facturi" />
     {!partner ? <p className={noteLeftStyle}>Alege partenerul.</p>
-      : !offered.loading && !offered.error && !offered.total ? <Missing t={t} /> : null}
+      : !offered.loading && !offered.error && !offered.total && !q ? <Missing t={t} /> : null}
     {offered.data.map((r) => <Label key={r.id} className={transactionChoiceStyle} htmlFor={`tx-i-${r.id}`}>
       <Input id={`tx-i-${r.id}`} type="checkbox" checked={picked.includes(r.id) && !payment} onChange={() => onPick(r)}
         disabled={!!currency && currency !== r.currency} />
@@ -233,7 +233,7 @@ function Missing({ t }: { t: Transaction }) {
  * A person who manages firms opens one for its full total (`history-track`); it then shows above, like any open
  * invoice, and the payments already received are linked to it one by one. */
 function Earlier({ t, partner, first, onTracked }: {
-  t: Transaction; partner: string; first?: TransactionChoices["pages"]["history"]; onTracked: () => void;
+  t: Transaction; partner: string; first?: TransactionChoices["pages"]["history"]; onTracked: (partner?: string) => void;
 }) {
   const s = useCompany();
   const { run, busy } = useApp();
@@ -249,7 +249,7 @@ function Earlier({ t, partner, first, onTracked }: {
       <div className="min-w-0"><p className="wrap-anywhere">{`Factura ${r.number}`}</p>
         <p className="text-xs text-muted tabular-nums">{`${dm(r.issue_date, s.today)}, ${lei(r.total)} ${curOf(r.currency)}`}</p></div>
       {manage ? <Button type="button" className="btn g shrink-0" disabled={busy} onClick={() => void run(s.co, () => post("history-track",
-        { co: s.co, sha: r.id.replace(/^history:/, "") }), undefined, (res) => { if (res.ok) onTracked(); return false; })}>Urmărește încasarea</Button> : null}
+        { co: s.co, sha: r.id.replace(/^history:/, "") }), undefined, (res) => { if (res.ok) onTracked(res.done?.partner ?? undefined); return false; })}>Urmărește încasarea</Button> : null}
     </div>)}</div>
   </section>;
 }
@@ -341,7 +341,11 @@ function LinkForm({ t, link, onDone, onCancel }: {
       {credit ? null : <p className="mt-3"><L to={{ p: NEW }}>Furnizor nou</L></p>}
     </fieldset>
     {!readySelection ? <PageNav page={restored} /> : null}
-    <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={() => setTracked((n) => n + 1)} initial={initial} initialPartner={initialPartner} picked={chosen.map((r) => r.id)} payment={payment?.id ?? ""}
+    <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={(p) => {
+      // a private client's partner follows the invoice's new row: select it, keeping the name shown
+      if (p && p !== partner) { setPartner(p); setChosen([]); }
+      setTracked((n) => n + 1);
+    }} initial={initial} initialPartner={initialPartner} picked={chosen.map((r) => r.id)} payment={payment?.id ?? ""}
       partner={partner} t={t} currency={chosen[0]?.currency} disabled={!readySelection}
       onPick={(row) => { setPayment(null); setChosen((old) => (old.some((r) => r.id === row.id) ? old.filter((r) => r.id !== row.id) : [...old, row]).sort((a, b) => a.position - b.position)); }}
       onPay={(row) => { setChosen([]); setPayment(payment?.id === row.id ? null : row); }} />

@@ -171,10 +171,12 @@ def test_xlsx_uses_same_admin_history_upload_and_detects_bytes(server, ledger):
     assert not ledger.db.execute("SELECT 1 FROM settled_tx").fetchone()
 
 
-def test_an_old_issued_invoice_opens_from_the_app_and_takes_each_partial_credit(server, ledger):
+@pytest.mark.parametrize("client_cui", ["RO66666666", ""])  # a firm, or a person: partner keyed by the new row
+def test_an_old_issued_invoice_opens_from_the_app_and_takes_each_partial_credit(server, ledger, client_cui):
     """A payment for an invoice dated before the start date: an admin opens it for its full total, then each partial
     credit (the first one before the invoice's own date) is linked with the rest still owed, and the last closes it."""
-    assert _post(server, ubl(number="TEST-42", issue="2026-08-31", total="300.00"), "application/xml")[0] == 200
+    xml = ubl(number="TEST-42", issue="2026-08-31", total="300.00", client_cui=client_cui)
+    assert _post(server, xml, "application/xml")[0] == 200
     sha = history.rows(ledger, "NORD")[0]["xml_sha"]
     txs = [_credit(amount, day) for amount, day in (("50.00", date(2026, 8, 19)), ("250.00", date(2026, 10, 26)))]
     ledger.record_statement(_st(*txs))
@@ -186,6 +188,7 @@ def test_an_old_issued_invoice_opens_from_the_app_and_takes_each_partial_credit(
     assert code == 200 and r["ok"] and not history.rows(ledger, "NORD")
     mid = import_id("issued", sha)
     assert (ledger.issued(mid)["status"], ledger.issued(mid)["total"]) == ("open", "300.00")
+    assert r["done"] == {"partner": api.item_partners(ledger, "NORD")[f"issued {mid}"]}
     assert not ledger.db.execute("SELECT 1 FROM settled_tx").fetchone()  # tracking claims a debt, never a payment
     partners = api.item_partners(ledger, "NORD")
     first, last = (statements.tx_key(t) for t in txs)

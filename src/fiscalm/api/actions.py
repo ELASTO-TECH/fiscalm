@@ -947,13 +947,16 @@ def history_track(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     """An invoice from before the start date opens for its full total (history.track): the owner's claim that it is
     still owed, never that it was paid. Statement transactions are then linked to it as for any open invoice."""
     try:
-        history.track(L, co, args.get("sha", ""))
+        mid = history.track(L, co, args.get("sha", ""))
     except history.Refused as e:
         return _res(False, history.message_ro(e))
     except ValueError:
         return _res(False, "Factura nu mai este în istoric sau nu se poate urmări. Reîncarcă pagina.")
     ctx.log(f"web: {ctx.action} {co}")
-    return _res(True, "Încasarea este urmărită. Asociază tranzacțiile din extras.")
+    # a private client's partner is keyed by the invoice row, new now: the sheet selects it to link the payment
+    partners = api.item_partners(L, co)
+    partner = partners.get(f"issued {mid}") or partners.get(f"efactura {mid}")
+    return _res(True, "Încasarea este urmărită. Asociază tranzacțiile din extras.", done={"partner": partner})
 
 
 def _telemetry_settings(L: Ledger, co: str, args: dict, ctx: Context) -> dict:

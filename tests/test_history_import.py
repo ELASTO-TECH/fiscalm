@@ -1351,6 +1351,11 @@ def test_an_issued_history_invoice_read_from_a_pdf_is_tracked_for_its_total(ledg
     (row,) = ledger.issued_rows(company="NORD")
     assert [row[k] for k in ("number", "total", "status")] == ["TEST-42", "119.00", "open"]
     assert not history.rows(ledger, "NORD")
+    # its XML, spelled without the dash, stays history and never opens the same invoice a second time
+    run(ledger, ubl(number="TEST42", issue="2026-09-12", total="119.00", client_cui="RO77777777"))
+    with pytest.raises(ValueError):
+        history.track(ledger, "NORD", history.rows(ledger, "NORD")[0]["xml_sha"])
+    assert [r["status"] for r in ledger.issued_rows(company="NORD")] == ["open"]
 
 
 def test_import_sets_start_while_sync_is_parsing(ledger, monkeypatch):

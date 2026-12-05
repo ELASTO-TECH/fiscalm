@@ -725,7 +725,8 @@ export const parts = (v: View): State[] => (isAll(v) ? v.parts : [v]);
 /** The name the app shows for a company's state (its key if the config has no name for it). */
 export const coName = (s: State): string => s.companies.find((c) => c.key === s.co)?.name ?? s.co;
 
-export type Done = { id: string; held: string };
+/** `partner`: history-track's newly tracked invoice's partner. */
+export type Done = { id: string; held: string; partner?: string | null };
 
 /** Integrări (GET api/integrations): what can be added, and what is configured. Secrets only as set or not set. */
 export type IntegrationField = {
