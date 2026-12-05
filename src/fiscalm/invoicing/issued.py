@@ -511,9 +511,9 @@ def _collect(L: Ledger, pool: _Pool, t: statements.Tx, rows: tuple, how: str, no
 
 
 def _not_a_payment(t: statements.Tx) -> bool:
-    """A card refund or the bank's own money (fees, interest): never a client's payment."""
+    """A card refund or the bank's own money (fees, interest, statements.OWN_FUNDS): never a client's payment."""
     statements.classify_tx(t)
-    return bool(t.card_last4) or t.category in (statements.BANK_FEE, statements.INTEREST)
+    return bool(t.card_last4) or t.category in (statements.BANK_FEE, statements.INTEREST, statements.OWN_FUNDS)
 
 
 def _kept(was: str | None, how: str) -> bool:

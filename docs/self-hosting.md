@@ -633,14 +633,17 @@ in fiscalm (both); never from mail or public receipt links. A stored CSV keeps i
 it can be read again.
 
 Wise statement PDFs (one per balance and month, `statement_<id>_<CUR>_<from>_<to>.pdf`, or the ZIP Wise gives of a
-month's) are accepted from an administrator's upload (alone, several together or the ZIP) and from `fiscalm ingest`;
-never from mail. Wise prints only the closing balance and the balance after each line: a statement is imported only
-when every line follows from the one before and the newest equals the closing balance, for one whole calendar month,
-and when the holder's name names the firm (Wise prints no tax id). The balance with an IBAN (normally EUR) is that
-account; add it in Setări › Firme › Bănci și conturi first. A balance without account details of its own (USD, RON, a
-jar) is kept under that IBAN followed by its currency (and, for a jar, `J` and four characters of its name's digest),
-and joins the firm's accounts with its first statement, from that month on: every later month owes its statement,
-with or without movement, until it is closed in Date cont. A month is complete for the accountant's pack only with a
+month's) are accepted from an administrator's upload (alone, several together or the ZIP: checked together and stored
+all or none) and from `fiscalm ingest`; never from mail. Wise prints only the closing balance and the balance after
+each line: a statement is imported only when every line follows from the one before, each amount's sign is its
+column's, the newest equals the closing balance and every page is there, for one whole calendar month, and when the
+holder's name is the firm's (Wise prints no tax id). The balance with an IBAN (normally EUR) is that account, which
+must be one of the firm's: add it in Setări › Firme › Bănci și conturi first. A balance without account details of its
+own (USD, RON, a jar) is kept under the one Wise IBAN the firm held that month (Date cont) followed by its currency
+(and, for a jar, `J` and twelve characters of its name's digest), and joins the firm's accounts with its first
+statement, from that month on: every later month owes its statement, with or without movement, until it is closed in
+Date cont. Only card payments and transfers with someone pay or collect; cashback, conversions and jar moves never do.
+A month is complete for the accountant's pack only with a
 statement of every account the firm held that month, at every bank.
 
 ## Backup and restore

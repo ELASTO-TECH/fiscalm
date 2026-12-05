@@ -34,12 +34,12 @@ def normalize_iban(iban: str) -> str:
     return re.sub(r"\s+", "", iban or "").upper()
 
 
-_BALANCE_TAG = re.compile(r"(?:J[0-9A-F]{4})?([A-Z]{3})")
+_BALANCE_TAG = re.compile(r"(?:J[0-9A-F]{12})?([A-Z]{3})")
 
 
 def balance_parts(iban: str) -> tuple[str, str] | None:
     """A balance without account details of its own, at a bank whose account holds several (`Bank.balances`), is kept
-    as its account's IBAN followed by its currency (`J` and four hex digits before it for a named jar, whose name
+    as its account's IBAN followed by its currency (`J` and twelve hex digits before it for a named jar, whose name
     they digest): (account IBAN, currency). None for anything else, an IBAN included."""
     s = normalize_iban(iban)
     base = s[: IBAN_LENGTHS.get(s[:2], 0)]
@@ -54,9 +54,9 @@ def _identifies(iban: str) -> bool:
 
 def account_tail(iban: str) -> str:
     """What people read of an account: its last four characters; its account's for a balance (`balance_parts`), or
-    for a jar its own `J` tag, so it never reads as the account's balance in the same currency."""
+    for a jar the start of its own `J` tag, so it never reads as the account's balance in the same currency."""
     s, parts = normalize_iban(iban), balance_parts(iban)
-    return s[len(parts[0]) : -3] or parts[0][-4:] if parts else s[-4:]
+    return s[len(parts[0]) : -3][:5] or parts[0][-4:] if parts else s[-4:]
 
 
 def fold(text: str) -> str:

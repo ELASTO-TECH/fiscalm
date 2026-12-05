@@ -19,6 +19,7 @@ from fiscalm.ledger import Ledger
 from fiscalm.pdftext import pdf_text
 
 WISE = iban("BE00905000000001")
+BE_SHOWN = " ".join(WISE[i : i + 4] for i in range(0, 16, 4))
 HOLDER = "ATELIER NORD S.R.L."
 OCT = ("1 October 2026", "31 October 2026")
 CARD = (
@@ -45,8 +46,9 @@ def nord(ledger):
 
 
 def page(currency="EUR", moves=(CASHBACK, CARD, SENT), *, own_iban=True, jar=None, period=OCT, holder=HOLDER):
-    shown = " ".join(WISE[i : i + 4] for i in range(0, 16, 4)) if own_iban else None
-    return wise_page(holder, period, currency, Decimal("100.00"), list(moves), iban=shown, jar=jar)
+    return wise_page(
+        holder, period, currency, Decimal("100.00"), list(moves), iban=BE_SHOWN if own_iban else None, jar=jar
+    )
 
 
 def pdf(tmp_path, *pages, name="w.pdf") -> bytes:
@@ -82,18 +84,42 @@ def test_balances_without_account_details_are_kept_under_the_firms_wise_account(
     text = pdf_text(pdf(tmp_path, page(own_iban=False, currency="USD", moves=()), page(own_iban=False, jar="Jar")))
     usd, jar = wise.parse_text(text, "NORD").accounts
     assert (usd.iban, usd.currency, usd.txs, usd.closing) == (WISE + "USD", "USD", [], Decimal("100.00"))
-    assert jar.iban.startswith(WISE + "J") and jar.iban.endswith("EUR") and len(jar.iban) == len(WISE) + 8
-    assert companies.account_tail(jar.iban) == jar.iban[-8:-3]  # never read as the EUR balance's
+    assert jar.iban.startswith(WISE + "J") and jar.iban.endswith("EUR") and len(jar.iban) == len(WISE) + 16
+    assert companies.account_tail(jar.iban) == jar.iban[16:21]  # never read as the EUR balance's
     nord_co = companies.get("NORD")
     assert nord_co.account(usd.iban) == companies.Account(WISE + "USD", "USD", "wise")
     assert nord_co.account(iban("RO00BTRL0000000000000001") + "USD") is None  # a BT account holds no balances
     assert companies.account_tail(usd.iban) == WISE[-4:]
 
 
+def test_a_balance_keeps_its_account_after_the_wise_account_is_replaced(nord, tmp_path):
+    """October's USD balance read again after a new Wise account opened in November is the same account: its lines
+    keep their keys, so a debit that paid one item never pays another."""
+    text = pdf_text(pdf(tmp_path, page(own_iban=False, currency="USD", moves=(SENT,))))
+    before = wise.parse_text(text, "NORD").txs
+    co = companies.get("NORD")
+    old = dataclasses.replace(co.accounts[-1], retired="2026-10-31")
+    new = companies.Account(iban("BE00905000000002"), "EUR", "wise", opened="2026-11")
+    set_firm("NORD", dataclasses.replace(co, accounts=(*co.accounts[:-1], old, new)))
+    assert [statements.tx_key(t) for t in wise.parse_text(text, "NORD").txs] == [statements.tx_key(t) for t in before]
+    set_firm("NORD", dataclasses.replace(co, accounts=(*co.accounts[:-1], old, dataclasses.replace(new, opened=""))))
+    with pytest.raises(statements.StatementError, match="one for the month"):  # two accounts that month: whose?
+        wise.parse_text(text, "NORD")
+
+
+def test_wise_own_moves_pay_and_collect_nothing(nord, tmp_path):
+    """Cashback, a conversion, a jar move (any line that isn't a card payment or a transfer with someone) never
+    settles an invoice or collects one."""
+    moves = (CASHBACK, ("6 October 2026", "Moved money to Jar", Decimal("-12.34"), "Transaction: BALANCE-1000000004"))
+    st = wise.parse_text(pdf_text(pdf(tmp_path, page(moves=moves))), "NORD")
+    assert [statements.pays_nothing(t) for t in st.txs] == [True, True]
+
+
 @pytest.mark.parametrize(
     "change,error",
     [
         ({"holder": "ALTA FIRMA S.R.L."}, "holder is not the selected company"),
+        ({"holder": "GRUP ATELIER NORD S.R.L."}, "holder is not the selected company"),  # a name holding the firm's
         ({"period": ("1 October 2026", "15 October 2026")}, "full calendar month"),
         ({"period": ("1 October 2026", "30 November 2026")}, "several months"),
         ({"jar": "Jar"}, "IBAN missing"),  # a jar never prints an IBAN: one that does isn't a jar
@@ -111,10 +137,16 @@ def test_a_statement_of_another_holder_or_not_one_whole_month_is_refused(nord, t
         lambda t: t.replace("102.15\n", "102.16\n"),  # a balance that doesn't follow from the line before
         lambda t: t.replace("  5 October 2026 | Card", "  5 October 2026 Card"),  # a line without its details
         lambda t: t.replace("  Description", "  Descriere"),  # no column header: its lines can't be placed
+        lambda t: t.replace("1/1", "1/2"),  # a page left out
+        lambda t: t.replace("EUR on 31 October", "EUR on 30 October"),  # a closing balance of another day
+        lambda t: t.replace("  9 October 2026 |", "  9 November 2026 |"),  # a line outside the period
+        lambda t: t.replace(" " * 19 + "-50.00", "-50.00" + " " * 19),  # an outgoing amount under Incoming
+        lambda t: t.replace(BE_SHOWN, "BE71 9050 0000 0009"),  # an IBAN that isn't the firm's
     ],
 )
 def test_lines_that_dont_give_the_balances_or_cant_be_placed_refuse_the_statement(nord, tmp_path, edit):
     text = pdf_text(pdf(tmp_path, page()))
+    assert edit(text) != text
     with pytest.raises(statements.StatementError):
         st = wise.parse_text(edit(text), "NORD")
         assert st.txs, "a statement read without its lines"
@@ -123,6 +155,13 @@ def test_lines_that_dont_give_the_balances_or_cant_be_placed_refuse_the_statemen
 def test_a_balance_without_the_firms_wise_account_is_refused(ledger, tmp_path):
     with pytest.raises(statements.StatementError, match="Wise account"):
         wise.parse_text(pdf_text(pdf(tmp_path, page(own_iban=False, currency="USD"))), "NORD")
+
+
+def test_a_file_merging_balances_of_different_months_is_refused(nord, tmp_path):
+    nov = ("1 November 2026", "30 November 2026")
+    text = pdf_text(pdf(tmp_path, page(moves=()), page(own_iban=False, currency="USD", moves=(), period=nov)))
+    with pytest.raises(statements.StatementError, match="several months"):
+        wise.parse_text(text, "NORD")
 
 
 def zipped(tmp_path, *pages) -> bytes:
@@ -171,6 +210,16 @@ def test_next_month_owes_every_learned_balance(nord, tmp_path):
     )
     # BT's statement is owed too: the month is complete only with every bank's
     assert r["missing"] == ["EUR 0001", "RON 0001", f"USD {WISE[-4:]}"] and f"USD ••••{WISE[-4:]}" in r["message"]
+
+
+def test_a_zip_is_stored_whole_or_not_at_all(nord, tmp_path):
+    """A ZIP whose second balance overlaps a stored statement stores none of them: nothing settled, nothing to retry."""
+    su.accept(nord, "NORD", "", pdf(tmp_path, page(own_iban=False, currency="USD", moves=())), "application/pdf")
+    usd_again = page(own_iban=False, currency="USD", moves=(SENT,))  # another USD October: an overlap
+    with pytest.raises(su.Refused):
+        su.accept(nord, "NORD", "", zipped(tmp_path, page(), usd_again), "application/zip")
+    assert len(nord.documents(kind="statement")) == 1
+    assert not nord.db.execute("SELECT 1 FROM statement_txs WHERE iban=?", (WISE,)).fetchone()
 
 
 @pytest.mark.parametrize(

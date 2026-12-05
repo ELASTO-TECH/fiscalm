@@ -774,6 +774,9 @@ DOMESTIC = "domestic"  # Romanian supplier -> invoice arrives via e-Factura/SPV
 NEEDS_INVOICE = "needs_invoice"  # foreign supplier -> must have a receipt in the pack
 INCOME = "income"
 CASH = "cash"  # a cash withdrawal, by the bank's code: money the firm still holds
+OWN_FUNDS = (
+    "own_funds"  # the bank's or the holder's own move (cashback, a conversion, a jar): pays and collects nothing
+)
 
 
 # ISO 20022 sub-family codes (CAMT's BkTxCd, the open banking feed's bank_transaction_code) a parser reads as a fee
@@ -808,8 +811,9 @@ def apply_wording(tx: Tx, bank) -> None:
 
 
 def pays_nothing(tx: Tx) -> bool:
-    """The bank's own line (a fee, interest): it never pays an invoice or a payment-file row, whatever it fits."""
-    return classify_tx(tx) in (BANK_FEE, INTEREST)
+    """The bank's own line (a fee, interest, OWN_FUNDS): it never pays an invoice or a payment-file row, whatever it
+    fits."""
+    return classify_tx(tx) in (BANK_FEE, INTEREST, OWN_FUNDS)
 
 
 _CASH = re.compile(r"\bATM\b|RETRAGERE\s+(?:DE\s+)?NUMERAR|CASH\s+WITHDRAWAL")
@@ -823,7 +827,7 @@ def cash_withdrawal(tx: Tx) -> bool:
 def classify_tx(tx: Tx) -> str:
     """The line's category for the rules. Fees and interest come from its format (each parser sets them from its
     codes or its bank's wording); the rest is bank-neutral."""
-    if tx.category in (BANK_FEE, INTEREST, CASH):
+    if tx.category in (BANK_FEE, INTEREST, CASH, OWN_FUNDS):
         return tx.category
     d = tx.description.upper()
     if tx.direction == "credit":

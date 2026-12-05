@@ -2,12 +2,14 @@
 
 Wise prints one PDF per balance (a currency, or a named jar) and period, newest line first, each line with the balance
 after it; only the closing balance is printed. A section is read only when every line's balance follows from the one
-before and the newest equals the closing balance, to the cent: otherwise nothing is imported. Several statements in
-one file (one per page, as a person merges them) are read as one statement of several accounts.
+before, its sign is its column's and the newest equals the closing balance, to the cent, with every page there:
+otherwise nothing is imported. Several statements of one month in one file (one per page, as a person merges them)
+are read as one statement of several accounts.
 
-A balance with its own IBAN (the main EUR one) is that account. A balance without account details of its own is
-kept under the firm's Wise IBAN (`companies.balance_parts`): the firm must have exactly one Wise account. Wise prints
-no tax id, so the holder's name must name the firm.
+A balance with its own IBAN (the main EUR one) is that account, which must be the firm's. A balance without account
+details of its own is kept under the one Wise IBAN the firm held that month (`companies.balance_parts`). Wise prints
+no tax id, so the holder's name must be the firm's. Only card payments and transfers to or from someone are payments;
+any other line (cashback, a conversion, a jar) pays and collects nothing (`statements.OWN_FUNDS`).
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from datetime import date
 from decimal import Decimal
 
 from fiscalm import companies
-from fiscalm.bank import catalogue as banks
+from fiscalm.bank import catalogue as banks, statements
 from fiscalm.bank.statements import Account, PartialMonth, Statement, StatementError, Tx, masked
 from fiscalm.pdftext import parse_amount
 
@@ -36,10 +38,10 @@ _CLOSING = re.compile(
 _COLUMNS = re.compile(r"^\s*Description\s+Incoming\s+Outgoing\s+Amount\s*$")
 _ROW = re.compile(rf"^\s{{1,4}}(?P<what>\S.*?)\s{{2,}}(?P<amt>{_AMT})\s{{2,}}(?P<bal>{_AMT})\s*$")
 _DETAILS = re.compile(rf"^\s*{_DAY} (?P<rest>\|.*?\bTransaction: (?P<id>[A-Z_]+-[0-9A-Za-z-]+)(?:\s*\|.*)?)$")
-_PAGE_END = re.compile(r"^ref:\S+\s+\d+\s*/\s*\d+\s*$")
+_PAGE_END = re.compile(r"^ref:\S+\s+(\d+)\s*/\s*(\d+)\s*$")
 _FOOTER_LINES = (FOOTER, "registered number", "Need help?")
 _CARD = re.compile(rf"^Card transaction of (?P<amt>{_AMT}) (?P<cur>[A-Z]{{3}}) issued by (?P<who>.+)$")
-_SENT = re.compile(r"^Sent money to (?P<who>.+)$")
+_TRANSFER = re.compile(r"^(?:Sent money to|Received money from) (?P<who>.+)$")
 
 
 def is_wise_statement(text: str) -> bool:
@@ -56,8 +58,8 @@ def _day(text: str) -> date:
 
 
 def parse_text(text: str, company: str = "") -> Statement:
-    """Every statement in the text (each starts with Wise's name), as one statement of their accounts. Without a
-    company (the operator's command line), the one firm with a Wise account that its holder names."""
+    """Every statement in the text (each starts with Wise's name), as one statement of their accounts, all of one
+    period. Without a company (the operator's command line), the one firm with a Wise account its holder names."""
     company = company or _holder_firm(text)
     co = companies.get(company)
     sections = [s for s in re.split(rf"(?m)^(?=\s*{re.escape(ISSUER)}\s*$)", text) if s.strip()]
@@ -65,8 +67,10 @@ def parse_text(text: str, company: str = "") -> Statement:
         raise StatementError("Unsupported statement: not a Wise statement")
     accounts = [_section(s, co) for s in sections]
     periods = {a.period for a in accounts}
-    first, last = min(p[0] for p in periods), max(p[1] for p in periods)
-    return Statement(company, first, last, accounts, one_period=len(periods) == 1)
+    if len(periods) != 1:  # one file, one month: each account's coverage is the file's period
+        raise StatementError("Wise statement of several months; download each month's statement")
+    ((first, last),) = periods
+    return Statement(company, first, last, accounts)
 
 
 def _section(text: str, co: companies.Company) -> Account:
@@ -79,36 +83,45 @@ def _section(text: str, co: companies.Company) -> Account:
     if first.day != 1 or last.day != calendar.monthrange(last.year, last.month)[1]:
         raise PartialMonth("Wise statement", first.replace(day=1))
     currency = title.group("cur")
-    acct = Account(iban=_account(text, co, currency, title.group("jar")), currency=currency, period=(first, last))
-    closing, rows = _rows(text, currency)
+    iban = _account(text, co, currency, title.group("jar"), (first, last))
+    acct = Account(iban=iban, currency=currency, period=(first, last))
+    closing, rows = _rows(text, currency, last)
     acct.txs = [_tx(r, acct) for r in rows]
+    if any(not first <= t.date <= last for t in acct.txs):
+        raise StatementError("Wise statement: a line dated outside its period; download the statement again")
     _prove(acct, closing, [r[3] for r in rows])
     return acct
 
 
 def _holder_firm(text: str) -> str:
-    found = [
-        k
-        for k, co in companies.all().items()
-        if _named(text, co) and any(banks.for_iban(a.iban) == banks.BY_ID["wise"] for a in co.accounts)
-    ]
+    found = [k for k, co in companies.all().items() if _named(text, co) and _wise_accounts(co)]
     if len(found) != 1:
         raise StatementError("Wise statement: its holder is not the selected company")
     return found[0]
 
 
 def _named(text: str, co: companies.Company) -> bool:
-    """The line under `Account Holder`, up to its next column, names the firm."""
+    """The whole line under `Account Holder`, up to its next column, is the firm's legal name or one of its other
+    names (legal forms and punctuation aside): a longer name that contains it is another firm."""
     lines = text.splitlines()
     at = next((i for i, ln in enumerate(lines) if ln.strip().startswith("Account Holder")), None)
     if at is None or at + 1 >= len(lines):
         return False
-    holder = re.split(r"\s{2,}", lines[at + 1].strip())[0]
-    return co.named_in(holder)
+    holder = companies.name_core(re.split(r"\s{2,}", lines[at + 1].strip())[0])
+    return bool(holder) and holder in {companies.name_core(n) for n in (co.legal_name, *co.aliases)}
 
 
-def _account(text: str, co: companies.Company, currency: str, jar: str | None) -> str:
-    """The balance's own IBAN when the statement prints one, else its id under the firm's one Wise account."""
+def _wise_accounts(co: companies.Company) -> list[companies.Account]:
+    """The firm's Wise accounts, by their IBAN (not the balances kept under one)."""
+    return [
+        a for a in co.accounts if banks.for_iban(a.iban) == banks.BY_ID["wise"] and not companies.balance_parts(a.iban)
+    ]
+
+
+def _account(text: str, co: companies.Company, currency: str, jar: str | None, period: tuple[date, date]) -> str:
+    """The balance's own IBAN when the statement prints one, which must be one of the firm's Wise accounts; else its
+    id under the one Wise account the firm held in the statement's period (Date cont), so a statement reads as the
+    same account whatever account replaces it later."""
     lines = text.splitlines()
     for i, ln in enumerate(lines[:-1]):
         if re.search(r"\bIBAN\b", ln) and "Account Holder" in ln:
@@ -116,25 +129,30 @@ def _account(text: str, co: companies.Company, currency: str, jar: str | None) -
             found = re.match(r"\s*([A-Z]{2}\d{2}(?: ?[A-Z0-9]{1,4}){2,8})(?:\s{2,}|$)", lines[i + 1][col - 2 :])
             if not found or jar:
                 raise StatementError("Wise statement: account IBAN missing; download a complete statement")
-            return companies.normalize_iban(found.group(1))
-    wise = [
-        a for a in co.accounts if banks.for_iban(a.iban) == banks.BY_ID["wise"] and not companies.balance_parts(a.iban)
-    ]
-    own = [a.iban for a in wise if not a.retired] or [a.iban for a in wise]  # a closed one still reads its statements
-    if len(own) != 1:
-        raise StatementError("Wise statement: add the firm's Wise account (its IBAN) first")
-    tag = "J" + hashlib.sha256(jar.encode()).hexdigest()[:4].upper() if jar else ""
-    return own[0] + tag + currency
+            iban = companies.normalize_iban(found.group(1))
+            if iban not in {a.iban for a in _wise_accounts(co)}:
+                raise StatementError("Wise statement: its holder is not the selected company")
+            return iban
+    held = [a.iban for a in _wise_accounts(co) if a.held_between(*period)]
+    if len(held) != 1:
+        raise StatementError("Wise statement: add the firm's Wise account (its IBAN) first, one for the month")
+    tag = "J" + hashlib.sha256(jar.encode()).hexdigest()[:12].upper() if jar else ""
+    return held[0] + tag + currency
 
 
-def _rows(text: str, currency: str) -> tuple[Decimal, list[tuple[str, list[str], Decimal, Decimal]]]:
+def _rows(text: str, currency: str, last: date) -> tuple[Decimal, list[tuple[str, list[str], Decimal, Decimal]]]:
     """The closing balance and each line: (its first line's text and the lines under it, its details, its signed
-    amount, the balance after it), newest first. A line fiscalm can't place refuses the statement."""
-    closing, lines = _table(text, currency)
+    amount, the balance after it), newest first. A line fiscalm can't place, or whose sign isn't its column's
+    (Incoming, Outgoing), refuses the statement."""
+    closing, lines = _table(text, currency, last)
     rows: list[list] = []  # [text lines, details, amount, balance]
-    for ln in lines:
+    for ln, columns in lines:
         if m := _ROW.match(ln):
-            rows.append([[m.group("what").strip()], None, parse_amount(m.group("amt")), parse_amount(m.group("bal"))])
+            amount = parse_amount(m.group("amt"))
+            end = m.end("amt")
+            if (amount < 0) != (abs(end - columns[1]) < abs(end - columns[0])) or not amount:
+                raise StatementError("Wise statement: a line that can't be read; download the statement again")
+            rows.append([[m.group("what").strip()], None, amount, parse_amount(m.group("bal"))])
         elif rows and rows[-1][1] is None and (m := _DETAILS.match(ln)):
             rows[-1][1] = [m.group(1), m.group("rest").strip(" |"), m.group("id")]
         elif rows and rows[-1][1] is None and len(rows[-1][0]) < 3:
@@ -146,26 +164,29 @@ def _rows(text: str, currency: str) -> tuple[Decimal, list[tuple[str, list[str],
     return closing, [(" ".join(b), d, a, bal) for b, d, a, bal in rows]
 
 
-def _table(text: str, currency: str) -> tuple[Decimal, list[str]]:
-    """The closing balance and the non-blank lines under each page's column header, up to its footer. A line's
-    shape outside them (a page that prints no column header) refuses the statement."""
-    closing, lines, table = None, [], None
+def _table(text: str, currency: str, last: date) -> tuple[Decimal, list[tuple[str, tuple[int, int]]]]:
+    """The closing balance (on the period's last day) and the non-blank lines under each page's column header, up to
+    its footer, with that header's Incoming and Outgoing ends. Every page must be there, numbered 1 to its count; a
+    line's shape outside a table (a page that prints no column header) refuses the statement."""
+    closing, lines, columns, pages = None, [], None, []
     for ln in text.splitlines():
         s = ln.strip()
         if m := _CLOSING.match(ln):
-            if m.group("cur") != currency or closing is not None:
-                raise StatementError("Wise statement: a closing balance in another currency")
+            if m.group("cur") != currency or closing is not None or _day(m.group(1)) != last:
+                raise StatementError("Wise statement: its closing balance is not the period's; download it again")
             closing = parse_amount(m.group("amt"))
         elif _COLUMNS.match(ln):
-            table = True
-        elif table and (_PAGE_END.match(s) or s.startswith(_FOOTER_LINES)):
-            table = False  # the page's footer; the next page's lines follow its own column header
-        elif table and s:
-            lines.append(ln)
-        elif table is False and (_ROW.match(ln) or _DETAILS.match(ln)):
+            columns = (ln.index("Incoming") + len("Incoming"), ln.index("Outgoing") + len("Outgoing"))
+        elif m := _PAGE_END.match(s):
+            pages.append((int(m.group(1)), int(m.group(2))))
+            columns = None  # the next page's lines follow its own column header
+        elif columns and s and not s.startswith(_FOOTER_LINES):
+            lines.append((ln, columns))
+        elif not columns and (_ROW.match(ln) or _DETAILS.match(ln)):
             raise StatementError("Wise statement: a line that can't be read; download the statement again")
-    if closing is None or table is None:
-        raise StatementError("Wise statement: a line without its details or balance; download the statement again")
+    count = pages[-1][1] if pages else 0
+    if closing is None or not count or pages != [(n, count) for n in range(1, count + 1)]:
+        raise StatementError("Wise statement: a page or its balance is missing; download the statement again")
     return closing, lines
 
 
@@ -187,8 +208,10 @@ def _tx(row: tuple[str, list[str], Decimal, Decimal], acct: Account) -> Tx:
         t.counterparty = m.group("who").strip()
         card = re.search(r"\bCard ending in (\d{4})\b", rest)
         t.card_last4 = card.group(1) if card else ""
-    elif m := _SENT.match(what):
+    elif m := _TRANSFER.match(what):
         t.counterparty = m.group("who").strip()
+    else:  # cashback, a conversion, a jar: Wise's own money or the holder's, never an invoice's payment
+        t.category = statements.OWN_FUNDS
     return t
 
 

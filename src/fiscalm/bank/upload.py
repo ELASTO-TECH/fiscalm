@@ -262,7 +262,7 @@ def accept(L: Ledger, company: str, bank: str, data: bytes, content_type: str, a
         path = _write(staging / f"upload-allmerge.{kind}", data)
         if kind == "pdf" and not _wise(data):
             return _answer(_pdfs(L, company, bank, staging, [path]), company)
-        return _answer(_ingest(L, path, company, bank, csv_account), company)
+        return _answer(_ingest(L, [path], company, bank, csv_account)[0], company)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -325,10 +325,11 @@ def _wise(data: bytes) -> bool:
         return False
 
 
-def _ingest(L: Ledger, path: Path, company: str, bank: str, csv_account=None) -> dict:
-    """A statement stored as it came (CAMT, MT940, CSV, a Wise PDF), through the import every statement takes."""
+def _ingest(L: Ledger, paths: list[Path], company: str, bank: str, csv_account=None) -> list[dict]:
+    """Statements stored as they came (CAMT, MT940, CSV, Wise PDFs), through the import every statement takes; several
+    are checked together before the first is stored (`intake.ingest_all`)."""
     try:
-        return intake.ingest(L, path, company, _checks(company, bank), csv_account)
+        return intake.ingest_all(L, paths, company, _checks(company, bank), csv_account)
     except intake.StoredStatementUnavailable as e:
         raise Refused(409, _refusal(e)) from None
     except statements.StatementError as e:
@@ -336,15 +337,9 @@ def _ingest(L: Ledger, path: Path, company: str, bank: str, csv_account=None) ->
 
 
 def _wise_set(L: Ledger, company: str, bank: str, paths: list[Path]) -> dict:
-    """Wise PDFs uploaded together (a month's balances): each is a statement of its own, all read and checked
-    before the first is stored, then stored one by one. The answer is the last one's, added when any was."""
-    check = _checks(company, bank)
-    for path in paths:
-        try:
-            check(intake.parse_structured(path.read_bytes(), company)[0])
-        except statements.StatementError as e:
-            raise Refused(422, _refusal(e)) from None
-    results = [_ingest(L, path, company, bank) for path in paths]
+    """Wise PDFs uploaded together (a month's balances): each a statement of its own, all stored or none refused.
+    The answer is the last one's, added when any was, with what the month still lacks."""
+    results = _ingest(L, paths, company, bank)
     added = any(r["status"] == "added" for r in results)
     missing = intake.month_missing(L, company, results[-1]["month"]) or []
     return results[-1] | {"status": "added" if added else "duplicate", "missing": missing}

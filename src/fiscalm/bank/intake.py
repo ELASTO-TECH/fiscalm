@@ -521,11 +521,21 @@ def month_missing(L: Ledger, company: str, month: str) -> list[str] | None:
 
 
 def ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: tuple[str, dict] | None = None) -> dict:
+    """One stored-as-it-came statement (`_ingest`), under the import lock."""
+    return ingest_all(L, [path], company, check, csv_account)[0]
+
+
+def ingest_all(L: Ledger, paths: list[Path], company: str = "", check=None, csv_account=None) -> list[dict]:
+    """Statements stored as they came, together (a month's Wise balances): under one import lock each is read,
+    checked, and shown to overlap neither a stored statement nor another of the set, before the first is stored.
+    One result per file."""
     from fiscalm.api.receipts import Refused
 
     try:
         with import_lock():
-            return _ingest(L, path, company, check, csv_account)
+            if len(paths) > 1:
+                _refuse_set(L, paths, company, check)
+            return [_ingest(L, path, company, check, csv_account) for path in paths]
     except Refused as exc:
         message = (
             "Not enough storage space; free space and retry"
@@ -537,6 +547,21 @@ def ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: tu
         raise statements.StatementError(
             "Cannot read or store statement safely; use a regular file and check storage"
         ) from exc
+
+
+def _refuse_set(L: Ledger, paths: list[Path], company: str, check) -> None:
+    seen: set[tuple[str, str]] = set()
+    for path in paths:
+        data = path.read_bytes()
+        st = parse_structured(data, company)[0]
+        if check:
+            check(st)
+        refuse_overlap(L, st, identity(data))
+        refuse_unchained(L, st)
+        mine = {(i, st.month) for i in statement_ibans(st)}
+        if mine & seen:
+            raise statements.StatementError("Statement: an account appears twice for the same days")
+        seen |= mine
 
 
 def _ingest(L: Ledger, path: Path, company: str = "", check=None, csv_account: tuple[str, dict] | None = None) -> dict:
