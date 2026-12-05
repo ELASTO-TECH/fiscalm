@@ -591,12 +591,12 @@ it.each(["NORD", "personal"])("asks for an unknown card owner without confirming
 });
 
 it("offers the payer's invoices from history to track and says where an older invoice is imported", async () => {
-  const s0 = fixture(), old = s0.history.filter((r) => r.direction === "issued" && !r.credit_note);
+  const s0 = fixture(), old = s0.history.filter((r) => r.direction === "issued" && !r.credit_note), tracked = deferred<Response>();
   s0.transactions.rows.find((r) => r.id === POPESCU)!.partner = old[0].partner;
   s0.issued = s0.issued.filter((r) => r.partner !== old[0].partner); // nothing of theirs is open
   at(`?co=NORD&tab=tranzactii&tx=${POPESCU}`);
   const api = renderApp({ state: () => json(summaryResult(s0)), detail: (url) => json(detailResult(s0, query(url))),
-    transactionChoices: (url) => json(choicesResult(s0, query(url))), onPost: () => json({ ok: true, message: "Încasarea este urmărită.", done: { partner: "NORD.issued-9001" } }) });
+    transactionChoices: (url) => json(choicesResult(s0, query(url))), onPost: () => tracked.promise });
   const s = await sheet();
   expect(s.getByText(/^Clientul nu are facturi de încasat în lei\./)).toHaveTextContent(
     "Clientul nu are facturi de încasat în lei. Importă facturi emise înainte de fiscalm (XML sau PDF) în Facturi anterioare.");
@@ -605,6 +605,9 @@ it("offers the payer's invoices from history to track and says where an older in
   expect(tracks).toHaveLength(old.length);
   await userEvent.click(tracks[0]);
   await waitFor(() => expect(api.posts()).toHaveLength(1));
+  // no other payer can be chosen while the answer is pending: it selects the tracked invoice's partner
+  expect(s.getByRole("combobox", { name: "Plătitor" })).toBeDisabled();
+  await act(async () => tracked.resolve(json({ ok: true, message: "Încasarea este urmărită.", done: { partner: "NORD.issued-9001" } })));
   expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/history-track", { co: "NORD", sha: old[0].id.replace("history:", "") }]]);
   // the sheet stays to link the payment and reads the invoices again, under the tracked invoice's partner
   await waitFor(() => expect(api.calls.filter((c) => c.url.includes("collection=invoices") && c.url.includes("partner=NORD.issued-9001"))).not.toHaveLength(0));

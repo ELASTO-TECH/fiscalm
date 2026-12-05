@@ -331,7 +331,7 @@ function LinkForm({ t, link, onDone, onCancel }: {
     <fieldset><legend>{credit ? "Plătitor" : "Beneficiar"}</legend>
       <ChoiceSearch id="tx-partner-search" label="Caută partenerul" total={partners.total} value={q} onChange={setQ} />
       <PageNav page={partners} label="Parteneri" />
-      <Select id="tx-partner" aria-label={credit ? "Plătitor" : "Beneficiar"} value={partner} disabled={!readySelection} onChange={(e) => {
+      <Select id="tx-partner" aria-label={credit ? "Plătitor" : "Beneficiar"} value={partner} disabled={!readySelection || busy} onChange={(e) => {
         setPartner(e.target.value); setPartnerChoice(partners.data.find((p) => p.id === e.target.value)); setChosen([]);
       }}>
         <option value="">Alege partenerul</option>

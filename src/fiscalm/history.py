@@ -34,7 +34,6 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from fiscalm import companies, history_invoices, history_pdf, history_saga, history_unpaid
@@ -538,14 +537,13 @@ def _promotion_source(L: Ledger, company: str, row: dict) -> dict:
 
 
 def _tracked_twin(L: Ledger, company: str, inv: Invoice) -> bool:
-    """The firm already tracks this invoice under another spelling of its number (a PDF read 'AB-0042', the XML
-    'AB0042'): same series and digits, date, total and currency. Opening it again would owe one invoice twice."""
+    """The firm already tracks an invoice with this number (any spelling: a PDF read 'AB-0042', the XML 'AB0042')
+    and date, whatever amount it was read with: one invoice is never owed twice, and amounts that disagree are not
+    settled by opening a second debt."""
     return any(
         history_pdf.number_key(r["number"]) == history_pdf.number_key(inv.number)
-        and Decimal(r["total"]) == Decimal(inv.total)
-        and r["currency"] == inv.currency
         for r in L.db.execute(
-            "SELECT number,total,currency FROM issued WHERE company=? AND issue_date=? AND doc_type='invoice' "
+            "SELECT number FROM issued WHERE company=? AND issue_date=? AND doc_type='invoice' "
             "AND status!='duplicate' AND parse_error IS NULL",
             (company, inv.issue_date),
         )
@@ -554,6 +552,8 @@ def _tracked_twin(L: Ledger, company: str, inv: Invoice) -> bool:
 
 def _store_promotion(L: Ledger, company: str, source: dict) -> bool:
     inv = source["invoice"]
+    if _tracked_twin(L, company, inv):  # before an archived row reopens too: an archived row is 'duplicate'
+        return False
     _track_credits(
         L, company, "issued", {"number": inv.number, "party_tax_id": inv.buyer_tax_id, "currency": inv.currency}
     )
@@ -561,7 +561,7 @@ def _store_promotion(L: Ledger, company: str, source: dict) -> bool:
     if archived:
         L.reopen_history_twin(company, "issued", archived, source["xml_sha"])
         return True
-    if already_issued(L.db, company, inv, source["xml_sha"]) or _tracked_twin(L, company, inv):
+    if already_issued(L.db, company, inv, source["xml_sha"]):
         return False
     msg = {
         "id": import_id("issued", source["xml_sha"]),
