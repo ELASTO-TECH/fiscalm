@@ -243,6 +243,11 @@ class Company:
         return tuple(a for a in self.accounts if not a.retired)
 
     @property
+    def payable_accounts(self) -> tuple[Account, ...]:
+        """The current accounts a client can pay into: not a balance kept under its account's IBAN (`balance_parts`)."""
+        return tuple(a for a in self.current_accounts if not balance_parts(a.iban))
+
+    @property
     def statement_senders(self) -> tuple[str, ...]:
         """Catalogue senders for current accounts only, deduplicated across banks and currencies."""
         return tuple(sorted({s for a in self.accounts for s in a.statement_senders}))
