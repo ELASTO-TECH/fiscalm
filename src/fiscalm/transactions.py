@@ -177,8 +177,10 @@ def _receipt_matches(
     L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], found: list[dict], mine: dict, owners: dict
 ) -> dict[int, tuple[str, str]]:
     # Card debits a receipt proves: the same matcher Rapoarte uses (recon.match_receipts), month by month, on the
-    # debits that need a receipt. An exact amount explains the debit; a match by the shop's name alone is a proposal.
-    receipts = recon._receipts(L, co)
+    # debits that need a receipt. An exact amount explains the debit; a match by the shop's name alone is a proposal,
+    # and so is any match of an upload whose date and amount a person typed: nothing read says how it was paid, and
+    # a match by the amount cannot be taken back.
+    receipts, typed = recon._receipts(L, co), L.typed_uploads(co)
     recon.classify(L, co, [txs[r["id"]] for r in rows])
     by_month: dict[str, list[tuple[int, statements.Tx]]] = defaultdict(list)
     # in the order the lines were recorded, which is the statement's (account after account, each in its own order,
@@ -201,7 +203,7 @@ def _receipt_matches(
         hi = ((first + timedelta(days=32)).replace(day=1) + timedelta(days=recon.MATCH_DAYS)).isoformat()
         near = [d for d in receipts if lo <= d["doc_date"] <= hi]  # outside the window none can match: same answer
         for n, (how, doc) in recon.match_receipts([t for _, t in need], near).items():
-            receipt_of[need[n][0]] = (how, doc["sha"])
+            receipt_of[need[n][0]] = ("typed" if doc["sha"] in typed else how, doc["sha"])
 
     return receipt_of
 

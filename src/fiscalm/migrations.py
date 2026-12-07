@@ -683,6 +683,17 @@ def receipt_reads_retried(db: sqlite3.Connection) -> None:
     db.execute("DELETE FROM receipt_headers WHERE header IS NULL")
 
 
+def uploads_read_again_and_checked(db: sqlite3.Connection) -> None:
+    # An upload whose type the reader could not name (stored without an extension) kept "{}" as a final reading without
+    # ever being shown to the AI. The reader now types a file by its bytes: those uploads are read again.
+    db.execute("DELETE FROM receipt_headers WHERE header='{}'")
+    # "to-check" stayed on every upload for good; it now goes once the date and amount are known (Ledger.fill_upload).
+    db.execute(
+        "UPDATE documents SET issues='[]' WHERE issues='[\"to-check\"]' AND source LIKE 'upload:%' "
+        "AND company!='ALL' AND amount IS NOT NULL AND doc_date IS NOT NULL"
+    )
+
+
 def wise_accounts(db: sqlite3.Connection) -> None:
     # Wise joined the bank catalogue (Belgian IBANs, bank codes 905 and 967). An account saved before then has no
     # bank, which the catalogue would now contradict: it gets Wise.
@@ -757,6 +768,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     receipt_reads_retried,
     wise_accounts,
     document_same_as,
+    uploads_read_again_and_checked,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

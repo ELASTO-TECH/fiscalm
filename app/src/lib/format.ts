@@ -62,8 +62,10 @@ export function docAmount(d: { amount: string | null; currency: string | null })
 }
 export const UNKNOWN_AMOUNT = "Sumă necunoscută";
 
-/** Why an upload is not read, by its configuration: [list fragment, sheet sentence before the Integrări link]. */
-export const UNREAD: Record<"no_ai" | "ai_unavailable", [string, string]> = {
+/** Why an upload is not read: [list fragment, sheet sentence]. One the configuration explains ends before the
+ * Integrări link; "unreadable" was read without a usable answer, so only a person gives its date and amount. */
+export const UNREAD: Record<"no_ai" | "ai_unavailable" | "unreadable", [string, string]> = {
+  unreadable: ["nu s-a putut citi", "Documentul nu s-a putut citi automat."],
   no_ai: ["necitit, fără AI", "Documentul nu se citește automat fără o integrare AI. Configurează una în"],
   ai_unavailable: ["necitit, AI indisponibil", "Documentul nu se citește automat deoarece integrarea AI este indisponibilă. Verific-o în"],
 };
