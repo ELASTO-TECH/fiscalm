@@ -293,6 +293,15 @@ def test_an_explained_pair_never_hides_an_unexplained_one_of_the_same_rrn(ledger
     assert (found["count"], found["latest"]) == (2, keys[3])
 
 
+def test_one_refund_takes_back_one_repeated_line_not_one_of_each_kind(ledger):
+    entry = {"title": "Data entry carduri ATM/POS"}
+    lines = [_tx(n, description=POS, amount="500.00", **BOUGHT) for n in (1, 2)]
+    lines += [_tx(n, description=ENTRY, amount="500.00", **entry) for n in (3, 4)]
+    lines.append(_tx(5, "credit", description="Retur " + ENTRY, amount="500.00"))
+    _record(ledger, "NORD", *lines)
+    assert len(api.state(ledger, "NORD")["transactions"]["double_debits"]) == 1  # two were repeated, one came back
+
+
 def test_two_purchases_sharing_an_rrn_are_two_tasks(ledger):
     _record(ledger, "NORD", *[_tx(n, description=f"POS {n} RRN:630700123456", amount=a) for n, a in enumerate("1122")])
     state = api.state(ledger, "NORD")

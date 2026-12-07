@@ -113,7 +113,7 @@ def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]
     and the same original amount stated or not. The bank may have taken the money of one purchase twice. A bank also
     posts ONE purchase as two different lines of that RRN (a POS line that states the original amount, then a card
     entry line for the rest): those are one purchase, never a double. A credit of that account, RRN and amount (its
-    refund) takes one away. Listed while two or more remain and one of them is still to explain, for a person to
+    refund) takes one repeated line away, once. Listed while two or more remain and one of them is still to explain, for a person to
     check with the bank; it explains and settles nothing. The account is the whole IBAN and the RRN is read from the
     bank's whole text, never from what a row shows of them."""
     groups: dict[tuple, dict[str, list[dict]]] = defaultdict(lambda: {"debit": [], "credit": []})
@@ -128,9 +128,12 @@ def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]
         for r in lines["debit"]:
             t = txs[r["id"]]
             kinds[(" ".join(t.title.split()).upper(), t.orig_amount, t.orig_currency)].append(r)
+        refunds = len(lines["credit"])  # each refund takes one repeated line away, once
         for kind, same in kinds.items():  # each kind on its own: an explained pair never hides an unexplained one
             debits = sorted(same, key=lambda r: r["date"])
-            if len(debits) - len(lines["credit"]) < 2 or all(r["explanation"] for r in debits):
+            back = min(refunds, len(debits) - 1)
+            refunds -= back
+            if len(debits) - back < 2 or all(r["explanation"] for r in debits):
                 continue
             out.append(
                 {
