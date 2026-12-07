@@ -1263,10 +1263,11 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
     )
     if status in ("prepared", "sent"):
         shas = json.loads(L.get_meta(f"pack_shas:{co}:{mo}", "[]"))
-        docs = [d for sha in shas if (d := L.document(sha)) and d["company"] == co]
+        frozen = docs = [d for sha in shas if (d := L.document(sha)) and d["company"] == co]
     else:
         sent = L.sent_months(co)
-        docs = [d for d in pack.pending_docs(L, co, mo) if d["month"] == mo or d["month"] in sent]
+        frozen = pack.pending_docs(L, co, mo)  # what preparing now would put in the ZIP
+        docs = [d for d in frozen if d["month"] == mo or d["month"] in sent]
     note = (pk["note"] if pk else "") or ""
     return {
         "status": status,
@@ -1274,7 +1275,7 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
         "prepared_at": pk["updated_at"] if status == "prepared" else None,
         "version": L.get_meta(f"pack_version:{co}:{mo}"),
         "mark": pack.mark(pk),
-        "late": sum(x["kind"] != "statement" and x["month"] < mo for x in docs),
+        "late": sum(x["kind"] != "statement" and x["month"] < mo for x in frozen),
         "docs": [
             {
                 "kind": "statement" if x["kind"] == "statement" else "invoice",

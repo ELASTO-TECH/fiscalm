@@ -44,8 +44,10 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL
                 OR message_id=documents.efactura_id AND (paid_tx IS NOT NULL OR status='paid'))"""
 
 # An upload starts as "to-check"; once its date and amount are known (read, or typed by a person) nothing is left to check.
+UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues END"""
 # A person's correction also takes an invoice-copy mark off (COPY): their data rules, and copies never marks it again.
-UPLOAD_CHECKED = (
+# Only a correction does: a reading that fills the document later keeps the mark.
+UPLOAD_CORRECTED = (
     """issues=CASE WHEN issues='["to-check"]' OR issues LIKE '["efactura-copy:%' THEN '[]' ELSE issues END"""
 )
 COPY = "efactura-copy:"  # issues: the upload is this e-Factura invoice over again (receipt_invoice.copies)
@@ -2771,7 +2773,7 @@ class Ledger:
             previous["number"] = mail[0] if mail else history[-1]["value"]["number"] if history else ""
             if not db.execute(
                 "UPDATE documents SET amount=?,currency=?,doc_date=COALESCE(NULLIF(?,''),doc_date),month=?,"
-                + UPLOAD_CHECKED
+                + UPLOAD_CORRECTED
                 + " WHERE sha=? AND company=? AND "
                 + DOCUMENT_CORRECTABLE,
                 (amount, currency, doc_date, doc_date[:7] if doc_date else row["month"], sha, co),

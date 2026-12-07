@@ -275,11 +275,12 @@ describe("Document corrections", () => {
   it("says a copy of an e-Factura invoice stays out of the pack and offers no mark", async () => {
     const s = fixture();
     const d = s.documents.find((x) => x.mail)!;
-    Object.assign(d, { sent: false, marked_sent: false, held: false, copy_of: s.invoices[0].id, invoice: s.invoices[0].id });
+    Object.assign(d, { sent: false, marked_sent: false, held: false, copy_of: s.invoices[0].id, invoice: null });
     at(`?co=NORD&tab=cheltuieli&doc=${d.id}`);
     renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
     const dialog = await screen.findByRole("dialog", { busy: false });
     expect(within(dialog).getByText("Copie după factura din e-Factura. Nu intră în dosar.")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining(`inv=${encodeURIComponent(s.invoices[0].id)}`));
     expect(within(dialog).queryByRole("button", { name: "Marchează ca trimis contabilului" })).toBeNull();
   });
   it("raises an upload nothing could read as a task and takes its date and amount from a person", async () => {

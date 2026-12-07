@@ -151,27 +151,32 @@ def pairs(L: Ledger, company: str, today: date) -> list[tuple[str, str, bool]]:
     return out
 
 
-def _number(value: str | None) -> str:
-    return re.sub(r"[^A-Z0-9]", "", (value or "").upper())
+def _number(value: str | None) -> tuple[str, ...]:
+    """An invoice number as its groups of letters and digits: "AT-1311" is "AT 1311", but "A1-23" is never "A12-3"."""
+    return tuple(re.findall(r"[A-Z0-9]+", (value or "").upper()))
 
 
 def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
     """(upload sha, invoice message id) for each upload that is one of the firm's e-Factura invoices over again: read
     as an invoice (receipt_header.reliable) whose buyer is this firm or nobody at all and whose text doesn't say
-    otherwise (as receipt_header.fields), with the same supplier tax id, number, total and issue date as exactly one
-    invoice of the firm that came from SPV, whatever its state; a currency it prints must be the invoice's. The
-    accountant has that invoice from SPV. Never a receipt (a bon, a payment confirmation), one a person corrected (their
-    data rules), nor an invoice a history import brought (nobody knows the accountant has it)."""
+    otherwise (as receipt_header.fields), with the same supplier tax id (whole: an invoice kept without it is never
+    matched), number, total and issue date as exactly one invoice of the firm that came from SPV, whatever its state;
+    a currency it prints must be the invoice's. The accountant has that invoice from SPV. Never a receipt (a bon, a
+    payment confirmation), one a person corrected (their data rules), one another document joined or that joined
+    another (same_invoice: its receipt would vanish with it), nor an invoice a history import brought (nobody knows
+    the accountant has it)."""
     invoices = L.db.execute(
-        "SELECT message_id, number, total, currency, issue_date, supplier_tax_id, supplier_cui FROM efactura "
-        "WHERE company=? AND doc_type='invoice' AND status!='duplicate' AND COALESCE(upload_id,'')!=?",
+        "SELECT message_id, number, total, currency, issue_date, supplier_tax_id FROM efactura "
+        "WHERE company=? AND doc_type='invoice' AND status!='duplicate' AND COALESCE(upload_id,'')!=? "
+        "AND COALESCE(supplier_tax_id,'')!=''",
         (company, history.IMPORTED),
     ).fetchall()
     uploads = L.db.execute(
         "SELECT d.sha, h.header FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company=? "
         "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND d.sent_at IS NULL AND d.efactura_id IS NULL "
         "AND d.issues IN ('[]','[\"to-check\"]') AND json_extract(h.header, '$.doc_type')='invoice' "
-        "AND NOT EXISTS (SELECT 1 FROM meta WHERE key='document-corrections:'||d.sha)",
+        "AND NOT EXISTS (SELECT 1 FROM meta WHERE key='document-corrections:'||d.sha) "
+        "AND d.same_as IS NULL AND NOT EXISTS (SELECT 1 FROM documents j WHERE j.same_as=d.sha)",
         (company,),
     ).fetchall()
     out = []
@@ -186,21 +191,13 @@ def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
             i["message_id"]
             for i in invoices
             if _number(i["number"]) == number
-            and _same_supplier(i, supplier)
+            and tax_token(i["supplier_tax_id"]) == supplier
             and (i["total"], i["issue_date"]) == (x["total"], x["issue_date"])
             and x["currency"] in ("", i["currency"])
         ]
         if len(same) == 1:
             out.append((row["sha"], same[0]))
     return out
-
-
-def _same_supplier(invoice, supplier: str) -> bool:
-    """The reading's supplier tax id is the invoice's, whole. A row kept with its tax id's digits alone is a Romanian
-    one: only a Romanian id (digits) can equal it, never a foreign id with the same digits."""
-    if invoice["supplier_tax_id"]:
-        return tax_token(invoice["supplier_tax_id"]) == supplier
-    return supplier.isdigit() and _supplier(invoice) == supplier
 
 
 def associate(L: Ledger, today: date) -> int:
