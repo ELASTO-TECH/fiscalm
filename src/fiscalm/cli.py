@@ -561,6 +561,7 @@ def _status_packs(L: Ledger) -> list[dict]:
                         "status": pk["status"] if pk else "ready",
                         "unsent_docs": len(pack.pending_docs(L, co, mo)),
                         "held_docs": pack.held(L, co, mo),
+                        "debits_without_document": api.open_debits(L, co, mo),
                     }
                 )
     return packs

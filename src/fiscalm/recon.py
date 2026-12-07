@@ -662,6 +662,7 @@ def month_view(ledger: Ledger, company: str, month: str, rows: list[dict], parse
             "direction": t["direction"],
             "orig": f"{t['orig']['amount']} {t['orig']['currency']}" if t["orig"] else "",
             "awaiting": bool(t["awaiting"]),
+            "bank_says": t.get("bank_says"),  # the bank's own fee or interest: to label, never a missing document
         }
         if t["explanation"]:
             view["matched"].append(row | {"doc": t["explanation_text"]})

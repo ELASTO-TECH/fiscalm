@@ -12,7 +12,9 @@ the partner its text points to (links.suggest).
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -60,7 +62,8 @@ def view(
     co = company.key
     found = [r for r in L.account_lines(co, cutoff(today)) if r["tx"] is not None]
     if not found:
-        return {"rows": [], "to_explain": 0, "reasons": REASONS, "remembered": links.remembered(L.memories(co))}
+        kept = links.remembered(L.memories(co))
+        return {"rows": [], "to_explain": 0, "reasons": REASONS, "remembered": kept, "double_debits": []}
 
     paid, payments, received = _debit_proofs(L, co)
     collected, settled, waiting = _credit_proofs(L, co, settlements)
@@ -93,7 +96,46 @@ def view(
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
     loose, kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
-    return {"rows": rows, "to_explain": len(loose), "reasons": REASONS, "remembered": links.remembered(kept)}
+    return {
+        "rows": rows,
+        "to_explain": len(loose),
+        "reasons": REASONS,
+        "remembered": links.remembered(kept),
+        "double_debits": double_debits(rows, txs),
+    }
+
+
+RRN = re.compile(r"\bRRN\b\s*:?\s*(\d{9,12})\b")  # the card network's reference of one purchase, as the bank writes it
+
+
+def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]:
+    """Debits of one account with the same RRN and amount: the bank may have taken the money of one purchase twice. A
+    credit of that account, RRN and amount (its refund) takes one away. Listed while two or more remain and one of
+    them is still to explain, for a person to check with the bank; it explains and settles nothing. The account is
+    the whole IBAN and the RRN is read from the bank's whole text, never from what a row shows of them."""
+    groups: dict[tuple, dict[str, list[dict]]] = defaultdict(lambda: {"debit": [], "credit": []})
+    for row in reversed(rows):  # oldest first: the rows come newest first
+        t = txs[row["id"]]
+        found = RRN.search(t.description or "")
+        if found and t.iban:
+            groups[(t.iban, t.currency, t.amount, found.group(1))][row["direction"]].append(row)
+    out = []
+    for (iban, currency, amount, rrn), lines in groups.items():
+        debits = sorted(lines["debit"], key=lambda r: r["date"])
+        if len(debits) - len(lines["credit"]) >= 2 and not all(r["explanation"] for r in debits):
+            out.append(
+                {
+                    "id": hashlib.sha256(f"{iban}|{rrn}|{amount}".encode()).hexdigest()[:12],
+                    "rrn": rrn,
+                    "amount": f"{amount:.2f}",
+                    "currency": currency,
+                    "date": debits[-1]["date"],
+                    "who": next((r["counterparty"] for r in debits if r["counterparty"]), ""),
+                    "count": len(debits),
+                    "latest": debits[-1]["id"],
+                }
+            )
+    return sorted(out, key=lambda d: (d["date"], d["id"]), reverse=True)
 
 
 def _debit_proofs(L: Ledger, co: str) -> tuple[dict, dict, dict]:

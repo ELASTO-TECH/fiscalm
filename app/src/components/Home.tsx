@@ -47,14 +47,16 @@ export function PackButtons({ month }: { month: string }) {
   const s = useCompany();
   const r = s.reports.find(x => x.month === month);
   if (!r || (r.status !== "ready" && !r.version)) return null;
-  // preparing never waits for them: the pack lists them as missing in its rezumat.csv
-  // a task's own report arrives whole (api/tasks.py), a summary's with counts: the same count as `missing`
-  const unexplained = r.status !== "ready" && !r.stale ? 0 : r.counts ? r.counts.card - r.counts.matched : r.bank?.card.filter((t) => !t.doc).length ?? 0;
+  // preparing never waits for them: the pack lists them as missing in its rezumat.csv. Only the debits (the engine's
+  // bank.open_debits, in a whole report and in a summary alike): a credit without an explanation is no missing document
+  const open = r.status !== "ready" && !r.stale ? [] : r.bank?.open_debits ?? [];
+  const unexplained = open.reduce((n, o) => n + o.count, 0);
+  const total = open.map((o) => `${lei(o.total)} ${curOf(o.currency)}`).join(" + ");
   const prepared = r.status === "prepared" && r.version && r.prepared_at ? `Pregătit pe ${dmt(r.prepared_at, s.today)}. ` : "";
   return <>
     {prepared || r.stale || unexplained > 0 || r.held > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
       {prepared}{r.stale ? "Între timp s-au schimbat tranzacții sau documente. " : null}
-      {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{cap(nOf(unexplained, "o tranzacție fără document", "tranzacții fără document"))}</L> : null}
+      {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{`${cap(nOf(unexplained, "o plată fără document", "plăți fără document"))}, ${total}`}</L> : null}
       {unexplained > 0 && r.held > 0 ? ". " : null}
       {r.held > 0 ? <L to={{ co: s.co, tab: "cheltuieli", side: "bonuri" }}>{cap(nOf(r.held, "un document în afara dosarului", "documente în afara dosarului"))}</L> : null}
     </p> : null}
@@ -234,6 +236,15 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     add(
       <Task co={own} key={`${co}amb${a.tx}`} icon="warning-circle" title="Plată de lămurit" body={ambiguousBody(a, today)}>
         {a.can_resolve ? <ResolveBtns a={a} today={today} /> : null}
+      </Task>,
+    );
+  }
+  for (const d of s.transactions.double_debits) {
+    const n = nOf(d.count, "o debitare", "debitări");
+    add(
+      <Task co={own} key={`${co}dbl${d.id}`} icon="warning-circle" title="Posibilă debitare dublă"
+        body={`${d.who ? `${d.who}: ` : ""}${n} de câte ${lei(d.amount)} ${curOf(d.currency)} pe ${dm(d.date, today)}. Verifică la bancă și contestă dacă e nevoie.`}>
+        <L to={{ co, tx: d.latest }} className="btn g">Vezi tranzacția</L>
       </Task>,
     );
   }

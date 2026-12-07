@@ -15,7 +15,7 @@ import pytest
 import synthetic_world as scenario
 
 from fiscalm import companies, docs, links, recon, transactions
-from fiscalm.api import state as api
+from fiscalm.api import lists, state as api, tasks
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
 from fiscalm.ledger import Ledger, LinkRefused
@@ -229,6 +229,66 @@ def test_a_card_debit_is_explained_by_its_receipt(ledger):
         "document": "c" * 64,
     }
     assert rows[none]["explanation"] is None and rows[none]["proposal"] is None
+
+
+POS = "Plata la POS non-BT cu card VISA 01/11/2026 TID:WPG00001 AEROLINII EXEMPLU DE 41110000 RRN:630700123456"
+ENTRY = "Data entry carduri ATM/POS 03/11/26 TIDWPG00001 AEROLINII EXEMPLU 4111 RRN 630700123456 REF: 900z1"
+
+
+@pytest.mark.parametrize(
+    "second, refund, explained, raised",
+    [
+        ((ENTRY, "500.00"), None, False, True),  # one purchase, its money taken twice
+        ((ENTRY, "500.00"), NORD_RON, False, False),  # the bank gave one back
+        ((ENTRY, "500.00"), NORD_EUR, False, True),  # a credit on another account is not its refund
+        ((ENTRY, "500.00"), None, True, False),  # a person explained both lines
+        ((ENTRY, "499.00"), None, False, False),  # another amount: a tip, a partial capture
+        ((ENTRY.replace("630700123456", "630700123457"), "500.00"), None, False, False),  # another purchase
+        (
+            ("Data entry carduri " + "X" * 150 + " RRN 630700123456", "500.00"),
+            None,
+            False,
+            True,
+        ),  # past what a row shows
+    ],
+)
+def test_two_debits_of_one_rrn_and_amount_are_raised_until_refunded_or_explained(
+    ledger, second, refund, explained, raised
+):
+    lines = [_tx(1, description=POS, amount="500.00", counterparty="AEROLINII EXEMPLU")]
+    lines.append(_tx(2, description=second[0], amount=second[1]))
+    if refund:
+        lines.append(_tx(3, "credit", description="Retur " + ENTRY, amount="500.00", iban=refund))
+    keys = _record(ledger, "NORD", *lines)
+    for key in keys[:2] if explained else ():
+        links.link(ledger, "NORD", key, kind="label", reason="other", note="contestata la banca")
+    state = api.state(ledger, "NORD")
+    found = state["transactions"]["double_debits"]
+    assert [{k: v for k, v in d.items() if k != "id"} for d in found] == (
+        [
+            {
+                "rrn": "630700123456",
+                "amount": "500.00",
+                "currency": "RON",
+                "date": lines[1].date.isoformat(),
+                "who": "AEROLINII EXEMPLU",
+                "count": 2,
+                "latest": keys[1],
+            }
+        ]
+        if raised
+        else []
+    )
+    assert [key for key, _, _ in tasks.references(state) if "dbl" in key] == ["NORDdbl" + d["id"] for d in found]
+    assert not ledger.used_txs() or explained  # raising it settles nothing
+
+
+def test_two_purchases_sharing_an_rrn_are_two_tasks(ledger):
+    _record(ledger, "NORD", *[_tx(n, description=f"POS {n} RRN:630700123456", amount=a) for n, a in enumerate("1122")])
+    state = api.state(ledger, "NORD")
+    assert sorted(d["amount"] for d in state["transactions"]["double_debits"]) == ["1.00", "2.00"]
+    assert len({key for key, _, _ in tasks.references(state) if "dbl" in key}) == 2
+    assert lists.metadata(state)["transactions"]["double_debits"] == []  # the summary carries none: tasks page them
 
 
 def test_reads_stay_bounded_as_lines_grow(ledger):

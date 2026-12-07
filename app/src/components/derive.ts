@@ -227,7 +227,7 @@ export const past = (s: State, r: Report) => r.month < s.today.slice(0, 7);
 export function missing(s: State, r: Report): string {
   const out = [];
   if (past(s, r) && (!r.bank?.statement || r.bank.missing.length)) out.push("extrasul");
-  const n = r.counts ? r.counts.card - r.counts.matched : r.bank?.card.filter((t) => !t.doc).length ?? 0;
+  const n = (r.bank?.open_debits ?? []).reduce((sum, o) => sum + o.count, 0);  // debits only: a credit needs no invoice
   if (n) out.push(nOf(n, "o factură", "facturi"));
   const mails = r.counts?.to_check ?? r.to_check.length;
   if (mails) out.push(nOf(mails, "o factură din e-mail de verificat", "facturi din e-mail de verificat"));

@@ -118,7 +118,7 @@ describe("state signs", () => {
   it("Tranzacții, Extrase lunare: a statement whose totals agree =, totals that differ ≠, unread, unchecked or missing none", async () => {
     const s = bare();
     const bank = (x: Partial<Bank>): Bank => ({ statement: true, error: null, balanced: null, card: [], efactura_suppliers: 0,
-      advances: [], missing: [], ...x });
+      open_debits: [], advances: [], missing: [], ...x });
     const report = s.reports[0];
     const cases: [string, Bank, string][] = [
       ["2026-05", bank({ balanced: true }), "="],
