@@ -18,7 +18,7 @@ from synthetic_world import ubl_lines, ubl_totals
 
 from fiscalm import companies, history, invoice_lines, links, recon
 from fiscalm.api import actions, lists, state as api, tasks
-from fiscalm.bank import statements
+from fiscalm.bank import coverage, statements
 from fiscalm.efactura import client as anaf, credits, inbox as efactura
 from fiscalm.ledger import Ledger, LinkRefused
 from fiscalm.payments import engine as pay
@@ -334,15 +334,22 @@ def test_a_mark_that_says_the_firms_account_or_card_is_asked_about_once_the_bank
         "3001", "user: already paid (page)", how=(method, "Ana" if method == "own" else "")
     )
     when, asked_for = datetime.now() + timedelta(days=days), []
-    monkeypatch.setattr(api, "_bank_covered", lambda L, co, first, last: asked_for.append((first, last)) or covered)
+    monkeypatch.setattr(
+        coverage,
+        "covered",
+        lambda L, co, iban, first, last, trusted_only: asked_for.append((first, last, trusted_only)) or covered,
+    )
     state = api.state(ledger, "NORD", when)
     (row,) = [r for r in state["invoices"] if r["id"] == "3001"]
     assert row["unproved"] is asked and row["status"] == "marked"  # asked about, never changed
     assert ("NORDunp3001" in [key for key, _, _ in tasks.references(state)]) is asked
     # from the first day a debit may fit the invoice (five days before it) to a week past the mark
-    assert not asked or asked_for == [(date(2026, 10, 15), date.today() + timedelta(days=7))]
+    window = (date(2026, 10, 15), date.today() + timedelta(days=7), True)  # only a record its balances prove
+    assert not asked or set(asked_for) == {window}
     rows = efactura.awaiting(ledger, "NORD")
     assert not efactura.unproved(rows, lambda *a: True, lambda: {"3001"}, when.date())  # a debit to clarify names it
+    ledger.record_statement(_debit_st(_tx("250.00", date(2026, 10, 30), "CENTRUL MEDICAL", SUPPLIER_IBAN, desc="x")))
+    assert not [r for r in api.state(ledger, "NORD", when)["invoices"] if r["unproved"]]  # its debit is on record
     ledger.db.execute("UPDATE efactura SET issue_date='2099-01-01' WHERE message_id='3001'")  # dated after the mark
     assert not efactura.unproved(efactura.awaiting(ledger, "NORD"), lambda *a: True, set, when.date())
     ledger.db.execute("UPDATE efactura SET issue_date='2026-10-20' WHERE message_id='3001'")

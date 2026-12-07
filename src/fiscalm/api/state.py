@@ -445,7 +445,7 @@ def _invoices(
     waiting = efactura.awaiting(L, co)
     marked = {r["message_id"] for r in waiting}
     unproved = efactura.unproved(
-        waiting, lambda first, last: _bank_covered(L, co, first, last), lambda: _debit_candidates(L, co), today
+        waiting, lambda r, first, last: _debit_absent(L, co, r, first, last), lambda: _debit_candidates(L, co), today
     )
     unpaid = {r["message_id"]: r for r in efactura.unpaid(L, co)}
     facts = facts or efactura.PaymentFacts(L, [r for r in unpaid.values() if r["status"] == "open"])
@@ -545,11 +545,13 @@ def _invoices(
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
 
 
-def _bank_covered(L: Ledger, co: str, first: date, last: date) -> bool:
-    """The bank's own record of every account the firm held in those days is in, its lines already through the
-    matchers (bank.coverage)."""
+def _debit_absent(L: Ledger, co: str, invoice, first: date, last: date) -> bool:
+    """The bank's own record of every account the firm held in those days is in and proven by its balances (a CSV
+    export or the feed proves no day whole), its lines already through the matchers (bank.coverage), and no recorded
+    debit fits the invoice."""
     held = [a for a in companies.get(co, L=L).accounts if a.held_between(first, last)]
-    return bool(held) and all(coverage.covered(L, co, a.iban, first, last) for a in held)
+    whole = bool(held) and all(coverage.covered(L, co, a.iban, first, last, trusted_only=True) for a in held)
+    return whole and not efactura.debit_on_record(L, co, invoice, first, last)
 
 
 def _debit_candidates(L: Ledger, co: str) -> set[str]:
