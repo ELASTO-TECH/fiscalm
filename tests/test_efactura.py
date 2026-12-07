@@ -757,6 +757,35 @@ def test_a_transfer_to_an_account_no_invoice_lists_waits_for_a_person(
 debit_key = efactura.tx_key
 
 
+@pytest.mark.parametrize(
+    "written, marked, settled",
+    [
+        ("TRX700100200", False, True),  # the invoice's whole number, to an account it doesn't list
+        ("TRX700100200", True, True),  # a person's mark takes the debit as its proof
+        ("TRX-700100200", False, True),
+        ("9TRX700100200", False, False),  # part of a longer code: its amount alone, a person confirms
+        ("TRX700100201", False, False),  # another number
+    ],
+)
+def test_a_transfer_naming_its_invoice_whole_settles_it_whatever_account_it_went_to(
+    ledger, home, sec, monkeypatch, written, marked, settled
+):
+    """The bank shortens the payee's name and a supplier may collect through an account its invoice doesn't list: the
+    invoice's whole number and exact amount on the transfer are its proof. Its twin by amount stays open."""
+    numbers = {"3001": "TRX700100200", "3002": "TRX700100299"}
+    _stored(ledger, monkeypatch, **{m: ubl(total="75.81", number=n, issue="2026-10-20") for m, n in numbers.items()})
+    if marked:
+        assert ledger.mark_efactura_paid("3001", "user: already paid (page)")
+    text = (
+        f"Plata clienti speciali - canal electronic 100200300;{written};001;CENTRUL;{OTHER_IBAN};BTRLRO22; REF: M26E1"
+    )
+    debit = _tx("75.81", date(2026, 10, 25), "CENTRUL", OTHER_IBAN, desc=text)
+    assert efactura.match_statement(ledger, _debit_st(debit)) == (["3001"] if settled else [])
+    assert (ledger.efactura("3001")["paid_tx"] == debit_key(debit)) is settled
+    assert ledger.efactura("3002")["status"] == "open" and bool(ledger.ambiguous("NORD")) is not settled
+    assert not ledger.db.execute("SELECT 1 FROM supplier_ibans WHERE iban=?", (OTHER_IBAN,)).fetchone()  # teaches none
+
+
 def test_an_amount_alone_never_overrides_a_named_invoice_nor_teaches_a_name(ledger, home, sec, monkeypatch):
     """Review: a debit naming another (paid) invoice, or moving money between the firm's own accounts, settles and is
     offered nothing; a pick made on the amount alone remembers no name or account for the supplier; bank text shown

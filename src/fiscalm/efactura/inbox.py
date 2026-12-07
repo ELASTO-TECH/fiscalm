@@ -767,10 +767,11 @@ def number_of(n: str | None) -> str:
 
 
 def _fits(r, t: statements.Tx) -> str:
-    """How a debit fits an e-Factura invoice ("iban", "full name", "name", "amount"), "" when it doesn't. A transfer
-    to another IBAN fits only when it names exactly this firm; a debit without an IBAN (a card payment, a direct
-    debit) fits by its exact amount alone, its bank text often naming no supplier ('EPOS ... SHOPX7K2'): the
-    matchers settle it only when it fits no other candidate (rivals)."""
+    """How a debit fits an e-Factura invoice ("iban", "full name", "number", "name", "amount"), "" when it doesn't. A
+    transfer to another IBAN fits only when it names exactly this firm, or this invoice by its whole reference (a
+    supplier collects through an account its invoice doesn't list, and the bank shortens its name); a debit without
+    an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often naming no supplier
+    ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
     issued = date.fromisoformat(r["issue_date"])
@@ -780,8 +781,10 @@ def _fits(r, t: statements.Tx) -> str:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):
             return "iban"
         # Paid to another account of the same firm (e.g. its bank account when the invoice lists only
-        # the Treasury one): only when the transfer names exactly this supplier.
-        return "full name" if same_firm(r["supplier_name"], t.counterparty) else ""
+        # the Treasury one): only when the transfer names exactly this supplier, or this very invoice.
+        if same_firm(r["supplier_name"], t.counterparty):
+            return "full name"
+        return "number" if _names_reference(r["number"], t) else ""
     return "name" if name_on(r["supplier_name"], f"{t.counterparty} {t.description}") else "amount"
 
 
@@ -901,19 +904,26 @@ def _idents(number: str | None) -> set[str]:
 def _naming(known: set[str], refs: set[str]) -> Callable[[statements.Tx], set[str]]:
     """The invoice numbers (digits as written) and whole references a debit names; a reference may be written with
     separators ("INV-2026-0042"), never as part of a longer code ("9INV20260042")."""
-    patterns: dict[str, re.Pattern] = {}
 
     def named(t: statements.Tx) -> set[str]:
         text = _BANK_FIELDS.sub(" ", t.description).upper()
         whole = re.sub(r"[^A-Z0-9]", "", text)
         found = {ref for ref in refs if ref in whole}  # cheap first: most debits name none
-        for ref in found:
-            patterns.setdefault(
-                ref, re.compile(r"(?<![A-Z0-9])" + r"[^A-Z0-9]{0,2}".join(map(re.escape, ref)) + r"(?![A-Z0-9])")
-            )
-        return _named(known, t) | {ref for ref in found if patterns[ref].search(text)}
+        return _named(known, t) | {ref for ref in found if _written(ref).search(text)}
 
     return named
+
+
+@cache
+def _written(ref: str) -> re.Pattern:
+    """A whole reference as a debit writes it: maybe with separators, never inside a longer code."""
+    return re.compile(r"(?<![A-Z0-9])" + r"[^A-Z0-9]{0,2}".join(map(re.escape, ref)) + r"(?![A-Z0-9])")
+
+
+def _names_reference(number: str | None, t: statements.Tx) -> bool:
+    """The debit's own text (never the bank's fields) writes this invoice's whole reference."""
+    ref = _reference(number)
+    return bool(ref) and bool(_written(ref).search(_BANK_FIELDS.sub(" ", t.description).upper()))
 
 
 def _reference(number: str | None) -> str:
