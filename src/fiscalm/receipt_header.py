@@ -6,7 +6,7 @@ is tried again on later ticks, at most TRIES times. A reading fills the document
 card only when it is complete, plausible and contradicts nothing, is a receipt or an invoice, and names as buyer the
 upload's own firm or no buyer at all (a till receipt rarely names one). Anything else leaves the document as it was: unread, out of
 the accountant's pack (pack.held_upload), unmatched. A HEIC photo is never read: no provider takes it, and fiscalm has
-no decoder; a person names its card payment instead (links.receipt).
+no decoder; a person gives its date and amount (docs.correct) or names its card payment (links.receipt) instead.
 
 The reading is a proposal (AGENTS.md rule 5). It never settles anything: a filled receipt only lets the existing
 matchers find its card debit (recon.match_receipts) and lets the pack carry it.
@@ -20,7 +20,6 @@ import json
 import re
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 
 from fiscalm import ai, ai_extract, companies, integrations
 from fiscalm.api import receipts
@@ -32,7 +31,7 @@ from fiscalm.storage import read_file
 
 BATCH = 3  # readings per tick: each is one AI request
 TRIES = 3  # requests per upload that brought no answer before it stays unread
-IMAGES = {".jpg": "image/jpeg", ".png": "image/png"}
+IMAGES = {"jpg": "image/jpeg", "png": "image/png"}
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
 UNAVAILABLE = "receipt_reader_unavailable"  # meta: the last tick found the AI integration unable to answer
@@ -45,20 +44,24 @@ def stored_file(L: Ledger, sha: str) -> tuple[str, bytes] | None:
     return raw if raw and hashlib.sha256(raw[1]).hexdigest() == sha else None
 
 
-def content(name: str, data: bytes) -> tuple[str, tuple[str, bytes] | None]:
-    """What the AI is shown: a PDF's text, else its first page as a picture (a scan); a JPEG or PNG photo as is."""
-    suffix = Path(name).suffix.lower()
-    if suffix == ".pdf":
+def content(data: bytes) -> tuple[str, tuple[str, bytes] | None]:
+    """What the AI is shown: a PDF's text, else its first page as a picture (a scan); a JPEG or PNG photo as is. The
+    bytes say what the file is (receipts.sniff), never its stored name."""
+    try:
+        kind = receipts.sniff(data)
+    except receipts.Refused:
+        return "", None
+    if kind == "pdf":
         text = invoices.pdf_text(data) or ""
         page = None if text.strip() else first_page_png(data, dpi=150)
         return text, ("image/png", page) if page else None
-    return "", (IMAGES[suffix], data) if suffix in IMAGES else None
+    return "", (IMAGES[kind], data) if kind in IMAGES else None
 
 
-def read(L: Ledger, name: str, data: bytes) -> dict | None:
+def read(L: Ledger, data: bytes) -> dict | None:
     """One checked reading: {} when there is nothing to read, None when the request brought no answer. Raises
     ai.Unavailable when no request was made (the AI went unavailable): that costs the upload no try."""
-    text, image = content(name, data)
+    text, image = content(data)
     if not text.strip() and image is None:
         return {}
     firms = list(companies.all(L))
@@ -193,10 +196,10 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
 
 
 def _currency(header: dict) -> str:
-    """The reading's currency. A receipt that prints none is RON (a Romanian bon fiscal is in lei by law and seldom
-    prints it) when its seller has a Romanian tax id. Any other document without one stays without: a foreign receipt
-    or an invoice may be in any currency."""
-    if header["currency"] or header["doc_type"] != "receipt":
+    """The reading's currency. A receipt or an invoice that prints none is RON when its seller has a Romanian tax id:
+    a bon fiscal is in lei by law and seldom prints it, and a Romanian seller's invoice in another currency names it.
+    A foreign seller's document without one stays without: it may be in any currency."""
+    if header["currency"]:
         return header["currency"]
     romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
     return "RON" if romanian else ""
@@ -282,10 +285,11 @@ def extract_pending(L: Ledger) -> None:
     for row in rows:
         raw = stored_file(L, row["sha"])
         try:
-            header = read(L, *raw) if raw else {}
+            header = read(L, raw[1]) if raw else None
         except ai.Unavailable:  # it went unavailable mid-tick: no request was made, so no try is used
             _note_ready(L, inst.id, False)
             return
-        answer = None if header is None else json.dumps(header, ensure_ascii=False)
+        # nothing to read (a file gone, a type no reader takes) is no answer either: tried again, then left to a person
+        answer = json.dumps(header, ensure_ascii=False) if header else None
         if L.save_receipt_header(row["sha"], answer, row["tries"]) and answer:
             apply(L, row["sha"])

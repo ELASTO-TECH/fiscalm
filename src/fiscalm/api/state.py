@@ -675,8 +675,8 @@ def _documents(L: Ledger, co: str) -> list[dict]:
     waiting = [x for x in out if x["held"] and x["amount"] is None]
     if waiting:  # the configuration is read only when an upload waits on it
         reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
-        for x in waiting:
-            x["unread"] = None if x["id"] in done else reason
+        for x in waiting:  # read and refused, or out of tries: only a person can give it its date and amount now
+            x["unread"] = "unreadable" if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
 
 
@@ -1333,6 +1333,7 @@ def monthly_report(
         "to_check": [m["key"] for m in to_check if m["month"] == mo],
         "bank": _bank(L, co, mo, tx_rows) if mo < today.isoformat()[:7] else None,
         "not_mailed": sorted({d["vendor"] for d in pack.pending_docs(L, co, mo, left_out=True) if d["month"] == mo}),
+        "held": sum(d["held"] and not d["sent"] and d["month"] <= mo for d in documents),
         **_pack(L, co, mo, registry),
     }
 

@@ -35,13 +35,15 @@ _LIVE_TICKET_OWNER = """(
         (SELECT 1 FROM users WHERE id=auth_tickets.user_id AND disabled_at IS NULL)))"""
 
 
-DOCUMENT_CORRECTABLE = """sent_at IS NULL AND COALESCE(source,'') NOT LIKE 'upload:%'
+DOCUMENT_CORRECTABLE = """sent_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM settled_tx WHERE tx_key='bon:'||documents.sha
                 OR what='receipt '||documents.sha)
             AND NOT EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)
             AND NOT EXISTS (SELECT 1 FROM efactura WHERE paid_tx='bon:'||documents.sha
                 OR message_id=documents.efactura_id AND (paid_tx IS NOT NULL OR status='paid'))"""
 
+# An upload starts as "to-check"; once its date and amount are known (read, or typed by a person) nothing is left to check.
+UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues END"""
 INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
 DOCUMENT_COUNTED = """(sent_at IS NOT NULL OR efactura_id IS NOT NULL
@@ -2731,16 +2733,19 @@ class Ledger:
             ).fetchone()
             if not row:
                 raise ValueError("Documentul nu mai există. Reîncarcă pagina.")
-            if (row["source"] or "").startswith("upload:"):
-                raise ValueError("Asociază documentul cu plata din Tranzacții pentru a completa suma.")
+            if (row["source"] or "").startswith("upload:") and not (doc_date or row["doc_date"]):
+                # an upload nobody read has no day of its own
+                raise ValueError("Nu s-a putut salva fără dată. Completează data documentului.")
             mail = db.execute("SELECT number FROM mail_documents WHERE sha=?", (sha,)).fetchone()
             key = "document-corrections:" + sha
             history = json.loads(self.get_meta(key) or "[]")
             previous = {k: row[k] for k in ("amount", "currency", "doc_date", "month")}
             previous["number"] = mail[0] if mail else history[-1]["value"]["number"] if history else ""
             if not db.execute(
-                "UPDATE documents SET amount=?,currency=?,doc_date=COALESCE(NULLIF(?,''),doc_date),month=? "
-                "WHERE sha=? AND company=? AND " + DOCUMENT_CORRECTABLE,
+                "UPDATE documents SET amount=?,currency=?,doc_date=COALESCE(NULLIF(?,''),doc_date),month=?,"
+                + UPLOAD_CHECKED
+                + " WHERE sha=? AND company=? AND "
+                + DOCUMENT_CORRECTABLE,
                 (amount, currency, doc_date, doc_date[:7] if doc_date else row["month"], sha, co),
             ).rowcount:
                 raise ValueError(
@@ -2811,8 +2816,9 @@ class Ledger:
         with self.tx() as db:
             return (
                 db.execute(
-                    "UPDATE documents SET vendor=?,doc_date=?,amount=?,currency=?,card_last4=?,card_amount=?,month=? "
-                    "WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL "
+                    "UPDATE documents SET vendor=?,doc_date=?,amount=?,currency=?,card_last4=?,card_amount=?,month=?,"
+                    + UPLOAD_CHECKED
+                    + " WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL "
                     "AND doc_date IS NULL AND sent_at IS NULL AND efactura_id IS NULL "
                     "AND NOT EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)",
                     (

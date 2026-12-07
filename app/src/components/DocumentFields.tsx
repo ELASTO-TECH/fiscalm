@@ -18,13 +18,14 @@ export function DocumentFields({ d, preview }: { d: CardInvoice; preview: ReactN
   const [number, setNumber] = useState(d.number ?? d.mail?.number ?? "");
   if (!allowed || d.can_correct === false) return null;
   const unknown = d.amount === null;
+  const openLabel = !unknown ? "Corectează" : d.date ? "Adaugă suma" : "Completează datele";  // an unread upload has no date either
   const [whole, cents = ""] = amount.split(".");
   const total = /^-?\d{1,12}(\.\d{0,2})?$/.test(amount) ? `${whole}.${cents.padEnd(2, "0")}` : "";
   return <>
     {unknown && d.mail ? <p className="text-muted">Totalul nu a putut fi citit din document.</p> : null}
-    <Actions><Button variant={unknown ? "primary" : "quiet"} onClick={() => setOpen(true)}>{unknown ? "Adaugă suma" : "Corectează"}</Button></Actions>
-    {open ? createPortal(<Sheet cls="wide ask tall min-[1100px]:w-[880px]!" onClose={() => setOpen(false)} label={unknown ? "Adaugă suma" : "Corectează documentul"}>
-      <h2>{unknown ? "Adaugă suma" : "Corectează documentul"}</h2>
+    <Actions><Button variant={unknown ? "primary" : "quiet"} onClick={() => setOpen(true)}>{openLabel}</Button></Actions>
+    {open ? createPortal(<Sheet cls="wide ask tall min-[1100px]:w-[880px]!" onClose={() => setOpen(false)} label={unknown ? openLabel : "Corectează documentul"}>
+      <h2>{unknown ? openLabel : "Corectează documentul"}</h2>
       <div className="grid gap-6 min-[1100px]:grid-cols-2">
         <div className="hidden min-[1100px]:block">{preview}</div>
         <div>
@@ -32,7 +33,7 @@ export function DocumentFields({ d, preview }: { d: CardInvoice; preview: ReactN
           <Label>Monedă<Select value={currency} onChange={(e) => setCurrency(e.target.value)}>{CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Label>
           <Label>Data documentului<Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Label>
           <Label>Număr document<Input value={number} maxLength={100} onChange={(e) => setNumber(e.target.value)} /></Label>
-          <Actions><Act action="document-correct" label="Salvează" off={!total || !currency}
+          <Actions><Act action="document-correct" label="Salvează" off={!total || !currency || (!d.date && !date)}
             body={{ id: d.id, amount: total, currency, date, number }} />
             <Button variant="quiet" onClick={() => setOpen(false)}>Închide</Button></Actions>
         </div>

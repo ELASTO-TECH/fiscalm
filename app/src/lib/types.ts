@@ -127,9 +127,10 @@ export type CardInvoice = {
   sent: boolean;
   /** An upload no card payment names yet: it stays out of the accountant's pack until it is uploaded from that payment. */
   held: boolean;
-  /** Why a held upload with no amount is not being read: no AI integration, or the integration did not answer at the
-   * last check (a CLI missing or logged out). Null when it is read or waits for its reading. */
-  unread: "no_ai" | "ai_unavailable" | null;
+  /** Why a held upload with no amount is not being read: no AI integration, the integration did not answer at the
+   * last check (a CLI missing or logged out), or it was read without a usable answer (unreadable: a person gives its
+   * date and amount). Null when it is read or waits for its reading. */
+  unread: "no_ai" | "ai_unavailable" | "unreadable" | null;
   /** The card's last 4 digits, when known. */
   card: string | null;
   /** Paid partly by card, the rest with vouchers: both parts; null when paid one way. */
@@ -444,6 +445,8 @@ export type Report = {
   counts?: Record<"received" | "documents" | "issued" | "to_check" | "docs" | "not_mailed" | "purchases" | "card" | "matched" | "advances" | "ambiguous" | "statements" | "open", number>;
   /** The suppliers whose documents of the month stay out of the pack (their partner's "Nu pune în dosarul contabilului"). */
   not_mailed: string[];
+  /** Unsent uploads up to this month that stay out of its pack until their date and amount are known. */
+  held: number;
   received: string[];
   documents: string[];
   issued: string[];

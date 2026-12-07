@@ -10,12 +10,14 @@ import re
 import unicodedata
 import zipfile
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from fiscalm import companies
+from fiscalm.api import receipts
 from fiscalm.bank import catalogue as banks, statements
 from fiscalm.bank.intake import month_missing
 from fiscalm.identity import partner_id
@@ -93,10 +95,18 @@ def pending_docs(ledger: Ledger, company: str, month: str, *, left_out: bool = F
 
 def held_upload(d, named: set[str]) -> bool:
     """An uploaded file stays out of the accountant's pack until its date, amount and currency are known: read from
-    it for its own firm (receipt_header) or taken from the card payment a person linked it to (links.receipt). The
-    bytes alone, a photo nobody could read, prove nothing (maintainer decision, #44, 2026-11-25)."""
+    it for its own firm (receipt_header), typed by a person (docs.correct) or taken from the card payment a person
+    linked it to (links.receipt). The bytes alone, a photo nobody could read, prove nothing (maintainer decision, #44,
+    2026-11-25)."""
     unread = not (d["doc_date"] and d["amount"] and d["currency"])
     return (d["source"] or "").startswith("upload:") and d["sha"] not in named and unread
+
+
+def held(ledger: Ledger, company: str, month: str) -> int:
+    """How many of the firm's uploads up to `month` stay out of its pack (`held_upload`): never left unsaid."""
+    docs = ledger.documents(company=company, up_to_month=month, unsent_only=True)
+    named = ledger.linked_receipts(company, docs)
+    return sum(held_upload(d, named) for d in docs)
 
 
 def ready(ledger: Ledger, company: str, month: str) -> bool:
@@ -135,9 +145,16 @@ def _amount(doc) -> str:
     return f"{abs(value):.2f}{currency if re.fullmatch(r'[A-Z]{3}', currency) else ''}"
 
 
-def member_name(doc, company: companies.Company, taken: set[str]) -> str:
+def _typed(data: bytes) -> str:
+    with suppress(receipts.Refused):
+        return "." + receipts.sniff(data)
+    return ".bin"
+
+
+def member_name(doc, company: companies.Company, taken: set[str], data: bytes = b"") -> str:
     """A document's name in the ZIP, built only from allowlisted parts: "2026-10_extras_BT_RON.sta",
-    "2026-10-06_cheltuiala_Benzinaria-Exemplu_86.40RON.pdf"; a second one with the same name gets "_2"."""
+    "2026-10-06_cheltuiala_Benzinaria-Exemplu_86.40RON.pdf"; a second one with the same name gets "_2". A file stored
+    without a known extension is named by what its bytes (`data`) are, a photo or a PDF, else ".bin"."""
     suffix = Path(doc["path"]).suffix.lower()
     if doc["kind"] == "statement":
         ibans = set(json.loads(doc["accounts"] or "[]"))
@@ -148,7 +165,7 @@ def member_name(doc, company: companies.Company, taken: set[str]) -> str:
         day = doc["doc_date"] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", doc["doc_date"] or "") else doc["month"]
         parts = [day, "cheltuiala", _word(doc["vendor"]) or "fara-nume", _amount(doc)]
     stem = "_".join(p for p in parts if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", p or "") and ".." not in p)
-    extension = suffix if suffix in _EXTENSIONS else ".bin"
+    extension = suffix if suffix in _EXTENSIONS else _typed(data)
     name, n = stem + extension, 1
     while name.lower() in taken or name.lower() == SUMMARY:  # a ZIP opened on macOS or Windows ignores case
         n += 1
@@ -240,7 +257,8 @@ def _freeze(
                     with source.open("rb") as stream:
                         if not Path(f"/proc/self/fd/{stream.fileno()}").resolve().is_relative_to(root):
                             raise ValueError("Document outside company storage")
-                        archive.writestr(member_name(doc, firm, taken), stream.read())
+                        data = stream.read()
+                        archive.writestr(member_name(doc, firm, taken, data), data)
             version = hashlib.sha256(temporary.read_bytes()).hexdigest()
             # each version its own file: a version's download never changes, even when the month is prepared again
             path = folder / f"pack-{company}-{month}-{version[:16]}.zip"
