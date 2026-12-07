@@ -29,7 +29,7 @@ from fiscalm import ai, companies, docs, integrations
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
 
-TEXT_LIMIT = 12000  # characters of a document sent: the header and totals are on its first pages
+TEXT_LIMIT = 60000  # characters of a document sent: about the ten pages the mail rules read (invoices.PAGES)
 DOC_TYPES = ("invoice", "receipt", "proforma", "credit_note", "other")
 AMOUNT = re.compile(
     r"(?<![\d.,])(\d{1,3}(?:[ .,'\u00a0]\d{3})+|\d+)([.,]\d{2})(?!\d|\s*%|[.,]\d)"
@@ -89,7 +89,8 @@ SYSTEM = (
     "vouchers: TICHETE, BONURI VALORICE, VOUCHER) or mixed (more than one of them) when the document prints how it was "
     "paid (a card slip, CARD, NUMERAR), else empty. card_amount and voucher_amount: when it prints more "
     "than one way, the amounts it prints as paid by card and with vouchers, digits with a dot, else empty. confidence: high only when every "
-    "field you filled is printed plainly on the document."
+    "field you filled is printed plainly on the document; with doc_type other, only when it plainly is none of the "
+    "other types."
 )
 
 
@@ -208,6 +209,7 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
     payment, card_amount = _split(s, _payment(s["payment"], text), checked["total"], text)
     # a tender amount that fails its rule contradicts the document like any other field
     rejected += [k for k in ("card_amount", "voucher_amount") if s[k].strip() and not _total(s[k].strip(), text)]
+    rejected += [] if s["doc_type"] in DOC_TYPES else ["doc_type"]  # no type given is no reading of "other"
     return Extraction(
         doc_type=s["doc_type"] if s["doc_type"] in DOC_TYPES else "other",
         buyer=buyer or "",
