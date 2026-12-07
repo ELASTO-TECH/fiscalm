@@ -15,7 +15,7 @@ import pytest
 import synthetic_world as scenario
 
 from fiscalm import companies, docs, links, recon, transactions
-from fiscalm.api import state as api
+from fiscalm.api import state as api, tasks
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
 from fiscalm.ledger import Ledger, LinkRefused
@@ -229,6 +229,49 @@ def test_a_card_debit_is_explained_by_its_receipt(ledger):
         "document": "c" * 64,
     }
     assert rows[none]["explanation"] is None and rows[none]["proposal"] is None
+
+
+POS = "Plata la POS non-BT cu card VISA 01/11/2026 TID:WPG00001 AEROLINII EXEMPLU DE 41110000 RRN:630700123456"
+ENTRY = "Data entry carduri ATM/POS 03/11/26 TIDWPG00001 AEROLINII EXEMPLU 4111 RRN 630700123456 REF: 900z1"
+
+
+@pytest.mark.parametrize(
+    "second, refund, explained, raised",
+    [
+        ((ENTRY, "500.00"), False, False, True),  # one purchase, its money taken twice
+        ((ENTRY, "500.00"), True, False, False),  # the bank gave one back
+        ((ENTRY, "500.00"), False, True, False),  # a person explained both lines
+        ((ENTRY, "499.00"), False, False, False),  # another amount: a tip, a partial capture
+        ((ENTRY.replace("630700123456", "630700123457"), "500.00"), False, False, False),  # another purchase
+    ],
+)
+def test_two_debits_of_one_rrn_and_amount_are_raised_until_refunded_or_explained(
+    ledger, second, refund, explained, raised
+):
+    lines = [_tx(1, description=POS, amount="500.00", counterparty="AEROLINII EXEMPLU")]
+    lines.append(_tx(2, description=second[0], amount=second[1]))
+    if refund:
+        lines.append(_tx(3, "credit", description="Retur " + ENTRY, amount="500.00"))
+    keys = _record(ledger, "NORD", *lines)
+    for key in keys[:2] if explained else ():
+        links.link(ledger, "NORD", key, kind="label", reason="other", note="contestata la banca")
+    state = api.state(ledger, "NORD")
+    assert state["transactions"]["double_debits"] == (
+        [
+            {
+                "rrn": "630700123456",
+                "amount": "500.00",
+                "currency": "RON",
+                "date": lines[1].date.isoformat(),
+                "who": "AEROLINII EXEMPLU",
+                "transactions": keys[:2],
+            }
+        ]
+        if raised
+        else []
+    )
+    assert ("NORDdbl630700123456" in [key for key, _, _ in tasks.references(state)]) is raised
+    assert not ledger.used_txs() or explained  # raising it settles nothing
 
 
 def test_reads_stay_bounded_as_lines_grow(ledger):

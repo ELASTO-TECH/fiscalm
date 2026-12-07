@@ -236,6 +236,11 @@ def schemas() -> dict:
                 )
             ),
             "efactura_suppliers": INTEGER,
+            "open_debits": {
+                **array(obj({"currency": STRING, "count": INTEGER, "total": MONEY})),
+                "description": "The month's debits that nothing explains yet, per currency: how many and their total. "
+                "A pack is prepared without waiting for them; they are never left unsaid.",
+            },
             "advances": array(obj({"date": STRING, "amount": MONEY})),
             "missing": {
                 **array(STRING),
@@ -520,7 +525,20 @@ def schemas() -> dict:
         "task_summary": ref("TaskPage"),
         "accountant": obj({"cui": STRING, "senders": STRINGS, "recipient": STRING}),
         "transactions": obj(
-            {"rows": array(transaction), "to_explain": INTEGER, "reasons": reasons, "remembered": remembered}
+            {
+                "rows": array(transaction),
+                "to_explain": INTEGER,
+                "reasons": reasons,
+                "remembered": remembered,
+                "double_debits": {
+                    **array(
+                        obj({**strings("rrn", "currency", "date", "who"), "amount": MONEY, "transactions": STRINGS})
+                    ),
+                    "description": "Debits of one account with the same card reference (RRN) and amount, less the "
+                    "refunds of that reference: the bank may have taken one purchase's money twice. Each is a task "
+                    "while one of its transactions is still to explain; nothing is settled or explained by it.",
+                },
+            }
         ),
         "setup": {
             "description": "Administrators only: what the Configurează card on Acasă lists as not yet set up for this "
