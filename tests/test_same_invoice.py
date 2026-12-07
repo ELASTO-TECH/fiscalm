@@ -103,6 +103,27 @@ def test_a_shared_amount_alone_joins_nothing(ledger, monkeypatch, home, how, oth
     assert len({d["path"] for d in pack.pending_docs(ledger, "NORD", "2026-10")}) == 2
 
 
+def test_a_receipt_never_joins_an_invoice_marked_as_the_copy_of_an_efactura_invoice(ledger, monkeypatch, home):
+    """The copy is never packed (the accountant has the invoice from SPV): its receipt, arriving later, stands alone."""
+    invoice = arrive(ledger, monkeypatch, home, "upload", INVOICE)
+    _ef(
+        ledger,
+        "901",
+        "NORD",
+        "Example Cloud Inc",
+        "RO22222222",
+        "AB12CD34-0007",
+        date(2026, 10, 28),
+        None,
+        "180.00",
+        "EUR",
+    )
+    assert ledger.mark_invoice_copy(invoice, "NORD", "901")
+    receipt = arrive(ledger, monkeypatch, home, "manual", RECEIPT, n=1)
+    assert same_invoice.join(ledger, "NORD") == 0 and ledger.document(receipt)["same_as"] is None
+    assert [d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-11")] == [receipt]
+
+
 def test_a_receipt_frozen_for_the_accountant_stands(ledger, monkeypatch, home):
     receipt = arrive(ledger, monkeypatch, home, "mail", RECEIPT)
     ledger.set_meta("pack_shas:NORD:2026-10", json.dumps([receipt]))

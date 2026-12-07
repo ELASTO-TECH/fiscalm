@@ -28,7 +28,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from fiscalm.identity import firm_name
-from fiscalm.ledger import INVOICE_READING, Ledger, finance_home
+from fiscalm.ledger import INVOICE_READING, Ledger, finance_home, invoice_copy
 from fiscalm.mail import invoices
 from fiscalm.storage import read_file
 
@@ -120,6 +120,8 @@ def join(L: Ledger, company: str) -> int:
     supplier and total, one of them neither sent nor joined yet (only such a one may join), are ever read."""
     by_total = defaultdict(list)
     for d in L.documents(company=company, kind="receipt", joined=True):
+        if invoice_copy(d):
+            continue  # an e-Factura invoice's own copy stays out of every pack: a receipt joined to it would vanish
         row = dict(d) | {"corrections": L.get_meta("document-corrections:" + d["sha"])}  # re-checked when joining
         with contextlib.suppress(InvalidOperation, TypeError):
             by_total[(supplier(d["vendor"])[0], Decimal(d["amount"]), d["currency"])].append(row)

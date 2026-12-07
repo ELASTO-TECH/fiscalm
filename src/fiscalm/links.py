@@ -35,7 +35,7 @@ from fiscalm.efactura import inbox as efactura
 from fiscalm.efactura.inbox import firm_core
 from fiscalm.identity import firm_id, tax_token
 from fiscalm.invoicing import issued
-from fiscalm.ledger import BOUNDARY_DAYS, Ledger, LinkRefused, covered, user_note
+from fiscalm.ledger import BOUNDARY_DAYS, COPY, Ledger, LinkRefused, covered, user_note
 from fiscalm.payments import engine as pay
 from fiscalm.settlements import engine as settlements
 
@@ -446,8 +446,8 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
         # the file itself, read under the same lock as the write: this firm's upload, with no data of its own yet
         mine = L.db.execute(
             "SELECT 1 FROM documents WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
-            "AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL",
-            (sha, company),
+            "AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL AND issues NOT LIKE ?",
+            (sha, company, f'%"{COPY}%'),  # an invoice's own copy is nobody's bon
         ).fetchone()
         taken = L.db.execute("SELECT 1 FROM tx_link_items WHERE item=?", (item,)).fetchone()
         if t.direction != "debit" or amount <= 0 or not mine or taken:

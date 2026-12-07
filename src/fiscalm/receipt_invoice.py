@@ -26,7 +26,7 @@ from decimal import Decimal, InvalidOperation
 from fiscalm import companies, history, receipt_header
 from fiscalm.efactura import inbox
 from fiscalm.identity import tax_token
-from fiscalm.ledger import Ledger
+from fiscalm.ledger import COPY, Ledger
 
 WINDOW = 7  # days an invoice may follow its till receipt
 RECENT = 90  # days back a receipt still looks for its invoice
@@ -93,8 +93,9 @@ def _readings(L: Ledger, company: str) -> list[tuple]:
     for row in L.db.execute(
         "SELECT d.*, h.header, u.uploaded_at, EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha) AS named "
         "FROM documents d JOIN receipt_headers h USING(sha) JOIN receipt_uploads u USING(sha) "
-        "WHERE d.company=? AND d.kind='receipt' AND d.source LIKE 'upload:%' AND h.header IS NOT NULL",
-        (company,),
+        "WHERE d.company=? AND d.kind='receipt' AND d.source LIKE 'upload:%' AND h.header IS NOT NULL "
+        "AND d.issues NOT LIKE ?",  # an invoice's own copy is no receipt of it
+        (company, f"%{COPY}%"),
     ):
         header = json.loads(row["header"])
         found = receipt_header.fields(header, company, row["uploaded_at"])
@@ -150,11 +151,64 @@ def pairs(L: Ledger, company: str, today: date) -> list[tuple[str, str, bool]]:
     return out
 
 
+def _number(value: str | None) -> tuple[str, ...]:
+    """An invoice number as its groups of letters and digits: "AT-1311" is "AT 1311", but "A1-23" is never "A12-3"."""
+    return tuple(re.findall(r"[A-Z0-9]+", (value or "").upper()))
+
+
+def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
+    """(upload sha, invoice message id) for each upload that is one of the firm's e-Factura invoices over again: read
+    as an invoice (receipt_header.reliable) whose buyer is this firm or nobody at all and whose text doesn't say
+    otherwise (as receipt_header.fields), with the same supplier tax id (whole: an invoice kept without it is never
+    matched), number, total and issue date as exactly one invoice of the firm that came from SPV, whatever its state;
+    a currency it prints must be the invoice's. The accountant has that invoice from SPV. Never a receipt (a bon, a
+    payment confirmation), one a person corrected (their data rules), one another document joined or that joined
+    another (same_invoice: its receipt would vanish with it), nor an invoice a history import brought (nobody knows
+    the accountant has it)."""
+    invoices = L.db.execute(
+        "SELECT message_id, number, total, currency, issue_date, supplier_tax_id FROM efactura "
+        "WHERE company=? AND doc_type='invoice' AND status!='duplicate' AND COALESCE(upload_id,'')!=? "
+        "AND COALESCE(supplier_tax_id,'')!=''",
+        (company, history.IMPORTED),
+    ).fetchall()
+    uploads = L.db.execute(
+        "SELECT d.sha, h.header FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company=? "
+        "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND d.sent_at IS NULL AND d.efactura_id IS NULL "
+        "AND d.issues IN ('[]','[\"to-check\"]') AND json_extract(h.header, '$.doc_type')='invoice' "
+        "AND NOT EXISTS (SELECT 1 FROM meta WHERE key='document-corrections:'||d.sha) "
+        "AND d.same_as IS NULL AND NOT EXISTS (SELECT 1 FROM documents j WHERE j.same_as=d.sha)",
+        (company,),
+    ).fetchall()
+    out = []
+    for row in uploads:
+        x = json.loads(row["header"])
+        supplier, number = tax_token(x["seller_tax_id"]), _number(x["number"])
+        others = x["buyer"] != company and (x["buyer"] or x["buyer_tax_id"] or x["buyer_name"])
+        mine = not others and x["seller"] != company and not receipt_header.contradicted(x, company)
+        if not (receipt_header.reliable(x) and mine and supplier and number and x["total"]):
+            continue
+        same = [
+            i["message_id"]
+            for i in invoices
+            if _number(i["number"]) == number
+            and tax_token(i["supplier_tax_id"]) == supplier
+            and (i["total"], i["issue_date"]) == (x["total"], x["issue_date"])
+            and x["currency"] in ("", i["currency"])
+        ]
+        if len(same) == 1:
+            out.append((row["sha"], same[0]))
+    return out
+
+
 def associate(L: Ledger, today: date) -> int:
     """Associate each firm's receipts with the one invoice each fits; every pair is decided again under the write lock,
-    so a receipt or invoice that changed since is left alone. Returns how many were associated."""
+    so a receipt or invoice that changed since is left alone. Returns how many were associated. An upload that is an
+    invoice's own copy is marked first (copies, Ledger.mark_invoice_copy) and is never its receipt."""
     done = 0
     for company in companies.all(L):
+        with L.tx(immediate=True):  # read and marked under one write lock: no rival invoice arrives in between
+            for sha, mid in copies(L, company):
+                L.mark_invoice_copy(sha, company, mid)
         for sha, mid, _ in pairs(L, company, today):
             with L.tx():
                 again = {(s, m): pays for s, m, pays in pairs(L, company, today)}

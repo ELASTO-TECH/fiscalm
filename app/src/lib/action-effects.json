@@ -43,6 +43,7 @@
   "pack-unsent": "local",
   "check": "local",
   "document-correct": "local",
+  "document-sent": "local",
   "upload-assign": "local",
   "mail-answer": "local",
   "rule-pause": "local",

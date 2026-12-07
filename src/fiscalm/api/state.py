@@ -52,6 +52,7 @@ from fiscalm.ledger import (
     Ledger,
     covered,
     finance_home,
+    invoice_copy,
     is_live,
     statement_tx,
     user_note,
@@ -626,13 +627,13 @@ def _mail_document_type(co: str, sha: str, path: str, stored: str | None) -> str
 
 def _document_metadata(L: Ledger, co: str) -> dict[str, dict]:
     rows = L.db.execute(
-        "SELECT documents.sha AS document_sha,documents.path AS document_path,m.*,c.value AS corrections,t.value AS document_type,("
-        + DOCUMENT_CORRECTABLE
-        + ") AS can_correct FROM documents "
+        "SELECT documents.sha AS document_sha,documents.path AS document_path,m.*,c.value AS corrections,t.value AS document_type,"
+        "s.key AS marked_sent,(" + DOCUMENT_CORRECTABLE + ") AS can_correct FROM documents "
         "LEFT JOIN mail_documents m ON m.sha=documents.sha "
         "LEFT JOIN meta c ON c.key='document-corrections:'||documents.sha "
+        "LEFT JOIN meta s ON s.key=?||documents.sha "
         "LEFT JOIN meta t ON t.key='document-type:'||documents.sha WHERE documents.company=? AND documents.kind='receipt'",
-        (co,),
+        (pack.SENT_BY, co),
     )
     result = {}
     for m in rows:
@@ -643,6 +644,7 @@ def _document_metadata(L: Ledger, co: str) -> dict[str, dict]:
             if m["sha"] is not None
             else "receipt",
             "can_correct": bool(m["can_correct"]),
+            "marked_sent": m["marked_sent"] is not None,
             "mail": {
                 "sender": m["sender"] or "",
                 "subject": m["subject"] or "",
@@ -672,7 +674,14 @@ def _documents(L: Ledger, co: str) -> list[dict]:
             {
                 "id": d["sha"],
                 **metadata.get(
-                    d["sha"], {"mail": None, "number": None, "can_correct": False, "document_type": "receipt"}
+                    d["sha"],
+                    {
+                        "mail": None,
+                        "number": None,
+                        "can_correct": False,
+                        "marked_sent": False,
+                        "document_type": "receipt",
+                    },
                 ),
                 "company": co,
                 "vendor": d["vendor"] or "",  # unknown until read: the app names it by its day, never by its file
@@ -685,6 +694,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "sent": bool(d["sent_at"]),
                 "held": held,
                 "unread": None,  # set below, for uploads still to read
+                "copy_of": invoice_copy(d),
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
@@ -1273,10 +1283,11 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
     )
     if status in ("prepared", "sent"):
         shas = json.loads(L.get_meta(f"pack_shas:{co}:{mo}", "[]"))
-        docs = [d for sha in shas if (d := L.document(sha)) and d["company"] == co]
+        frozen = docs = [d for sha in shas if (d := L.document(sha)) and d["company"] == co]
     else:
         sent = L.sent_months(co)
-        docs = [d for d in pack.pending_docs(L, co, mo) if d["month"] == mo or d["month"] in sent]
+        frozen = pack.pending_docs(L, co, mo)  # what preparing now would put in the ZIP
+        docs = [d for d in frozen if d["month"] == mo or d["month"] in sent]
     note = (pk["note"] if pk else "") or ""
     return {
         "status": status,
@@ -1284,12 +1295,15 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
         "prepared_at": pk["updated_at"] if status == "prepared" else None,
         "version": L.get_meta(f"pack_version:{co}:{mo}"),
         "mark": pack.mark(pk),
+        "late": sum(x["kind"] != "statement" and x["month"] < mo for x in frozen),
         "docs": [
             {
                 "kind": "statement" if x["kind"] == "statement" else "invoice",
                 "vendor": None if x["kind"] == "statement" else x["vendor"] or Path(x["path"]).name,
                 "date": x["doc_date"],
                 "note": x["note"] or "",
+                # a receipt of an earlier month: it rides in this pack
+                "late": x["kind"] != "statement" and x["month"] < mo,
             }
             for x in docs
         ],

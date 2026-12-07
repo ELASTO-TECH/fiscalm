@@ -29,7 +29,7 @@ from fiscalm.bank.intake import (
     statement_ibans,
 )
 from fiscalm.efactura import inbox as efactura
-from fiscalm.ledger import INVOICE_READING, Ledger, finance_home
+from fiscalm.ledger import INVOICE_READING, Ledger, finance_home, invoice_copy
 from fiscalm.payments.orders import parse_payment_pdf
 from fiscalm.pdftext import pdf_text, sha256
 from fiscalm.storage import read_file
@@ -527,6 +527,7 @@ def _receipts(ledger: Ledger, company: str):
     read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits)."""
     rows = ledger.documents(company=company, kind="receipt", joined=True)
     out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
+    out = [d for d in out if not invoice_copy(d)]  # the invoice explains its debit, never its copy
     off = ledger.receipts_off_debits(company)
     paid: dict[str, dict] = {}  # an invoice whose receipt joined it (same_invoice): the receipt's date and card
     for r in rows:
