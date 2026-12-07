@@ -315,6 +315,35 @@ def _debit_st(*txs):
     return statements.Statement("NORD", None, None, [statements.Account("x", "RON", list(txs))])
 
 
+@pytest.mark.parametrize(
+    "method, whole, days, asked",
+    [
+        ("card", True, 8, True),  # said the firm's card; the whole statements show no such debit
+        ("bank", True, 8, True),
+        ("cash", True, 8, False),  # no debit is expected
+        ("own", True, 8, False),
+        ("card", False, 8, False),  # a statement of those months is still to come
+        ("card", True, 3, False),  # the debit may still be booked
+    ],
+)
+def test_a_mark_that_says_the_firms_account_or_card_is_asked_about_once_the_statements_show_no_debit(
+    ledger, home, sec, monkeypatch, method, whole, days, asked
+):
+    _stored(ledger, monkeypatch, **{"3001": ubl()})
+    assert ledger.mark_efactura_paid(
+        "3001", "user: already paid (page)", how=(method, "Ana" if method == "own" else "")
+    )
+    when = datetime.now() + timedelta(days=days)
+    monkeypatch.setattr(api, "_month_whole", lambda L, co, month: whole)
+    state = api.state(ledger, "NORD", when)
+    (row,) = [r for r in state["invoices"] if r["id"] == "3001"]
+    assert row["unproved"] is asked and row["status"] == "marked"  # asked about, never changed
+    assert ("NORDunp3001" in [key for key, _, _ in tasks.references(state)]) is asked
+    paid = _tx("250.00", date(2026, 10, 30), "CENTRUL MEDICAL", SUPPLIER_IBAN, desc="plata")
+    assert efactura.match_statement(ledger, _debit_st(paid)) == ["3001"]  # its debit arrives: nothing left to ask
+    assert not efactura.unproved(efactura.awaiting(ledger, "NORD"), lambda month: True, when.date())
+
+
 def test_user_mark_waits_until_a_matching_debit_confirms_it(ledger, home, sec, monkeypatch):
     _stored(ledger, monkeypatch, **{"3001": ubl()})
     assert ledger.mark_efactura_paid("3001", "user: already paid (page)")

@@ -15,7 +15,7 @@ import secrets
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from functools import cached_property, lru_cache
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 
 import pikepdf
@@ -442,7 +442,9 @@ def _invoices(
     `can_approve` is true exactly when `approve` would pass now, with one of `accounts` picked when it lists any
     (efactura.payment_refusal, the rule behind `refused[].why`); named-file preparation is local in Sandbox."""
     where = {p["item_id"]: k for k in ("held", "in_file", "lost") for p in st[k]}
-    marked = {r["message_id"] for r in efactura.awaiting(L, co)}
+    waiting = efactura.awaiting(L, co)
+    marked = {r["message_id"] for r in waiting}
+    unproved = efactura.unproved(waiting, cache(lambda month: _month_whole(L, co, month)), today)
     unpaid = {r["message_id"]: r for r in efactura.unpaid(L, co)}
     facts = facts or efactura.PaymentFacts(L, [r for r in unpaid.values() if r["status"] == "open"])
     payments = {p["item_id"]: p for p in L.payments()}
@@ -532,11 +534,19 @@ def _invoices(
                 "can_mark_paid": status == "open",
                 "can_withdraw": ps in ("held", "in_file"),
                 "can_reopen": status == "marked",
+                # marked as paid from the firm's account or card, and the whole statements show no such debit
+                "unproved": status == "marked" and r["message_id"] in unproved,
                 "proved": proof is not None,
                 "bon": proof[4:] if proof and proof.startswith("bon:") else None,
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
+
+
+def _month_whole(L: Ledger, co: str, month: str) -> bool:
+    """The firm's statements for the month are all in: one stored (never a partial CSV) and no account missing."""
+    stored = any(not str(d["path"]).endswith(".csv") for d in L.documents(company=co, month=month, kind="statement"))
+    return stored and intake.month_missing(L, co, month) == []
 
 
 def doc_roots(co: str) -> list[Path]:

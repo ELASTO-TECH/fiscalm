@@ -99,6 +99,12 @@ def schemas() -> dict:
         "previous_iban_last4": STRINGS,
         "accounts": array(obj({"index": INTEGER, "bank": STRING, "ending": STRING})),
         **bools("overdue", "can_approve", "can_mark_paid", "can_withdraw", "can_reopen", "proved"),
+        "unproved": {
+            **BOOL,
+            "description": "Marked as paid from the firm's account or with its card, and the firm's whole statements "
+            "from the invoice's month to a week past the mark show no such debit: a task asks how it was really "
+            "paid (mark-paid with another method after reopen) or to take the mark back (reopen).",
+        },
     }
     issued = {
         **strings("id", "company", "number", "client", "currency", "status", "note"),

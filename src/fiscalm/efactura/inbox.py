@@ -82,6 +82,28 @@ def awaiting(L: Ledger, company: str | None = None) -> list:
     return net_invoices(L, _marked(L, company))
 
 
+DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
+
+
+def unproved(marked: Iterable, whole: Callable[[str], bool], today: date) -> set[str]:
+    """Of a firm's invoices a person marked as paid (`marked`: awaiting's rows), those said to be paid from the firm's
+    account or with its card whose debit should be on record and is not: the firm's statements are `whole` for every
+    month from the invoice's to DEBIT_DAYS past the mark. The person says how it was really paid, or takes the mark
+    back; nothing is changed here. A mark that says cash, own money or something else expects no debit."""
+    out = set()
+    for r in marked:
+        if r["paid_method"] not in ("bank", "card") or not r["paid_at"] or not r["issue_date"]:
+            continue
+        last = date.fromisoformat(r["paid_at"][:10]) + timedelta(days=DEBIT_DAYS)
+        month, months = date.fromisoformat(r["issue_date"][:7] + "-01"), []
+        while month <= last:
+            months.append(month.isoformat()[:7])
+            month = (month + timedelta(days=32)).replace(day=1)
+        if last < today and all(whole(m) for m in months):
+            out.add(r["message_id"])
+    return out
+
+
 def _marked(L: Ledger, company: str | None = None, *, proved: bool = False) -> list:
     """awaiting's rows whole, for a reader that nets the credits itself (once); `proved`: mail_proved's too, in the
     same read."""
