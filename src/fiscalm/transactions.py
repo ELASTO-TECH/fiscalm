@@ -109,10 +109,13 @@ RRN = re.compile(r"\bRRN\b\s*:?\s*(\d{9,12})\b")  # the card network's reference
 
 
 def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]:
-    """Debits of one account with the same RRN and amount: the bank may have taken the money of one purchase twice. A
-    credit of that account, RRN and amount (its refund) takes one away. Listed while two or more remain and one of
-    them is still to explain, for a person to check with the bank; it explains and settles nothing. The account is
-    the whole IBAN and the RRN is read from the bank's whole text, never from what a row shows of them."""
+    """Debits of one account that are the same line twice: the same RRN and amount, the same kind of line (its title)
+    and the same original amount stated or not. The bank may have taken the money of one purchase twice. A bank also
+    posts ONE purchase as two different lines of that RRN (a POS line that states the original amount, then a card
+    entry line for the rest): those are one purchase, never a double. A credit of that account, RRN and amount (its
+    refund) takes one repeated line away, once. Listed while two or more remain and one of them is still to explain, for a person to
+    check with the bank; it explains and settles nothing. The account is the whole IBAN and the RRN is read from the
+    bank's whole text, never from what a row shows of them."""
     groups: dict[tuple, dict[str, list[dict]]] = defaultdict(lambda: {"debit": [], "credit": []})
     for row in reversed(rows):  # oldest first: the rows come newest first
         t = txs[row["id"]]
@@ -121,11 +124,20 @@ def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]
             groups[(t.iban, t.currency, t.amount, found.group(1))][row["direction"]].append(row)
     out = []
     for (iban, currency, amount, rrn), lines in groups.items():
-        debits = sorted(lines["debit"], key=lambda r: r["date"])
-        if len(debits) - len(lines["credit"]) >= 2 and not all(r["explanation"] for r in debits):
+        kinds: dict[tuple, list[dict]] = defaultdict(list)
+        for r in lines["debit"]:
+            t = txs[r["id"]]
+            kinds[(" ".join(t.title.split()).upper(), t.orig_amount, t.orig_currency)].append(r)
+        refunds = len(lines["credit"])  # each refund takes one repeated line away, once
+        for kind, same in kinds.items():  # each kind on its own: an explained pair never hides an unexplained one
+            debits = sorted(same, key=lambda r: r["date"])
+            back = min(refunds, len(debits) - 1)
+            refunds -= back
+            if len(debits) - back < 2 or all(r["explanation"] for r in debits):
+                continue
             out.append(
                 {
-                    "id": hashlib.sha256(f"{iban}|{rrn}|{amount}".encode()).hexdigest()[:12],
+                    "id": hashlib.sha256(f"{iban}|{rrn}|{amount}|{kind}".encode()).hexdigest()[:12],
                     "rrn": rrn,
                     "amount": f"{amount:.2f}",
                     "currency": currency,
