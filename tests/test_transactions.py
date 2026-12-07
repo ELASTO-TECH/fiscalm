@@ -282,6 +282,17 @@ def test_the_same_card_line_twice_is_raised_until_refunded_or_explained_and_a_sp
     assert not ledger.used_txs() or explained  # raising it settles nothing
 
 
+def test_an_explained_pair_never_hides_an_unexplained_one_of_the_same_rrn(ledger):
+    entry = {"title": "Data entry carduri ATM/POS"}
+    lines = [_tx(n, description=POS, amount="500.00", **BOUGHT) for n in (1, 2)]
+    lines += [_tx(n, description=ENTRY, amount="500.00", **entry) for n in (3, 4)]
+    keys = _record(ledger, "NORD", *lines)
+    for key in keys[:2]:  # a person explained the two POS lines; the two card entry lines are still the same line twice
+        links.link(ledger, "NORD", key, kind="label", reason="other", note="contestata la banca")
+    (found,) = api.state(ledger, "NORD")["transactions"]["double_debits"]
+    assert (found["count"], found["latest"]) == (2, keys[3])
+
+
 def test_two_purchases_sharing_an_rrn_are_two_tasks(ledger):
     _record(ledger, "NORD", *[_tx(n, description=f"POS {n} RRN:630700123456", amount=a) for n, a in enumerate("1122")])
     state = api.state(ledger, "NORD")

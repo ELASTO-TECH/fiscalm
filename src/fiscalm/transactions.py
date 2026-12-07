@@ -128,11 +128,13 @@ def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]
         for r in lines["debit"]:
             t = txs[r["id"]]
             kinds[(" ".join(t.title.split()).upper(), t.orig_amount, t.orig_currency)].append(r)
-        debits = sorted(max(kinds.values(), key=len, default=[]), key=lambda r: r["date"])
-        if len(debits) - len(lines["credit"]) >= 2 and not all(r["explanation"] for r in debits):
+        for kind, same in kinds.items():  # each kind on its own: an explained pair never hides an unexplained one
+            debits = sorted(same, key=lambda r: r["date"])
+            if len(debits) - len(lines["credit"]) < 2 or all(r["explanation"] for r in debits):
+                continue
             out.append(
                 {
-                    "id": hashlib.sha256(f"{iban}|{rrn}|{amount}".encode()).hexdigest()[:12],
+                    "id": hashlib.sha256(f"{iban}|{rrn}|{amount}|{kind}".encode()).hexdigest()[:12],
                     "rrn": rrn,
                     "amount": f"{amount:.2f}",
                     "currency": currency,
