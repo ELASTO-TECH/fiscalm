@@ -45,6 +45,12 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL
 
 # An upload starts as "to-check"; once its date and amount are known (read, or typed by a person) nothing is left to check.
 UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues END"""
+# A person's correction also takes an invoice-copy mark off (COPY): their data rules, and copies never marks it again.
+# Only a correction does: a reading that fills the document later keeps the mark.
+UPLOAD_CORRECTED = (
+    """issues=CASE WHEN issues='["to-check"]' OR issues LIKE '["efactura-copy:%' THEN '[]' ELSE issues END"""
+)
+COPY = "efactura-copy:"  # issues: the upload is this e-Factura invoice over again (receipt_invoice.copies)
 INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
 DOCUMENT_COUNTED = """(sent_at IS NOT NULL OR efactura_id IS NOT NULL
@@ -169,6 +175,12 @@ BOUNDARY_DAYS = 3  # a payment can be dated up to this many days apart by a stat
 
 def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def invoice_copy(document) -> str | None:
+    """The e-Factura invoice (message id) an upload is a copy of (Ledger.mark_invoice_copy), else None."""
+    found = [i for i in json.loads(document["issues"] or "[]") if i.startswith(COPY)]
+    return found[0][len(COPY) :] if found else None
 
 
 class LinkRefused(ValueError):
@@ -2021,6 +2033,22 @@ class Ledger:
                 == 1
             )
 
+    def mark_invoice_copy(self, sha: str, company: str, message_id: str) -> bool:
+        """The upload is the firm's e-Factura invoice `message_id` over again (receipt_invoice.copies): kept as a fact on
+        the document, which then stays out of the pack and off the debits. Never one already sent, linked to a payment
+        or tied to an invoice as its receipt; nothing is paid or reserved."""
+        with self.tx() as db:
+            return (
+                db.execute(
+                    "UPDATE documents SET issues=? WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
+                    "AND sent_at IS NULL AND efactura_id IS NULL AND issues IN ('[]','[\"to-check\"]') "
+                    "AND NOT EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha) "
+                    "AND EXISTS (SELECT 1 FROM efactura WHERE message_id=? AND company=? AND doc_type='invoice')",
+                    (json.dumps([COPY + message_id]), sha, company, message_id, company),
+                ).rowcount
+                == 1
+            )
+
     def settle_bon_card(self, message_id: str, tx: str) -> bool:
         """A card debit paid a purchase whose invoice a bon already settled: the debit is used up, once per purchase,
         so it is never looked for again (nor taken by another invoice of the same shop and amount)."""
@@ -2672,7 +2700,8 @@ class Ledger:
             # only an upload nothing has dated, priced, sent or tied to an invoice yet: no other explanation is moved
             cur = db.execute(
                 "UPDATE documents SET month=?, doc_date=?, amount=?, currency=?, card_last4=? WHERE sha=? AND company=? "
-                "AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL",
+                "AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL "
+                f"AND issues NOT LIKE '%\"{COPY}%'",  # an invoice's own copy is nobody's bon
                 (
                     t["date"][:7],
                     t["date"],
@@ -2744,7 +2773,7 @@ class Ledger:
             previous["number"] = mail[0] if mail else history[-1]["value"]["number"] if history else ""
             if not db.execute(
                 "UPDATE documents SET amount=?,currency=?,doc_date=COALESCE(NULLIF(?,''),doc_date),month=?,"
-                + UPLOAD_CHECKED
+                + UPLOAD_CORRECTED
                 + " WHERE sha=? AND company=? AND "
                 + DOCUMENT_CORRECTABLE,
                 (amount, currency, doc_date, doc_date[:7] if doc_date else row["month"], sha, co),

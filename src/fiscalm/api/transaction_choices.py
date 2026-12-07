@@ -58,7 +58,7 @@ def project(full: dict, query: dict) -> dict:
 
 
 def unread_upload(d: dict) -> bool:
-    return d["held"] and d["amount"] is None and not d["sent"] and not d["invoice"]
+    return d["held"] and d["amount"] is None and not d["sent"] and not d["invoice"] and not d["copy_of"]
 
 
 def partner_name(row: dict) -> str:

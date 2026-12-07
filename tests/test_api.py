@@ -169,6 +169,8 @@ ISSUED = {
 DOCUMENT = {
     "document_type",
     "can_correct",
+    "copy_of",
+    "marked_sent",
     "number",
     "id",
     "company",
@@ -206,6 +208,7 @@ REPORT = {
     "bank",
     "not_mailed",
     "held",
+    "late",
 }
 
 

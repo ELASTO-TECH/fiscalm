@@ -258,6 +258,31 @@ describe("Document corrections", () => {
     await userEvent.click(screen.getByRole("button", { name: "Salvează" }));
     await waitFor(() => expect(api.posts().map((p) => p.body)).toContainEqual({ co: "NORD", id: d.id, amount: "125.40", currency: "PLN", date: d.date ?? "", number: d.number ?? d.mail?.number ?? "" }));
   });
+  it.each([
+    [{ sent: false, marked_sent: false }, "Marchează ca trimis contabilului", "1"],
+    [{ sent: true, marked_sent: true }, "Anulează marcarea", "0"],
+  ] as const)("marks a receipt as sent by other means, and takes that back: %j", async (state, button, sent) => {
+    const s = fixture();
+    const d = s.documents.find((x) => x.mail)!;
+    Object.assign(d, state, { held: false, copy_of: null });
+    at(`?co=NORD&tab=cheltuieli&doc=${d.id}`);
+    const api = renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
+    const dialog = await screen.findByRole("dialog", { busy: false });
+    if (state.marked_sent) expect(within(dialog).getByText("Marcat ca trimis separat. Nu intră în dosar.")).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: button }));
+    await waitFor(() => expect(api.posts().map((p) => p.body)).toContainEqual({ co: "NORD", id: d.id, sent }));
+  });
+  it("says a copy of an e-Factura invoice stays out of the pack and offers no mark", async () => {
+    const s = fixture();
+    const d = s.documents.find((x) => x.mail)!;
+    Object.assign(d, { sent: false, marked_sent: false, held: false, copy_of: s.invoices[0].id, invoice: null });
+    at(`?co=NORD&tab=cheltuieli&doc=${d.id}`);
+    renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
+    const dialog = await screen.findByRole("dialog", { busy: false });
+    expect(within(dialog).getByText("Copie după factura din e-Factura. Nu intră în dosar.")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining(`inv=${encodeURIComponent(s.invoices[0].id)}`));
+    expect(within(dialog).queryByRole("button", { name: "Marchează ca trimis contabilului" })).toBeNull();
+  });
   it("raises an upload nothing could read as a task and takes its date and amount from a person", async () => {
     const s = fixture();
     const d = s.documents.find((x) => !x.mail)!;

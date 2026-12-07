@@ -204,11 +204,21 @@ def schemas() -> dict:
         },
         "can_correct": BOOL,
         "sent": BOOL,
+        "marked_sent": {
+            **BOOL,
+            "description": "A person said this receipt reached the accountant outside fiscalm (document-sent): it "
+            "is sent, in no pack, and the mark can be taken back.",
+        },
         "held": {
             **BOOL,
             "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the "
             "accountant's pack until they are read from it, a person types them (document-correct) or uploads it "
             "from its card payment's sheet (pack.held_upload).",
+        },
+        "copy_of": {
+            **NULL_STRING,
+            "description": "The received e-Factura invoice this upload is a copy of (same supplier tax id, number, "
+            "total and issue date): it stays out of the accountant's pack and explains no payment. Null otherwise.",
         },
         "unread": {
             "enum": ["no_ai", "ai_unavailable", "unreadable", None],
@@ -273,8 +283,12 @@ def schemas() -> dict:
             "refused once it changed.",
         },
         "stale": stale,
-        "docs": array(obj({**nullable("vendor", "date"), **strings("kind", "note")})),
+        "docs": array(obj({**nullable("vendor", "date"), **strings("kind", "note"), "late": BOOL})),
         "not_mailed": STRINGS,
+        "late": {
+            **INTEGER,
+            "description": "Receipts in this pack that are dated in an earlier month (docs[].late).",
+        },
         "held": {
             **INTEGER,
             "description": "Unsent uploads up to this month that stay out of its pack until their date and amount "

@@ -43,7 +43,7 @@ from fiscalm.api import (
 )
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
-from fiscalm.ledger import Ledger, LinkRefused, finance_home
+from fiscalm.ledger import Ledger, LinkRefused, finance_home, invoice_copy
 from fiscalm.mail import invoices
 
 JPEG = b"\xff\xd8\xffexample"
@@ -1342,6 +1342,63 @@ def test_a_read_upload_tied_to_its_card_part_or_an_invoice_is_not_retyped(ledger
     with pytest.raises(ValueError):
         docs.correct(ledger, "NORD", sha, "30.00", "RON", "", "", "user synthetic")
     assert ledger.document(sha)["amount"] == "86.40"
+
+
+@pytest.mark.parametrize(
+    "fields, copy",
+    [
+        ({}, True),  # the invoice itself, photographed
+        ({"currency": ""}, True),  # its currency unread: still that invoice, nothing for a person to complete
+        ({"number": "AT-1312"}, False),  # another number
+        ({"number": "A-T1311"}, False),  # the same signs grouped otherwise: another number
+        ({"tax_id": ""}, False),  # the invoice was kept without its whole tax id: never guessed from digits
+        ({"joined": True}, False),  # its receipt joined it (same_invoice): marking it would hide the receipt too
+        ({"total": "87.40"}, False),
+        ({"doc_type": "receipt"}, False),  # a receipt of that purchase is proof of payment, not the invoice again
+        ({"seller_tax_id": "DE22222222"}, False),  # a foreign id with the same digits is another supplier
+        ({"buyer_name": "Alt Client SRL"}, False),  # billed to someone who is none of the firms
+        ({"imported": True}, False),  # an invoice a history import brought: nobody knows the accountant has it
+    ],
+)
+def test_an_uploaded_copy_of_an_efactura_invoice_is_never_packed_nor_explains_a_debit(
+    ledger, monkeypatch, fields, copy
+):
+    _ef(ledger, "901", "NORD", "Benzinaria Exemplu SRL", "RO22222222", "AT-1311", date(2026, 10, 6), None, "86.40")
+    assert ledger.mark_efactura_paid("901", "statement: synthetic", "synthetic-debit")  # paid: no receipt may take it
+    whole = fields.pop("tax_id", "RO22222222")
+    ledger.db.execute("UPDATE efactura SET supplier_tax_id=? WHERE message_id='901'", (whole,))
+    if fields.pop("imported", False):
+        ledger.db.execute("UPDATE efactura SET upload_id='history-import' WHERE message_id='901'")
+    ledger.db.commit()
+    reading(ledger, monkeypatch, **({"doc_type": "invoice", "number": "AT 1311"} | fields))
+    joined = fields.pop("joined", False)
+    sha = uploaded(ledger)
+    receipt_header.extract_pending(ledger)
+    if joined:
+        ledger.add_document("bon", "NORD", "2026-10", "receipt", ledger.document(sha)["path"])
+        ledger.db.execute("UPDATE documents SET same_as=? WHERE sha='bon'", (sha,))
+        ledger.db.commit()
+    receipt_invoice.associate(ledger, date(2026, 10, 27))
+    shown = next(d for d in api.state(ledger, "NORD")["documents"] if d["id"] == sha)
+    # the copy points at its invoice, but is never its receipt (the expense pairing keeps the invoice's own bon)
+    assert (shown["copy_of"], shown["invoice"]) == ("901" if copy else None, None)
+    unreadable = not fields.get("currency", "RON") or "buyer_name" in fields  # such a reading fills nothing
+    assert shown["held"] is (unreadable and not copy)
+    packed = [d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-12")]
+    assert (sha in packed, sha in [d["sha"] for d in recon._receipts(ledger, "NORD")]) == (
+        (not copy and not unreadable,) * 2
+    )
+    assert ledger.efactura("901")["paid_tx"] == "synthetic-debit"  # marking a copy pays and reserves nothing
+    if copy:
+        receipt_header.apply(ledger, sha)  # a reading that fills it later keeps the mark
+        assert invoice_copy(ledger.document(sha)) == "901"
+        with pytest.raises(LinkRefused):  # nobody's bon: no debit is explained with it by hand either
+            links.receipt(ledger, "NORD", card_debit(ledger), sha, "user synthetic")
+        docs.correct(ledger, "NORD", sha, "86.40", "RON", "2026-10-06", "", "user synthetic")  # a person's data rules
+        receipt_invoice.associate(ledger, date(2026, 10, 27))
+        assert ledger.document(sha)["issues"] == "[]" and sha in [
+            d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-12")
+        ]
 
 
 def test_a_stored_reading_left_unfilled_fills_on_the_next_tick_without_asking(ledger, monkeypatch):
