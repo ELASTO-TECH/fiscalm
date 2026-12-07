@@ -427,6 +427,8 @@ export type Bank = {
   balanced: boolean | null;
   card: CardPayment[];
   efactura_suppliers: number;
+  /** The month's debits nothing explains yet, per currency: how many and their total. */
+  open_debits: { currency: string; count: number; total: string }[];
   advances: { date: string; amount: string }[];
   /** Accounts, at any bank, whose statement for the month is still to come: "USD 0001" (currency, last four). */
   missing: string[];
@@ -572,7 +574,9 @@ export type State = {
   mail_proofs: MailProof[];
   /** Tranzacții: the statement transactions of the last 13 months, newest first, and how many have no explanation. */
   transactions: { rows: Transaction[]; to_explain: number; reasons: Record<Transaction["direction"], { less: Reason[]; more: Reason[] }>;
-    remembered: Remembered[] };
+    remembered: Remembered[];
+    /** Debits of one account with the same card reference (RRN) and amount: one purchase may have been debited twice. */
+    double_debits: { id: string; rrn: string; amount: string; currency: string; date: string; who: string; count: number; latest: string }[] };
   settlements?: Settlement[];
   settlement_tasks?: { kind: "settlement_review"; id: string; company: Co; reason: string; line: number | null; credit: SettlementCredit | null; invoice_count: number; net: string; currency: string; sheet: { co: Co; set: string } }[];
   settlement_transactions?: { id: string; company: Co; settlement: string; sheet: { co: Co; tx: string }; links: { settlement: string; issued: string[] }; fee: string; currency: string }[];

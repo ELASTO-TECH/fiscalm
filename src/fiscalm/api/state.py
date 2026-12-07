@@ -1193,6 +1193,7 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
         "balanced": None,
         "card": [],
         "efactura_suppliers": 0,
+        "open_debits": [],
         "advances": [],
         "missing": missing,
     }
@@ -1224,9 +1225,26 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
             [row(t, t.get("doc")) for t in v["matched"]] + [row(t, None) for t in v["missing"]], key=lambda t: t["date"]
         ),
         "efactura_suppliers": v["domestic"],
+        "open_debits": _open_debits(v["missing"]),
         "advances": [{"date": x["date"], "amount": money(x["amount"])} for x in v["advances"]],
         "missing": missing,
     }
+
+
+def _open_debits(rows: list[dict]) -> list[dict]:
+    """The debits nothing explains, per currency: how many and how much. The bank's own fees and interest are
+    labelled, not documented: they are left out."""
+    totals: dict[str, list] = {}
+    for t in rows:
+        if t.get("direction", "debit") == "debit" and not t.get("bank_says"):
+            held = totals.setdefault(t.get("currency", "RON"), [0, Decimal(0)])
+            held[0], held[1] = held[0] + 1, held[1] + Decimal(t["amount"])
+    return [{"currency": c, "count": n, "total": money(total)} for c, (n, total) in sorted(totals.items())]
+
+
+def open_debits(L: Ledger, co: str, mo: str) -> list[dict]:
+    """A month's debits without an explanation (`_bank`), for `status`: [] while its statement is not read."""
+    return _bank(L, co, mo)["open_debits"]
 
 
 def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:

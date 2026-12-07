@@ -11618,6 +11618,31 @@
                   "efactura_suppliers": {
                     "type": "integer"
                   },
+                  "open_debits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "currency": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                          "type": "string",
+                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                        }
+                      },
+                      "required": [
+                        "currency",
+                        "count",
+                        "total"
+                      ]
+                    },
+                    "description": "The month's debits that nothing explains yet, per currency: how many and their total. A pack is prepared without waiting for them; they are never left unsaid."
+                  },
                   "advances": {
                     "type": "array",
                     "items": {
@@ -11652,6 +11677,7 @@
                   "balanced",
                   "card",
                   "efactura_suppliers",
+                  "open_debits",
                   "advances",
                   "missing"
                 ]
@@ -12383,13 +12409,59 @@
                     "reason"
                   ]
                 }
+              },
+              "double_debits": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "rrn": {
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "who": {
+                      "type": "string"
+                    },
+                    "latest": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                      "type": "string",
+                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "rrn",
+                    "currency",
+                    "date",
+                    "who",
+                    "latest",
+                    "amount",
+                    "count"
+                  ]
+                },
+                "description": "Debits of one account with the same card reference (RRN) and amount, less the refunds of that reference: the bank may have taken one purchase's money twice. count: how many debits; latest: the newest one's transaction id; date: its day. Each is a task while one of its debits is still to explain; nothing is settled or explained by it."
               }
             },
             "required": [
               "rows",
               "to_explain",
               "reasons",
-              "remembered"
+              "remembered",
+              "double_debits"
             ]
           },
           "setup": {
@@ -14835,6 +14907,31 @@
                         "efactura_suppliers": {
                           "type": "integer"
                         },
+                        "open_debits": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "currency": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer"
+                              },
+                              "total": {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              }
+                            },
+                            "required": [
+                              "currency",
+                              "count",
+                              "total"
+                            ]
+                          },
+                          "description": "The month's debits that nothing explains yet, per currency: how many and their total. A pack is prepared without waiting for them; they are never left unsaid."
+                        },
                         "advances": {
                           "type": "array",
                           "items": {
@@ -14869,6 +14966,7 @@
                         "balanced",
                         "card",
                         "efactura_suppliers",
+                        "open_debits",
                         "advances",
                         "missing"
                       ]
@@ -18628,6 +18726,31 @@
                             "efactura_suppliers": {
                               "type": "integer"
                             },
+                            "open_debits": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "currency": {
+                                    "type": "string"
+                                  },
+                                  "count": {
+                                    "type": "integer"
+                                  },
+                                  "total": {
+                                    "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                    "type": "string",
+                                    "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                  }
+                                },
+                                "required": [
+                                  "currency",
+                                  "count",
+                                  "total"
+                                ]
+                              },
+                              "description": "The month's debits that nothing explains yet, per currency: how many and their total. A pack is prepared without waiting for them; they are never left unsaid."
+                            },
                             "advances": {
                               "type": "array",
                               "items": {
@@ -18662,6 +18785,7 @@
                             "balanced",
                             "card",
                             "efactura_suppliers",
+                            "open_debits",
                             "advances",
                             "missing"
                           ]
@@ -20242,6 +20366,31 @@
                         "efactura_suppliers": {
                           "type": "integer"
                         },
+                        "open_debits": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "currency": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer"
+                              },
+                              "total": {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              }
+                            },
+                            "required": [
+                              "currency",
+                              "count",
+                              "total"
+                            ]
+                          },
+                          "description": "The month's debits that nothing explains yet, per currency: how many and their total. A pack is prepared without waiting for them; they are never left unsaid."
+                        },
                         "advances": {
                           "type": "array",
                           "items": {
@@ -20276,6 +20425,7 @@
                         "balanced",
                         "card",
                         "efactura_suppliers",
+                        "open_debits",
                         "advances",
                         "missing"
                       ]
