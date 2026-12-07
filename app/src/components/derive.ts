@@ -161,7 +161,7 @@ export const owed = (r: Invoice) => r.status === "open" || (r.status === "linked
  * only with the engine's `proved`; paid on a person's word alone (marked, or any paid without proof) stays "În curs de
  * confirmare" until a statement or a mail proves it. */
 /** A marking's method in a list's words: "Marcată ca plătită, cu cardul". */
-const PAID_HOW: Record<PaidMethod, string> = {
+export const PAID_HOW: Record<PaidMethod, string> = {
   bank: "din contul firmei", card: "cu cardul", cash: "numerar", own: "din fonduri proprii", other: "prin altă metodă",
 };
 

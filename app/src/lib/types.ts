@@ -85,6 +85,8 @@ export type Invoice = {
   paid_at: string | null;
   /** How the person who marked it said they paid (`mark-paid`), null when unsaid: a fact, never proof. */
   paid_method: PaidMethod | null;
+  /** Marked as paid from the firm's account or card, and the firm's whole statements show no such debit. */
+  unproved: boolean;
   /** card: its last four digits; own: who paid; other: the person's note. */
   paid_detail: string | null;
   /** Past due and not paid by the user yet (the engine's rule, the same as `late`). */

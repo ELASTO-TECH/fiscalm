@@ -42,7 +42,7 @@ from fiscalm import (
 from fiscalm.api import dashboard_rows, tasks, upload_assignment
 from fiscalm.api.receipts import inbox
 from fiscalm.api.responses import fail, page
-from fiscalm.bank import connections as bank_connect, intake, statements
+from fiscalm.bank import connections as bank_connect, coverage, intake, statements
 from fiscalm.commerce import emag_sync, state as commerce_state
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura, partners as partner_anaf
 from fiscalm.identity import firm_id, firm_name, partner_id, partner_identity
@@ -442,7 +442,11 @@ def _invoices(
     `can_approve` is true exactly when `approve` would pass now, with one of `accounts` picked when it lists any
     (efactura.payment_refusal, the rule behind `refused[].why`); named-file preparation is local in Sandbox."""
     where = {p["item_id"]: k for k in ("held", "in_file", "lost") for p in st[k]}
-    marked = {r["message_id"] for r in efactura.awaiting(L, co)}
+    waiting = efactura.awaiting(L, co)
+    marked = {r["message_id"] for r in waiting}
+    unproved = efactura.unproved(
+        waiting, lambda r, first, last: _debit_absent(L, co, r, first, last), lambda: _debit_candidates(L, co), today
+    )
     unpaid = {r["message_id"]: r for r in efactura.unpaid(L, co)}
     facts = facts or efactura.PaymentFacts(L, [r for r in unpaid.values() if r["status"] == "open"])
     payments = {p["item_id"]: p for p in L.payments()}
@@ -532,11 +536,27 @@ def _invoices(
                 "can_mark_paid": status == "open",
                 "can_withdraw": ps in ("held", "in_file"),
                 "can_reopen": status == "marked",
+                # marked as paid from the firm's account or card, and the whole statements show no such debit
+                "unproved": status == "marked" and r["message_id"] in unproved,
                 "proved": proof is not None,
                 "bon": proof[4:] if proof and proof.startswith("bon:") else None,
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
+
+
+def _debit_absent(L: Ledger, co: str, invoice, first: date, last: date) -> bool:
+    """The bank's own record of every account the firm held in those days is in and proven by its balances (a CSV
+    export or the feed proves no day whole), its lines already through the matchers (bank.coverage), and no recorded
+    debit fits the invoice."""
+    held = [a for a in companies.get(co, L=L).accounts if a.held_between(first, last)]
+    whole = bool(held) and all(coverage.covered(L, co, a.iban, first, last, trusted_only=True) for a in held)
+    return whole and not efactura.debit_on_record(L, co, invoice, first, last)
+
+
+def _debit_candidates(L: Ledger, co: str) -> set[str]:
+    """The received invoices a recorded debit is already asked about (Plată de lămurit)."""
+    return {c[1] for a in L.ambiguous(co) for c in json.loads(a["candidates"]) if c[0] == "efactura"}
 
 
 def doc_roots(co: str) -> list[Path]:
