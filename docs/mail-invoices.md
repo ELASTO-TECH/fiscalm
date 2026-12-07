@@ -75,8 +75,9 @@ number the AI reads is only shown in the question, never used to refuse or match
 asked about once the AI has read it; without an answer from the AI it stays unreadable. The rules refuse, with one
 exception: a document the AI confidently reads as no fiscal document at all (a contract, terms and conditions that only
 mention an invoice), on which neither it nor the rules read a total, is not asked about, like a PDF without a fiscal
-title. The AI sees a scan one page at a time, so each of its first ten pages is read and all must say the same; a page
-read as a fiscal document, a page with a total or a page it could not read keeps the question.
+title. That holds only when the AI saw everything the rules read: the whole text in one reading (longer text keeps
+the question), and a picture of every page without text among the first ten, each read on its own; a page read as a
+fiscal document, a page with a total or a page it could not read keeps the question.
 
 **In doubt, one question (Sarcini).** No firm on the document, a firm without a clear buyer's role, two firms, a sender tied to another firm, or a total
 that isn't clear: the document waits in Sarcini as one question with the answers to pick (each firm, each total

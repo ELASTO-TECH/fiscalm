@@ -29,7 +29,7 @@ from fiscalm import ai, companies, docs, integrations
 from fiscalm.identity import tax_token
 from fiscalm.ledger import Ledger
 
-TEXT_LIMIT = 12000  # characters of a document sent: the header and totals are on its first pages
+TEXT_LIMIT = 60000  # characters of a document sent: about the ten pages the mail rules read (invoices.PAGES)
 DOC_TYPES = ("invoice", "receipt", "proforma", "credit_note", "other")
 AMOUNT = re.compile(
     r"(?<![\d.,])(\d{1,3}(?:[ .,'\u00a0]\d{3})+|\d+)([.,]\d{2})(?!\d|\s*%|[.,]\d)"

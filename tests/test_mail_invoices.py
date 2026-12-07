@@ -225,6 +225,8 @@ def test_a_document_saying_it_is_no_invoice_keeps_its_other_titles(ledger):
         mi.handle(ledger, message(("pdf", invoice("If this is not an invoice you expected, write to us."))))
         == "filed:1"
     )
+    titled = invoice(title="This is not a quotation", number="INVOICE 42")  # the next line's title is its own
+    assert mi.read_pdf(titled).refused == ""
     receipt = invoice("This is not a VAT invoice.", title="Receipt")
     assert mi.document_type(receipt) == "receipt" and mi.document_type(invoice()) == "invoice"
 
@@ -526,16 +528,36 @@ def test_no_fiscal_document_by_a_confident_ai_reading_is_not_asked_about(ledger,
     assert mi.handle(ledger, message(("pdf", text_pdf(lines))), ask=ask) == result
 
 
+def _joined(*pdfs: bytes) -> bytes:
+    with pikepdf.Pdf.new() as out, io.BytesIO() as joined:
+        for pdf in pdfs:
+            out.pages.extend(pikepdf.open(io.BytesIO(pdf)).pages)
+        out.save(joined)
+        return joined.getvalue()
+
+
+TERMS = "Terms of sale: the price is shown in the invoice."
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        _joined(text_pdf([]), text_pdf([])),  # a scanned cover page, then perhaps an invoice
+        _joined(text_pdf([TERMS]), text_pdf([])),  # a text cover page, then a scanned page
+    ],
+)
 @pytest.mark.parametrize(("second", "result"), [("other", "not-invoice:1"), ("invoice", "asked:1")])
-def test_a_scan_is_no_fiscal_document_only_when_every_page_says_so(ledger, second, result):
-    with pikepdf.Pdf.new() as pdf, io.BytesIO() as scan:
-        pdf.add_blank_page()
-        pdf.add_blank_page()  # a cover page, then perhaps an invoice
-        pdf.save(scan)
-        other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
-        pages = iter([reading(doc_type="other", **other), reading(**{"doc_type": second} | other)])
-        ask = lambda *a, **k: next(pages)(*a, **k)  # noqa: E731
-        assert mi.handle(ledger, message(("pdf", scan.getvalue())), ask=ask) == result
+def test_no_fiscal_document_only_when_every_part_the_ai_read_says_so(ledger, pdf, second, result):
+    other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+    parts = iter([reading(doc_type="other", **other), reading(**{"doc_type": second} | other)])
+    ask = lambda *a, **k: next(parts)(*a, **k)  # noqa: E731
+    assert mi.handle(ledger, message(("pdf", pdf)), ask=ask) == result
+
+
+def test_text_longer_than_one_ai_reading_takes_is_never_refused_on_its_word(ledger, monkeypatch):
+    monkeypatch.setattr(ai_extract, "TEXT_LIMIT", 20)
+    other = reading(doc_type="other", buyer_name="", buyer_tax_id="", number="", issue_date="", total="", currency="")
+    assert mi.handle(ledger, message(("pdf", text_pdf([TERMS]))), ask=other) == "asked:1"
 
 
 @pytest.mark.parametrize(

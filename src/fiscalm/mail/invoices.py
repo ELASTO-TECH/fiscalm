@@ -54,11 +54,13 @@ TITLE = re.compile(
     r"receipt|quittung|ricevuta|bon fiscal|chitan[țţt][aă]|recibo)\b",
     re.I,
 )
-# The document's own statement that it is no invoice ("Aceasta nu este o factură fiscală", "This is not a tax invoice").
+# The document's own statement that it is no invoice ("Aceasta nu este o factură fiscală", "This is not a tax invoice"):
+# the verb, an article and at most a qualifier before the title word, never across a page.
+_GAP = r"[^\S\f]+"
 NOT_INVOICE = re.compile(
-    r"\b(?:nu\s+(?:este|e|reprezint[aă]|constituie|[țţt]ine\s+loc\s+de)\s+(?:o\s+)?(?:\w+\s+)?factur[aă]|"
-    r"not\s+(?:constitute\s+)?an?\s+(?:\w+\s+){0,2}?invoice|keine\s+(?:\w+\s+)?rechnung|"
-    r"(?:n['’]est|ne\s+constitue)\s+pas\s+une\s+facture|non\s+(?:[eè]|costituisce)\s+(?:una\s+)?fattura)\b",
+    r"\b(?:nu_(?:este|e|reprezint[aă]|constituie|[țţt]ine_loc_de)_(?:o_)?factur[aă]|"
+    r"not_(?:constitute_)?an?_(?:(?:tax|vat|valid|fiscal|official)_){0,2}invoice|keine_rechnung|"
+    r"(?:n['’]est|ne_constitue)_pas_une_facture|non_(?:[eè]|costituisce)_(?:una_)?fattura)\b".replace("_", _GAP),
     re.I,
 )
 PROFORMA = re.compile(r"\bpro\s?-?\s?forma", re.I)
@@ -849,20 +851,27 @@ def _plainly_other(doc: Doc, x: ai_extract.Extraction) -> bool:
     return x.confident and not x.rejected and x.doc_type == "other" and not (x.total or doc.totals)
 
 
+def _unread(doc: Doc, data: bytes) -> list[tuple[str, bytes]] | None:
+    """What the first AI reading did not see, as the pictures still to read: every page without text among those the
+    rules read (a scan's first page was the first reading). None when the AI can't see all of it: the text is longer
+    than one reading takes (ai_extract.TEXT_LIMIT), or a page can't be rendered."""
+    pages = (doc.text or pdf_text(data) or "").split("\f")[:-1]  # pdftotext ends every page with a form feed
+    scans = [n for n, page in enumerate(pages, 1) if not page.strip()][0 if doc.text.strip() else 1 :]
+    pictures = [first_page_png(data, page=n) for n in scans]
+    whole = pages and len(doc.text) <= ai_extract.TEXT_LIMIT and all(pictures)
+    return [("image/png", png) for png in pictures] if whole else None
+
+
 def _no_fiscal_document(L: Ledger, doc: Doc, x: ai_extract.Extraction, data: bytes, ask: Callable | None) -> bool:
     """The AI plainly reads no fiscal document (a contract, terms and conditions) and neither it nor the rules read a
-    total: refused like a PDF without a fiscal title. A scan shows the AI one page at a time, so every page the rules
-    would read (PAGES) is read and must say the same; a page with a total, or one that can't be read, keeps the
-    question."""
-    if not _plainly_other(doc, x) or doc.text.strip():
-        return _plainly_other(doc, x)
-    pages = (pdf_text(data) or "").count("\f")  # pdftotext ends every page it read with a form feed
-    for page in range(2, pages + 1):
-        png = first_page_png(data, page=page)
-        x = png and ai_extract.extract(L, list(companies.all(L)), image=("image/png", png), ask=ask)
-        if not x or not _plainly_other(doc, x):
-            return False
-    return pages > 0
+    total: refused like a PDF without a fiscal title. Only when the AI saw all the rules read: every part its first
+    reading left out (_unread) is read too and must say the same; a page read as a fiscal document, one with a total
+    or one that can't be read keeps the question."""
+    rest = _unread(doc, data) if _plainly_other(doc, x) else None
+    firms = list(companies.all(L))
+    return rest is not None and all(
+        (more := ai_extract.extract(L, firms, image=page, ask=ask)) and _plainly_other(doc, more) for page in rest
+    )
 
 
 def _in_doubt(L: Ledger, doc: Doc, x: ai_extract.Extraction, totals: list[tuple[str, str]] | None) -> bool:
