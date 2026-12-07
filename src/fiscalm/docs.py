@@ -7,6 +7,7 @@ refuses anything that does not pass the ownership rule and computes issues
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -15,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fiscalm import companies
-from fiscalm.api.receipts import FILE_MAX
+from fiscalm.api import receipts
 from fiscalm.ledger import Ledger, finance_home
 from fiscalm.pdftext import pdf_text, sha256
 from fiscalm.storage import read_file
@@ -238,8 +239,9 @@ def correct(L: Ledger, co: str, sha: str, amount: str, currency: str, doc_date: 
         raise ValueError("Verifică data documentului.")
     if len(number) > 100 or any(ord(c) < 32 for c in number):
         raise ValueError("Verifică numărul documentului.")
-    row = L.document(sha)  # an upload whose file is gone has nothing to send the accountant: it stays held
-    upload = row and (row["source"] or "").startswith("upload:")
-    if upload and not read_file(row["path"], [finance_home().resolve() / co], FILE_MAX):
-        raise ValueError("Fișierul lipsește de pe server. Încarcă documentul din nou.")
+    row = L.document(sha)  # an upload whose own bytes are gone has nothing to send the accountant: it stays held
+    if row and (row["source"] or "").startswith("upload:"):
+        raw = read_file(row["path"], [receipts.storage_root(co)], receipts.FILE_MAX)
+        if not raw or hashlib.sha256(raw[1]).hexdigest() != sha:
+            raise ValueError("Fișierul lipsește de pe server. Documentul nu poate intra în dosar.")
     L.correct_document(co, sha, format(Decimal(amount), ".2f"), currency, doc_date, number, by)

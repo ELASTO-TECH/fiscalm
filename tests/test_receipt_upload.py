@@ -1314,15 +1314,21 @@ def test_an_upload_nothing_reads_is_counted_raised_and_completed_by_a_person(led
     with pytest.raises(ValueError):  # an upload has no day of its own: the person gives it
         docs.correct(ledger, "NORD", sha, "86.40", "RON", "", "", "user synthetic")
     gone = uploaded(ledger, data=JPEG + b"gone")
-    Path(ledger.document(gone)["path"]).unlink()
-    with pytest.raises(ValueError):  # nothing to send the accountant: it stays held
+    Path(ledger.document(gone)["path"]).write_bytes(b"other bytes")  # not its own bytes: nothing to send
+    with pytest.raises(ValueError):
         docs.correct(ledger, "NORD", gone, "86.40", "RON", "2026-10-06", "", "user synthetic")
+    Path(ledger.document(gone)["path"]).unlink()  # its file gone: still held, and no task a person could complete
     assert pack.held(ledger, "NORD", "2026-12") == 2
+    assert "NORDdoc" + gone not in [key for key, _, _ in tasks.references(api.state(ledger, "NORD"))]
+    debit = card_debit(ledger)  # a card payment of the day and amount about to be typed
     docs.correct(ledger, "NORD", sha, "86.40", "RON", "2026-10-06", "", "user synthetic")
     state = api.state(ledger, "NORD")
     assert pack.held(ledger, "NORD", "2026-12") == 1 and ledger.document(sha)["issues"] == "[]"
     assert [d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-10")] == [sha]
     assert "NORDdoc" + sha not in [key for key, _, _ in tasks.references(state)]
+    view = transactions.view(ledger, companies.get("NORD"), date(2026, 10, 27), settlements=[], ambiguous=[], live=True)
+    row = next(r for r in view["rows"] if r["id"] == debit)  # typed data proposes, it never explains
+    assert row["explanation"] is None and row["proposal"] == {"kind": "receipt", "document": sha}
 
 
 @pytest.mark.parametrize("column, value", [("card_amount", "36.40"), ("efactura_id", "3001")])

@@ -288,7 +288,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     );
   }
   for (const d of s.documents) {
-    if (!d.held || (d.unread !== "unreadable" && d.unread !== "no_ai")) continue;
+    if (!d.held || (d.unread !== "unreadable" && d.unread !== "no_ai") || !d.files.length) continue;
     add(
       <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Document de completat" body="Adaugă data și suma.">
         <L to={{ co, doc: d.id }} className="btn g">Vezi documentul</L>

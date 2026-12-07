@@ -2766,6 +2766,15 @@ class Ledger:
             # a person's answer undoes the document's joins (same_invoice): the next tick judges it again
             db.execute("UPDATE documents SET same_as=NULL WHERE same_as=? OR sha=?", (sha, sha))
 
+    def typed_uploads(self, company: str) -> set[str]:
+        """The firm's uploads whose date and amount a person gave (correct_document), not a reading."""
+        rows = self.db.execute(
+            "SELECT d.sha FROM documents d JOIN meta m ON m.key='document-corrections:'||d.sha "
+            "WHERE d.company=? AND d.source LIKE 'upload:%'",
+            (company,),
+        )
+        return {r[0] for r in rows}
+
     def set_document_note(self, sha: str, note: str) -> bool:
         note = audit.note(note)
         with self.tx() as db:
