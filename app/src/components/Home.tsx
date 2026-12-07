@@ -52,9 +52,11 @@ export function PackButtons({ month }: { month: string }) {
   const unexplained = r.status !== "ready" && !r.stale ? 0 : r.counts ? r.counts.card - r.counts.matched : r.bank?.card.filter((t) => !t.doc).length ?? 0;
   const prepared = r.status === "prepared" && r.version && r.prepared_at ? `Pregătit pe ${dmt(r.prepared_at, s.today)}. ` : "";
   return <>
-    {prepared || r.stale || unexplained > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
+    {prepared || r.stale || unexplained > 0 || r.held > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
       {prepared}{r.stale ? "Între timp s-au schimbat tranzacții sau documente. " : null}
       {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{cap(nOf(unexplained, "o tranzacție fără document", "tranzacții fără document"))}</L> : null}
+      {unexplained > 0 && r.held > 0 ? ". " : null}
+      {r.held > 0 ? <L to={{ co: s.co, tab: "cheltuieli", side: "bonuri" }}>{cap(nOf(r.held, "un document în afara dosarului", "documente în afara dosarului"))}</L> : null}
     </p> : null}
     <PackDownload month={month}>{r.stale ? "Pregătește din nou" : undefined}</PackDownload>
     {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }} label="Marchează ca trimis" cls="btn g" /> : null}
@@ -282,6 +284,14 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
       <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : "Factură din e-mail de verificat"}
         body={m.reason === "upload-firm" ? "Document încărcat" : `${m.supplier || m.subject}. ${questionLine(m)}`}>
         <L to={{ mail: m.key }} className="btn g">Vezi documentul</L>
+      </Task>,
+    );
+  }
+  for (const d of s.documents) {
+    if (!d.held || (d.unread !== "unreadable" && d.unread !== "no_ai") || !d.files.length) continue;
+    add(
+      <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Document de completat" body="Adaugă data și suma.">
+        <L to={{ co, doc: d.id }} className="btn g">Vezi documentul</L>
       </Task>,
     );
   }

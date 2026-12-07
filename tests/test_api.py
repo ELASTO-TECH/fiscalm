@@ -204,6 +204,7 @@ REPORT = {
     "to_check",
     "bank",
     "not_mailed",
+    "held",
 }
 
 

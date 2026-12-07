@@ -68,8 +68,10 @@ it("offers a readonly account the prepared ZIP but not the prepare", async () =>
   const ready = s.reports.find((r) => r.status === "ready")!;
   const prepared = { ...ready, month: "2026-08", status: "prepared" as const, version: "b".repeat(64) };
   s.reports = [...s.reports.filter((r) => r.month !== prepared.month), prepared];
+  ready.held = 1; // an upload without date and amount stays out of the pack: said next to it
   const api = renderApp({ state: () => json(s), principal: fixtureIdentity("readonly") });
   await screen.findByText(`Dosarul pe ${lunaName(ready.month)}: de pregătit`);
+  expect(screen.getByRole("link", { name: "Un document în afara dosarului" })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&side=bonuri");
   expect(screen.getByRole("link", { name: "2 tranzacții fără document" })).toHaveAttribute("href", `?co=NORD&tab=tranzactii&month=${ready.month}`); // a task's report has no counts
   expect(screen.queryByRole("button", { name: "Descarcă dosarul" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Descarcă dosarul" })).toHaveAttribute("href", "/web/packfile?co=NORD&month=2026-08&v=" + "b".repeat(64));

@@ -457,7 +457,8 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
       <CloseX onClose={onClose} />
       <DetailPages />
       {d.amount === null ? <SheetHead title={UNKNOWN_AMOUNT} sub={name} /> : <SheetHead amount={d.amount} cur={cur} sub={name} />}
-      {d.unread ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]} <L to={{ tab: "setari", sec: "integrari" }} className="font-semibold text-ink underline">Integrări</L>.</p> : null}
+      {d.unread === "unreadable" ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]}</p>
+        : d.unread ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]} <L to={{ tab: "setari", sec: "integrari" }} className="font-semibold text-ink underline">Integrări</L>.</p> : null}
       <DocumentFields d={d} preview={<DocFiles d={d} />} />
       {invoice ? <Actions><L to={{ inv: invoice.id }} className="btn g">Vezi factura</L></Actions> : null}
       {d.files.length ? <DocFiles d={d} /> : (

@@ -200,14 +200,15 @@ def schemas() -> dict:
         "held": {
             **BOOL,
             "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the "
-            "accountant's pack until they are read from it or a person uploads it from its card payment's sheet "
-            "(pack.held_upload).",
+            "accountant's pack until they are read from it, a person types them (document-correct) or uploads it "
+            "from its card payment's sheet (pack.held_upload).",
         },
         "unread": {
-            "enum": ["no_ai", "ai_unavailable", None],
-            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the "
-            "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when "
-            "it is read, waits for its reading, or was already read or tried in full (no configuration reads it again).",
+            "enum": ["no_ai", "ai_unavailable", "unreadable", None],
+            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the "
+            "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was "
+            "read without a usable answer or tried in full (unreadable: a person gives its date and amount with "
+            "document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task.",
         },
         "files": {
             **array(obj(strings("id", "type"))),
@@ -262,6 +263,11 @@ def schemas() -> dict:
         "stale": stale,
         "docs": array(obj({**nullable("vendor", "date"), **strings("kind", "note")})),
         "not_mailed": STRINGS,
+        "held": {
+            **INTEGER,
+            "description": "Unsent uploads up to this month that stay out of its pack until their date and amount "
+            "are known (documents[].held).",
+        },
         **{k: STRINGS for k in ("received", "documents", "issued", "to_check")},
         "bank": {"anyOf": [bank, {"type": "null"}]},
     }

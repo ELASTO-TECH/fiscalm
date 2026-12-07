@@ -10320,7 +10320,7 @@
     "settlement-format-senders": "partner, signature: one of the partner's report_formats; senders: newline-separated exact addresses (at most ten, empty to stop). Mailed CSV/XLSX reports in that format from those addresses are imported, read-only.",
     "order-discard": "co, id: company-scoped order sheet ID. App-only local configuration.",
     "pack-unsent": "month, version: the sent ZIP SHA-256; mark: the report's mark as shown. Undoes pack-sent: the snapshot is prepared again and the documents only it covers are unsent. Local operation.",
-    "document-correct": "Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional. Refuses settled proof and sent accountant packs; records actor, time and previous values. Never settles money.",
+    "document-correct": "Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.",
     "upload-assign": "Assign an unassigned upload to a configured firm. First answer wins.",
     "rule-pause": "id (company-qualified rule id)",
     "rule-resume": "id (company-qualified rule id)",
@@ -11204,15 +11204,16 @@
           },
           "held": {
             "type": "boolean",
-            "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
+            "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
           },
           "unread": {
             "enum": [
               "no_ai",
               "ai_unavailable",
+              "unreadable",
               null
             ],
-            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
           },
           "files": {
             "type": "array",
@@ -11482,6 +11483,10 @@
               "type": "string"
             }
           },
+          "held": {
+            "type": "integer",
+            "description": "Unsent uploads up to this month that stay out of its pack until their date and amount are known (documents[].held)."
+          },
           "received": {
             "type": "array",
             "items": {
@@ -11663,6 +11668,7 @@
           "stale",
           "docs",
           "not_mailed",
+          "held",
           "received",
           "documents",
           "issued",
@@ -13460,15 +13466,16 @@
                 },
                 "held": {
                   "type": "boolean",
-                  "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
+                  "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
                 },
                 "unread": {
                   "enum": [
                     "no_ai",
                     "ai_unavailable",
+                    "unreadable",
                     null
                   ],
-                  "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+                  "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                 },
                 "files": {
                   "type": "array",
@@ -14671,6 +14678,10 @@
                     "type": "string"
                   }
                 },
+                "held": {
+                  "type": "integer",
+                  "description": "Unsent uploads up to this month that stay out of its pack until their date and amount are known (documents[].held)."
+                },
                 "received": {
                   "type": "array",
                   "items": {
@@ -14832,6 +14843,7 @@
                 "stale",
                 "docs",
                 "not_mailed",
+                "held",
                 "received",
                 "documents",
                 "issued",
@@ -17492,15 +17504,16 @@
                             },
                             "held": {
                               "type": "boolean",
-                              "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
+                              "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
                             },
                             "unread": {
                               "enum": [
                                 "no_ai",
                                 "ai_unavailable",
+                                "unreadable",
                                 null
                               ],
-                              "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+                              "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                             },
                             "files": {
                               "type": "array",
@@ -17996,15 +18009,16 @@
                                     },
                                     "held": {
                                       "type": "boolean",
-                                      "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it or a person uploads it from its card payment's sheet (pack.held_upload)."
+                                      "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
                                     },
                                     "unread": {
                                       "enum": [
                                         "no_ai",
                                         "ai_unavailable",
+                                        "unreadable",
                                         null
                                       ],
-                                      "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when it is read, waits for its reading, or was already read or tried in full (no configuration reads it again)."
+                                      "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                                     },
                                     "files": {
                                       "type": "array",
@@ -20032,6 +20046,10 @@
                     "type": "string"
                   }
                 },
+                "held": {
+                  "type": "integer",
+                  "description": "Unsent uploads up to this month that stay out of its pack until their date and amount are known (documents[].held)."
+                },
                 "received": {
                   "type": "array",
                   "items": {
@@ -20199,6 +20217,7 @@
                 "stale",
                 "docs",
                 "not_mailed",
+                "held",
                 "received",
                 "documents",
                 "issued",

@@ -104,6 +104,9 @@ def _other_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
             yield "pk" + r["month"], False, {"reports": [report]}
     for r in s["to_check"]:
         yield "m" + r["key"], False, {"to_check": [r]}
+    for d in s["documents"]:  # an upload nothing will read: it stays out of the pack until a person gives its data
+        if d["held"] and d["unread"] in ("unreadable", "no_ai") and d["files"]:  # its file gone: nothing to complete
+            yield co + "doc" + d["id"], False, {"documents": [d]}
     for r in s["recurring_refused"]:
         yield co + "rec" + r["id"], True, {"recurring_refused": [r]}
     for r in s.get("emag_tasks", []):
