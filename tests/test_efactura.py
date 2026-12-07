@@ -766,7 +766,10 @@ debit_key = efactura.tx_key
         ("TRX700100200", "9TRX700100200", "CENTRUL", False, False),  # part of a longer code: a person confirms
         ("TRX700100200", "TRX700100201", "CENTRUL", False, False),  # another number
         ("TRX700100200", "TRX700100200", "ALT SRL", False, False),  # the number alone, paid to someone else
-        ("20261021", "Contract din 2026-10-21", "ALT SRL", False, False),  # a date that reads as a number
+        ("TRX700100200", "TRX700100200", "CENTRUL ALTCEVA SRL", False, False),  # another firm sharing a word
+        ("TRX700100200", "TRX700100200", "MEDICAL", False, False),  # a word of the name, not its beginning
+        ("20261021", "Contract din 2026-10-21", "CENTRUL", False, False),  # a date that reads as a number
+        ("20261021", "20261021", "CENTRUL", False, False),  # digits alone never name it for an unlisted account
     ],
 )
 def test_a_transfer_naming_its_invoice_whole_settles_it_whatever_account_it_went_to(

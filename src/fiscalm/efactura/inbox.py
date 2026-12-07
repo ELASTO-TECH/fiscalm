@@ -768,9 +768,10 @@ def number_of(n: str | None) -> str:
 
 def _fits(r, t: statements.Tx) -> str:
     """How a debit fits an e-Factura invoice ("iban", "full name", "number", "name", "amount"), "" when it doesn't. A
-    transfer to another IBAN fits only when it names exactly this firm, or its payee carries a word of the firm's
-    name and its text writes this invoice's whole reference (a supplier collects through an account its invoice
-    doesn't list, and the bank shortens its name; a reference alone could be a date or a contract of someone else);
+    transfer to another IBAN fits only when it names exactly this firm, or its payee is the firm's name cut short
+    (_cut_short) and its text writes this invoice's whole reference, one with a letter in it (a supplier collects
+    through an account its invoice doesn't list, and the bank shortens its name; a number alone could be a date or
+    someone else's contract, a shared word another firm);
     a debit without an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often
     naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
@@ -785,7 +786,7 @@ def _fits(r, t: statements.Tx) -> str:
         # the Treasury one): only when the transfer names exactly this supplier, or this very invoice.
         if same_firm(r["supplier_name"], t.counterparty):
             return "full name"
-        named = name_on(r["supplier_name"], t.counterparty) and _names_reference(r["number"], t)
+        named = _cut_short(r["supplier_name"], t.counterparty) and _names_reference(r["number"], t)
         return "number" if named else ""
     return "name" if name_on(r["supplier_name"], f"{t.counterparty} {t.description}") else "amount"
 
@@ -926,9 +927,18 @@ def _written(ref: str) -> re.Pattern:
 
 
 def _names_reference(number: str | None, t: statements.Tx) -> bool:
-    """The debit's own text (never the bank's fields) writes this invoice's whole reference."""
+    """The debit's own text (never the bank's fields) writes this invoice's whole reference, one with a letter in it:
+    digits alone are also how a date or a contract is written."""
     ref = _reference(number)
-    return bool(ref) and bool(_written(ref).search(_BANK_FIELDS.sub(" ", t.description).upper()))
+    lettered = bool(re.search(r"[A-Z]", ref))
+    return lettered and bool(_written(ref).search(_BANK_FIELDS.sub(" ", t.description).upper()))
+
+
+def _cut_short(supplier: str, payee: str) -> bool:
+    """The payee is the supplier's name cut short by the bank: all of its words, legal forms aside, are the first
+    words of the supplier's ('CENTRUL' for 'CENTRUL MEDICAL EXEMPLU SRL'), never one shared word somewhere."""
+    whole, cut = firm_core(supplier), firm_core(payee)
+    return len(" ".join(cut)) >= 4 and whole[: len(cut)] == cut
 
 
 def _reference(number: str | None) -> str:
@@ -992,7 +1002,8 @@ def match_statement(L: Ledger, st: statements.Statement) -> list[str]:
     """Mark open e-Factura invoices paid from statement debits. Wrongly "paid" hides a debt, so every
     doubt leaves the invoice open:
       - same amount, and the supplier's IBAN (a transfer to any other IBAN matches only when it names exactly this
-        firm); a debit without an IBAN (card, direct debit) fits by its exact amount alone;
+        firm, or its payee is the firm's name cut short and its text writes the invoice's whole reference); a debit
+        without an IBAN (card, direct debit) fits by its exact amount alone;
       - a debit that names a known invoice number (any supplier invoice or accountant's/OP item, whatever its
         status) settles only that invoice;
       - a debit to an IBAN and amount the payments path tracks (approved e-Factura, accountant's invoice) is left to it;
