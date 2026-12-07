@@ -44,7 +44,10 @@ DOCUMENT_CORRECTABLE = """sent_at IS NULL
                 OR message_id=documents.efactura_id AND (paid_tx IS NOT NULL OR status='paid'))"""
 
 # An upload starts as "to-check"; once its date and amount are known (read, or typed by a person) nothing is left to check.
-UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues END"""
+# A person's correction also takes an invoice-copy mark off (COPY): their data rules, and copies never marks it again.
+UPLOAD_CHECKED = (
+    """issues=CASE WHEN issues='["to-check"]' OR issues LIKE '["efactura-copy:%' THEN '[]' ELSE issues END"""
+)
 COPY = "efactura-copy:"  # issues: the upload is this e-Factura invoice over again (receipt_invoice.copies)
 INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
@@ -2695,7 +2698,8 @@ class Ledger:
             # only an upload nothing has dated, priced, sent or tied to an invoice yet: no other explanation is moved
             cur = db.execute(
                 "UPDATE documents SET month=?, doc_date=?, amount=?, currency=?, card_last4=? WHERE sha=? AND company=? "
-                "AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL",
+                "AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL "
+                f"AND issues NOT LIKE '%\"{COPY}%'",  # an invoice's own copy is nobody's bon
                 (
                     t["date"][:7],
                     t["date"],

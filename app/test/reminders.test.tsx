@@ -83,7 +83,7 @@ it("offers a readonly account the prepared ZIP but not the prepare", async () =>
   const api = renderApp({ state: () => json(s), principal: fixtureIdentity("readonly") });
   await screen.findByText(`Dosarul pe ${lunaName(ready.month)}: de pregătit`);
   expect(screen.getByRole("link", { name: "Un document în afara dosarului" })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&side=bonuri");
-  expect(screen.getByRole("link", { name: "2 documente din luni deja trimise" })).toHaveAttribute("href", `?co=NORD&tab=rapoarte&month=${ready.month}`);
+  expect(screen.getByRole("link", { name: "2 documente din luni anterioare" })).toHaveAttribute("href", `?co=NORD&tab=rapoarte&month=${ready.month}`);
   expect(screen.getByRole("link", { name: "2 plăți fără document, 1.373,45 lei" })).toHaveAttribute("href", `?co=NORD&tab=tranzactii&month=${ready.month}`); // a task's report has no counts
   expect(screen.queryByRole("button", { name: "Descarcă dosarul" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Descarcă dosarul" })).toHaveAttribute("href", "/web/packfile?co=NORD&month=2026-08&v=" + "b".repeat(64));

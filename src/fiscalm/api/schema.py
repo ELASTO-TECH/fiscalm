@@ -280,8 +280,7 @@ def schemas() -> dict:
         "not_mailed": STRINGS,
         "late": {
             **INTEGER,
-            "description": "Receipts in this pack that belong to an earlier month, whose own pack was sent without "
-            "them (docs[].late).",
+            "description": "Receipts in this pack that are dated in an earlier month (docs[].late).",
         },
         "held": {
             **INTEGER,

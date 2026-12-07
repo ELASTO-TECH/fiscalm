@@ -60,7 +60,7 @@ export function PackButtons({ month }: { month: string }) {
       {unexplained > 0 && r.held > 0 ? ". " : null}
       {r.held > 0 ? <L to={{ co: s.co, tab: "cheltuieli", side: "bonuri" }}>{cap(nOf(r.held, "un document în afara dosarului", "documente în afara dosarului"))}</L> : null}
       {(unexplained > 0 || r.held > 0) && r.late > 0 ? ". " : null}
-      {r.late > 0 ? <L to={{ co: s.co, tab: "rapoarte", month }}>{cap(nOf(r.late, "un document dintr-o lună deja trimisă", "documente din luni deja trimise"))}</L> : null}
+      {r.late > 0 ? <L to={{ co: s.co, tab: "rapoarte", month }}>{cap(nOf(r.late, "un document dintr-o lună anterioară", "documente din luni anterioare"))}</L> : null}
     </p> : null}
     <PackDownload month={month}>{r.stale ? "Pregătește din nou" : undefined}</PackDownload>
     {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }} label="Marchează ca trimis" cls="btn g" /> : null}

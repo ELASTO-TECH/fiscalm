@@ -344,8 +344,10 @@ def unmark_sent(ledger: Ledger, company: str, month: str, version: str, shown: s
             for sha in json.loads(ledger.get_meta(f"pack_shas:{company}:{other}", "[]"))
         }
         for sha in set(json.loads(ledger.get_meta(f"pack_shas:{company}:{month}", "[]"))) - covered:
-            db.execute(
-                "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=?", (sha, company)
+            db.execute(  # one a person marked as sent by other means (mark_document) stays sent
+                "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=? "
+                "AND NOT EXISTS (SELECT 1 FROM meta WHERE key=?)",
+                (sha, company, SENT_BY + sha),
             )
         return True
 

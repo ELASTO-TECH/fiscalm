@@ -182,7 +182,7 @@ function ReportRow({ row, s, r }: { row: ReportSectionRow; s: State; r: Report }
     case "document": {
       const x = row.data, stm = x.kind === "statement";
       return <Row icon={stm ? "bank" : "file-text"} title={stm ? "Extrasul de cont" : x.vendor ?? ""}
-        sub={stm ? "Primit" : [phrase(dm(x.date, today), x.late && x.date ? `dosarul pe ${lunaName(x.date.slice(0, 7))} a fost trimis` : ""), x.note].filter(Boolean).join(" ")} />;
+        sub={stm ? "Primit" : [dm(x.date, today), x.note].filter(Boolean).join(" ")} />;
     }
     case "mail": case "ambiguous": return <ReportQuestion row={row} s={s} r={r} />;
     case "not_mailed": return null;

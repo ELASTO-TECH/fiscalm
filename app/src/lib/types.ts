@@ -414,7 +414,7 @@ export type Dashboard = {
   charts: DashboardCharts;
 };
 
-/** `late`: a receipt of an earlier month whose own pack was sent without it. */
+/** `late`: a receipt dated in an earlier month than the pack's. */
 export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string; late: boolean };
 
 /** A debit that needs a document: how it left the account (`kind`) names it, "Plată cu cardul" or "Transfer". */
@@ -454,7 +454,7 @@ export type Report = {
   not_mailed: string[];
   /** Unsent uploads up to this month that stay out of its pack until their date and amount are known. */
   held: number;
-  /** Receipts in this pack that belong to an earlier month, whose own pack was sent without them. */
+  /** Receipts in this pack that are dated in an earlier month. */
   late: number;
   received: string[];
   documents: string[];

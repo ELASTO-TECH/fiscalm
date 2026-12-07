@@ -688,6 +688,8 @@ def document_correct(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 def document_sent(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     """A receipt the accountant already has by other means leaves the packs to come (pack.mark_document), or the mark
     is taken back: `sent` "1" or "0". Local in both modes; nothing is sent."""
+    if ctx.get("sent") not in ("0", "1"):
+        return _res(False, "Cerere incompletă. Reîncarcă pagina.")
     sent = ctx.get("sent") == "1"
     ok = pack.mark_document(L, co, ctx.get("id"), sent, audit.actor.get() or ctx.created_by or "app")
     done = "Documentul a fost marcat ca trimis contabilului." if sent else "Marcarea a fost anulată."
