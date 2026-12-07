@@ -79,8 +79,9 @@ def _preview_limits() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))
 
 
-def first_page_png(data: bytes, dpi: int = 90) -> bytes | None:
-    """The first page of a PDF as a PNG (pdftoppm), for previews; None if it can't be rendered."""
+def first_page_png(data: bytes, dpi: int = 90, *, page: int = 1) -> bytes | None:
+    """One page of a PDF, the first unless `page` names another, as a PNG (pdftoppm), for previews and AI readings;
+    None if it can't be rendered."""
     tool = shutil.which("pdftoppm")
     if not tool:
         return None
@@ -98,9 +99,9 @@ def first_page_png(data: bytes, dpi: int = 90) -> bytes | None:
                     "-scale-to",
                     "2000",
                     "-f",
-                    "1",
+                    str(page),
                     "-l",
-                    "1",
+                    str(page),
                     "-singlefile",
                     str(src),
                     str(Path(d) / "out"),

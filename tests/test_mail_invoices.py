@@ -2,6 +2,7 @@
 the firms are NORD (Atelier Nord SRL, CUI 11111111) and STUDIO9 (Studio 9 SRL, CUI 33333333) from the example config."""
 
 import hashlib
+import io
 import json
 import threading
 from contextlib import closing
@@ -10,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import call, patch
 
+import pikepdf
 import pytest
 from conftest import go_live
 from firms import set_firms
@@ -208,12 +210,25 @@ def test_a_card_debit_matches_the_mailed_invoice(ledger):
         (invoice("Supplier: Furnizor Local SRL, CUI 22222222"), "efactura"),
         (invoice("Seller VAT RO22222222"), "efactura"),
         (text_pdf(["Newsletter", "Bill to: Atelier Nord SRL", "Total 12.10 EUR"]), "not-invoice"),
+        (invoice("Aceasta nu este o factura fiscala, ci un rezumat.", title="Declaratie", number=""), "not-invoice"),
+        (invoice("This is not a tax invoice.", title="Statement", number=""), "not-invoice"),
         (b"%PDF-1.4\nnot really a pdf", "unreadable"),
     ],
 )
 def test_refusals_file_nothing_and_ask_nothing(ledger, pdf, result):
     assert mi.handle(ledger, message(("pdf", pdf))) == f"{result}:1"
     assert docs_of(ledger) == [] and mi.questions(ledger) == []
+
+
+def test_a_document_saying_it_is_no_invoice_keeps_its_other_titles(ledger):
+    assert (
+        mi.handle(ledger, message(("pdf", invoice("If this is not an invoice you expected, write to us."))))
+        == "filed:1"
+    )
+    titled = invoice(title="This is not a quotation", number="INVOICE 42")  # the next line's title is its own
+    assert mi.read_pdf(titled).refused == ""
+    receipt = invoice("This is not a VAT invoice.", title="Receipt")
+    assert mi.document_type(receipt) == "receipt" and mi.document_type(invoice()) == "invoice"
 
 
 def test_an_invoice_the_firm_issued_is_not_a_purchase(ledger):
@@ -494,6 +509,56 @@ def test_a_scanned_invoice_is_read_from_its_picture(ledger):
     assert mi.handle(ledger, message(("pdf", low), mid="m2"), ask=reading(confidence="low")) == "asked:1"
     (q,) = mi.questions(ledger)
     assert (q["data"]["reason"], q["data"]["number_read"], q["data"]["totals"]) == ("no-firm", "INV-2026-0042", [])
+
+
+@pytest.mark.parametrize(
+    ("lines", "fields", "result"),
+    [
+        ([], {}, "not-invoice:1"),  # a scanned contract
+        (["Terms of sale", "The price is shown in the invoice."], {}, "not-invoice:1"),  # the title word in passing
+        ([], {"confidence": "low"}, "asked:1"),
+        ([], {"doc_type": ""}, "asked:1"),  # no type given is no reading of "other"
+        ([], {"total": "80.00", "currency": "EUR"}, "asked:1"),  # an amount to pay is never dropped on the AI's word
+        (["Order, invoice to follow", "Total 80.00 EUR"], {}, "asked:1"),
+    ],
+)
+def test_no_fiscal_document_by_a_confident_ai_reading_is_not_asked_about(ledger, lines, fields, result):
+    other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+    ask = reading(**{"doc_type": "other"} | other | fields)
+    assert mi.handle(ledger, message(("pdf", text_pdf(lines))), ask=ask) == result
+
+
+def _joined(*pdfs: bytes) -> bytes:
+    with pikepdf.Pdf.new() as out, io.BytesIO() as joined:
+        for pdf in pdfs:
+            out.pages.extend(pikepdf.open(io.BytesIO(pdf)).pages)
+        out.save(joined)
+        return joined.getvalue()
+
+
+TERMS = "Terms of sale: the price is shown in the invoice."
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        _joined(text_pdf([]), text_pdf([])),  # a scanned cover page, then perhaps an invoice
+        _joined(text_pdf([TERMS] * 5), text_pdf([])),  # a text cover page, then a scanned page
+        _joined(text_pdf([TERMS] * 5), text_pdf(["Page 2"])),  # the scanned page carries its number as text
+    ],
+)
+@pytest.mark.parametrize(("second", "result"), [("other", "not-invoice:1"), ("invoice", "asked:1")])
+def test_no_fiscal_document_only_when_every_part_the_ai_read_says_so(ledger, pdf, second, result):
+    other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+    first, later = reading(doc_type="other", **other), reading(**{"doc_type": second} | other)
+    ask = lambda *a, **k: (later if first.calls else first)(*a, **k)  # noqa: E731
+    assert mi.handle(ledger, message(("pdf", pdf)), ask=ask) == result
+
+
+def test_text_longer_than_one_ai_reading_takes_is_never_refused_on_its_word(ledger, monkeypatch):
+    monkeypatch.setattr(ai_extract, "TEXT_LIMIT", 20)
+    other = reading(doc_type="other", buyer_name="", buyer_tax_id="", number="", issue_date="", total="", currency="")
+    assert mi.handle(ledger, message(("pdf", text_pdf([TERMS]))), ask=other) == "asked:1"
 
 
 @pytest.mark.parametrize(
