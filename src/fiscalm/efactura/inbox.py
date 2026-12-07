@@ -82,26 +82,28 @@ def awaiting(L: Ledger, company: str | None = None) -> list:
     return net_invoices(L, _marked(L, company))
 
 
+EARLY_DAYS = 5  # a card payment can precede its invoice by a few days (_fits)
 DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
 
 
-def unproved(marked: Iterable, whole: Callable[[str], bool], today: date) -> set[str]:
+def unproved(
+    marked: Iterable, covered: Callable[[date, date], bool], claimed: Callable[[], set[str]], today: date
+) -> set[str]:
     """Of a firm's invoices a person marked as paid (`marked`: awaiting's rows), those said to be paid from the firm's
-    account or with its card whose debit should be on record and is not: the firm's statements are `whole` for every
-    month from the invoice's to DEBIT_DAYS past the mark. The person says how it was really paid, or takes the mark
-    back; nothing is changed here. A mark that says cash, own money or something else expects no debit."""
+    account or with its card whose debit should be on record and is not: the firm's bank record is `covered` (every
+    account, its lines already through the matchers) from the first day a debit may fit the invoice (EARLY_DAYS before
+    it, as _fits) to DEBIT_DAYS past the mark. Never one a recorded debit is already asked about (`claimed`: the
+    candidates of its Plată de lămurit). The person says how it was really paid, or takes the mark back; nothing is
+    changed here. A mark that says cash, own money or something else expects no debit."""
     out = set()
     for r in marked:
         if r["paid_method"] not in ("bank", "card") or not r["paid_at"] or not r["issue_date"]:
             continue
+        first = date.fromisoformat(r["issue_date"][:10]) - timedelta(days=EARLY_DAYS)
         last = date.fromisoformat(r["paid_at"][:10]) + timedelta(days=DEBIT_DAYS)
-        month, months = date.fromisoformat(r["issue_date"][:7] + "-01"), []
-        while month <= last:
-            months.append(month.isoformat()[:7])
-            month = (month + timedelta(days=32)).replace(day=1)
-        if last < today and all(whole(m) for m in months):
+        if first <= last < today and covered(first, last):
             out.add(r["message_id"])
-    return out
+    return out - claimed() if out else out
 
 
 def _marked(L: Ledger, company: str | None = None, *, proved: bool = False) -> list:
@@ -799,7 +801,7 @@ def _fits(r, t: statements.Tx) -> str:
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
     issued = date.fromisoformat(r["issue_date"])
-    if not (issued - timedelta(days=5) <= t.date <= issued + timedelta(days=180)):
+    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=180)):
         return ""  # card payments can precede the invoice by a few days
     if t.counterparty_iban:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):

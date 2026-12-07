@@ -15,7 +15,7 @@ import secrets
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from functools import cache, cached_property, lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import pikepdf
@@ -42,7 +42,7 @@ from fiscalm import (
 from fiscalm.api import dashboard_rows, tasks, upload_assignment
 from fiscalm.api.receipts import inbox
 from fiscalm.api.responses import fail, page
-from fiscalm.bank import connections as bank_connect, intake, statements
+from fiscalm.bank import connections as bank_connect, coverage, intake, statements
 from fiscalm.commerce import emag_sync, state as commerce_state
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura, partners as partner_anaf
 from fiscalm.identity import firm_id, firm_name, partner_id, partner_identity
@@ -444,7 +444,9 @@ def _invoices(
     where = {p["item_id"]: k for k in ("held", "in_file", "lost") for p in st[k]}
     waiting = efactura.awaiting(L, co)
     marked = {r["message_id"] for r in waiting}
-    unproved = efactura.unproved(waiting, cache(lambda month: _month_whole(L, co, month)), today)
+    unproved = efactura.unproved(
+        waiting, lambda first, last: _bank_covered(L, co, first, last), lambda: _debit_candidates(L, co), today
+    )
     unpaid = {r["message_id"]: r for r in efactura.unpaid(L, co)}
     facts = facts or efactura.PaymentFacts(L, [r for r in unpaid.values() if r["status"] == "open"])
     payments = {p["item_id"]: p for p in L.payments()}
@@ -543,10 +545,16 @@ def _invoices(
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
 
 
-def _month_whole(L: Ledger, co: str, month: str) -> bool:
-    """The firm's statements for the month are all in: one stored (never a partial CSV) and no account missing."""
-    stored = any(not str(d["path"]).endswith(".csv") for d in L.documents(company=co, month=month, kind="statement"))
-    return stored and intake.month_missing(L, co, month) == []
+def _bank_covered(L: Ledger, co: str, first: date, last: date) -> bool:
+    """The bank's own record of every account the firm held in those days is in, its lines already through the
+    matchers (bank.coverage)."""
+    held = [a for a in companies.get(co, L=L).accounts if a.held_between(first, last)]
+    return bool(held) and all(coverage.covered(L, co, a.iban, first, last) for a in held)
+
+
+def _debit_candidates(L: Ledger, co: str) -> set[str]:
+    """The received invoices a recorded debit is already asked about (Plată de lămurit)."""
+    return {c[1] for a in L.ambiguous(co) for c in json.loads(a["candidates"]) if c[0] == "efactura"}
 
 
 def doc_roots(co: str) -> list[Path]:

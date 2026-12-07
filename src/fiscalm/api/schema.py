@@ -101,9 +101,10 @@ def schemas() -> dict:
         **bools("overdue", "can_approve", "can_mark_paid", "can_withdraw", "can_reopen", "proved"),
         "unproved": {
             **BOOL,
-            "description": "Marked as paid from the firm's account or with its card, and the firm's whole statements "
-            "from the invoice's month to a week past the mark show no such debit: a task asks how it was really "
-            "paid (mark-paid with another method after reopen) or to take the mark back (reopen).",
+            "description": "Marked as paid from the firm's account or with its card, and the bank's record of "
+            "every account, complete from five days before the invoice to a week past the mark, shows no such "
+            "debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or "
+            "mark it again as it was really paid.",
         },
     }
     issued = {
