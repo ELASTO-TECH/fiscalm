@@ -52,6 +52,7 @@ from fiscalm.ledger import (
     Ledger,
     covered,
     finance_home,
+    invoice_copy,
     is_live,
     statement_tx,
     user_note,
@@ -645,6 +646,9 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 L._expense_intake.setdefault(sha, set()).add("mail")
     out, (docs, joined) = [], _rows_and_joined(L.documents(company=co, kind="receipt", joined=True))
     named = L.linked_receipts(co, docs)
+    marked = {
+        r[0][len(pack.SENT_BY) :] for r in L.db.execute("SELECT key FROM meta WHERE key LIKE ?", (pack.SENT_BY + "%",))
+    }
     for d in docs:
         files = _doc_files([d, *joined.get(d["sha"], [])], roots, originals)
         held = pack.held_upload(d, named)
@@ -663,9 +667,11 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "currency": d["currency"] or "RON",
                 "note": d["note"] or "",
                 "sent": bool(d["sent_at"]),
+                "marked_sent": d["sha"] in marked,
                 "held": held,
                 "unread": None,  # set below, for uploads still to read
-                "invoice": d["efactura_id"],
+                "copy_of": invoice_copy(d),
+                "invoice": d["efactura_id"] or invoice_copy(d),
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
                 "partner": pack.partner_of(co, d),
@@ -1246,12 +1252,15 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
         "prepared_at": pk["updated_at"] if status == "prepared" else None,
         "version": L.get_meta(f"pack_version:{co}:{mo}"),
         "mark": pack.mark(pk),
+        "late": sum(x["kind"] != "statement" and x["month"] < mo for x in docs),
         "docs": [
             {
                 "kind": "statement" if x["kind"] == "statement" else "invoice",
                 "vendor": None if x["kind"] == "statement" else x["vendor"] or Path(x["path"]).name,
                 "date": x["doc_date"],
                 "note": x["note"] or "",
+                # a receipt of an earlier month, whose own pack was sent without it: it rides in this one
+                "late": x["kind"] != "statement" and x["month"] < mo,
             }
             for x in docs
         ],

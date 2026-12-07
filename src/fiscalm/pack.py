@@ -21,7 +21,7 @@ from fiscalm.api import receipts
 from fiscalm.bank import catalogue as banks, statements
 from fiscalm.bank.intake import month_missing
 from fiscalm.identity import partner_id
-from fiscalm.ledger import Ledger, finance_home, now
+from fiscalm.ledger import Ledger, finance_home, invoice_copy, now
 from fiscalm.payments.engine import pay_lock
 from fiscalm.recon import month_dir
 
@@ -88,6 +88,7 @@ def pending_docs(ledger: Ledger, company: str, month: str, *, left_out: bool = F
         d
         for d in docs
         if not held_upload(d, named)
+        and not invoice_copy(d)  # the accountant has that invoice from SPV: its copy is never sent
         and (d["kind"] == "receipt" and partner_of(company, d) in held) == left_out
         and not (d["kind"] == "statement" and d["month"] in waiting)
     ]
@@ -99,7 +100,7 @@ def held_upload(d, named: set[str]) -> bool:
     linked it to (links.receipt). The bytes alone, a photo nobody could read, prove nothing (maintainer decision, #44,
     2026-11-25)."""
     unread = not (d["doc_date"] and d["amount"] and d["currency"])
-    return (d["source"] or "").startswith("upload:") and d["sha"] not in named and unread
+    return (d["source"] or "").startswith("upload:") and d["sha"] not in named and unread and not invoice_copy(d)
 
 
 def held(ledger: Ledger, company: str, month: str) -> int:
@@ -346,6 +347,39 @@ def unmark_sent(ledger: Ledger, company: str, month: str, version: str, shown: s
             db.execute(
                 "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=?", (sha, company)
             )
+        return True
+
+
+SENT_BY = "document-sent-by:"  # meta: a person said this receipt reached the accountant outside fiscalm
+
+
+def mark_document(ledger: Ledger, company: str, sha: str, sent: bool, by: str) -> bool:
+    """A person says a receipt already reached the accountant by other means (`sent`), so it stays out of every pack
+    to come, as one a sent pack froze does; or takes that back. Only an unsent receipt of the firm that a pack would
+    carry is marked (never a held upload or an invoice's copy), and only a person's own mark is undone, never one a
+    sent pack covers. A prepared snapshot that held it turns stale (`stale`)."""
+    with pay_lock(), ledger.tx() as db:
+        doc = ledger.document(sha)
+        if not doc or doc["company"] != company or doc["kind"] != "receipt":
+            return False
+        marked = ledger.get_meta(SENT_BY + sha)
+        if sent:
+            if doc["sent_at"] or held_upload(doc, ledger.linked_receipts(company, [doc])) or invoice_copy(doc):
+                return False
+            ledger.mark_documents_sent([sha], now())
+            ledger.set_meta(SENT_BY + sha, json.dumps({"by": by, "at": now()}))
+            return True
+        frozen = {
+            s
+            for month in ledger.sent_months(company)
+            for s in json.loads(ledger.get_meta(f"pack_shas:{company}:{month}", "[]"))
+        }
+        if not marked or sha in frozen:
+            return False
+        db.execute(
+            "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=?", (sha, company)
+        )
+        db.execute("DELETE FROM meta WHERE key=?", (SENT_BY + sha,))
         return True
 
 

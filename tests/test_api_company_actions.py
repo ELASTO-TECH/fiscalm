@@ -370,6 +370,29 @@ def test_document_correction_invalidates_prepared_pack(documents):
     assert not pack.stale(documents, "NORD", "2026-10", [])
 
 
+def test_a_receipt_sent_by_other_means_leaves_the_packs_and_only_that_mark_is_undone(documents):
+    L, when = documents, datetime(2026, 11, 11)
+    mark = lambda sent, co="NORD": actions.act("document-sent", co, {"id": "receipt", "sent": sent})["ok"]  # noqa: E731
+    pending = lambda: sorted(d["sha"] for d in pack.pending_docs(L, "NORD", "2026-11"))  # noqa: E731
+    assert not mark("1", "STUDIO9") and not mark("0")  # another firm's document; nothing to take back
+    # a receipt of a month whose pack went without it rides in the next one, and the report says so
+    L.set_pack("NORD", "2026-10", "sent")
+    L.add_document("old", "NORD", "2026-09", "receipt", L.document("receipt")["path"])
+    L.set_pack("NORD", "2026-09", "sent")
+    november = next(r for r in api.state(L, "NORD", when)["reports"] if r["month"] == "2026-11")
+    riding = [("invoice", True), ("invoice", True), ("statement", False)]  # both receipts, and October's statement
+    assert sorted((d["kind"], d["late"]) for d in november["docs"]) == riding
+    assert mark("1") and not mark("1") and pending() == ["old", "statement"]
+    shown = {d["id"]: (d["sent"], d["marked_sent"]) for d in api.state(L, "NORD", when)["documents"]}
+    assert shown == {"receipt": (True, True), "old": (False, False)}
+    assert mark("0") and pending() == ["old", "receipt", "statement"]
+    # one a sent pack froze is never unsent by this, even if a person marked it first
+    assert mark("1")
+    with L.tx():
+        L.set_meta("pack_shas:NORD:2026-10", json.dumps(["statement", "receipt"]))
+    assert not mark("0") and L.document("receipt")["sent_at"]
+
+
 def test_document_arriving_during_metadata_read_waits_for_edit_permission(documents, monkeypatch):
     read = api._document_metadata
 

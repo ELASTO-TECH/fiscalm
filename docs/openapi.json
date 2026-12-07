@@ -10128,6 +10128,7 @@
     "pack-unsent": "local",
     "check": "local",
     "document-correct": "local",
+    "document-sent": "local",
     "upload-assign": "local",
     "mail-answer": "local",
     "rule-pause": "local",
@@ -10222,6 +10223,7 @@
     "pack-unsent": "member",
     "check": "member",
     "document-correct": "member",
+    "document-sent": "member",
     "upload-assign": "member",
     "mail-answer": "member",
     "rule-pause": "manage_rules",
@@ -10321,6 +10323,7 @@
     "order-discard": "co, id: company-scoped order sheet ID. App-only local configuration.",
     "pack-unsent": "month, version: the sent ZIP SHA-256; mark: the report's mark as shown. Undoes pack-sent: the snapshot is prepared again and the documents only it covers are unsent. Local operation.",
     "document-correct": "Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.",
+    "document-sent": "A receipt that already reached the accountant outside fiscalm: sent \"1\" keeps it out of every pack to come, \"0\" takes that back. Only an unsent receipt a pack would carry is marked; only a mark made here is undone, never a document a sent pack froze. Sends nothing.",
     "upload-assign": "Assign an unassigned upload to a configured firm. First answer wins.",
     "rule-pause": "id (company-qualified rule id)",
     "rule-resume": "id (company-qualified rule id)",
@@ -11202,9 +11205,20 @@
           "sent": {
             "type": "boolean"
           },
+          "marked_sent": {
+            "type": "boolean",
+            "description": "A person said this receipt reached the accountant outside fiscalm (document-sent): it is sent, in no pack, and the mark can be taken back."
+          },
           "held": {
             "type": "boolean",
             "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
+          },
+          "copy_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The received e-Factura invoice this upload is a copy of (same supplier tax id, number, total and issue date): it stays out of the accountant's pack and explains no payment. Null otherwise."
           },
           "unread": {
             "enum": [
@@ -11308,7 +11322,9 @@
           "voucher_amount",
           "can_correct",
           "sent",
+          "marked_sent",
           "held",
+          "copy_of",
           "unread",
           "files",
           "mail",
@@ -11467,13 +11483,17 @@
                 },
                 "note": {
                   "type": "string"
+                },
+                "late": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "vendor",
                 "date",
                 "kind",
-                "note"
+                "note",
+                "late"
               ]
             }
           },
@@ -11482,6 +11502,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "late": {
+            "type": "integer",
+            "description": "Receipts in this pack that belong to an earlier month, whose own pack was sent without them (docs[].late)."
           },
           "held": {
             "type": "integer",
@@ -11668,6 +11692,7 @@
           "stale",
           "docs",
           "not_mailed",
+          "late",
           "held",
           "received",
           "documents",
@@ -13464,9 +13489,20 @@
                 "sent": {
                   "type": "boolean"
                 },
+                "marked_sent": {
+                  "type": "boolean",
+                  "description": "A person said this receipt reached the accountant outside fiscalm (document-sent): it is sent, in no pack, and the mark can be taken back."
+                },
                 "held": {
                   "type": "boolean",
                   "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
+                },
+                "copy_of": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The received e-Factura invoice this upload is a copy of (same supplier tax id, number, total and issue date): it stays out of the accountant's pack and explains no payment. Null otherwise."
                 },
                 "unread": {
                   "enum": [
@@ -13551,7 +13587,9 @@
                 "voucher_amount",
                 "can_correct",
                 "sent",
+                "marked_sent",
                 "held",
+                "copy_of",
                 "unread",
                 "files",
                 "mail"
@@ -14662,13 +14700,17 @@
                       },
                       "note": {
                         "type": "string"
+                      },
+                      "late": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "vendor",
                       "date",
                       "kind",
-                      "note"
+                      "note",
+                      "late"
                     ]
                   }
                 },
@@ -14677,6 +14719,10 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "late": {
+                  "type": "integer",
+                  "description": "Receipts in this pack that belong to an earlier month, whose own pack was sent without them (docs[].late)."
                 },
                 "held": {
                   "type": "integer",
@@ -14843,6 +14889,7 @@
                 "stale",
                 "docs",
                 "not_mailed",
+                "late",
                 "held",
                 "received",
                 "documents",
@@ -17502,9 +17549,20 @@
                             "sent": {
                               "type": "boolean"
                             },
+                            "marked_sent": {
+                              "type": "boolean",
+                              "description": "A person said this receipt reached the accountant outside fiscalm (document-sent): it is sent, in no pack, and the mark can be taken back."
+                            },
                             "held": {
                               "type": "boolean",
                               "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
+                            },
+                            "copy_of": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The received e-Factura invoice this upload is a copy of (same supplier tax id, number, total and issue date): it stays out of the accountant's pack and explains no payment. Null otherwise."
                             },
                             "unread": {
                               "enum": [
@@ -17589,7 +17647,9 @@
                             "voucher_amount",
                             "can_correct",
                             "sent",
+                            "marked_sent",
                             "held",
+                            "copy_of",
                             "unread",
                             "files",
                             "mail"
@@ -18007,9 +18067,20 @@
                                     "sent": {
                                       "type": "boolean"
                                     },
+                                    "marked_sent": {
+                                      "type": "boolean",
+                                      "description": "A person said this receipt reached the accountant outside fiscalm (document-sent): it is sent, in no pack, and the mark can be taken back."
+                                    },
                                     "held": {
                                       "type": "boolean",
                                       "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the accountant's pack until they are read from it, a person types them (document-correct) or uploads it from its card payment's sheet (pack.held_upload)."
+                                    },
+                                    "copy_of": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "description": "The received e-Factura invoice this upload is a copy of (same supplier tax id, number, total and issue date): it stays out of the accountant's pack and explains no payment. Null otherwise."
                                     },
                                     "unread": {
                                       "enum": [
@@ -18094,7 +18165,9 @@
                                     "voucher_amount",
                                     "can_correct",
                                     "sent",
+                                    "marked_sent",
                                     "held",
+                                    "copy_of",
                                     "unread",
                                     "files",
                                     "mail"
@@ -18716,13 +18789,17 @@
                             },
                             "note": {
                               "type": "string"
+                            },
+                            "late": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
                             "vendor",
                             "date",
                             "kind",
-                            "note"
+                            "note",
+                            "late"
                           ]
                         }
                       },
@@ -20030,13 +20107,17 @@
                       },
                       "note": {
                         "type": "string"
+                      },
+                      "late": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "vendor",
                       "date",
                       "kind",
-                      "note"
+                      "note",
+                      "late"
                     ]
                   }
                 },
@@ -20045,6 +20126,10 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "late": {
+                  "type": "integer",
+                  "description": "Receipts in this pack that belong to an earlier month, whose own pack was sent without them (docs[].late)."
                 },
                 "held": {
                   "type": "integer",
@@ -20217,6 +20302,7 @@
                 "stale",
                 "docs",
                 "not_mailed",
+                "late",
                 "held",
                 "received",
                 "documents",

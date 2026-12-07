@@ -1344,6 +1344,33 @@ def test_a_read_upload_tied_to_its_card_part_or_an_invoice_is_not_retyped(ledger
     assert ledger.document(sha)["amount"] == "86.40"
 
 
+@pytest.mark.parametrize(
+    "fields, copy",
+    [
+        ({}, True),  # the invoice itself, photographed
+        ({"currency": ""}, True),  # its currency unread: still that invoice, nothing for a person to complete
+        ({"number": "AT-1312"}, False),  # another number
+        ({"total": "87.40"}, False),
+        ({"doc_type": "receipt"}, False),  # a receipt of that purchase is proof of payment, not the invoice again
+    ],
+)
+def test_an_uploaded_copy_of_an_efactura_invoice_is_never_packed_nor_explains_a_debit(
+    ledger, monkeypatch, fields, copy
+):
+    _ef(ledger, "901", "NORD", "Benzinaria Exemplu SRL", "RO22222222", "AT-1311", date(2026, 10, 6), None, "86.40")
+    assert ledger.mark_efactura_paid("901", "statement: synthetic", "synthetic-debit")  # paid: no receipt may take it
+    reading(ledger, monkeypatch, **({"doc_type": "invoice", "number": "AT 1311"} | fields))
+    sha = uploaded(ledger)
+    receipt_header.extract_pending(ledger)
+    receipt_invoice.associate(ledger, date(2026, 10, 27))
+    shown = next(d for d in api.state(ledger, "NORD")["documents"] if d["id"] == sha)
+    assert (shown["copy_of"], shown["invoice"]) == (("901", "901") if copy else (None, None))
+    assert (shown["held"], pack.held(ledger, "NORD", "2026-12")) == (False, 0)
+    packed = [d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-12")]
+    assert (sha in packed, sha in [d["sha"] for d in recon._receipts(ledger, "NORD")]) == (not copy, not copy)
+    assert ledger.efactura("901")["paid_tx"] == "synthetic-debit"  # marking a copy pays and reserves nothing
+
+
 def test_a_stored_reading_left_unfilled_fills_on_the_next_tick_without_asking(ledger, monkeypatch):
     sha = uploaded(ledger)
     header = {"doc_type": "receipt", "confident": False, "currency": "", "rejected": [], "printed": {}}

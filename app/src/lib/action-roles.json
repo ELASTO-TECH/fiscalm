@@ -43,6 +43,7 @@
   "pack-unsent": "member",
   "check": "member",
   "document-correct": "member",
+  "document-sent": "member",
   "upload-assign": "member",
   "mail-answer": "member",
   "rule-pause": "manage_rules",

@@ -125,12 +125,16 @@ export type CardInvoice = {
   currency: string;
   note: string;
   sent: boolean;
+  /** A person said it reached the accountant outside fiscalm (document-sent): the mark can be taken back. */
+  marked_sent: boolean;
   /** An upload no card payment names yet: it stays out of the accountant's pack until it is uploaded from that payment. */
   held: boolean;
   /** Why a held upload with no amount is not being read: no AI integration, the integration did not answer at the
    * last check (a CLI missing or logged out), or it was read without a usable answer (unreadable: a person gives its
    * date and amount). Null when it is read or waits for its reading. */
   unread: "no_ai" | "ai_unavailable" | "unreadable" | null;
+  /** The received e-Factura invoice this upload is a copy of: it stays out of the pack. Null otherwise. */
+  copy_of: string | null;
   /** The card's last 4 digits, when known. */
   card: string | null;
   /** Paid partly by card, the rest with vouchers: both parts; null when paid one way. */
@@ -410,7 +414,8 @@ export type Dashboard = {
   charts: DashboardCharts;
 };
 
-export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string };
+/** `late`: a receipt of an earlier month whose own pack was sent without it. */
+export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string; late: boolean };
 
 /** A debit that needs a document: how it left the account (`kind`) names it, "Plată cu cardul" or "Transfer". */
 export type CardPayment = { date: string; who: string; kind: "card" | "transfer"; amount: string; orig: string; doc: string | null; currency: string; direction: "debit" | "credit"; awaiting: boolean };
@@ -447,6 +452,8 @@ export type Report = {
   not_mailed: string[];
   /** Unsent uploads up to this month that stay out of its pack until their date and amount are known. */
   held: number;
+  /** Receipts in this pack that belong to an earlier month, whose own pack was sent without them. */
+  late: number;
   received: string[];
   documents: string[];
   issued: string[];
