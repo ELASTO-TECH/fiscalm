@@ -311,6 +311,7 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
   let note = "";
   let btns: ReactNode = null;
   if (r.status === "marked") {
+    if (r.unproved) note = "Plata nu apare în extrasele din acea perioadă.";
     if (r.can_reopen) {
       btns = <Actions><Act action="reopen" body={{ id }} label="Anulează marcarea" cls="btn g" /></Actions>;
     }

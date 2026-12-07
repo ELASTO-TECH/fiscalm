@@ -82,6 +82,42 @@ def awaiting(L: Ledger, company: str | None = None) -> list:
     return net_invoices(L, _marked(L, company))
 
 
+EARLY_DAYS = 5  # a card payment can precede its invoice by a few days (_fits)
+DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
+
+
+def unproved(
+    marked: Iterable, absent: Callable[[object, date, date], bool], claimed: Callable[[], set[str]], today: date
+) -> set[str]:
+    """Of a firm's invoices a person marked as paid (`marked`: awaiting's rows), those said to be paid from the firm's
+    account or with its card whose debit should be on record and is not (`absent`: the bank's record of every
+    account is whole and proven, and holds no debit that fits the invoice) from the first day a debit may fit it
+    (EARLY_DAYS before it, as _fits) to DEBIT_DAYS past the mark. Never one a recorded debit is already asked about
+    (`claimed`: the candidates of its Plată de lămurit). The person says how it was really paid, or takes the mark
+    back; nothing is changed here. A mark that says cash, own money or something else expects no debit."""
+    out = set()
+    for r in marked:
+        if r["paid_method"] not in ("bank", "card") or not r["paid_at"] or not r["issue_date"]:
+            continue
+        first = date.fromisoformat(r["issue_date"][:10]) - timedelta(days=EARLY_DAYS)
+        last = date.fromisoformat(r["paid_at"][:10]) + timedelta(days=DEBIT_DAYS)
+        if first <= last < today and absent(r, first, last):
+            out.add(r["message_id"])
+    return out - claimed() if out else out
+
+
+def debit_on_record(L: Ledger, company: str, invoice, first: date, last: date) -> bool:
+    """A recorded debit of the firm in those days fits the invoice (_fits) and nothing has used it: its payment is
+    there, only not tied to it yet (a statement read before the invoice arrived)."""
+    used = L.used_txs()
+    rows = L.db.execute(
+        "SELECT tx_key, tx FROM statement_txs WHERE company=? AND direction='debit' AND day BETWEEN ? AND ? "
+        "AND tx IS NOT NULL",
+        (company, first.isoformat(), last.isoformat()),
+    )
+    return any(r["tx_key"] not in used and _fits(invoice, statements.Tx.from_dict(json.loads(r["tx"]))) for r in rows)
+
+
 def _marked(L: Ledger, company: str | None = None, *, proved: bool = False) -> list:
     """awaiting's rows whole, for a reader that nets the credits itself (once); `proved`: mail_proved's too, in the
     same read."""
@@ -777,7 +813,7 @@ def _fits(r, t: statements.Tx) -> str:
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
     issued = date.fromisoformat(r["issue_date"])
-    if not (issued - timedelta(days=5) <= t.date <= issued + timedelta(days=180)):
+    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=180)):
         return ""  # card payments can precede the invoice by a few days
     if t.counterparty_iban:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):
@@ -992,7 +1028,7 @@ def candidates(L: Ledger, company: str, fit=None) -> Callable[[statements.Tx], s
             for r in invoices
             if (not names or _idents(r["number"]) & names)
             and _amount_matches(t, Decimal(r["total"]), r["currency"])
-            and -5 <= (t.date - date.fromisoformat(r["issue_date"])).days <= AMOUNT_DAYS
+            and -EARLY_DAYS <= (t.date - date.fromisoformat(r["issue_date"])).days <= AMOUNT_DAYS
         }
 
     return lambda t: fit(t) or alone(t)

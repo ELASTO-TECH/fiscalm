@@ -8,7 +8,7 @@ import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, weekday } from "
 import { FirmStatementUpload } from "./Accounts";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type MailProof, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { anafExpiringSoon, findIssued, openInvoices, refusalReason, REPORT_LABEL } from "./derive";
+import { anafExpiringSoon, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard } from "./Dashboard";
@@ -230,6 +230,15 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     add(
       <Task co={own} key={`${co}late${r.id}`} icon="warning-circle" title={`${r.supplier}: plată restantă`} late
         body={`${r.number}, restantă de ${nOf(n, "o zi", "zile")}`}>
+        <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
+      </Task>,
+    );
+  }
+  for (const r of s.invoices.filter((r) => r.unproved)) {
+    const how = r.paid_method ? PAID_HOW[r.paid_method] : "";
+    add(
+      <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`${r.supplier}: plată negăsită în extras`}
+        body={`Factura ${r.number} de ${lei(r.total)} ${curOf(r.currency)} este marcată ca plătită ${how} pe ${dm(r.paid_at?.slice(0, 10), today)}, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );

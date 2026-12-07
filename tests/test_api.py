@@ -91,6 +91,7 @@ TOP = {
     "transactions",
 }
 INVOICE = {
+    "unproved",
     "payment_file",
     "amount_changed",
     "previous_iban_last4",

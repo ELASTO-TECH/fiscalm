@@ -72,6 +72,18 @@ it("raises two debits of one purchase as a task that opens the second one", asyn
   expect(within(task).getByRole("link", { name: "Vezi tranzacția" })).toHaveAttribute("href", "?co=NORD&tab=sarcini&tx=second");
 });
 
+it("asks about an invoice marked as paid with the firm's card that the statements don't show", async () => {
+  at("?co=NORD&tab=sarcini");
+  const s = fixture();
+  const r = s.invoices.find((x) => x.status === "marked")!;
+  Object.assign(r, { unproved: true, paid_method: "card", paid_at: "2026-10-17T10:00:00" });
+  renderApp({ state: () => json(s) });
+  const task = (await screen.findByText(`${r.supplier}: plată negăsită în extras`)).closest(".task") as HTMLElement;
+  expect(task).toHaveTextContent(`Factura ${r.number} de`);
+  expect(task).toHaveTextContent("este marcată ca plătită cu cardul pe 17 oct, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.");
+  expect(within(task).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&inv=${r.id}`);
+});
+
 it("offers a readonly account the prepared ZIP but not the prepare", async () => {
   at("?co=NORD&tab=sarcini");
   const s = fixture();
