@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -768,10 +768,11 @@ def number_of(n: str | None) -> str:
 
 def _fits(r, t: statements.Tx) -> str:
     """How a debit fits an e-Factura invoice ("iban", "full name", "number", "name", "amount"), "" when it doesn't. A
-    transfer to another IBAN fits only when it names exactly this firm, or this invoice by its whole reference (a
-    supplier collects through an account its invoice doesn't list, and the bank shortens its name); a debit without
-    an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often naming no supplier
-    ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
+    transfer to another IBAN fits only when it names exactly this firm, or its payee carries a word of the firm's
+    name and its text writes this invoice's whole reference (a supplier collects through an account its invoice
+    doesn't list, and the bank shortens its name; a reference alone could be a date or a contract of someone else);
+    a debit without an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often
+    naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
     issued = date.fromisoformat(r["issue_date"])
@@ -784,7 +785,8 @@ def _fits(r, t: statements.Tx) -> str:
         # the Treasury one): only when the transfer names exactly this supplier, or this very invoice.
         if same_firm(r["supplier_name"], t.counterparty):
             return "full name"
-        return "number" if _names_reference(r["number"], t) else ""
+        named = name_on(r["supplier_name"], t.counterparty) and _names_reference(r["number"], t)
+        return "number" if named else ""
     return "name" if name_on(r["supplier_name"], f"{t.counterparty} {t.description}") else "amount"
 
 
@@ -866,8 +868,11 @@ def rivals(L: Ledger, company: str):
     cands += [(("history", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in old]
     cands += [(("partial", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in partial]
 
+    own = companies.get(company, L=L).own_ibans
+
     def of(t: statements.Tx) -> set[tuple[str, str]]:
-        if not L.card_allows(company, t.card_last4) or statements.cash_withdrawal(t):
+        # money moved between the firm's own accounts pays nobody, whatever its text names
+        if not L.card_allows(company, t.card_last4) or statements.cash_withdrawal(t) or t.counterparty_iban in own:
             return set()
         names = named(t)
         return {key for key, ids, fits in cands if (not names or ids & names) and fits(t)}
@@ -914,7 +919,7 @@ def _naming(known: set[str], refs: set[str]) -> Callable[[statements.Tx], set[st
     return named
 
 
-@cache
+@lru_cache(maxsize=4096)
 def _written(ref: str) -> re.Pattern:
     """A whole reference as a debit writes it: maybe with separators, never inside a longer code."""
     return re.compile(r"(?<![A-Z0-9])" + r"[^A-Z0-9]{0,2}".join(map(re.escape, ref)) + r"(?![A-Z0-9])")

@@ -758,28 +758,32 @@ debit_key = efactura.tx_key
 
 
 @pytest.mark.parametrize(
-    "written, marked, settled",
+    "number, written, payee, marked, settled",
     [
-        ("TRX700100200", False, True),  # the invoice's whole number, to an account it doesn't list
-        ("TRX700100200", True, True),  # a person's mark takes the debit as its proof
-        ("TRX-700100200", False, True),
-        ("9TRX700100200", False, False),  # part of a longer code: its amount alone, a person confirms
-        ("TRX700100201", False, False),  # another number
+        ("TRX700100200", "TRX700100200", "CENTRUL", False, True),  # its whole number and a word of its name
+        ("TRX700100200", "TRX700100200", "CENTRUL", True, True),  # a person's mark takes the debit as its proof
+        ("TRX700100200", "TRX-700100200", "CENTRUL", False, True),
+        ("TRX700100200", "9TRX700100200", "CENTRUL", False, False),  # part of a longer code: a person confirms
+        ("TRX700100200", "TRX700100201", "CENTRUL", False, False),  # another number
+        ("TRX700100200", "TRX700100200", "ALT SRL", False, False),  # the number alone, paid to someone else
+        ("20261021", "Contract din 2026-10-21", "ALT SRL", False, False),  # a date that reads as a number
     ],
 )
 def test_a_transfer_naming_its_invoice_whole_settles_it_whatever_account_it_went_to(
-    ledger, home, sec, monkeypatch, written, marked, settled
+    ledger, home, sec, monkeypatch, number, written, payee, marked, settled
 ):
-    """The bank shortens the payee's name and a supplier may collect through an account its invoice doesn't list: the
-    invoice's whole number and exact amount on the transfer are its proof. Its twin by amount stays open."""
-    numbers = {"3001": "TRX700100200", "3002": "TRX700100299"}
-    _stored(ledger, monkeypatch, **{m: ubl(total="75.81", number=n, issue="2026-10-20") for m, n in numbers.items()})
+    """The bank shortens the payee's name and a supplier may collect through an account its invoice doesn't list: a
+    word of its name, the invoice's whole number and exact amount on the transfer are its proof. Its twin by amount
+    stays open."""
+    numbers = {"3001": number, "3002": "TRX700100299"}
+    invoices = {m: ubl(total="75.81", number=n, issue="2026-10-20", iban="") for m, n in numbers.items()}
+    _stored(ledger, monkeypatch, **invoices)
     if marked:
         assert ledger.mark_efactura_paid("3001", "user: already paid (page)")
     text = (
-        f"Plata clienti speciali - canal electronic 100200300;{written};001;CENTRUL;{OTHER_IBAN};BTRLRO22; REF: M26E1"
+        f"Plata clienti speciali - canal electronic 100200300;{written};001;{payee};{OTHER_IBAN};BTRLRO22; REF: M26E1"
     )
-    debit = _tx("75.81", date(2026, 10, 25), "CENTRUL", OTHER_IBAN, desc=text)
+    debit = _tx("75.81", date(2026, 10, 25), payee, OTHER_IBAN, desc=text)
     assert efactura.match_statement(ledger, _debit_st(debit)) == (["3001"] if settled else [])
     assert (ledger.efactura("3001")["paid_tx"] == debit_key(debit)) is settled
     assert ledger.efactura("3002")["status"] == "open" and bool(ledger.ambiguous("NORD")) is not settled
@@ -797,7 +801,8 @@ def test_an_amount_alone_never_overrides_a_named_invoice_nor_teaches_a_name(ledg
     named = _tx("11.22", date(2026, 10, 21), desc="Plata factura N3002 VDF123")
     dashed = _tx("11.22", date(2026, 10, 21), desc="Plata factura INV-2026-0042")
     digits = _tx("11.22", date(2026, 10, 21), desc="Plata factura 123-456")
-    own = _tx("11.22", date(2026, 10, 21), iban=companies.get("NORD").ibans["EUR"], desc="Transfer intern")
+    # between the firm's own accounts, naming an open invoice whole and the supplier: still nobody's payment
+    own = _tx("11.22", date(2026, 10, 21), "CENTRUL", companies.get("NORD").ibans["EUR"], desc="Transfer intern N3001")
     paid = "Plata PAYPROC*XYZ RO49AAAA1B31007593840000"
     other = _tx("11.22", date(2026, 10, 22), "PAYPROC*XYZ", OTHER_IBAN, desc=paid)
     assert efactura.match_statement(ledger, _debit_st(named, dashed, digits, own, other)) == []
