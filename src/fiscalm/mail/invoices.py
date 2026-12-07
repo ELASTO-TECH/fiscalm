@@ -827,6 +827,7 @@ def ask_user(L: Ledger, msg: imapread.Message, att: imapread.Attachment, doc: Do
 
 # ------------------------------------------------------------------ the AI reading
 
+SPARSE = 200  # characters: a page with less text than this may be a picture
 UNSURE = ("no-firm", "buyer-unclear", "two-firms", "total")  # questions an AI reading may answer
 
 
@@ -852,11 +853,13 @@ def _plainly_other(doc: Doc, x: ai_extract.Extraction) -> bool:
 
 
 def _unread(doc: Doc, data: bytes) -> list[tuple[str, bytes]] | None:
-    """What the first AI reading did not see, as the pictures still to read: every page without text among those the
-    rules read (a scan's first page was the first reading). None when the AI can't see all of it: the text is longer
-    than one reading takes (ai_extract.TEXT_LIMIT), or a page can't be rendered."""
+    """What the first AI reading did not see, as the pictures still to read: every page with little or no text (a
+    scan may carry a page number or a watermark as text) among those the rules read; a scan's first page was the first
+    reading. None when the AI can't see all of it: the text is longer than one reading takes (ai_extract.TEXT_LIMIT),
+    or a page can't be rendered."""
     pages = (doc.text or pdf_text(data) or "").split("\f")[:-1]  # pdftotext ends every page with a form feed
-    scans = [n for n, page in enumerate(pages, 1) if not page.strip()][0 if doc.text.strip() else 1 :]
+    scans = [n for n, page in enumerate(pages, 1) if len("".join(page.split())) < SPARSE]
+    scans = scans[0 if doc.text.strip() else 1 :]
     pictures = [first_page_png(data, page=n) for n in scans]
     whole = pages and len(doc.text) <= ai_extract.TEXT_LIMIT and all(pictures)
     return [("image/png", png) for png in pictures] if whole else None

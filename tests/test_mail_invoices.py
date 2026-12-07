@@ -543,14 +543,15 @@ TERMS = "Terms of sale: the price is shown in the invoice."
     "pdf",
     [
         _joined(text_pdf([]), text_pdf([])),  # a scanned cover page, then perhaps an invoice
-        _joined(text_pdf([TERMS]), text_pdf([])),  # a text cover page, then a scanned page
+        _joined(text_pdf([TERMS] * 5), text_pdf([])),  # a text cover page, then a scanned page
+        _joined(text_pdf([TERMS] * 5), text_pdf(["Page 2"])),  # the scanned page carries its number as text
     ],
 )
 @pytest.mark.parametrize(("second", "result"), [("other", "not-invoice:1"), ("invoice", "asked:1")])
 def test_no_fiscal_document_only_when_every_part_the_ai_read_says_so(ledger, pdf, second, result):
     other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
-    parts = iter([reading(doc_type="other", **other), reading(**{"doc_type": second} | other)])
-    ask = lambda *a, **k: next(parts)(*a, **k)  # noqa: E731
+    first, later = reading(doc_type="other", **other), reading(**{"doc_type": second} | other)
+    ask = lambda *a, **k: (later if first.calls else first)(*a, **k)  # noqa: E731
     assert mi.handle(ledger, message(("pdf", pdf)), ask=ask) == result
 
 
