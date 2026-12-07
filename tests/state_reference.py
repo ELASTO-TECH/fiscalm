@@ -79,6 +79,7 @@ def state__invoices(
                 "can_mark_paid": status == "open",
                 "can_withdraw": ps in ("held", "in_file"),
                 "can_reopen": status == "marked",
+                "unproved": False,  # the synthetic marks say no method
                 "proved": status == "paid" and ("efactura " + r["message_id"]) in L.paid_proofs(co),
                 "bon": (L.paid_proofs(co).get("efactura " + r["message_id"]) or "")[4:] or None
                 if status == "paid" and (L.paid_proofs(co).get("efactura " + r["message_id"]) or "").startswith("bon:")

@@ -49,6 +49,9 @@ def _invoice_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
     for r in s["invoices"]:
         if r["status"] == "open" and r["due_date"] and r["due_date"] < s["today"]:
             yield co + "late" + r["id"], True, {"invoices": [r]}
+    for r in s["invoices"]:
+        if r.get("unproved"):  # marked as paid from the firm's account or card; the whole statements show no such debit
+            yield co + "unp" + r["id"], False, {"invoices": [r]}
     for r in s["ambiguous"]:
         yield co + "amb" + r["tx"], False, {"ambiguous": [r | {"candidate_count": len(r["candidates"])}]}
     for r in s["transactions"]["double_debits"]:  # the same purchase debited twice: a person checks with the bank
