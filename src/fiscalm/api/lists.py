@@ -236,7 +236,8 @@ def metadata(full: dict, *, client_id: str = "", issued_id: str = "") -> dict:
     part["invoice_counts"] = {
         status: sum(r["status"] == status for r in full["invoices"]) for status in ("open", "marked")
     }
-    part["transactions"] = full["transactions"] | {"rows": [], "remembered": []}
+    # double debits reach the app as tasks (api.tasks), each with its own patch
+    part["transactions"] = full["transactions"] | {"rows": [], "remembered": [], "double_debits": []}
     part["dashboard"] = full["dashboard"] | {"upcoming": []}
     part["upcoming_count"] = len(full["dashboard"]["upcoming"])
     part["cod"] = full["cod"] | {"rows": [], "tasks": []}

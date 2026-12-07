@@ -65,7 +65,7 @@ it("undoes a sent mark on the month", async () => {
 it("raises two debits of one purchase as a task that opens the second one", async () => {
   at("?co=NORD&tab=sarcini");
   const s = fixture();
-  s.transactions.double_debits = [{ id: "630700123456-2473.49-00010", rrn: "630700123456", amount: "2473.49", currency: "RON", date: "2026-10-03", who: "AEROLINII EXEMPLU", count: 2, latest: "second" }];
+  s.transactions.double_debits = [{ id: "0f3a9c1d7b2e", rrn: "630700123456", amount: "2473.49", currency: "RON", date: "2026-10-03", who: "AEROLINII EXEMPLU", count: 2, latest: "second" }];
   renderApp({ state: () => json(s) });
   const task = (await screen.findByText("Posibilă debitare dublă")).closest(".task") as HTMLElement;
   expect(task).toHaveTextContent("AEROLINII EXEMPLU: 2 debitări de câte 2.473,49 lei pe 3 oct. Verifică la bancă și contestă dacă e nevoie.");

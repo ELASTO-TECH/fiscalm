@@ -15,7 +15,7 @@ import pytest
 import synthetic_world as scenario
 
 from fiscalm import companies, docs, links, recon, transactions
-from fiscalm.api import state as api, tasks
+from fiscalm.api import lists, state as api, tasks
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
 from fiscalm.ledger import Ledger, LinkRefused
@@ -288,6 +288,7 @@ def test_two_purchases_sharing_an_rrn_are_two_tasks(ledger):
     state = api.state(ledger, "NORD")
     assert sorted(d["amount"] for d in state["transactions"]["double_debits"]) == ["1.00", "2.00"]
     assert len({key for key, _, _ in tasks.references(state) if "dbl" in key}) == 2
+    assert lists.metadata(state)["transactions"]["double_debits"] == []  # the summary carries none: tasks page them
 
 
 def test_reads_stay_bounded_as_lines_grow(ledger):

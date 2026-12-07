@@ -115,7 +115,7 @@ function fixtureShell(s: State): State {
     companies: s.companies, news: s.news, sales_origins: s.sales_origins, bank_connections: s.bank_connections,
     accountant: { ...s.accountant, partner: accountant ? { id: accountant.id, name: accountant.name, cui: accountant.cui } : null },
     rules: s.rules, recurrences: s.recurrences, firm_cards: s.firm_cards, files: s.files, payment_file_defaults: s.payment_file_defaults,
-    transactions: { ...s.transactions, rows: [], remembered: [] }, dashboard: { ...s.dashboard, upcoming: [] },
+    transactions: { ...s.transactions, rows: [], remembered: [], double_debits: [] }, dashboard: { ...s.dashboard, upcoming: [] },
     cod: s.cod ? { ...s.cod, rows: [], tasks: [] } : undefined };
 }
 
