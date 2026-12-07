@@ -10320,7 +10320,7 @@
     "settlement-format-senders": "partner, signature: one of the partner's report_formats; senders: newline-separated exact addresses (at most ten, empty to stop). Mailed CSV/XLSX reports in that format from those addresses are imported, read-only.",
     "order-discard": "co, id: company-scoped order sheet ID. App-only local configuration.",
     "pack-unsent": "month, version: the sent ZIP SHA-256; mark: the report's mark as shown. Undoes pack-sent: the snapshot is prepared again and the documents only it covers are unsent. Local operation.",
-    "document-correct": "Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional. Refuses settled proof and sent accountant packs; records actor, time and previous values. Never settles money.",
+    "document-correct": "Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.",
     "upload-assign": "Assign an unassigned upload to a configured firm. First answer wins.",
     "rule-pause": "id (company-qualified rule id)",
     "rule-resume": "id (company-qualified rule id)",

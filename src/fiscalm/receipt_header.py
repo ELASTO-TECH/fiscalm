@@ -196,10 +196,11 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
 
 
 def _currency(header: dict) -> str:
-    """The reading's currency. A receipt or an invoice that prints none is RON when its seller has a Romanian tax id:
-    a bon fiscal is in lei by law and seldom prints it, and a Romanian seller's invoice in another currency names it.
-    A foreign seller's document without one stays without: it may be in any currency."""
-    if header["currency"]:
+    """The reading's currency. A receipt that prints none is RON (a Romanian bon fiscal is in lei by law and seldom
+    prints it) when its seller has a Romanian tax id. Any other document without one stays without: a foreign receipt
+    or an invoice may be in any currency, and a photo has no printed total to check a guess against; a person gives
+    it (docs.correct)."""
+    if header["currency"] or header["doc_type"] != "receipt":
         return header["currency"]
     romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
     return "RON" if romanian else ""

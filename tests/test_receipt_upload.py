@@ -1176,7 +1176,6 @@ def uploaded(ledger, company="NORD", data=JPEG, day="2026-10-07"):
         ("card", {}),
         ("cash", {"card_last4": "", "payment": "cash"}),
         ("card", {"currency": ""}),  # a bon fiscal prints no currency: lei
-        ("card", {"currency": "", "doc_type": "invoice"}),  # a Romanian seller's paper invoice that prints none, too
         ("card", {"confidence": "low"}),  # the AI's doubt gates nothing
     ],
 )
@@ -1205,7 +1204,7 @@ def test_a_read_upload_is_filled_matched_and_packed(ledger, monkeypatch, paid, f
     "fields",
     [
         {"currency": "", "seller_tax_id": "DE123456789"},  # a foreign seller's receipt without a currency
-        {"currency": "", "doc_type": "invoice", "seller_tax_id": "DE123456789"},  # a foreign invoice: any currency
+        {"currency": "", "doc_type": "invoice"},  # an invoice may be in any currency: a person gives it
         {"currency": "", "seller_tax_id": ""},  # nothing says it is a Romanian receipt
         {"currency": "", "seller_tax_id": "B12345678"},  # a foreign id whose digits look like a CUI
         {"currency": "", "seller_tax_id": "1234567890123"},  # too long for a CUI
@@ -1314,11 +1313,29 @@ def test_an_upload_nothing_reads_is_counted_raised_and_completed_by_a_person(led
     assert "NORDdoc" + sha in [key for key, _, _ in tasks.references(state)]
     with pytest.raises(ValueError):  # an upload has no day of its own: the person gives it
         docs.correct(ledger, "NORD", sha, "86.40", "RON", "", "", "user synthetic")
+    gone = uploaded(ledger, data=JPEG + b"gone")
+    Path(ledger.document(gone)["path"]).unlink()
+    with pytest.raises(ValueError):  # nothing to send the accountant: it stays held
+        docs.correct(ledger, "NORD", gone, "86.40", "RON", "2026-10-06", "", "user synthetic")
+    assert pack.held(ledger, "NORD", "2026-12") == 2
     docs.correct(ledger, "NORD", sha, "86.40", "RON", "2026-10-06", "", "user synthetic")
     state = api.state(ledger, "NORD")
-    assert pack.held(ledger, "NORD", "2026-12") == 0 and ledger.document(sha)["issues"] == "[]"
+    assert pack.held(ledger, "NORD", "2026-12") == 1 and ledger.document(sha)["issues"] == "[]"
     assert [d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-10")] == [sha]
     assert "NORDdoc" + sha not in [key for key, _, _ in tasks.references(state)]
+
+
+@pytest.mark.parametrize("column, value", [("card_amount", "36.40"), ("efactura_id", "3001")])
+def test_a_read_upload_tied_to_its_card_part_or_an_invoice_is_not_retyped(ledger, monkeypatch, column, value):
+    reading(ledger, monkeypatch)
+    sha = uploaded(ledger)
+    receipt_header.extract_pending(ledger)
+    with ledger.tx() as db:  # vouchers paid the rest, or the reading found its e-Factura invoice
+        db.execute(f"UPDATE documents SET {column}=? WHERE sha=?", (value, sha))
+    assert not next(d for d in api.state(ledger, "NORD")["documents"] if d["id"] == sha)["can_correct"]
+    with pytest.raises(ValueError):
+        docs.correct(ledger, "NORD", sha, "30.00", "RON", "", "", "user synthetic")
+    assert ledger.document(sha)["amount"] == "86.40"
 
 
 def test_a_stored_reading_left_unfilled_fills_on_the_next_tick_without_asking(ledger, monkeypatch):

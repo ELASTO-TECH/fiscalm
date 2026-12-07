@@ -33,7 +33,7 @@ export function DocumentFields({ d, preview }: { d: CardInvoice; preview: ReactN
           <Label>Monedă<Select value={currency} onChange={(e) => setCurrency(e.target.value)}>{CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Label>
           <Label>Data documentului<Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Label>
           <Label>Număr document<Input value={number} maxLength={100} onChange={(e) => setNumber(e.target.value)} /></Label>
-          <Actions><Act action="document-correct" label="Salvează" off={!total || !currency || (!d.date && !date)}
+          <Actions><Act action="document-correct" label="Salvează" off={!total || !currency || (d.held && !d.date && !date)}
             body={{ id: d.id, amount: total, currency, date, number }} />
             <Button variant="quiet" onClick={() => setOpen(false)}>Închide</Button></Actions>
         </div>

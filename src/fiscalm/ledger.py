@@ -36,6 +36,7 @@ _LIVE_TICKET_OWNER = """(
 
 
 DOCUMENT_CORRECTABLE = """sent_at IS NULL
+            AND (COALESCE(source,'') NOT LIKE 'upload:%' OR efactura_id IS NULL AND card_amount IS NULL)
             AND NOT EXISTS (SELECT 1 FROM settled_tx WHERE tx_key='bon:'||documents.sha
                 OR what='receipt '||documents.sha)
             AND NOT EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||documents.sha)
