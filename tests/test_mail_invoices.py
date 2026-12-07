@@ -2,6 +2,7 @@
 the firms are NORD (Atelier Nord SRL, CUI 11111111) and STUDIO9 (Studio 9 SRL, CUI 33333333) from the example config."""
 
 import hashlib
+import io
 import json
 import threading
 from contextlib import closing
@@ -10,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import call, patch
 
+import pikepdf
 import pytest
 from conftest import go_live
 from firms import set_firms
@@ -208,12 +210,23 @@ def test_a_card_debit_matches_the_mailed_invoice(ledger):
         (invoice("Supplier: Furnizor Local SRL, CUI 22222222"), "efactura"),
         (invoice("Seller VAT RO22222222"), "efactura"),
         (text_pdf(["Newsletter", "Bill to: Atelier Nord SRL", "Total 12.10 EUR"]), "not-invoice"),
+        (invoice("Aceasta nu este o factura fiscala, ci un rezumat.", title="Declaratie", number=""), "not-invoice"),
+        (invoice("This is not a tax invoice.", title="Statement", number=""), "not-invoice"),
         (b"%PDF-1.4\nnot really a pdf", "unreadable"),
     ],
 )
 def test_refusals_file_nothing_and_ask_nothing(ledger, pdf, result):
     assert mi.handle(ledger, message(("pdf", pdf))) == f"{result}:1"
     assert docs_of(ledger) == [] and mi.questions(ledger) == []
+
+
+def test_a_document_saying_it_is_no_invoice_keeps_its_other_titles(ledger):
+    assert (
+        mi.handle(ledger, message(("pdf", invoice("If this is not an invoice you expected, write to us."))))
+        == "filed:1"
+    )
+    receipt = invoice("This is not a VAT invoice.", title="Receipt")
+    assert mi.document_type(receipt) == "receipt" and mi.document_type(invoice()) == "invoice"
 
 
 def test_an_invoice_the_firm_issued_is_not_a_purchase(ledger):
@@ -502,14 +515,27 @@ def test_a_scanned_invoice_is_read_from_its_picture(ledger):
         ([], {}, "not-invoice:1"),  # a scanned contract
         (["Terms of sale", "The price is shown in the invoice."], {}, "not-invoice:1"),  # the title word in passing
         ([], {"confidence": "low"}, "asked:1"),
+        ([], {"doc_type": ""}, "asked:1"),  # no type given is no reading of "other"
         ([], {"total": "80.00", "currency": "EUR"}, "asked:1"),  # an amount to pay is never dropped on the AI's word
         (["Order, invoice to follow", "Total 80.00 EUR"], {}, "asked:1"),
     ],
 )
 def test_no_fiscal_document_by_a_confident_ai_reading_is_not_asked_about(ledger, lines, fields, result):
     other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
-    ask = reading(doc_type="other", **other | fields)
+    ask = reading(**{"doc_type": "other"} | other | fields)
     assert mi.handle(ledger, message(("pdf", text_pdf(lines))), ask=ask) == result
+
+
+@pytest.mark.parametrize(("second", "result"), [("other", "not-invoice:1"), ("invoice", "asked:1")])
+def test_a_scan_is_no_fiscal_document_only_when_every_page_says_so(ledger, second, result):
+    with pikepdf.Pdf.new() as pdf, io.BytesIO() as scan:
+        pdf.add_blank_page()
+        pdf.add_blank_page()  # a cover page, then perhaps an invoice
+        pdf.save(scan)
+        other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+        pages = iter([reading(doc_type="other", **other), reading(**{"doc_type": second} | other)])
+        ask = lambda *a, **k: next(pages)(*a, **k)  # noqa: E731
+        assert mi.handle(ledger, message(("pdf", scan.getvalue())), ask=ask) == result
 
 
 @pytest.mark.parametrize(

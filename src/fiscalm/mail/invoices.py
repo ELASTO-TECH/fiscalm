@@ -54,6 +54,13 @@ TITLE = re.compile(
     r"receipt|quittung|ricevuta|bon fiscal|chitan[țţt][aă]|recibo)\b",
     re.I,
 )
+# The document's own statement that it is no invoice ("Aceasta nu este o factură fiscală", "This is not a tax invoice").
+NOT_INVOICE = re.compile(
+    r"\b(?:nu\s+(?:este|e|reprezint[aă]|constituie|[țţt]ine\s+loc\s+de)\s+(?:o\s+)?(?:\w+\s+)?factur[aă]|"
+    r"not\s+(?:constitute\s+)?an?\s+(?:\w+\s+){0,2}?invoice|keine\s+(?:\w+\s+)?rechnung|"
+    r"(?:n['’]est|ne\s+constitue)\s+pas\s+une\s+facture|non\s+(?:[eè]|costituisce)\s+(?:una\s+)?fattura)\b",
+    re.I,
+)
 PROFORMA = re.compile(r"\bpro\s?-?\s?forma", re.I)
 CREDIT = re.compile(r"\b(credit note|not[aă] de credit|gutschrift|avoir|storno|stornare)\b", re.I)
 TOTAL = re.compile(
@@ -161,11 +168,17 @@ def pdf_text(data: bytes) -> str | None:
     return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
 
 
+def fiscal_title(text: str) -> re.Match | None:
+    """The first fiscal title word of the text, outside a statement that the document is no invoice: a summary that
+    says so and carries no other title is no fiscal document, a receipt that says so stays a receipt."""
+    return TITLE.search(NOT_INVOICE.sub(" ", text))
+
+
 def document_type(data: bytes, text: str = "", *, accepted: bool = False) -> str:
     """Classify the fiscal title, not its delivery channel or payment method."""
     if data.startswith(b"%PDF-"):
         text = text or pdf_text(data) or ""
-        title = TITLE.search(text)
+        title = fiscal_title(text)
         # Intake accepts a title-less PDF only as the verified copy of a UBL invoice.
         return "invoice" if (title and title["invoice"]) or (accepted and text and not title) else "receipt"
     try:
@@ -383,7 +396,7 @@ def read_pdf(data: bytes, *, allow_ro_supplier: bool = False, strict_fields: boo
     )
     found_numbers = numbers(text)
     doc.number = found_numbers[0] if found_numbers and (not strict_fields or len(found_numbers) == 1) else ""
-    if not TITLE.search(text):
+    if not fiscal_title(text):
         doc.refused = "not-invoice"
     elif ev.is_proforma or PROFORMA.search(text):
         doc.refused = "proforma"
@@ -832,10 +845,24 @@ def _ai_would_refuse(L: Ledger, x: ai_extract.Extraction) -> bool:
     )
 
 
-def _no_fiscal_document(doc: Doc, x: ai_extract.Extraction) -> bool:
-    """The AI plainly reads no fiscal document (a contract, terms and conditions) and neither it nor the rules read a
-    total: refused like a PDF without a fiscal title. Anything that shows an amount to pay waits as a question."""
+def _plainly_other(doc: Doc, x: ai_extract.Extraction) -> bool:
     return x.confident and not x.rejected and x.doc_type == "other" and not (x.total or doc.totals)
+
+
+def _no_fiscal_document(L: Ledger, doc: Doc, x: ai_extract.Extraction, data: bytes, ask: Callable | None) -> bool:
+    """The AI plainly reads no fiscal document (a contract, terms and conditions) and neither it nor the rules read a
+    total: refused like a PDF without a fiscal title. A scan shows the AI one page at a time, so every page the rules
+    would read (PAGES) is read and must say the same; a page with a total, or one that can't be read, keeps the
+    question."""
+    if not _plainly_other(doc, x) or doc.text.strip():
+        return _plainly_other(doc, x)
+    pages = (pdf_text(data) or "").count("\f")  # pdftotext ends every page it read with a form feed
+    for page in range(2, pages + 1):
+        png = first_page_png(data, page=page)
+        x = png and ai_extract.extract(L, list(companies.all(L)), image=("image/png", png), ask=ask)
+        if not x or not _plainly_other(doc, x):
+            return False
+    return pages > 0
 
 
 def _in_doubt(L: Ledger, doc: Doc, x: ai_extract.Extraction, totals: list[tuple[str, str]] | None) -> bool:
@@ -896,7 +923,7 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     x = ai_extract.extract(L, list(companies.all(L)), text=doc.text, image=image, ask=ask)
     if x is None:
         return None
-    if _no_fiscal_document(doc, x):
+    if _no_fiscal_document(L, doc, x, data, ask):
         return replace(doc, refused="not-invoice")
     out = replace(
         doc,

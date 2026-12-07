@@ -209,6 +209,7 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
     payment, card_amount = _split(s, _payment(s["payment"], text), checked["total"], text)
     # a tender amount that fails its rule contradicts the document like any other field
     rejected += [k for k in ("card_amount", "voucher_amount") if s[k].strip() and not _total(s[k].strip(), text)]
+    rejected += [] if s["doc_type"] in DOC_TYPES else ["doc_type"]  # no type given is no reading of "other"
     return Extraction(
         doc_type=s["doc_type"] if s["doc_type"] in DOC_TYPES else "other",
         buyer=buyer or "",
