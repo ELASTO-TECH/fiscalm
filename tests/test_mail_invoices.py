@@ -497,6 +497,22 @@ def test_a_scanned_invoice_is_read_from_its_picture(ledger):
 
 
 @pytest.mark.parametrize(
+    ("lines", "fields", "result"),
+    [
+        ([], {}, "not-invoice:1"),  # a scanned contract
+        (["Terms of sale", "The price is shown in the invoice."], {}, "not-invoice:1"),  # the title word in passing
+        ([], {"confidence": "low"}, "asked:1"),
+        ([], {"total": "80.00", "currency": "EUR"}, "asked:1"),  # an amount to pay is never dropped on the AI's word
+        (["Order, invoice to follow", "Total 80.00 EUR"], {}, "asked:1"),
+    ],
+)
+def test_no_fiscal_document_by_a_confident_ai_reading_is_not_asked_about(ledger, lines, fields, result):
+    other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+    ask = reading(doc_type="other", **other | fields)
+    assert mi.handle(ledger, message(("pdf", text_pdf(lines))), ask=ask) == result
+
+
+@pytest.mark.parametrize(
     ("text", "total", "currency", "ok"),
     [
         ("Charged EUR 12.00\nFee USD 1.00", "12.00", "USD", False),  # the amount in another currency

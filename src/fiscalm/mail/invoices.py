@@ -13,7 +13,7 @@ Every attachment imapread hands over (a PDF or an XML by its bytes) is judged by
 
 Nothing here guesses: a document in doubt waits for the user (AGENTS.md rules 2 and 3). When the rules can't settle a
 PDF, the AI integration, when configured, reads it once (ai_reading); its checked answer completes the rules' reading
-and never overrules it. Mail content is untrusted: no link is followed, no name becomes a path (files are named by their SHA-256), XML
+and never overrules a firm or a total they found. Mail content is untrusted: no link is followed, no name becomes a path (files are named by their SHA-256), XML
 is parsed with DTDs refused, PDFs are read by pdftotext with a time and memory limit.
 """
 
@@ -824,12 +824,27 @@ def _unsure(doc: Doc, out: Outcome) -> bool:
 
 
 def _ai_would_refuse(L: Ledger, x: ai_extract.Extraction) -> bool:
-    """The AI would refuse the document; alone, that only keeps the question open (the rules refuse, never the AI)."""
+    """The AI would refuse the document; that keeps the question open (only _no_fiscal_document refuses on its word)."""
     return (
         x.doc_type in ("proforma", "credit_note", "other")
         or bool(x.seller)
         or ai_extract.ro_seller(x, companies.all(L).values())
     )
+
+
+def _no_fiscal_document(doc: Doc, x: ai_extract.Extraction) -> bool:
+    """The AI plainly reads no fiscal document (a contract, terms and conditions) and neither it nor the rules read a
+    total: refused like a PDF without a fiscal title. Anything that shows an amount to pay waits as a question."""
+    return x.confident and not x.rejected and x.doc_type == "other" and not (x.total or doc.totals)
+
+
+def _in_doubt(L: Ledger, doc: Doc, x: ai_extract.Extraction, totals: list[tuple[str, str]] | None) -> bool:
+    """The reading can't settle the document: low confidence, a contradiction, a refusal only the AI sees, a number
+    the firm issued, a buyer that is none of the firms or stands under a delivery label or conflicting ones."""
+    own = any(_issued_by(L, co, x.number) for co in {*doc.firms, x.buyer} - {""})
+    other_buyer = bool(x.buyer_name or x.buyer_tax_id) and not x.buyer
+    doubt = not x.confident or x.rejected or own or other_buyer or _ai_would_refuse(L, x) or totals is None
+    return bool(doubt) or x.buyer in disputed(doc.text, doc.firms)
 
 
 def printed_total(text: str, amount: str, currency: str) -> bool:
@@ -870,7 +885,7 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     its total. A confident reading adds the buyer's role, the total and the date; anything else (low confidence, a
     disagreement, a refusal only the AI sees: proforma, credit note, a firm as seller, a Romanian seller, a number the
     firm issued) fills only the supplier's name. The number it reads is only shown (number_read), never used to refuse
-    or match a document. Only the rules refuse.
+    or match a document. The rules refuse, with one exception (_no_fiscal_document).
     """
     image = None
     if not doc.text.strip():
@@ -881,6 +896,8 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     x = ai_extract.extract(L, list(companies.all(L)), text=doc.text, image=image, ask=ask)
     if x is None:
         return None
+    if _no_fiscal_document(doc, x):
+        return replace(doc, refused="not-invoice")
     out = replace(
         doc,
         number_read=x.number,
@@ -888,11 +905,8 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     )
     out.refused = ""  # read now: a scan without text waits as a question, never as a silent refusal
     totals = _agreed_totals(doc, x)
-    own = any(_issued_by(L, co, x.number) for co in {*doc.firms, x.buyer} - {""})
-    other_buyer = bool(x.buyer_name or x.buyer_tax_id) and not x.buyer  # the AI read a buyer that is none of the firms
-    doubt = not x.confident or x.rejected or own or other_buyer or _ai_would_refuse(L, x) or totals is None
-    if doubt or x.buyer in disputed(doc.text, doc.firms):  # disputed: under a delivery label, or conflicting ones
-        return out  # in doubt: the question stays, with the fields read
+    if _in_doubt(L, doc, x, totals):
+        return out  # the question stays, with the fields read
     out.date, out.totals, out.card_last4 = doc.date or x.issue_date, totals, doc.card_last4 or x.card_last4
     if x.buyer and (not doc.firms or x.buyer in doc.firms):
         out.firms = doc.firms or [x.buyer]

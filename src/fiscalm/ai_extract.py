@@ -89,7 +89,8 @@ SYSTEM = (
     "vouchers: TICHETE, BONURI VALORICE, VOUCHER) or mixed (more than one of them) when the document prints how it was "
     "paid (a card slip, CARD, NUMERAR), else empty. card_amount and voucher_amount: when it prints more "
     "than one way, the amounts it prints as paid by card and with vouchers, digits with a dot, else empty. confidence: high only when every "
-    "field you filled is printed plainly on the document."
+    "field you filled is printed plainly on the document; with doc_type other, only when it plainly is none of the "
+    "other types."
 )
 
 

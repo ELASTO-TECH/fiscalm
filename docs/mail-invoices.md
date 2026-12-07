@@ -70,7 +70,10 @@ on the document. It never overrules the rules: a firm they found must include it
 include its total. A confident reading may file the document; a low-confidence one, a disagreement, or a refusal only the AI sees
 (proforma, credit note, the firm as seller, a Romanian seller, a number the firm issued) leaves the question open. The
 number the AI reads is only shown in the question, never used to refuse or match a document. A scan without text is
-asked about once the AI has read it; without an answer from the AI it stays unreadable. Only the rules refuse.
+asked about once the AI has read it; without an answer from the AI it stays unreadable. The rules refuse, with one
+exception: a document the AI confidently reads as no fiscal document at all (a contract, terms and conditions that only
+mention an invoice), on which neither it nor the rules read a total, is not asked about, like a PDF without a fiscal
+title. A document that shows an amount to pay always waits as a question.
 
 **In doubt, one question (Sarcini).** No firm on the document, a firm without a clear buyer's role, two firms, a sender tied to another firm, or a total
 that isn't clear: the document waits in Sarcini as one question with the answers to pick (each firm, each total
