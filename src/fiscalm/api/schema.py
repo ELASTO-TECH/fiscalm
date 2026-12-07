@@ -540,8 +540,10 @@ def schemas() -> dict:
                             }
                         )
                     ),
-                    "description": "Debits of one account with the same card reference (RRN) and amount, less the "
-                    "refunds of that reference: the bank may have taken one purchase's money twice. count: how many "
+                    "description": "Debits of one account that are the same line twice (the same card reference (RRN), "
+                    "amount, kind of line and stated original amount), less the refunds of that reference: the bank "
+                    "may have taken one purchase's money twice. One purchase the bank posts as two different lines "
+                    "of that reference is never listed. count: how many "
                     "debits; latest: the newest one's transaction id; date: its day. Each is a task while one of "
                     "its debits is still to explain; nothing is settled or explained by it.",
                 },

@@ -233,30 +233,29 @@ def test_a_card_debit_is_explained_by_its_receipt(ledger):
 
 POS = "Plata la POS non-BT cu card VISA 01/11/2026 TID:WPG00001 AEROLINII EXEMPLU DE 41110000 RRN:630700123456"
 ENTRY = "Data entry carduri ATM/POS 03/11/26 TIDWPG00001 AEROLINII EXEMPLU 4111 RRN 630700123456 REF: 900z1"
+BOUGHT = {"title": "Plata la POS non-BT cu card VISA", "orig_amount": Decimal("182.00"), "orig_currency": "EUR"}
 
 
 @pytest.mark.parametrize(
     "second, refund, explained, raised",
     [
-        ((ENTRY, "500.00"), None, False, True),  # one purchase, its money taken twice
-        ((ENTRY, "500.00"), NORD_RON, False, False),  # the bank gave one back
-        ((ENTRY, "500.00"), NORD_EUR, False, True),  # a credit on another account is not its refund
-        ((ENTRY, "500.00"), None, True, False),  # a person explained both lines
-        ((ENTRY, "499.00"), None, False, False),  # another amount: a tip, a partial capture
-        ((ENTRY.replace("630700123456", "630700123457"), "500.00"), None, False, False),  # another purchase
-        (
-            ("Data entry carduri " + "X" * 150 + " RRN 630700123456", "500.00"),
-            None,
-            False,
-            True,
-        ),  # past what a row shows
+        ((POS, "500.00", BOUGHT), None, False, True),  # the same line twice: its money taken twice
+        ((POS, "500.00", BOUGHT), NORD_RON, False, False),  # the bank gave one back
+        ((POS, "500.00", BOUGHT), NORD_EUR, False, True),  # a credit on another account is not its refund
+        ((POS, "500.00", BOUGHT), None, True, False),  # a person explained both lines
+        ((POS, "499.00", BOUGHT), None, False, False),  # another amount: a tip, a partial capture
+        ((POS.replace("630700123456", "630700123457"), "500.00", BOUGHT), None, False, False),  # another purchase
+        (("Plata la POS " + "X" * 150 + " RRN 630700123456", "500.00", BOUGHT), None, False, True),  # past a row's text
+        # one purchase the bank posted as two lines: the POS line states the whole original amount, the card entry
+        # line is its other half
+        ((ENTRY, "500.00", {"title": "Data entry carduri ATM/POS"}), None, False, False),
     ],
 )
-def test_two_debits_of_one_rrn_and_amount_are_raised_until_refunded_or_explained(
+def test_the_same_card_line_twice_is_raised_until_refunded_or_explained_and_a_split_purchase_never(
     ledger, second, refund, explained, raised
 ):
-    lines = [_tx(1, description=POS, amount="500.00", counterparty="AEROLINII EXEMPLU")]
-    lines.append(_tx(2, description=second[0], amount=second[1]))
+    lines = [_tx(1, description=POS, amount="500.00", counterparty="AEROLINII EXEMPLU", **BOUGHT)]
+    lines.append(_tx(2, description=second[0], amount=second[1], **second[2]))
     if refund:
         lines.append(_tx(3, "credit", description="Retur " + ENTRY, amount="500.00", iban=refund))
     keys = _record(ledger, "NORD", *lines)
