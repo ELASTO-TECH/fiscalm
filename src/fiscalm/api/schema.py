@@ -532,11 +532,18 @@ def schemas() -> dict:
                 "remembered": remembered,
                 "double_debits": {
                     **array(
-                        obj({**strings("rrn", "currency", "date", "who"), "amount": MONEY, "transactions": STRINGS})
+                        obj(
+                            {
+                                **strings("id", "rrn", "currency", "date", "who", "latest"),
+                                "amount": MONEY,
+                                "count": INTEGER,
+                            }
+                        )
                     ),
                     "description": "Debits of one account with the same card reference (RRN) and amount, less the "
-                    "refunds of that reference: the bank may have taken one purchase's money twice. Each is a task "
-                    "while one of its transactions is still to explain; nothing is settled or explained by it.",
+                    "refunds of that reference: the bank may have taken one purchase's money twice. count: how many "
+                    "debits; latest: the newest one's transaction id; date: its day. Each is a task while one of "
+                    "its debits is still to explain; nothing is settled or explained by it.",
                 },
             }
         ),

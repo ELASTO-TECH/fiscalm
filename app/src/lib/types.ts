@@ -569,7 +569,7 @@ export type State = {
   transactions: { rows: Transaction[]; to_explain: number; reasons: Record<Transaction["direction"], { less: Reason[]; more: Reason[] }>;
     remembered: Remembered[];
     /** Debits of one account with the same card reference (RRN) and amount: one purchase may have been debited twice. */
-    double_debits: { rrn: string; amount: string; currency: string; date: string; who: string; transactions: string[] }[] };
+    double_debits: { id: string; rrn: string; amount: string; currency: string; date: string; who: string; count: number; latest: string }[] };
   settlements?: Settlement[];
   settlement_tasks?: { kind: "settlement_review"; id: string; company: Co; reason: string; line: number | null; credit: SettlementCredit | null; invoice_count: number; net: string; currency: string; sheet: { co: Co; set: string } }[];
   settlement_transactions?: { id: string; company: Co; settlement: string; sheet: { co: Co; tx: string }; links: { settlement: string; issued: string[] }; fee: string; currency: string }[];

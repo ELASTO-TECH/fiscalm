@@ -240,11 +240,11 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     );
   }
   for (const d of s.transactions.double_debits) {
-    const n = nOf(d.transactions.length, "o debitare", "debitări");
+    const n = nOf(d.count, "o debitare", "debitări");
     add(
-      <Task co={own} key={`${co}dbl${d.rrn}`} icon="warning-circle" title="Posibilă debitare dublă"
+      <Task co={own} key={`${co}dbl${d.id}`} icon="warning-circle" title="Posibilă debitare dublă"
         body={`${d.who ? `${d.who}: ` : ""}${n} de câte ${lei(d.amount)} ${curOf(d.currency)} pe ${dm(d.date, today)}. Verifică la bancă și contestă dacă e nevoie.`}>
-        <L to={{ co, tx: d.transactions[d.transactions.length - 1] }} className="btn g">Vezi tranzacția</L>
+        <L to={{ co, tx: d.latest }} className="btn g">Vezi tranzacția</L>
       </Task>,
     );
   }
