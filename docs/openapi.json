@@ -6661,6 +6661,245 @@
         }
       }
     },
+    "/api/v1/companies/{co}/invoicing/issued-edit": {
+      "post": {
+        "operationId": "invoicing_issued-edit",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "co",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoicingAction"
+                }
+              }
+            },
+            "headers": {
+              "Fiscalm-API-Version": {
+                "schema": {
+                  "const": "1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Request refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change an issued invoice SPV has no copy of (never uploaded, or rejected by ANAF): number, issue date, seller and currency stay. Echo its version; stale versions return stale_draft (409).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "issue_date": {
+                    "type": "string"
+                  },
+                  "due_date": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "delivery_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "advance_invoice": {
+                    "type": "boolean"
+                  },
+                  "advance_payment_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "supply_country": {
+                    "type": "string"
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "string"
+                        },
+                        "unit": {
+                          "type": "string"
+                        },
+                        "unit_price": {
+                          "type": "string"
+                        },
+                        "vat_category": {
+                          "type": "string"
+                        },
+                        "vat_rate": {
+                          "type": "string"
+                        },
+                        "exemption": {
+                          "type": "string"
+                        },
+                        "gross_unit_price": {
+                          "type": "string"
+                        },
+                        "product_id": {
+                          "type": "string",
+                          "description": "Optional product of this invoice's firm. Copy catalog defaults when choosing a product, then send the line's own values. Saved lines never follow later catalog edits. New links require an active product; an archived product already on any line of this draft or its existing recurring template may stay. Recurrence context comes only from the rule runner, never from request fields. Only copy price when currencies match; no conversion is inferred."
+                        }
+                      },
+                      "required": [
+                        "description",
+                        "quantity",
+                        "unit",
+                        "unit_price",
+                        "vat_category",
+                        "vat_rate"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "co": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version",
+                  "client_id",
+                  "due_date",
+                  "notes",
+                  "lines"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/companies/{co}/invoicing/upload": {
       "post": {
         "operationId": "invoicing_upload",
@@ -10288,6 +10527,7 @@
     "client-lookup": "local",
     "client-save": "local",
     "draft-save": "local",
+    "issued-edit": "local",
     "upload": "anaf_upload",
     "draft-delete": "local",
     "issue": "local",

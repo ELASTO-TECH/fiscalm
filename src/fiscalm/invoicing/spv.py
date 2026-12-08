@@ -272,6 +272,8 @@ def upload(
                 authorize()
             # Take the write lock before checking both submissions and imported acceptance.
             db.execute("UPDATE invoices SET status=status WHERE id=?", (invoice_id,))
+            if ubl.generate(L, invoice_id, company=company) != xml:  # edited since the XML above was built
+                raise InvoiceError("Factura a fost modificată. Încearcă din nou să o trimiți.")
             previous = submission(L, invoice_id, environment=environment)
             if previous and previous["status"] != "rejected":
                 raise InvoiceError(

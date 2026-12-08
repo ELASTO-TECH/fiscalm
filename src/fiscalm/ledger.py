@@ -2234,6 +2234,15 @@ class Ledger:
             ).rowcount
         )
 
+    def edit_unsent_invoice(self, iid: str, company: str, data: str, version: int) -> bool:
+        """Replace only the issued version the caller saw, within the caller's transaction."""
+        return bool(
+            self.db.execute(
+                "UPDATE invoices SET data=?,version=version+1 WHERE id=? AND company=? AND status='issued' AND version=?",
+                (data, iid, company, version),
+            ).rowcount
+        )
+
     def issue_invoice_draft(self, iid: str, company: str, number: int, data: str, version: int) -> bool:
         """Freeze only the validated draft version, within the caller's transaction."""
         return bool(

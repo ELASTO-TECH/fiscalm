@@ -153,6 +153,18 @@ BODIES = {
     )
     | {"dependentRequired": {"id": ["version"]}},
     **{op: object_schema({"id": TEXT}, ["id"]) for op in ("upload",)},
+    "issued-edit": object_schema(
+        {k: TEXT for k in ("id", "client_id", "issue_date", "due_date", "currency", "notes", "delivery_date")}
+        | {
+            "version": VERSION,
+            "advance_invoice": BOOL,
+            "advance_payment_date": {"type": ["string", "null"]},
+            "supply_country": TEXT,
+            "delivery_date": {"type": ["string", "null"]},
+            "lines": {"type": "array", "items": LINE},
+        },
+        ["id", "version", "client_id", "due_date", "notes", "lines"],
+    ),
     "draft-delete": object_schema({"id": TEXT, "version": VERSION}, ["id"]),
     "issue": object_schema({"id": TEXT, "version": VERSION}, ["id", "version"]),
     "storno": object_schema(

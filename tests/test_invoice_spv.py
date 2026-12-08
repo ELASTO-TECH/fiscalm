@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -890,3 +891,88 @@ def test_poll_continues_after_one_firms_authentication_failure(ready, monkeypatc
     monkeypatch.setattr(anaf, "prepare_invoice_request", prepare)
     assert [r["status"] for r in spv.poll(L)] == ["error", "processing"]
     assert calls == ["NORD", "STUDIO9"]
+
+
+EDIT = dict(DATA, notes="Plătit din proiectul de test", lines=[DATA["lines"][0] | dict(unit_price="150")])
+
+
+def edit(L, iid, version=1, **changes):
+    client = L.get_meta("draft_client:" + iid)
+    return i.edit_issued(L, iid, EDIT | changes, company="NORD", version=version, client_id=client)
+
+
+def test_an_unsent_invoice_changes_keeping_its_number_and_spv_gets_the_new_content(ready):
+    L, iid = ready
+    before = i.invoice(L, iid, company="NORD")
+    after = edit(L, iid)
+    assert (after["number"], after["version"], after["data"]["seller"]) == (42, 2, before["data"]["seller"])
+    assert (after["data"]["notes"], after["data"]["totals"]["total"]) == (EDIT["notes"], "181.50")
+    local = L.db.execute("SELECT total,status FROM issued WHERE company='NORD'").fetchall()
+    assert [tuple(r) for r in local] == [("181.50", "open")]  # collections expect the new total, once
+    calls = []
+    spv.upload(L, iid, fake_for(L, iid, calls), company="NORD")  # the fake checks the body is the new XML
+    assert b"Pl\xc4\x83tit din proiectul de test" in calls[0][2]
+    with pytest.raises(i.InvoiceError, match="nu a ajuns în SPV"):
+        edit(L, iid, version=2)
+
+
+@pytest.mark.parametrize(
+    "change, kw, match",
+    [
+        ("UPDATE invoices SET version=version", dict(version=2), "Trebuie reîncărcată"),
+        ("UPDATE invoices SET version=version", dict(issue_date="2026-11-01"), "Data emiterii"),
+        ("UPDATE invoices SET version=version", dict(currency="EUR"), "Moneda"),
+        ("UPDATE issued SET status='collected'", {}, "încasată"),
+        ("INSERT INTO invoice_submissions VALUES('{iid}','test','unknown',NULL,NULL,'[]',NULL,'x',0)", {}, "SPV"),
+        ("INSERT INTO invoice_reversals VALUES('{iid}',1,'other')", {}, "stornare"),
+    ],
+)
+def test_an_invoice_spv_may_hold_or_money_depends_on_never_changes(ready, change, kw, match):
+    L, iid = ready
+    with L.tx() as db:
+        db.execute(change.format(iid=iid))
+    with pytest.raises(i.InvoiceError, match=match):
+        edit(L, iid, **kw)
+    assert i.invoice(L, iid, company="NORD")["version"] == 1
+
+
+def test_an_invoice_anaf_rejected_can_be_fixed_and_sent_again(ready):
+    L, iid = ready
+    calls = []
+    spv.upload(L, iid, fake_for(L, iid, calls, "nok"), company="NORD")
+    spv.poll(L, fake_for(L, iid, calls, "nok"))
+    edit(L, iid)
+    assert spv.upload(L, iid, fake_for(L, iid, calls), company="NORD")["status"] == "uploaded"
+
+
+def test_an_edit_after_the_upload_built_its_xml_sends_nothing(ready, monkeypatch):
+    L, iid = ready
+    real, calls = ubl.generate, []
+
+    def generate(L, iid, **kw):  # the edit lands between the XML the upload built and its claim
+        calls.append(1)
+        xml = real(L, iid, **kw)
+        if len(calls) == 1:
+            edit(L, iid)
+        return xml
+
+    monkeypatch.setattr(spv.ubl, "generate", generate)
+    with pytest.raises(i.InvoiceError, match="modificată"):
+        spv.upload(L, iid, lambda *a: pytest.fail("sent"), company="NORD")
+    assert spv.submission(L, iid) is None
+
+
+def test_the_app_and_cli_edit_the_same_way(ready, tmp_path, capsys):
+    L, iid = ready
+    cid = L.get_meta("draft_client:" + iid)
+    body = dict(
+        id=iid, version=1, client_id=cid, due_date="2026-11-30", notes="Din aplicație", lines=[DATA["lines"][0]]
+    )
+    assert invoicing_api.act(L, "issued-edit", "NORD", body) == dict(
+        ok=True, message="Factura a fost modificată.", id=iid, version=2
+    )
+    path = tmp_path / "edit.json"
+    path.write_text(json.dumps({"data": dict(DATA, notes="Din CLI")}))
+    assert cli.main(["invoice", "edit", iid, str(path), "--company", "NORD", "--version", "2"]) == 0
+    assert '"version": 3' in capsys.readouterr().out
+    assert i.invoice(L, iid, company="NORD")["data"]["notes"] == "Din CLI"
