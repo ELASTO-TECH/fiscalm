@@ -288,14 +288,28 @@ def _form_data(body: dict) -> dict:
     if "iban" in body:
         data["iban"] = body["iban"]
     data["advance_invoice"] = body.get("advance_invoice", False)
-    data["lines"] = [dict(line, exemption_reason=line.get("exemption", "")) for line in body["lines"]]
-    for line in data["lines"]:
-        line.pop("exemption", None)
+    data["lines"] = _lines_in(body["lines"])
     return data
 
 
+def _lines_in(lines: list[dict]) -> list[dict]:
+    """The form's lines in the engine's names (`exemption` is `exemption_reason`)."""
+    return [
+        {k: v for k, v in line.items() if k != "exemption"} | {"exemption_reason": line.get("exemption", "")}
+        for line in lines
+    ]
+
+
 def _issued_edit(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
-    inv = engine.edit_issued(L, body["id"], _form_data(body), company=co, version=body["version"])
+    """Only what the body names changes; the engine keeps the rest as issued."""
+    named = ("due_date", "notes", "delivery_date", "advance_invoice", "advance_payment_date", "currency", "issue_date")
+    data = {k: body[k] for k in (*named, "supply_country") if k in body}  # the engine refuses what may not change
+    for k in ("delivery_date", "advance_payment_date"):  # null clears the date; left out, it stays
+        if k in data and data[k] is None:
+            data[k] = ""
+    if "lines" in body:
+        data["lines"] = _lines_in(body["lines"])
+    inv = engine.edit_issued(L, body["id"], data, company=co, version=body["version"])
     ctx.result["version"] = inv["version"]
 
 

@@ -317,7 +317,7 @@ export const actionRole = (action: Action | FileActionName): keyof Capabilities 
 export const allowedInShadow = (a: Action | FileActionName) => (ACTION_EFFECTS as Record<string, string>)[a] === "local";
 
 export type InvoicingOp = "logo-remove" | "seller-save" | "series-create" | "series-continue" | "series-default" | "series-remove" | "client-lookup" | "client-save" | "draft-save" | "draft-delete"
-  | "issue" | "storno" | "upload" | "resolve-upload" | "recover-upload" | "auto-upload" | "recurrence-create" | "recurrence-pause" | "recurrence-resume" | "recurrence-delete";
+  | "issued-edit" | "issue" | "storno" | "upload" | "resolve-upload" | "recover-upload" | "auto-upload" | "recurrence-create" | "recurrence-pause" | "recurrence-resume" | "recurrence-delete";
 
 export async function getInvoicing(co: Co): Promise<Invoicing> {
   if (FIXTURES) return (await fx()).fixtureInvoicing(co);

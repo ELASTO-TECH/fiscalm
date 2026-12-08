@@ -163,7 +163,7 @@ BODIES = {
             "delivery_date": {"type": ["string", "null"]},
             "lines": {"type": "array", "items": LINE},
         },
-        ["id", "version", "due_date", "notes", "lines"],
+        ["id", "version"],
     ),
     "draft-delete": object_schema({"id": TEXT, "version": VERSION}, ["id"]),
     "issue": object_schema({"id": TEXT, "version": VERSION}, ["id", "version"]),
