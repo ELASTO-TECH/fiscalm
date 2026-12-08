@@ -546,6 +546,7 @@ TERMS = "Terms of sale: the price is shown in the invoice."
         _joined(text_pdf([TERMS] * 5), text_pdf([])),  # a text cover page, then a scanned page
         _joined(text_pdf([TERMS] * 5), text_pdf(["Page 2"])),  # the scanned page carries its number as text
     ],
+    ids=["scan-scan", "text-scan", "text-numbered-scan"],  # PDF bytes carry a timestamp: xdist workers must agree
 )
 @pytest.mark.parametrize(("second", "result"), [("other", "not-invoice:1"), ("invoice", "asked:1")])
 def test_no_fiscal_document_only_when_every_part_the_ai_read_says_so(ledger, pdf, second, result):
