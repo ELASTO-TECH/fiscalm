@@ -1232,13 +1232,18 @@ def save_draft(
 def invoice(L: Ledger, invoice_id: str, *, company: str) -> dict:
     """Read an invoice and its immutable snapshots (or its current draft)."""
     _identifier(invoice_id)
-    row = L.db.execute("SELECT * FROM invoices WHERE id=? AND company=?", (invoice_id, company)).fetchone()
+    # One statement, one snapshot: an edit committing meanwhile never mixes its lines with the old header.
+    row = L.db.execute(
+        "SELECT i.*, (SELECT json_group_array(json(data)) FROM (SELECT data FROM invoice_lines "
+        "WHERE invoice_id=i.id ORDER BY position)) AS lines_json FROM invoices i WHERE i.id=? AND i.company=?",
+        (invoice_id, company),
+    ).fetchone()
     if not row:
         raise InvoiceError("Factura nu a fost găsită.")
-    lines = L.db.execute(
-        "SELECT data FROM invoice_lines WHERE invoice_id=? ORDER BY position", (invoice_id,)
-    ).fetchall()
-    return _invoice_record(row, lines)
+    record = dict(row)
+    lines = record.pop("lines_json")
+    _identifier(record["id"])
+    return record | {"data": json.loads(record["data"]), "lines": json.loads(lines)}
 
 
 def _invoice_record(row, lines) -> dict:
@@ -1399,8 +1404,21 @@ def edit_block(L: Ledger, invoice_id: str, company: str) -> str | None:
         ),
         ("SELECT 1 FROM invoice_refund_drafts WHERE original_id=?", (invoice_id,), "Factura are o stornare."),
         ("SELECT 1 FROM commerce_orders WHERE draft_id=?", (invoice_id,), "Factura aparține unei comenzi din magazin."),
+        (
+            "SELECT 1 FROM invoice_sent_links l JOIN tx_link_items t ON t.item='issued ' || l.message_id "
+            "WHERE l.invoice_id=?",
+            (invoice_id,),
+            "Factura are o încasare asociată.",
+        ),
     ]
-    return next((reason for sql, args, reason in checks if L.db.execute(sql, args).fetchone()), None)
+    reason = next((reason for sql, args, reason in checks if L.db.execute(sql, args).fetchone()), None)
+    if reason:
+        return reason
+    from fiscalm.invoicing.issued import credit_links
+
+    if import_id("local", invoice_id) in credit_links(L, company).values():
+        return "Factura are o stornare."
+    return None
 
 
 def edit_issued(
@@ -1440,6 +1458,8 @@ def edit_issued(
         _identifier(cid)
         payload, lines = _checked_payload(L, company, cid, data | fixed, frozen["seller"])
         _active_client(L, payload["client"])
+        if frozen["currency"] != "RON" and payload["chargeability_date"] != frozen["chargeability_date"]:
+            raise InvoiceError("La o factură în valută, data exigibilității rămâne aceeași: cursul BNR depinde de ea.")
         new = payload | {k: frozen[k] for k in ("issued_live", "seller", "logo_sha", "iban") if k in frozen}
         candidate = old | dict(data=new, lines=lines)
         from fiscalm.invoicing.ubl import build
@@ -1460,7 +1480,7 @@ def edit_issued(
             "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             ("draft_client:" + invoice_id, cid),
         )
-    return invoice(L, invoice_id, company=company)
+        return invoice(L, invoice_id, company=company)
 
 
 def storno(

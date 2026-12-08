@@ -16,7 +16,7 @@ from test_api import (
     _api,  # noqa: F401
     server as server,
 )
-from test_invoicing import DATA, UPLOAD_DAY, draft, setup_invoice as setup_invoice
+from test_invoicing import DATA, UPLOAD_DAY, confirm_rate, draft, race, setup_invoice as setup_invoice
 
 from fiscalm import cli, companies, integrations, rules
 from fiscalm.api import state as state_api
@@ -331,7 +331,7 @@ def test_rejected_retry_replaces_checksum(ready, monkeypatch):
     L, iid = ready
     spv.upload(L, iid, lambda *_: b'<header ExecutionStatus="1"/>', company="NORD")
     raw = ubl.generate(L, iid, company="NORD") + b"\n"
-    monkeypatch.setattr(ubl, "generate", lambda *_args, **_kwargs: raw)
+    monkeypatch.setattr(ubl, "build", lambda _inv: raw)
     spv.upload(L, iid, lambda *_: b'<header index_incarcare="10001"/>', company="NORD")
     assert spv.submission(L, iid)["xml_sha"] == hashlib.sha256(raw).hexdigest()
 
@@ -925,6 +925,18 @@ def test_an_unsent_invoice_changes_keeping_its_number_and_spv_gets_the_new_conte
         ("UPDATE issued SET status='collected'", {}, "încasată"),
         ("INSERT INTO invoice_submissions VALUES('{iid}','test','unknown',NULL,NULL,'[]',NULL,'x',0)", {}, "SPV"),
         ("INSERT INTO invoice_reversals VALUES('{iid}',1,'other')", {}, "stornare"),
+        (
+            "INSERT INTO tx_link_items(tx_key,item,amount) SELECT 'k','issued '||message_id,'10.00' FROM issued",
+            {},
+            "încasare",
+        ),
+        (
+            "INSERT INTO issued(message_id,company,doc_type,number,issue_date,currency,total,client_name,client_cui,"
+            "billing_ref,raw_path,status,created_at) SELECT '1234','NORD','credit_note','TEST-50',issue_date,currency,"
+            "'-10.00',client_name,client_cui,number,'','credit',created_at FROM issued",
+            {},
+            "stornare",
+        ),
     ],
 )
 def test_an_invoice_spv_may_hold_or_money_depends_on_never_changes(ready, change, kw, match):
@@ -947,16 +959,16 @@ def test_an_invoice_anaf_rejected_can_be_fixed_and_sent_again(ready):
 
 def test_an_edit_after_the_upload_built_its_xml_sends_nothing(ready, monkeypatch):
     L, iid = ready
-    real, calls = ubl.generate, []
+    real, edited = ubl.build, []
 
-    def generate(L, iid, **kw):  # the edit lands between the XML the upload built and its claim
-        calls.append(1)
-        xml = real(L, iid, **kw)
-        if len(calls) == 1:
+    def build(inv):  # the edit lands between the snapshot the upload built its XML from and its claim
+        xml = real(inv)
+        if not edited:
+            edited.append(1)
             edit(L, iid)
         return xml
 
-    monkeypatch.setattr(spv.ubl, "generate", generate)
+    monkeypatch.setattr(spv.ubl, "build", build)
     with pytest.raises(i.InvoiceError, match="modificată"):
         spv.upload(L, iid, lambda *a: pytest.fail("sent"), company="NORD")
     assert spv.submission(L, iid) is None
@@ -976,3 +988,33 @@ def test_the_app_and_cli_edit_the_same_way(ready, tmp_path, capsys):
     assert cli.main(["invoice", "edit", iid, str(path), "--company", "NORD", "--version", "2"]) == 0
     assert '"version": 3' in capsys.readouterr().out
     assert i.invoice(L, iid, company="NORD")["data"]["notes"] == "Din CLI"
+
+
+def test_a_foreign_currency_invoice_keeps_the_tax_date_its_bnr_rate_belongs_to(ready, setup_invoice):
+    L, _ = ready
+    eur = DATA | dict(currency="EUR", exchange_rate="4.9753", exchange_date="2026-10-29", delivery_date="2026-10-30")
+    iid = draft(setup_invoice, eur)
+    confirm_rate(L, iid)
+    i.issue(L, iid, "2026-10-31", company="NORD", version=1)
+    with pytest.raises(i.InvoiceError, match="data exigibilității"):
+        edit(L, iid, currency="EUR")  # no delivery date now: the tax date moves to the issue date
+
+
+def test_an_edit_racing_an_upload_on_another_connection_never_leaves_spv_with_other_content(ready):
+    L, iid = ready
+    sent = []
+
+    def run(other, k):
+        if k == 0:
+            return edit(other, iid)
+        return spv.upload(other, iid, lambda m, url, body: sent.append(body) or OK, company="NORD")
+
+    race(L.path, run)
+    current = ubl.generate(L, iid, company="NORD")
+    assert all(body == current for body in sent)  # an upload that went out sent what the ledger holds now
+    if sent:
+        sha = L.db.execute("SELECT xml_sha FROM invoice_submissions WHERE invoice_id=?", (iid,)).fetchone()[0]
+        assert sha == hashlib.sha256(current).hexdigest()
+
+
+OK = b'<header ExecutionStatus="0" index_incarcare="10001"/>'
