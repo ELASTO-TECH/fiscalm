@@ -1,11 +1,11 @@
 "use client";
-import { Anchor, Button, Input, Label, Form, Actions, Panel, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
+import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
 // An invoice issued in fiscalm, in its sheet: where it stands in SPV, its files, sending it again, storno.
 // What can be done comes from the engine (can_upload, can_resolve, can_storno); the app only shows it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getDetail, invoiceFile, postInvoicing, type InvoicingOp } from "@/lib/api";
 import { dayMonth, type Tone } from "@/lib/format";
-import type { InvoicingResult, Issued, SpvState } from "@/lib/types";
+import type { InvoiceLine, InvoicingResult, Issued, SpvState } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import type { Ask } from "./Confirm";
 import { findIssued } from "./derive";
@@ -151,6 +151,7 @@ export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean })
           <span className={rowTextStyle}><b>XML e-Factura</b><small>Descarcă</small></span>
         </a>
       </Panel> : null}
+      {allowed && r.edit ? <EditUnsent key={r.edit.version} r={r} id={id} edit={r.edit} /> : null}
       {allowed && r.can_storno ? <Storno r={r} id={id} /> : null}
     </>
   );
@@ -179,6 +180,56 @@ function Resolve({ id, anaf }: { id: string; anaf: boolean }) {
         <Button type="button" className="btn g" disabled={busy}
           onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: null },
             { text: "Ai verificat că factura nu apare în SPV? O marchezi ca netrimisă și o poți trimite din nou.", yes: "Marchează ca netrimisă" })}>Marchează ca netrimisă</Button>
+      </Actions>
+    </Form>
+  );
+}
+
+/** An invoice SPV has no copy of yet (never sent, or rejected) changes in place: its note, due date and lines' text,
+ * quantity and price. Number, issue date, client, VAT and currency stay; the engine refuses once it reached SPV. */
+function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<Issued["edit"]> }) {
+  const { busy } = useApp();
+  const send = useSend();
+  const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState(edit.notes);
+  const [due, setDue] = useState(edit.due_date);
+  const [lines, setLines] = useState<InvoiceLine[]>(edit.lines);
+  const setLine = (i: number, patch: Partial<InvoiceLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const complete = !!due && lines.every((l) => l.description.trim() && l.quantity.trim() && l.unit_price.trim());
+  const submit = async () => {
+    const res = await send("issued-edit", { id, version: edit.version, due_date: due, notes, lines },
+      { text: `Modifici factura ${r.number}? Numărul și data emiterii rămân aceleași.`, yes: "Salvează factura" });
+    if (res?.ok) setOpen(false);
+  };
+  if (!open) {
+    return (
+      <Actions>
+        <Button type="button" className="btn" onClick={() => setOpen(true)}>Modifică factura</Button>
+      </Actions>
+    );
+  }
+  return (
+    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
+      <p className={`${noteLeftStyle} mb-3!`}>Factura nu a ajuns în SPV, așa că o poți modifica. Numărul și data emiterii rămân.</p>
+      {lines.map((l, i) => (
+        <fieldset key={i} className="mb-3">
+          <Label htmlFor={`edit-l${i}-d`}>Linia {i + 1}</Label>
+          <Input id={`edit-l${i}-d`} value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} autoComplete="off" />
+          <div className="grid grid-cols-2 gap-2">
+            <Input aria-label={`Cantitate, linia ${i + 1}`} value={l.quantity} inputMode="decimal" autoComplete="off"
+              onChange={(e) => setLine(i, { quantity: e.target.value })} />
+            <Input aria-label={`Preț unitar, linia ${i + 1}`} value={l.unit_price} inputMode="decimal" autoComplete="off"
+              onChange={(e) => setLine(i, { unit_price: e.target.value })} />
+          </div>
+        </fieldset>
+      ))}
+      <Label htmlFor="edit-due">Scadența</Label>
+      <Input id="edit-due" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+      <Label htmlFor="edit-notes">Mențiuni</Label>
+      <Textarea id="edit-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} rows={3} />
+      <Actions>
+        <Button type="button" className="btn" disabled={busy || !complete} onClick={submit}>Salvează factura</Button>
+        <Button type="button" className="btn g" onClick={() => setOpen(false)}>Renunță</Button>
       </Actions>
     </Form>
   );

@@ -217,6 +217,8 @@ export type Issued = SalesOrderFields & {
     /** Not yet sent: the day the scheduled run sends it on its own; null when only a person can send it. */
     upload_on?: string | null };
   can_storno?: boolean;
+  /** Not in SPV (never sent, or rejected): what an issued-edit starts from; null once it can no longer change. */
+  edit?: { version: number; due_date: string; notes: string; lines: InvoiceLine[] } | null;
   can_upload?: boolean;
   pdf?: boolean;
   storno_of?: string | null;

@@ -120,6 +120,11 @@ def schemas() -> dict:
         "order_number": NULL_STRING,
         "awb": {"type": ["object", "null"]},
         "cod_at_courier": BOOL,
+        "edit": {
+            "type": ["object", "null"],
+            "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note "
+            "and lines an issued-edit starts from. Null once it can no longer change.",
+        },
         "origin": {"enum": ["fiscalm", "spv"]},
         "local_id": NULL_STRING,
         "storno_of": NULL_STRING,
