@@ -1572,7 +1572,7 @@ def openapi() -> dict:
             if op == "issued-edit":
                 operation["description"] = (
                     "Change an issued invoice SPV has no copy of (never uploaded, or rejected by ANAF): number, "
-                    "issue date, seller and currency stay. Echo its version; stale versions return stale_draft (409)."
+                    "issue date, client, seller, currency and place of supply stay. Echo its version; stale versions return stale_draft (409)."
                 )
             if op in ("draft-save", "issue"):
                 operation["description"] = (

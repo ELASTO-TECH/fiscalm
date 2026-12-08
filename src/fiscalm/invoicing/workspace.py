@@ -295,9 +295,7 @@ def _form_data(body: dict) -> dict:
 
 
 def _issued_edit(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
-    inv = engine.edit_issued(
-        L, body["id"], _form_data(body), company=co, version=body["version"], client_id=body["client_id"]
-    )
+    inv = engine.edit_issued(L, body["id"], _form_data(body), company=co, version=body["version"])
     ctx.result["version"] = inv["version"]
 
 

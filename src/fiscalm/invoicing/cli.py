@@ -70,7 +70,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         parser.set_defaults(fn=run)
     parser = commands.add_parser("edit", help="change an issued invoice SPV has no copy of, from JSON")
     parser.add_argument("id")
-    parser.add_argument("file", type=Path, help='JSON input file: {"data": {...}, "client_id": optional}')
+    parser.add_argument("file", type=Path, help='JSON input file: {"data": {...}}')
     parser.add_argument("--company", required=True)
     parser.add_argument("--version", type=int, required=True)
     parser.set_defaults(fn=run)
@@ -296,9 +296,7 @@ def _run_edit(args: argparse.Namespace, L: Ledger) -> dict | list:
     if args.file.stat().st_size > 1024 * 1024:
         raise i.InvoiceError("Invoice input exceeds 1 MB.")
     value = json.loads(args.file.read_text(), parse_float=str)
-    inv = i.edit_issued(
-        L, args.id, value["data"], company=args.company, version=args.version, client_id=value.get("client_id")
-    )
+    inv = i.edit_issued(L, args.id, value["data"], company=args.company, version=args.version)
     return _summary(inv)
 
 

@@ -897,8 +897,7 @@ EDIT = dict(DATA, notes="Plătit din proiectul de test", lines=[DATA["lines"][0]
 
 
 def edit(L, iid, version=1, **changes):
-    client = L.get_meta("draft_client:" + iid)
-    return i.edit_issued(L, iid, EDIT | changes, company="NORD", version=version, client_id=client)
+    return i.edit_issued(L, iid, EDIT | changes, company="NORD", version=version)
 
 
 def test_an_unsent_invoice_changes_keeping_its_number_and_spv_gets_the_new_content(ready):
@@ -922,6 +921,7 @@ def test_an_unsent_invoice_changes_keeping_its_number_and_spv_gets_the_new_conte
         ("UPDATE invoices SET version=version", dict(version=2), "Trebuie reîncărcată"),
         ("UPDATE invoices SET version=version", dict(issue_date="2026-11-01"), "Data emiterii"),
         ("UPDATE invoices SET version=version", dict(currency="EUR"), "Moneda"),
+        ("UPDATE invoices SET version=version", dict(supply_country="DE"), "Locul livrării"),
         ("UPDATE issued SET status='collected'", {}, "încasată"),
         ("INSERT INTO invoice_submissions VALUES('{iid}','test','unknown',NULL,NULL,'[]',NULL,'x',0)", {}, "SPV"),
         ("INSERT INTO invoice_reversals VALUES('{iid}',1,'other')", {}, "stornare"),
@@ -946,6 +946,14 @@ def test_an_invoice_spv_may_hold_or_money_depends_on_never_changes(ready, change
     with pytest.raises(i.InvoiceError, match=match):
         edit(L, iid, **kw)
     assert i.invoice(L, iid, company="NORD")["version"] == 1
+
+
+def test_the_client_stays_as_issued_so_spv_scope_and_credit_notes_do_not_move(ready):
+    L, iid = ready
+    before = i.invoice(L, iid, company="NORD")["data"]["client"]
+    cid = L.get_meta("draft_client:" + iid)
+    i.save_client(L, "NORD", before | dict(name="Alt Nume SRL", country="DE", cui="", vat_id="DE123456789"), cid)
+    assert edit(L, iid)["data"]["client"] == before
 
 
 def test_an_invoice_anaf_rejected_can_be_fixed_and_sent_again(ready):
@@ -1009,7 +1017,8 @@ def test_an_edit_racing_an_upload_on_another_connection_never_leaves_spv_with_ot
             return edit(other, iid)
         return spv.upload(other, iid, lambda m, url, body: sent.append(body) or OK, company="NORD")
 
-    race(L.path, run)
+    done, refused = race(L.path, run)
+    assert done  # one of them went through: the other refused, or ran on the result
     current = ubl.generate(L, iid, company="NORD")
     assert all(body == current for body in sent)  # an upload that went out sent what the ledger holds now
     if sent:

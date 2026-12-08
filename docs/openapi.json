@@ -6788,7 +6788,7 @@
             }
           }
         },
-        "description": "Change an issued invoice SPV has no copy of (never uploaded, or rejected by ANAF): number, issue date, seller and currency stay. Echo its version; stale versions return stale_draft (409).",
+        "description": "Change an issued invoice SPV has no copy of (never uploaded, or rejected by ANAF): number, issue date, client, seller, currency and place of supply stay. Echo its version; stale versions return stale_draft (409).",
         "requestBody": {
           "required": true,
           "content": {
@@ -6797,9 +6797,6 @@
                 "type": "object",
                 "properties": {
                   "id": {
-                    "type": "string"
-                  },
-                  "client_id": {
                     "type": "string"
                   },
                   "issue_date": {
@@ -6888,7 +6885,6 @@
                 "required": [
                   "id",
                   "version",
-                  "client_id",
                   "due_date",
                   "notes",
                   "lines"

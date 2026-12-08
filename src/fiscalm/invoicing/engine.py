@@ -1122,16 +1122,20 @@ def _draft_version(L: Ledger, iid: str, company: str, version: int | None) -> No
 STALE_DRAFT = "Ciorna a fost modificată. Trebuie reîncărcată înainte de a continua."
 
 
-def _checked_payload(L: Ledger, company: str, client_id: str, data: dict, seller: dict) -> tuple[dict, list[dict]]:
-    """Under the caller's write lock: the content of a draft or an edited unsent invoice, with its saved client and
-    every rule a draft must pass."""
+def _saved_client(L: Ledger, company: str, client_id: str) -> dict:
     client = L.db.execute("SELECT data FROM invoice_clients WHERE id=? AND company=?", (client_id, company)).fetchone()
     if not client:
         raise InvoiceError("Clientul trebuie să fie al acestei firme.")
+    return json.loads(client["data"])
+
+
+def _checked_payload(L: Ledger, company: str, client: dict, data: dict, seller: dict) -> tuple[dict, list[dict]]:
+    """Under the caller's write lock: the content of a draft or an edited unsent invoice, with its client and every
+    rule a draft must pass."""
     payload, lines = _payload(data, seller)
     if "iban" in data:  # the chosen account, stored as the company configures it
         payload["iban"] = issuing_account(L, company, seller, data["iban"])["iban"]
-    payload["client"] = _party(json.loads(client["data"]))
+    payload["client"] = _party(client)
     validate_text([payload, lines, seller])
     _client_treatment(payload["client"], lines)
     if any(row["vat_category"] in {"K", "G"} for row in lines) and payload["client"]["country"] == seller["country"]:
@@ -1191,7 +1195,7 @@ def save_draft(
         db.execute("UPDATE invoice_series SET next_number=next_number WHERE company=? AND code=?", (company, series))
         if not db.execute("SELECT 1 FROM invoice_series WHERE company=? AND code=?", (company, series)).fetchone():
             raise InvoiceError("Mai întâi trebuie creată seria facturii.")
-        payload, lines = _checked_payload(L, company, client_id, data, _seller(L, company))
+        payload, lines = _checked_payload(L, company, _saved_client(L, company, client_id), data, _seller(L, company))
         iid = draft_id or uuid4().hex
         if draft_id:
             changed = L.replace_invoice_draft(iid, company, series, json.dumps(payload), version)
@@ -1232,38 +1236,29 @@ def save_draft(
 def invoice(L: Ledger, invoice_id: str, *, company: str) -> dict:
     """Read an invoice and its immutable snapshots (or its current draft)."""
     _identifier(invoice_id)
-    # One statement, one snapshot: an edit committing meanwhile never mixes its lines with the old header.
-    row = L.db.execute(
-        "SELECT i.*, (SELECT json_group_array(json(data)) FROM (SELECT data FROM invoice_lines "
-        "WHERE invoice_id=i.id ORDER BY position)) AS lines_json FROM invoices i WHERE i.id=? AND i.company=?",
-        (invoice_id, company),
-    ).fetchone()
+    row = L.db.execute(SNAPSHOT + "WHERE i.id=? AND i.company=?", (invoice_id, company)).fetchone()
     if not row:
         raise InvoiceError("Factura nu a fost găsită.")
+    return _record(row)
+
+
+# One statement, one snapshot: an edit committing meanwhile never pairs its lines with the old header.
+SNAPSHOT = (
+    "SELECT i.*, (SELECT json_group_array(json(data)) FROM (SELECT data FROM invoice_lines "
+    "WHERE invoice_id=i.id ORDER BY position)) AS lines_json FROM invoices i "
+)
+
+
+def _record(row) -> dict:
     record = dict(row)
     lines = record.pop("lines_json")
     _identifier(record["id"])
     return record | {"data": json.loads(record["data"]), "lines": json.loads(lines)}
 
 
-def _invoice_record(row, lines) -> dict:
-    _identifier(row["id"])
-    return dict(row) | {"data": json.loads(row["data"]), "lines": [json.loads(r["data"]) for r in lines]}
-
-
 def issued_records(L: Ledger, company: str) -> list[dict]:
     """The same authored invoice snapshots as invoice(), read together for the issued projection."""
-    lines: dict = {}
-    for row in L.db.execute(
-        "SELECT l.* FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id "
-        "WHERE i.company=? AND i.status!='draft' ORDER BY l.position",
-        (company,),
-    ):
-        lines.setdefault(row["invoice_id"], []).append(row)
-    return [
-        _invoice_record(row, lines.get(row["id"], []))
-        for row in L.db.execute("SELECT * FROM invoices WHERE company=? AND status!='draft'", (company,))
-    ]
+    return [_record(row) for row in L.db.execute(SNAPSHOT + "WHERE i.company=? AND i.status!='draft'", (company,))]
 
 
 def delete_draft(L: Ledger, draft_id: str, *, company: str, version: int | None = None) -> None:
@@ -1421,11 +1416,10 @@ def edit_block(L: Ledger, invoice_id: str, company: str) -> str | None:
     return None
 
 
-def edit_issued(
-    L: Ledger, invoice_id: str, data: dict, *, company: str, version: int | None, client_id: str | None = None
-) -> dict:
-    """Replace the content of an issued invoice ANAF has no copy of, keeping its number, issue date, seller, logo and
-    currency; the local collectable record follows the new XML. Refuses a stale version."""
+def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version: int | None) -> dict:
+    """Replace the content of an issued invoice ANAF has no copy of, keeping its number, issue date, client, seller,
+    logo, currency and place of supply: whether it goes to SPV, how it was decided to go and which credit notes reduce
+    it stay as at issue. The local collectable record follows the new XML. Refuses a stale version."""
     _identifier(invoice_id)
     _version(version)
     if not isinstance(data, dict) or not isinstance(data.get("lines"), list):
@@ -1441,11 +1435,17 @@ def edit_issued(
         if old["version"] != version:
             raise DraftConflict("stale_draft", STALE_ISSUED)
         frozen = old["data"]
-        fixed = {k: frozen[k] for k in ("issue_date", "currency", "exchange_rate", "exchange_date") if k in frozen}
+        fixed = {
+            k: frozen[k]
+            for k in ("issue_date", "currency", "exchange_rate", "exchange_date", "supply_country")
+            if k in frozen
+        }
         if data.get("issue_date", frozen["issue_date"]) != frozen["issue_date"]:
             raise InvoiceError("Data emiterii nu se schimbă.")
         if data.get("currency", frozen["currency"]) != frozen["currency"]:
             raise InvoiceError("Moneda nu se schimbă.")
+        if data.get("supply_country", "RO") != frozen.get("supply_country", "RO"):
+            raise InvoiceError("Locul livrării nu se schimbă.")
         _fields(
             {k: v for k, v in data.items() if k != "lines"},
             {"issue_date", "due_date", "currency", "notes", "delivery_date", "supply_country", "advance_payment_date"},
@@ -1454,10 +1454,7 @@ def edit_issued(
         known = {r.get("product_id") for r in old["lines"]}
         if any(isinstance(r, dict) and r.get("product_id") not in known | {None} for r in data["lines"]):
             raise InvoiceError("Produsul nu mai este disponibil sau aparține altei firme.")
-        cid = client_id or L.get_meta("draft_client:" + invoice_id) or ""
-        _identifier(cid)
-        payload, lines = _checked_payload(L, company, cid, data | fixed, frozen["seller"])
-        _active_client(L, payload["client"])
+        payload, lines = _checked_payload(L, company, frozen["client"], data | fixed, frozen["seller"])
         if frozen["currency"] != "RON" and payload["chargeability_date"] != frozen["chargeability_date"]:
             raise InvoiceError("La o factură în valută, data exigibilității rămâne aceeași: cursul BNR depinde de ea.")
         new = payload | {k: frozen[k] for k in ("issued_live", "seller", "logo_sha", "iban") if k in frozen}
@@ -1476,10 +1473,6 @@ def edit_issued(
         db.execute("DELETE FROM invoice_sent_links WHERE message_id=?", (mid,))
         db.execute("DELETE FROM issued WHERE message_id=? AND company=?", (mid, company))
         _record_local(L, company, invoice_id, xml)
-        db.execute(
-            "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            ("draft_client:" + invoice_id, cid),
-        )
         return invoice(L, invoice_id, company=company)
 
 
