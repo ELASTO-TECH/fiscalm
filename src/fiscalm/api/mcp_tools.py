@@ -111,6 +111,7 @@ def definitions(scope: str) -> list[dict]:
                     "invoicing_resolve-upload",
                     "invoicing_draft-delete",
                     "invoicing_draft-save",
+                    "invoicing_issued-edit",
                     "invoicing_client-save",
                     "invoicing_recurrence-pause",
                     "invoicing_recurrence-resume",

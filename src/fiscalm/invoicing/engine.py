@@ -1122,6 +1122,32 @@ def _draft_version(L: Ledger, iid: str, company: str, version: int | None) -> No
 STALE_DRAFT = "Ciorna a fost modificată. Trebuie reîncărcată înainte de a continua."
 
 
+def _saved_client(L: Ledger, company: str, client_id: str) -> dict:
+    client = L.db.execute("SELECT data FROM invoice_clients WHERE id=? AND company=?", (client_id, company)).fetchone()
+    if not client:
+        raise InvoiceError("Clientul trebuie să fie al acestei firme.")
+    return json.loads(client["data"])
+
+
+def _checked_payload(L: Ledger, company: str, client: dict, data: dict, seller: dict) -> tuple[dict, list[dict]]:
+    """Under the caller's write lock: the content of a draft or an edited unsent invoice, with its client and every
+    rule a draft must pass."""
+    payload, lines = _payload(data, seller)
+    if "iban" in data:  # the chosen account, stored as the company configures it
+        payload["iban"] = issuing_account(L, company, seller, data["iban"])["iban"]
+    payload["client"] = _party(client)
+    validate_text([payload, lines, seller])
+    _client_treatment(payload["client"], lines)
+    if any(row["vat_category"] in {"K", "G"} for row in lines) and payload["client"]["country"] == seller["country"]:
+        raise InvoiceError("Categoriile K și G necesită un client din altă țară.")
+    # Art. 278(2) general B2B place-of-supply rule; exceptions require another treatment.
+    if (
+        any(row.get("exemption_reason") == NON_EU_SERVICES_REASON and row["vat_category"] == "O" for row in lines)
+    ) and (payload["client"].get("private") or payload["client"]["country"] in EU_COUNTRIES):
+        raise InvoiceError("Art. 278 alin. (2) necesită un client persoană impozabilă din afara UE.")
+    return payload, lines
+
+
 def save_draft(
     L: Ledger,
     company: str,
@@ -1169,27 +1195,7 @@ def save_draft(
         db.execute("UPDATE invoice_series SET next_number=next_number WHERE company=? AND code=?", (company, series))
         if not db.execute("SELECT 1 FROM invoice_series WHERE company=? AND code=?", (company, series)).fetchone():
             raise InvoiceError("Mai întâi trebuie creată seria facturii.")
-        client = db.execute(
-            "SELECT data FROM invoice_clients WHERE id=? AND company=?", (client_id, company)
-        ).fetchone()
-        if not client:
-            raise InvoiceError("Clientul trebuie să fie al acestei firme.")
-        payload, lines = _payload(data, _seller(L, company))
-        if "iban" in data:  # the chosen account, stored as the company configures it
-            payload["iban"] = issuing_account(L, company, _seller(L, company), data["iban"])["iban"]
-        payload["client"] = _party(json.loads(client["data"]))
-        validate_text([payload, lines, _seller(L, company)])
-        _client_treatment(payload["client"], lines)
-        if (
-            any(row["vat_category"] in {"K", "G"} for row in lines)
-            and payload["client"]["country"] == _seller(L, company)["country"]
-        ):
-            raise InvoiceError("Categoriile K și G necesită un client din altă țară.")
-        # Art. 278(2) general B2B place-of-supply rule; exceptions require another treatment.
-        if (
-            any(row.get("exemption_reason") == NON_EU_SERVICES_REASON and row["vat_category"] == "O" for row in lines)
-        ) and (payload["client"].get("private") or payload["client"]["country"] in EU_COUNTRIES):
-            raise InvoiceError("Art. 278 alin. (2) necesită un client persoană impozabilă din afara UE.")
+        payload, lines = _checked_payload(L, company, _saved_client(L, company, client_id), data, _seller(L, company))
         iid = draft_id or uuid4().hex
         if draft_id:
             changed = L.replace_invoice_draft(iid, company, series, json.dumps(payload), version)
@@ -1230,33 +1236,29 @@ def save_draft(
 def invoice(L: Ledger, invoice_id: str, *, company: str) -> dict:
     """Read an invoice and its immutable snapshots (or its current draft)."""
     _identifier(invoice_id)
-    row = L.db.execute("SELECT * FROM invoices WHERE id=? AND company=?", (invoice_id, company)).fetchone()
+    row = L.db.execute(SNAPSHOT + "WHERE i.id=? AND i.company=?", (invoice_id, company)).fetchone()
     if not row:
         raise InvoiceError("Factura nu a fost găsită.")
-    lines = L.db.execute(
-        "SELECT data FROM invoice_lines WHERE invoice_id=? ORDER BY position", (invoice_id,)
-    ).fetchall()
-    return _invoice_record(row, lines)
+    return _record(row)
 
 
-def _invoice_record(row, lines) -> dict:
-    _identifier(row["id"])
-    return dict(row) | {"data": json.loads(row["data"]), "lines": [json.loads(r["data"]) for r in lines]}
+# One statement, one snapshot: an edit committing meanwhile never pairs its lines with the old header.
+SNAPSHOT = (
+    "SELECT i.*, (SELECT json_group_array(json(data)) FROM (SELECT data FROM invoice_lines "
+    "WHERE invoice_id=i.id ORDER BY position)) AS lines_json FROM invoices i "
+)
+
+
+def _record(row) -> dict:
+    record = dict(row)
+    lines = record.pop("lines_json")
+    _identifier(record["id"])
+    return record | {"data": json.loads(record["data"]), "lines": json.loads(lines)}
 
 
 def issued_records(L: Ledger, company: str) -> list[dict]:
     """The same authored invoice snapshots as invoice(), read together for the issued projection."""
-    lines: dict = {}
-    for row in L.db.execute(
-        "SELECT l.* FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id "
-        "WHERE i.company=? AND i.status!='draft' ORDER BY l.position",
-        (company,),
-    ):
-        lines.setdefault(row["invoice_id"], []).append(row)
-    return [
-        _invoice_record(row, lines.get(row["id"], []))
-        for row in L.db.execute("SELECT * FROM invoices WHERE company=? AND status!='draft'", (company,))
-    ]
+    return [_record(row) for row in L.db.execute(SNAPSHOT + "WHERE i.company=? AND i.status!='draft'", (company,))]
 
 
 def delete_draft(L: Ledger, draft_id: str, *, company: str, version: int | None = None) -> None:
@@ -1373,6 +1375,105 @@ def issue(
 
         capture(L, invoice_id=draft_id)
     return invoice(L, draft_id, company=company)
+
+
+STALE_ISSUED = "Factura a fost modificată. Trebuie reîncărcată înainte de a continua."
+UNSENT_ONLY = "Poate fi modificată doar o factură emisă care nu a ajuns în SPV."
+
+
+def edit_block(L: Ledger, invoice_id: str, company: str) -> str | None:
+    """Why this issued invoice can no longer change, or None. ANAF holds no copy of it yet: no upload attempt other
+    than a rejected one, no sent message, no storno, no shop order and no collection depend on its content."""
+    row = L.db.execute("SELECT status FROM invoices WHERE id=? AND company=?", (invoice_id, company)).fetchone()
+    if not row or row["status"] != "issued":
+        return UNSENT_ONLY
+    sent = "SELECT 1 FROM invoice_sent_links l JOIN issued s ON s.message_id=l.message_id WHERE l.invoice_id=? AND "
+    checks = [
+        ("SELECT 1 FROM invoice_submissions WHERE invoice_id=? AND status!='rejected'", (invoice_id,), UNSENT_ONLY),
+        (sent + "s.upload_id IS NOT ?", (invoice_id, LOCAL), UNSENT_ONLY),
+        (sent + "s.status!='open'", (invoice_id,), "Factura este deja încasată sau marcată."),
+        (
+            "SELECT 1 FROM invoice_reversals WHERE ? IN (original_id,storno_id)",
+            (invoice_id,),
+            "Factura are o stornare.",
+        ),
+        ("SELECT 1 FROM invoice_refund_drafts WHERE original_id=?", (invoice_id,), "Factura are o stornare."),
+        ("SELECT 1 FROM commerce_orders WHERE draft_id=?", (invoice_id,), "Factura aparține unei comenzi din magazin."),
+        (
+            "SELECT 1 FROM invoice_sent_links l JOIN tx_link_items t ON t.item='issued ' || l.message_id "
+            "WHERE l.invoice_id=?",
+            (invoice_id,),
+            "Factura are o încasare asociată.",
+        ),
+    ]
+    reason = next((reason for sql, args, reason in checks if L.db.execute(sql, args).fetchone()), None)
+    if reason:
+        return reason
+    from fiscalm.invoicing.issued import credit_links
+
+    if import_id("local", invoice_id) in credit_links(L, company).values():
+        return "Factura are o stornare."
+    return None
+
+
+def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version: int | None) -> dict:
+    """Replace the content of an issued invoice ANAF has no copy of, keeping its number, issue date, client, seller,
+    logo, currency and place of supply: whether it goes to SPV, how it was decided to go and which credit notes reduce
+    it stay as at issue. The local collectable record follows the new XML. Refuses a stale version."""
+    _identifier(invoice_id)
+    _version(version)
+    if not isinstance(data, dict) or not isinstance(data.get("lines"), list):
+        raise InvoiceError("Lipsesc liniile facturii.")
+    if any(isinstance(row, dict) and "net" in row for row in data["lines"]):
+        raise InvoiceError("Sumele nete sunt calculate automat.")
+    with L.tx() as db:
+        db.execute("UPDATE invoices SET status=status WHERE id=? AND company=?", (invoice_id, company))
+        block = edit_block(L, invoice_id, company)
+        if block:
+            raise InvoiceError(block)
+        old = invoice(L, invoice_id, company=company)
+        if old["version"] != version:
+            raise DraftConflict("stale_draft", STALE_ISSUED)
+        frozen = old["data"]
+        fixed = {
+            k: frozen[k]
+            for k in ("issue_date", "currency", "exchange_rate", "exchange_date", "supply_country")
+            if k in frozen
+        }
+        if data.get("issue_date", frozen["issue_date"]) != frozen["issue_date"]:
+            raise InvoiceError("Data emiterii nu se schimbă.")
+        if data.get("currency", frozen["currency"]) != frozen["currency"]:
+            raise InvoiceError("Moneda nu se schimbă.")
+        if "supply_country" in data and data["supply_country"] != frozen.get("supply_country", "RO"):
+            raise InvoiceError("Locul livrării nu se schimbă.")
+        _fields(
+            {k: v for k, v in data.items() if k != "lines"},
+            {"issue_date", "due_date", "currency", "notes", "delivery_date", "supply_country", "advance_payment_date"},
+            {"advance_invoice"},
+        )
+        known = {r.get("product_id") for r in old["lines"]}
+        if any(isinstance(r, dict) and r.get("product_id") not in known | {None} for r in data["lines"]):
+            raise InvoiceError("Produsul nu mai este disponibil sau aparține altei firme.")
+        payload, lines = _checked_payload(L, company, frozen["client"], data | fixed, frozen["seller"])
+        if frozen["currency"] != "RON" and payload["chargeability_date"] != frozen["chargeability_date"]:
+            raise InvoiceError("La o factură în valută, data exigibilității rămâne aceeași: cursul BNR depinde de ea.")
+        new = payload | {k: frozen[k] for k in ("issued_live", "seller", "logo_sha", "iban") if k in frozen}
+        candidate = old | dict(data=new, lines=lines)
+        from fiscalm.invoicing.ubl import build
+
+        xml = build(candidate)
+        if not L.edit_unsent_invoice(invoice_id, company, json.dumps(new), version):
+            raise DraftConflict("stale_draft", STALE_ISSUED)
+        db.execute("DELETE FROM invoice_lines WHERE invoice_id=?", (invoice_id,))
+        db.executemany(
+            "INSERT INTO invoice_lines VALUES(?,?,?)",
+            [(invoice_id, n, json.dumps(row)) for n, row in enumerate(lines, 1)],
+        )
+        mid = import_id("local", invoice_id)
+        db.execute("DELETE FROM invoice_sent_links WHERE message_id=?", (mid,))
+        db.execute("DELETE FROM issued WHERE message_id=? AND company=?", (mid, company))
+        _record_local(L, company, invoice_id, xml)
+        return invoice(L, invoice_id, company=company)
 
 
 def storno(

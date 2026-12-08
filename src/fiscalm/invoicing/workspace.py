@@ -277,8 +277,9 @@ def _client_lookup(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     ctx.result["client"] = party_out(profile)
 
 
-def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
-    data = {k: body[k] for k in ("issue_date", "due_date", "currency", "notes")}
+def _form_data(body: dict) -> dict:
+    """The invoice content a draft or edit form sends, in the engine's names."""
+    data = {k: body[k] for k in ("issue_date", "due_date", "currency", "notes") if k in body}
     for field in ("delivery_date", "advance_payment_date"):
         if body.get(field):
             data[field] = body[field]
@@ -290,6 +291,16 @@ def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     data["lines"] = [dict(line, exemption_reason=line.get("exemption", "")) for line in body["lines"]]
     for line in data["lines"]:
         line.pop("exemption", None)
+    return data
+
+
+def _issued_edit(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
+    inv = engine.edit_issued(L, body["id"], _form_data(body), company=co, version=body["version"])
+    ctx.result["version"] = inv["version"]
+
+
+def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
+    data = _form_data(body)
     if data["currency"] != "RON":
         data["exchange_rate"], data["exchange_date"] = bnr.rate(
             L, data["currency"], engine.chargeability_date(data), today=ctx.today
@@ -339,7 +350,7 @@ def act(
 
 
 def _validate_body(op: str, body: dict, iid: str | None, spec: actions.Action) -> None:
-    if op in {"draft-save", "issue", "draft-delete"} and "version" in body:
+    if op in {"draft-save", "issue", "draft-delete", "issued-edit"} and "version" in body:
         engine._version(body["version"])
     for key in ("series", "client_id", "code", "cui"):
         if key in body:
@@ -451,6 +462,7 @@ ACTIONS = {
         'client-lookup': (_client_lookup, 'Datele clientului au fost găsite.', "local"),
         'client-save': (lambda L, co, b, c: c.result.update(id=engine.save_client(L, co, party_in(b['client']), c.result['id'], b.get('role'))), 'Clientul a fost salvat.', "local"),
         'draft-save': (_draft_save, 'Ciorna a fost salvată.', "local"),
+        'issued-edit': (_issued_edit, 'Factura a fost modificată.', "local"),
         'upload': (lambda L, co, b, c: engine.upload(L, b['id'], company=co, authorize=c.authorize_upload), 'Starea trimiterii în SPV a fost actualizată.', "anaf_upload"),
         'draft-delete': (lambda L, co, b, c: engine.delete_draft(L, b['id'], company=co, version=b.get('version')), 'Ciorna a fost ștearsă.', "local"),
         'issue': (lambda L, co, b, c: engine.issue(L, b['id'], c.today, company=co, version=b.get('version')), 'Factura a fost emisă.', "local"),
