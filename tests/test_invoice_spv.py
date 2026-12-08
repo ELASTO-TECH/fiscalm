@@ -1060,3 +1060,21 @@ def test_a_note_alone_keeps_lines_prices_delivery_and_advance_as_issued(ready, s
     after = i.invoice(L, iid, company="NORD")
     assert after["lines"] == before["lines"] and after["data"]["notes"] == "Doar o mențiune"
     assert after["data"] == before["data"] | dict(notes="Doar o mențiune")
+
+
+@pytest.mark.parametrize(
+    "body, ok",
+    [
+        (dict(currency="EUR", lines=[DATA["lines"][0] | dict(unit_price="150")]), False),
+        (dict(issue_date="2026-11-02"), False),
+        (dict(supply_country="DE"), False),
+        (dict(delivery_date=None, advance_payment_date=None), True),
+    ],
+)
+def test_the_api_runs_the_engines_guards_and_null_clears_a_date(ready, body, ok):
+    L, iid = ready
+    result = invoicing_api.act(L, "issued-edit", "NORD", dict(id=iid, version=1) | body)
+    assert result["ok"] is ok, result
+    after = i.invoice(L, iid, company="NORD")
+    assert after["version"] == (2 if ok else 1) and after["data"]["totals"]["total"] == "121.00"
+    assert not after["data"].get("delivery_date")

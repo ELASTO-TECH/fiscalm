@@ -160,6 +160,7 @@ ISSUED = {
     "can_storno",
     "can_upload",
     "can_resolve",
+    "edit",
     "pdf",
     "storno_of",
     "reversed_by",

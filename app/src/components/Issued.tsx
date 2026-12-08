@@ -196,6 +196,9 @@ function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<
   const [due, setDue] = useState(edit.due_date);
   const [lines, setLines] = useState<InvoiceLine[]>(edit.lines);
   const [sending, setSending] = useState(false);
+  // The version and lines the form opened on: a save always goes against them, so a newer version read meanwhile is
+  // refused as stale (reopen to start from it), never overwritten with lines typed over an older one.
+  const [base, setBase] = useState(edit);
   const opener = useRef<HTMLButtonElement>(null);
   const first = useRef<HTMLInputElement>(null);
   const wasOpen = useRef(false);
@@ -204,12 +207,13 @@ function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<
     else if (wasOpen.current) opener.current?.focus();
     wasOpen.current = open;
   }, [open]);
-  const allLines = edit.lines.length === edit.line_count;
-  const changed = JSON.stringify(lines) !== JSON.stringify(edit.lines);
+  const allLines = base.lines.length === base.line_count;
+  const changed = JSON.stringify(lines) !== JSON.stringify(base.lines);
   const setLine = (i: number, patch: Partial<InvoiceLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const price = (l: InvoiceLine) => l.gross_unit_price ?? l.unit_price;
   const complete = !!due && lines.every((l) => l.description.trim() && l.quantity.trim() && price(l).trim());
   const start = () => { // what the engine holds now, not what was typed before a cancel
+    setBase(edit);
     setNotes(edit.notes);
     setDue(edit.due_date);
     setLines(edit.lines);
@@ -218,7 +222,7 @@ function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<
   const submit = async () => {
     setSending(true);
     try {
-      const res = await send("issued-edit", { id, version: edit.version, due_date: due, notes, ...(changed ? { lines } : {}) },
+      const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
         { text: `Modifici factura ${r.number}? Numărul și data emiterii rămân aceleași.`, yes: "Salvează factura" });
       if (res?.ok) setOpen(false); // refused: what was typed stays, to fix or save again
     } finally {
@@ -255,7 +259,7 @@ function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<
               </div>
             </div>
           </fieldset>
-        )) : <p className={noteLeftStyle}>Factura are {edit.line_count} linii; aici se modifică doar scadența și mențiunile.</p>}
+        )) : <p className={noteLeftStyle}>Factura are {base.line_count} linii; aici se modifică doar scadența și mențiunile.</p>}
         <Label htmlFor="edit-due">Scadența</Label>
         <Input id="edit-due" ref={allLines ? undefined : first} type="date" value={due} onChange={(e) => setDue(e.target.value)} />
         <Label htmlFor="edit-notes">Mențiuni</Label>

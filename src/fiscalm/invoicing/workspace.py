@@ -302,11 +302,11 @@ def _lines_in(lines: list[dict]) -> list[dict]:
 
 def _issued_edit(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     """Only what the body names changes; the engine keeps the rest as issued."""
-    data = {
-        k: body[k]
-        for k in ("due_date", "notes", "delivery_date", "advance_invoice", "advance_payment_date")
-        if k in body
-    }
+    named = ("due_date", "notes", "delivery_date", "advance_invoice", "advance_payment_date", "currency", "issue_date")
+    data = {k: body[k] for k in (*named, "supply_country") if k in body}  # the engine refuses what may not change
+    for k in ("delivery_date", "advance_payment_date"):  # null clears the date; left out, it stays
+        if k in data and data[k] is None:
+            data[k] = ""
     if "lines" in body:
         data["lines"] = _lines_in(body["lines"])
     inv = engine.edit_issued(L, body["id"], data, company=co, version=body["version"])

@@ -1381,41 +1381,40 @@ STALE_ISSUED = "Factura a fost modificată. Trebuie reîncărcată înainte de a
 UNSENT_ONLY = "Poate fi modificată doar o factură emisă care nu a ajuns în SPV."
 
 
-def edit_block(L: Ledger, invoice_id: str, company: str, credited: set | None = None) -> str | None:
-    """Why this issued invoice can no longer change, or None. ANAF holds no copy of it yet: no upload attempt other
-    than a rejected one, no sent message, no storno, no shop order and no collection depend on its content."""
-    row = L.db.execute("SELECT status FROM invoices WHERE id=? AND company=?", (invoice_id, company)).fetchone()
-    if not row or row["status"] != "issued":
-        return UNSENT_ONLY
-    sent = "SELECT 1 FROM invoice_sent_links l JOIN issued s ON s.message_id=l.message_id WHERE l.invoice_id=? AND "
-    checks = [
-        ("SELECT 1 FROM invoice_submissions WHERE invoice_id=? AND status!='rejected'", (invoice_id,), UNSENT_ONLY),
-        (sent + "s.upload_id IS NOT ?", (invoice_id, LOCAL), UNSENT_ONLY),
-        (sent + "s.status!='open'", (invoice_id,), "Factura este deja încasată sau marcată."),
-        (
-            "SELECT 1 FROM invoice_reversals WHERE ? IN (original_id,storno_id)",
-            (invoice_id,),
-            "Factura are o stornare.",
-        ),
-        ("SELECT 1 FROM invoice_refund_drafts WHERE original_id=?", (invoice_id,), "Factura are o stornare."),
-        ("SELECT 1 FROM commerce_orders WHERE draft_id=?", (invoice_id,), "Factura aparține unei comenzi din magazin."),
-        (
-            "SELECT 1 FROM invoice_sent_links l JOIN tx_link_items t ON t.item='issued ' || l.message_id "
-            "WHERE l.invoice_id=?",
-            (invoice_id,),
-            "Factura are o încasare asociată.",
-        ),
-    ]
-    reason = next((reason for sql, args, reason in checks if L.db.execute(sql, args).fetchone()), None)
-    if reason:
-        return reason
-    if credited is None:  # the issued list passes the credit links it read once for every invoice
-        from fiscalm.invoicing.issued import credit_links
+_SENT = (
+    "EXISTS (SELECT 1 FROM invoice_sent_links l JOIN issued s ON s.message_id=l.message_id WHERE l.invoice_id=i.id AND "
+)
+# Why an issued invoice can no longer change, first match wins: each is a fact ANAF, a collection, a storno or a shop
+# order already depends on. One statement for one invoice or a whole firm.
+EDIT_BLOCKS = f"""SELECT i.id, CASE
+    WHEN i.status!='issued' THEN '{UNSENT_ONLY}'
+    WHEN EXISTS (SELECT 1 FROM invoice_submissions WHERE invoice_id=i.id AND status!='rejected') THEN '{UNSENT_ONLY}'
+    WHEN {_SENT}s.upload_id IS NOT '{LOCAL}') THEN '{UNSENT_ONLY}'
+    WHEN {_SENT}s.status!='open') THEN 'Factura este deja încasată sau marcată.'
+    WHEN EXISTS (SELECT 1 FROM invoice_reversals WHERE i.id IN (original_id,storno_id)) THEN 'Factura are o stornare.'
+    WHEN EXISTS (SELECT 1 FROM invoice_refund_drafts WHERE original_id=i.id) THEN 'Factura are o stornare.'
+    WHEN EXISTS (SELECT 1 FROM commerce_orders WHERE draft_id=i.id) THEN 'Factura aparține unei comenzi din magazin.'
+    WHEN EXISTS (SELECT 1 FROM invoice_sent_links l JOIN tx_link_items t ON t.item='issued ' || l.message_id
+        WHERE l.invoice_id=i.id) THEN 'Factura are o încasare asociată.'
+    END AS reason FROM invoices i WHERE i.company=? AND i.status!='draft'"""
 
-        credited = set(credit_links(L, company).values())
-    if import_id("local", invoice_id) in credited:
-        return "Factura are o stornare."
-    return None
+
+def edit_blocks(L: Ledger, company: str, credited: set, invoice_id: str | None = None) -> dict[str, str | None]:
+    """{issued invoice id: why it can no longer change, or None} for the firm (or one invoice). `credited`: the local
+    rows an imported credit note resolves to (issued.credit_links)."""
+    sql, args = (EDIT_BLOCKS + " AND i.id=?", (company, invoice_id)) if invoice_id else (EDIT_BLOCKS, (company,))
+    return {
+        r["id"]: r["reason"] or ("Factura are o stornare." if import_id("local", r["id"]) in credited else None)
+        for r in L.db.execute(sql, args)
+    }
+
+
+def edit_block(L: Ledger, invoice_id: str, company: str) -> str | None:
+    """Why this issued invoice can no longer change, or None: ANAF holds no copy of it and nothing depends on it."""
+    from fiscalm.invoicing.issued import credit_links
+
+    credited = set(credit_links(L, company).values())
+    return edit_blocks(L, company, credited, invoice_id).get(invoice_id, UNSENT_ONLY)
 
 
 def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version: int | None) -> dict:

@@ -190,6 +190,24 @@ describe("Issued in fiscalm", () => {
     expect(within(screen.getByRole("dialog")).getByLabelText("Preț unitar, cu TVA")).toHaveValue("0.05");
   });
 
+  it("a save goes against the version the form opened on, even after a newer one is read", async () => {
+    const s = unsent();
+    const newer = unsent([{ ...line, unit_price: "200" }]);
+    newer.issued[0].edit!.version = 4;
+    let now = s;
+    const api = server({ state: () => json(now), onPost: () => json({ ok: false, message: "Factura a fost modificată.", state: (now = newer) }) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    await userEvent.type(d.getByLabelText("Mențiuni"), "A");
+    await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    await answer();
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Salvează factura" }));
+    await answer();
+    await waitFor(() => expect(api.posts()).toHaveLength(2));
+    expect(api.posts()[1].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "A" });
+  });
+
   it("an invoice SPV refused isn't owed: the list shows its total, the sheet says it won't be collected", async () => {
     const s = withLocal({ rejected: true, owed: "0.00", can_mark: false, can_upload: true,
       spv: { state: "rejected", errors: [], at: null } });

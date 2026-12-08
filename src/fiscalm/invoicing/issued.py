@@ -906,10 +906,10 @@ def natural_number(value: str) -> tuple:
     return tuple((1, int(p)) if p.isdigit() else (0, p) for p in re.split(r"(\d+)", value))
 
 
-def _edit_form(L: Ledger, inv: dict, co: str, credited: set) -> dict | None:
+def _edit_form(inv: dict, blocked: str | None) -> dict | None:
     """What an edit of an invoice SPV has no copy of starts from (`issued-edit`), or None when it can no longer change.
     `line_count`: every line; a page shows at most 50, and the app edits lines only when it has them all."""
-    if invoicing.edit_block(L, inv["id"], co, credited):
+    if blocked:
         return None
     d = inv["data"]
     keys = (
@@ -955,7 +955,7 @@ def merge_local_rows(
         "expiring",
     }
     submissions = invoice_spv.submissions(L, co)
-    credited_local = {mid for mid in credit_links(L, co).values() if mid}
+    blocks = invoicing.edit_blocks(L, co, {mid for mid in credit_links(L, co).values() if mid})
     days = invoice_spv.upload_after_days(L, co)
     manual = invoice_spv.manual_uploads(L, co) if days is not None else set()
     reversals: dict = {}
@@ -993,7 +993,7 @@ def merge_local_rows(
             and invoice_spv.scope(inv) != "not_required"
             and (not sub or sub["status"] == "rejected"),
             can_resolve=invoice_spv.can_resolve(sub, running=running),
-            edit=_edit_form(L, inv, co, credited_local),
+            edit=_edit_form(inv, blocks.get(sid, invoicing.UNSENT_ONLY)),
             pdf=True,
             storno_of=original,
             reversed_by=reversed_by,
