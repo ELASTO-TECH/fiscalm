@@ -1039,6 +1039,8 @@ OK = b'<header ExecutionStatus="0" index_incarcare="10001"/>'
 def test_the_sheet_offers_the_edit_until_the_invoice_reaches_spv(ready):
     L, iid = ready
     row = next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)
-    assert row["edit"] == dict(version=1, due_date=DATA["due_date"], notes="", lines=[DATA["lines"][0] | dict(exemption="")])
+    assert row["edit"] == dict(
+        version=1, due_date=DATA["due_date"], notes="", lines=[DATA["lines"][0] | dict(exemption="")]
+    )
     spv.upload(L, iid, lambda *_: OK, company="NORD")
     assert next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)["edit"] is None

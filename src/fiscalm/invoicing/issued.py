@@ -912,7 +912,9 @@ def _edit_form(L: Ledger, inv: dict, co: str) -> dict | None:
         return None
     d = inv["data"]
     keys = ("description", "quantity", "unit", "unit_price", "vat_category", "vat_rate", "product_id")
-    lines = [{k: row[k] for k in keys if k in row} | {"exemption": row.get("exemption_reason", "")} for row in inv["lines"]]
+    lines = [
+        {k: row[k] for k in keys if k in row} | {"exemption": row.get("exemption_reason", "")} for row in inv["lines"]
+    ]
     return dict(version=inv["version"], due_date=d["due_date"], notes=d.get("notes", ""), lines=lines)
 
 
