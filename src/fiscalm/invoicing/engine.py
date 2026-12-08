@@ -1381,7 +1381,7 @@ STALE_ISSUED = "Factura a fost modificată. Trebuie reîncărcată înainte de a
 UNSENT_ONLY = "Poate fi modificată doar o factură emisă care nu a ajuns în SPV."
 
 
-def edit_block(L: Ledger, invoice_id: str, company: str) -> str | None:
+def edit_block(L: Ledger, invoice_id: str, company: str, credited: set | None = None) -> str | None:
     """Why this issued invoice can no longer change, or None. ANAF holds no copy of it yet: no upload attempt other
     than a rejected one, no sent message, no storno, no shop order and no collection depend on its content."""
     row = L.db.execute("SELECT status FROM invoices WHERE id=? AND company=?", (invoice_id, company)).fetchone()
@@ -1409,9 +1409,11 @@ def edit_block(L: Ledger, invoice_id: str, company: str) -> str | None:
     reason = next((reason for sql, args, reason in checks if L.db.execute(sql, args).fetchone()), None)
     if reason:
         return reason
-    from fiscalm.invoicing.issued import credit_links
+    if credited is None:  # the issued list passes the credit links it read once for every invoice
+        from fiscalm.invoicing.issued import credit_links
 
-    if import_id("local", invoice_id) in credit_links(L, company).values():
+        credited = set(credit_links(L, company).values())
+    if import_id("local", invoice_id) in credited:
         return "Factura are o stornare."
     return None
 
@@ -1422,9 +1424,9 @@ def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version
     it stay as at issue. The local collectable record follows the new XML. Refuses a stale version."""
     _identifier(invoice_id)
     _version(version)
-    if not isinstance(data, dict) or not isinstance(data.get("lines"), list):
+    if not isinstance(data, dict) or not isinstance(data.get("lines", []), list):
         raise InvoiceError("Lipsesc liniile facturii.")
-    if any(isinstance(row, dict) and "net" in row for row in data["lines"]):
+    if any(isinstance(row, dict) and "net" in row for row in data.get("lines", [])):
         raise InvoiceError("Sumele nete sunt calculate automat.")
     with L.tx() as db:
         db.execute("UPDATE invoices SET status=status WHERE id=? AND company=?", (invoice_id, company))
@@ -1435,6 +1437,9 @@ def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version
         if old["version"] != version:
             raise DraftConflict("stale_draft", STALE_ISSUED)
         frozen = old["data"]
+        # What the edit leaves out stays as issued: lines (with their price mode), delivery and advance fields.
+        kept = ("due_date", "notes", "delivery_date", "advance_invoice", "advance_payment_date")
+        data = {k: frozen[k] for k in kept if k in frozen} | {"lines": old["lines"]} | data
         fixed = {
             k: frozen[k]
             for k in ("issue_date", "currency", "exchange_rate", "exchange_date", "supply_country")

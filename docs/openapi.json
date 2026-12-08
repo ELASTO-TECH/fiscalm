@@ -6884,10 +6884,7 @@
                 },
                 "required": [
                   "id",
-                  "version",
-                  "due_date",
-                  "notes",
-                  "lines"
+                  "version"
                 ],
                 "additionalProperties": false
               }

@@ -218,7 +218,7 @@ export type Issued = SalesOrderFields & {
     upload_on?: string | null };
   can_storno?: boolean;
   /** Not in SPV (never sent, or rejected): what an issued-edit starts from; null once it can no longer change. */
-  edit?: { version: number; due_date: string; notes: string; lines: InvoiceLine[] } | null;
+  edit?: { version: number; due_date: string; notes: string; lines: InvoiceLine[]; line_count: number } | null;
   can_upload?: boolean;
   pdf?: boolean;
   storno_of?: string | null;

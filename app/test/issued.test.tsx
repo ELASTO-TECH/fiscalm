@@ -140,12 +140,16 @@ describe("Issued in fiscalm", () => {
     expect((await screen.findByText(s.issued[0].client)).closest(".row")).toHaveTextContent("Respinsă de ANAF");
   });
 
-  it("an invoice not yet in SPV changes in place: its note, due date and lines, under the version the engine gave", async () => {
-    const line = { description: "Consultanță", quantity: "1", unit: "C62", unit_price: "100", vat_category: "S", vat_rate: "21", exemption: "" };
-    const s = withLocal({ spv: { state: "none", errors: [], at: null }, edit: { version: 3, due_date: "2026-11-30", notes: "", lines: [line] } });
+  const line = { description: "Consultanță", quantity: "1", unit: "C62", unit_price: "100", vat_category: "S", vat_rate: "21", exemption: "" };
+  const unsent = (lines = [line], line_count = lines.length) =>
+    withLocal({ spv: { state: "none", errors: [], at: null }, edit: { version: 3, due_date: "2026-11-30", notes: "", lines, line_count } });
+
+  it("an invoice not yet in SPV changes in place: a changed line goes with the version the engine gave", async () => {
+    const s = unsent();
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Factura a fost modificată.", state: s }) });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    expect(d.getByLabelText("Descriere")).toHaveFocus();
     await userEvent.type(d.getByLabelText("Mențiuni"), "Plătit din proiect");
     await userEvent.clear(d.getByLabelText("Preț unitar, fără TVA"));
     await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150");
@@ -154,6 +158,36 @@ describe("Issued in fiscalm", () => {
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/issued-edit", method: "POST", body: { co: "NORD", id: "inv-1", version: 3,
       due_date: "2026-11-30", notes: "Plătit din proiect", lines: [{ ...line, unit_price: "150" }] } });
+  });
+
+  it.each([["a note alone", [line], 1], ["an invoice with more lines than the sheet holds", [line], 51]] as const)(
+    "%s sends no lines, so the engine keeps them as issued", async (_, lines, count) => {
+    const s = unsent([...lines], count);
+    const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Factura a fost modificată.", state: s }) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    if (count > 1) expect(d.queryByLabelText("Descriere")).toBeNull();
+    await userEvent.type(d.getByLabelText("Mențiuni"), "Notă");
+    await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    await answer();
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "Notă" });
+  });
+
+  it("a line priced with VAT is edited with VAT; a refusal keeps what was typed", async () => {
+    const gross = { ...line, unit_price: "0.024793388430", gross_unit_price: "0.03" };
+    const s = unsent([gross]);
+    const api = server({ state: () => json(s), onPost: () => json({ ok: false, message: "Factura a fost modificată. Trebuie reîncărcată înainte de a continua.", state: s }) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    await userEvent.clear(d.getByLabelText("Preț unitar, cu TVA"));
+    await userEvent.type(d.getByLabelText("Preț unitar, cu TVA"), "0.05");
+    await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    await answer();
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    expect(api.posts()[0].body).toMatchObject({ lines: [{ ...gross, gross_unit_price: "0.05" }] });
+    expect(await screen.findByText(/Trebuie reîncărcată/)).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByLabelText("Preț unitar, cu TVA")).toHaveValue("0.05");
   });
 
   it("an invoice SPV refused isn't owed: the list shows its total, the sheet says it won't be collected", async () => {

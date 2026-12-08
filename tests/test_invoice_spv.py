@@ -1012,7 +1012,7 @@ def test_a_foreign_currency_invoice_keeps_the_tax_date_its_bnr_rate_belongs_to(r
     confirm_rate(L, iid)
     i.issue(L, iid, "2026-10-31", company="NORD", version=1)
     with pytest.raises(i.InvoiceError, match="data exigibilității"):
-        edit(L, iid, currency="EUR")  # no delivery date now: the tax date moves to the issue date
+        edit(L, iid, currency="EUR", delivery_date="")  # no delivery date now: the tax date moves to the issue date
 
 
 def test_an_edit_racing_an_upload_on_another_connection_never_leaves_spv_with_other_content(ready):
@@ -1040,7 +1040,23 @@ def test_the_sheet_offers_the_edit_until_the_invoice_reaches_spv(ready):
     L, iid = ready
     row = next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)
     assert row["edit"] == dict(
-        version=1, due_date=DATA["due_date"], notes="", lines=[DATA["lines"][0] | dict(exemption="")]
+        version=1, due_date=DATA["due_date"], notes="", lines=[DATA["lines"][0] | dict(exemption="")], line_count=1
     )
     spv.upload(L, iid, lambda *_: OK, company="NORD")
     assert next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)["edit"] is None
+
+
+def test_a_note_alone_keeps_lines_prices_delivery_and_advance_as_issued(ready, setup_invoice):
+    L, _ = ready
+    gross = DATA["lines"][0] | dict(unit_price="0", gross_unit_price="0.03")
+    data = DATA | dict(
+        lines=[gross], delivery_date="2026-10-20", advance_invoice=True, advance_payment_date="2026-10-15"
+    )
+    iid = draft(setup_invoice, data)
+    i.issue(L, iid, "2026-10-31", company="NORD", version=1)
+    before = i.invoice(L, iid, company="NORD")
+    result = invoicing_api.act(L, "issued-edit", "NORD", dict(id=iid, version=1, notes="Doar o mențiune"))
+    assert result["ok"], result
+    after = i.invoice(L, iid, company="NORD")
+    assert after["lines"] == before["lines"] and after["data"]["notes"] == "Doar o mențiune"
+    assert after["data"] == before["data"] | dict(notes="Doar o mențiune")
