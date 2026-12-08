@@ -147,8 +147,8 @@ describe("Issued in fiscalm", () => {
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
     await userEvent.type(d.getByLabelText("Mențiuni"), "Plătit din proiect");
-    await userEvent.clear(d.getByLabelText("Preț unitar, linia 1"));
-    await userEvent.type(d.getByLabelText("Preț unitar, linia 1"), "150");
+    await userEvent.clear(d.getByLabelText("Preț unitar, fără TVA"));
+    await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150");
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
     expect(await answer()).toBe("Modifici factura NRD 0044? Numărul și data emiterii rămân aceleași.");
     await waitFor(() => expect(api.posts()).toHaveLength(1));

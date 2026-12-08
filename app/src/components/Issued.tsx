@@ -213,13 +213,19 @@ function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<
       <p className={`${noteLeftStyle} mb-3!`}>Factura nu a ajuns în SPV, așa că o poți modifica. Numărul și data emiterii rămân.</p>
       {lines.map((l, i) => (
         <fieldset key={i} className="mb-3">
-          <Label htmlFor={`edit-l${i}-d`}>Linia {i + 1}</Label>
+          <Label htmlFor={`edit-l${i}-d`}>Linia {i + 1}, descriere</Label>
           <Input id={`edit-l${i}-d`} value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} autoComplete="off" />
           <div className="grid grid-cols-2 gap-2">
-            <Input aria-label={`Cantitate, linia ${i + 1}`} value={l.quantity} inputMode="decimal" autoComplete="off"
-              onChange={(e) => setLine(i, { quantity: e.target.value })} />
-            <Input aria-label={`Preț unitar, linia ${i + 1}`} value={l.unit_price} inputMode="decimal" autoComplete="off"
-              onChange={(e) => setLine(i, { unit_price: e.target.value })} />
+            <div>
+              <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
+              <Input id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
+                onChange={(e) => setLine(i, { quantity: e.target.value })} />
+            </div>
+            <div>
+              <Label htmlFor={`edit-l${i}-p`}>Preț unitar, fără TVA</Label>
+              <Input id={`edit-l${i}-p`} value={l.unit_price} inputMode="decimal" autoComplete="off"
+                onChange={(e) => setLine(i, { unit_price: e.target.value })} />
+            </div>
           </div>
         </fieldset>
       ))}
