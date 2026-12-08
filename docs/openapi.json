@@ -11216,6 +11216,13 @@
           "cod_at_courier": {
             "type": "boolean"
           },
+          "edit": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note and lines an issued-edit starts from. Null once it can no longer change."
+          },
           "origin": {
             "enum": [
               "fiscalm",
@@ -11334,6 +11341,7 @@
           "order_number",
           "awb",
           "cod_at_courier",
+          "edit",
           "origin",
           "local_id",
           "storno_of",
@@ -13513,6 +13521,13 @@
                 "cod_at_courier": {
                   "type": "boolean"
                 },
+                "edit": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note and lines an issued-edit starts from. Null once it can no longer change."
+                },
                 "origin": {
                   "enum": [
                     "fiscalm",
@@ -13610,6 +13625,7 @@
                 "order_number",
                 "awb",
                 "cod_at_courier",
+                "edit",
                 "origin",
                 "local_id",
                 "storno_of",
@@ -17062,6 +17078,13 @@
                     "cod_at_courier": {
                       "type": "boolean"
                     },
+                    "edit": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note and lines an issued-edit starts from. Null once it can no longer change."
+                    },
                     "origin": {
                       "enum": [
                         "fiscalm",
@@ -17159,6 +17182,7 @@
                     "order_number",
                     "awb",
                     "cod_at_courier",
+                    "edit",
                     "origin",
                     "local_id",
                     "storno_of",
@@ -18703,6 +18727,13 @@
                             "cod_at_courier": {
                               "type": "boolean"
                             },
+                            "edit": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note and lines an issued-edit starts from. Null once it can no longer change."
+                            },
                             "origin": {
                               "enum": [
                                 "fiscalm",
@@ -18800,6 +18831,7 @@
                             "order_number",
                             "awb",
                             "cod_at_courier",
+                            "edit",
                             "origin",
                             "local_id",
                             "storno_of",
@@ -21726,6 +21758,13 @@
                         "cod_at_courier": {
                           "type": "boolean"
                         },
+                        "edit": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note and lines an issued-edit starts from. Null once it can no longer change."
+                        },
                         "origin": {
                           "enum": [
                             "fiscalm",
@@ -21823,6 +21862,7 @@
                         "order_number",
                         "awb",
                         "cod_at_courier",
+                        "edit",
                         "origin",
                         "local_id",
                         "storno_of",

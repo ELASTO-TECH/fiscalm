@@ -140,6 +140,22 @@ describe("Issued in fiscalm", () => {
     expect((await screen.findByText(s.issued[0].client)).closest(".row")).toHaveTextContent("Respinsă de ANAF");
   });
 
+  it("an invoice not yet in SPV changes in place: its note, due date and lines, under the version the engine gave", async () => {
+    const line = { description: "Consultanță", quantity: "1", unit: "C62", unit_price: "100", vat_category: "S", vat_rate: "21", exemption: "" };
+    const s = withLocal({ spv: { state: "none", errors: [], at: null }, edit: { version: 3, due_date: "2026-11-30", notes: "", lines: [line] } });
+    const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Factura a fost modificată.", state: s }) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    await userEvent.type(d.getByLabelText("Mențiuni"), "Plătit din proiect");
+    await userEvent.clear(d.getByLabelText("Preț unitar, linia 1"));
+    await userEvent.type(d.getByLabelText("Preț unitar, linia 1"), "150");
+    await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    expect(await answer()).toBe("Modifici factura NRD 0044? Numărul și data emiterii rămân aceleași.");
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/issued-edit", method: "POST", body: { co: "NORD", id: "inv-1", version: 3,
+      due_date: "2026-11-30", notes: "Plătit din proiect", lines: [{ ...line, unit_price: "150" }] } });
+  });
+
   it("an invoice SPV refused isn't owed: the list shows its total, the sheet says it won't be collected", async () => {
     const s = withLocal({ rejected: true, owed: "0.00", can_mark: false, can_upload: true,
       spv: { state: "rejected", errors: [], at: null } });
