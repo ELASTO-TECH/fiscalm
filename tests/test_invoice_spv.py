@@ -956,6 +956,13 @@ def test_the_client_stays_as_issued_so_spv_scope_and_credit_notes_do_not_move(re
     assert edit(L, iid)["data"]["client"] == before
 
 
+def test_an_edit_that_leaves_out_the_place_of_supply_keeps_the_one_issued(ready, setup_invoice):
+    L, _ = ready
+    iid = draft(setup_invoice, DATA | dict(supply_country="DE"))
+    i.issue(L, iid, "2026-10-31", company="NORD", version=1)
+    assert edit(L, iid)["data"]["supply_country"] == "DE"
+
+
 def test_an_invoice_anaf_rejected_can_be_fixed_and_sent_again(ready):
     L, iid = ready
     calls = []

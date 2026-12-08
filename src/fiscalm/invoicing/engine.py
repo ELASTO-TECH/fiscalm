@@ -1444,7 +1444,7 @@ def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version
             raise InvoiceError("Data emiterii nu se schimbă.")
         if data.get("currency", frozen["currency"]) != frozen["currency"]:
             raise InvoiceError("Moneda nu se schimbă.")
-        if data.get("supply_country", "RO") != frozen.get("supply_country", "RO"):
+        if "supply_country" in data and data["supply_country"] != frozen.get("supply_country", "RO"):
             raise InvoiceError("Locul livrării nu se schimbă.")
         _fields(
             {k: v for k, v in data.items() if k != "lines"},
