@@ -40,6 +40,7 @@ from fiscalm.bank import catalogue as banks, statements
 from fiscalm.efactura import inbox as efactura
 from fiscalm.ledger import Ledger, finance_home, now
 from fiscalm.mail import imap as imapread, reader
+from fiscalm.payments import orders
 from fiscalm.pdftext import PDFTOTEXT, _preview_limits, first_page_png
 from fiscalm.settlements import upload as settlement_upload
 from fiscalm.storage import read_file
@@ -517,10 +518,16 @@ def sender_firm(L: Ledger, address: str) -> tuple[bool, str | None]:
     return (r is not None, r["company"] if r else None)
 
 
+def is_op(att: imapread.Attachment) -> bool:
+    """A treasury payment order by its content, whatever the file is called."""
+    return att.kind == "pdf" and orders.is_op(pdf_text(att.data) or "")
+
+
 def known(L: Ledger, msg: imapread.Message) -> tuple[str, list[imapread.Attachment], list[str] | None] | None:
     """Mail that isn't a supplier's: ("own", [], None) for the install's own addresses; ("statement", PDFs, None) from
-    a current account's bank (a BT-style bank: only its "allmerge" PDFs, imported together); ("op", PDFs named op…,
-    the sender's firms) from a firm's accountant. None for any other sender. Exact addresses only."""
+    a current account's bank (a BT-style bank: only its "allmerge" PDFs, imported together); ("op", the PDFs that are
+    payment orders by content, the sender's firms) from a firm's accountant. None for any other sender. Exact
+    addresses only."""
     address = msg.address
     if not address:
         return None
@@ -533,7 +540,7 @@ def known(L: Ledger, msg: imapread.Message) -> tuple[str, list[imapread.Attachme
             pdfs = [a for a in pdfs if "allmerge" in a.name.lower()]
         return "statement", pdfs, None
     firms = [co for co in companies.all(L) if address in {s.lower() for s in accountant.settings(L, co)["senders"]}]
-    return ("op", [a for a in pdfs if a.name.lower().startswith("op")], firms) if firms else None
+    return ("op", [a for a in pdfs if is_op(a)], firms) if firms else None
 
 
 OUTSIDE_SCOPE = "Firm outside inbox scope"
@@ -572,10 +579,16 @@ def _ingest_known(
         results = _scoped_statements(L, paths, account) if paths else []
     else:
         results = []
-        for path in paths:
+        for att, path in zip(files, paths, strict=True):
             with L.tx():
                 allowed = account_firms(L, account)
-                results.append(recon.ingest_op(L, path, [co for co in (firms or []) if co in allowed]))
+                got = recon.ingest_op(L, path, [co for co in (firms or []) if co in allowed])
+            if got.get("code") == "outside_scope" and got["company"] in allowed:
+                # A valid order for a firm whose accountant this sender is not: a person confirms it in Sarcini.
+                doc = Doc("pdf", firms=[got["company"]], totals=[(got["amount"], "RON")], supplier=got["payee"])
+                ask_user(L, msg, att, doc, Outcome("asked", reason="op-sender", choices=[got["company"]]))
+                got = {k: v for k, v in got.items() if k != "code"} | {"status": "asked"}
+            results.append(got)
     for att, path in zip(files, paths, strict=True):
         if any(r.get("code") == "outside_scope" and str(path) in r["file"].split(", ") for r in results):
             ask_user(L, msg, att, Doc("pdf"), Outcome("asked", reason="outside-scope", choices=[]))
@@ -988,13 +1001,24 @@ def scoped_outcome(L: Ledger, account: str, doc: Doc, out: Outcome) -> Outcome:
     return out
 
 
+def _strangers_ops(L: Ledger, msg: imapread.Message) -> tuple[str, imapread.Message]:
+    """A payment order from a sender not saved as the firm's accountant is never imported on its own and never dropped:
+    it waits in Sarcini. Returns what happened to them and the message without them."""
+    op = [is_op(a) for a in msg.attachments]
+    ops = [a for a, o in zip(msg.attachments, op, strict=True) if o]
+    seen = _ingest_known(L, "op", ops, [], account=msg.account, msg=msg) if ops else ""
+    return seen, replace(msg, attachments=tuple(a for a, o in zip(msg.attachments, op, strict=True) if not o))
+
+
 def handle(L: Ledger, msg: imapread.Message, *, ask=None) -> str:
     """Judge every attachment of one message; returns what happened, e.g. "filed:1,not-invoice:1"."""
     other = known(L, msg)
     if other:
         return "elsewhere" if other[0] == "own" else _ingest_known(L, *other, account=msg.account, msg=msg)
+    ops_seen, msg = _strangers_ops(L, msg)
     # Tables from a sender a person named are settlement reports; the message's PDFs and XMLs are still read below.
     reports = settlement_upload.from_mail(L, msg.address, msg.tables, lambda: account_firms(L, msg.account))
+    reports = ",".join(filter(None, (reports, ops_seen)))
     if not msg.attachments:
         return reports or "no-documents"
     counts: dict[str, int] = {}
@@ -1089,6 +1113,8 @@ def answer(
     data = json.loads(q["data"])
     if who != "none" and who not in offered(data, account_firms(L, q["account"])):
         raise AnswerError("Firma nu este una dintre cele propuse pentru acest document.")
+    if data["reason"] == "op-sender":
+        return _answer_op(L, q, who, by)
     picked = None
     if who != "none":
         totals = [tuple(t) for t in data["totals"]]
@@ -1133,6 +1159,32 @@ def answer(
     if who == "none":
         return {"status": "not-invoice"}
     return {"status": "filed" if filed else "duplicate", "company": who}
+
+
+def _answer_op(L: Ledger, q, who: str, by: str | None) -> dict:
+    """A person answers about a payment order from a sender that is not the firm's accountant: "none" leaves it out;
+    a firm imports it as the accountant's would be (to pay, paid only when a statement shows it), and only when its
+    payer is still that firm. Never a sender rule: an OP says nothing about the sender's invoices."""
+    path = None
+    if who != "none":
+        raw = _pending_file(q)
+        if raw is None:
+            raise AnswerError("Documentul nu mai poate fi citit. Se găsește în contul de e-mail, după subiect.")
+        path = _store(("inbox", "mail"), q["sha"], "pdf", raw)
+    with L.tx(immediate=True) as db:
+        if who != "none" and who not in account_firms(L, q["account"]):
+            raise AnswerError("Firma nu este inclusă în contul de e-mail.")
+        done = db.execute(
+            "UPDATE mail_questions SET answered_at=?, answer=? WHERE sha=? AND answered_at IS NULL",
+            (now(), json.dumps({"who": who, "total": None, "by": by}), q["sha"]),
+        ).rowcount
+        if not done:
+            raise AnswerError("Documentul nu mai așteaptă un răspuns.")
+        got = recon.ingest_op(L, path, [who]) if path else {"status": "ignored"}
+        if got["status"] not in ("added", "duplicate", "ignored"):
+            raise AnswerError("Ordinul de plată nu poate fi importat pentru această firmă.")
+    _drop(Path(q["path"]))
+    return {"status": f"op-{got['status']}"} | ({"company": who} if path else {})
 
 
 def pending_file(L: Ledger, sha: str) -> tuple[str, bytes] | None:
@@ -1204,6 +1256,13 @@ def recheck(L: Ledger) -> int:
     n = 0
     for q in questions(L):
         data = q["data"]
+        if data["reason"] == "op-sender":  # its sender has since been named the firm's accountant: imported now
+            ops_firm = data["companies"][0] if data["companies"] else ""
+            if ops_firm and q["address"] in accountant.settings(L, ops_firm)["senders"]:
+                with contextlib.suppress(AnswerError):
+                    answer(L, q["sha"], ops_firm, by="sender")
+                    n += 1
+            continue
         known, co = sender_firm(L, q["address"] or "")
         if not known or len(data["totals"]) != 1:
             continue

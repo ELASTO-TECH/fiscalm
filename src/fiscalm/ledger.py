@@ -1394,14 +1394,19 @@ class Ledger:
         with self.tx() as db:
             return self._insert_payment(db, item, status, note)
 
+    def has_payment(self, item) -> bool:
+        """Same OP re-sent as a different file: same item_id. Also the same file (source sha)."""
+        return (
+            self.db.execute(
+                "SELECT 1 FROM payments WHERE item_id=? OR (source_sha=? AND source_sha!='')",
+                (item.item_id, item.source_sha),
+            ).fetchone()
+            is not None
+        )
+
     def _insert_payment(self, db, item, status: str, note: str, origin: str | None = None) -> bool:
         d = item.to_dict()
-        # Same OP re-sent as a different file: same item_id -> dedupe. Also dedupe on source sha.
-        dup = db.execute(
-            "SELECT 1 FROM payments WHERE item_id=? OR (source_sha=? AND source_sha!='')",
-            (d["item_id"], d["source_sha"]),
-        ).fetchone()
-        if dup:
+        if self.has_payment(item):
             return False
         db.execute(
             """INSERT INTO payments(item_id,company,kind,month,payee_name,payee_iban,payee_bic,

@@ -726,6 +726,12 @@ def mail_answer(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
         same = " Regula se aplică documentelor viitoare de la acest expeditor." if ctx.get("remember") == "1" else ""
         if done["status"] == "not-invoice":
             out = _res(True, "Documentul a fost marcat: nu este factură. Nu intră în dosar." + same)
+        elif done["status"] == "op-ignored":
+            out = _res(True, "Ordinul de plată nu a fost importat.")
+        elif done["status"] in ("op-added", "op-duplicate"):
+            name = companies.all(L)[who].name
+            was = "a fost importat" if done["status"] == "op-added" else "era deja importat"
+            out = _res(True, f"Ordinul de plată {was} la firma {name}.")
         else:
             name = companies.all(L)[who].name
             out = _res(

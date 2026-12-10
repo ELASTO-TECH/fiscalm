@@ -42,7 +42,10 @@ expired delta token starts again from the last 30 days. No mailbox state changes
 when its bytes are a PDF (`%PDF-`) or a UBL Invoice (XML, parsed with DTDs refused). Mails from the install's
 own addresses are skipped; a current account's bank statement (a BT-style bank: its "allmerge" PDFs, imported
 together; one that holds only some of the firm's accounts at that bank is imported and the rest are still to come) and a firm's
-accountant's OPs (PDFs named op…) go to statement and payment-order intake instead. Payment-confirmation mails are
+accountant's OPs (PDFs that are payment orders by their content, whatever their name) go to statement and
+payment-order intake instead. An OP from any other address, or for a firm that address is not the accountant of, is
+never imported on its own and never dropped: it waits in Sarcini (Importă ordinul de plată / Nu îl importa), and is
+imported on the next run once its address is saved in Setări › Contabil for the OP's firm. Payment-confirmation mails are
 found by an IMAP search of the same folders; Microsoft payment-proof search is not yet supported (#637). No Sent-folder scan or draft write is performed. A PDF counts as an invoice when its text carries a fiscal document title (factură, invoice, receipt,
 Rechnung, facture, …) and a total. A title word inside the document's own statement that it is no invoice ("Aceasta nu
 este o factură fiscală", "This is not a tax invoice") does not count: a summary that says so and carries no other title
