@@ -1,11 +1,11 @@
 "use client";
-import { Anchor, Button, Input, Label, Form, Actions, Panel, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
+import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
 // An invoice issued in fiscalm, in its sheet: where it stands in SPV, its files, sending it again, storno.
 // What can be done comes from the engine (can_upload, can_resolve, can_storno); the app only shows it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getDetail, invoiceFile, postInvoicing, type InvoicingOp } from "@/lib/api";
 import { dayMonth, type Tone } from "@/lib/format";
-import type { InvoicingResult, Issued, SpvState } from "@/lib/types";
+import type { InvoiceLine, InvoicingResult, Issued, SpvState } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import type { Ask } from "./Confirm";
 import { findIssued } from "./derive";
@@ -151,6 +151,7 @@ export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean })
           <span className={rowTextStyle}><b>XML e-Factura</b><small>Descarcă</small></span>
         </a>
       </Panel> : null}
+      {allowed && r.edit ? <EditUnsent key={id} r={r} id={id} edit={r.edit} /> : null}
       {allowed && r.can_storno ? <Storno r={r} id={id} /> : null}
     </>
   );
@@ -180,6 +181,94 @@ function Resolve({ id, anaf }: { id: string; anaf: boolean }) {
           onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: null },
             { text: "Ai verificat că factura nu apare în SPV? O marchezi ca netrimisă și o poți trimite din nou.", yes: "Marchează ca netrimisă" })}>Marchează ca netrimisă</Button>
       </Actions>
+    </Form>
+  );
+}
+
+/** An invoice SPV has no copy of yet (never sent, or rejected) changes in place: its note, due date and lines' text,
+ * quantity and price (with VAT for a line priced that way). Lines go only when one changed, and only when the sheet has
+ * them all; what isn't sent the engine keeps as issued, as it keeps number, issue date, client, VAT and currency. */
+function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<Issued["edit"]> }) {
+  const { busy } = useApp();
+  const send = useSend();
+  const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState(edit.notes);
+  const [due, setDue] = useState(edit.due_date);
+  const [lines, setLines] = useState<InvoiceLine[]>(edit.lines);
+  const [sending, setSending] = useState(false);
+  // The version and lines the form opened on: a save always goes against them, so a newer version read meanwhile is
+  // refused as stale (reopen to start from it), never overwritten with lines typed over an older one.
+  const [base, setBase] = useState(edit);
+  const opener = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open) first.current?.focus();
+    else if (wasOpen.current) opener.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  const allLines = base.lines.length === base.line_count;
+  const changed = JSON.stringify(lines) !== JSON.stringify(base.lines);
+  const setLine = (i: number, patch: Partial<InvoiceLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const price = (l: InvoiceLine) => l.gross_unit_price ?? l.unit_price;
+  const complete = !!due && lines.every((l) => l.description.trim() && l.quantity.trim() && price(l).trim());
+  const start = () => { // what the engine holds now, not what was typed before a cancel
+    setBase(edit);
+    setNotes(edit.notes);
+    setDue(edit.due_date);
+    setLines(edit.lines);
+    setOpen(true);
+  };
+  const submit = async () => {
+    setSending(true);
+    try {
+      const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
+        { text: `Modifici factura ${r.number}? Numărul și data emiterii rămân aceleași.`, yes: "Salvează factura" });
+      if (res?.ok) setOpen(false); // refused: what was typed stays, to fix or save again
+    } finally {
+      setSending(false);
+    }
+  };
+  if (!open) {
+    return (
+      <Actions>
+        <Button ref={opener} type="button" className="btn" onClick={start}>Modifică factura</Button>
+      </Actions>
+    );
+  }
+  return (
+    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
+      <fieldset disabled={sending || busy}>
+        <p className={`${noteLeftStyle} mb-3!`}>Factura nu a ajuns în SPV, așa că o poți modifica. Numărul și data emiterii rămân.</p>
+        {allLines ? lines.map((l, i) => (
+          <fieldset key={i} className="mb-3">
+            <legend className="font-semibold">Linia {i + 1}</legend>
+            <Label htmlFor={`edit-l${i}-d`}>Descriere</Label>
+            <Input id={`edit-l${i}-d`} ref={i === 0 ? first : undefined} value={l.description} autoComplete="off"
+              onChange={(e) => setLine(i, { description: e.target.value })} />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
+                <Input id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
+                  onChange={(e) => setLine(i, { quantity: e.target.value })} />
+              </div>
+              <div>
+                <Label htmlFor={`edit-l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț unitar, cu TVA" : "Preț unitar, fără TVA"}</Label>
+                <Input id={`edit-l${i}-p`} value={price(l)} inputMode="decimal" autoComplete="off"
+                  onChange={(e) => setLine(i, l.gross_unit_price !== undefined ? { gross_unit_price: e.target.value } : { unit_price: e.target.value })} />
+              </div>
+            </div>
+          </fieldset>
+        )) : <p className={noteLeftStyle}>Factura are {base.line_count} linii; aici se modifică doar scadența și mențiunile.</p>}
+        <Label htmlFor="edit-due">Scadența</Label>
+        <Input id="edit-due" ref={allLines ? undefined : first} type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+        <Label htmlFor="edit-notes">Mențiuni</Label>
+        <Textarea id="edit-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} rows={3} />
+        <Actions>
+          <Button type="button" className="btn" disabled={!complete} onClick={submit}>Salvează factura</Button>
+          <Button type="button" className="btn g" onClick={() => setOpen(false)}>Renunță</Button>
+        </Actions>
+      </fieldset>
     </Form>
   );
 }

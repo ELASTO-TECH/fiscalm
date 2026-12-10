@@ -29,7 +29,7 @@ from fiscalm.bank.intake import (
     statement_ibans,
 )
 from fiscalm.efactura import inbox as efactura
-from fiscalm.ledger import INVOICE_READING, Ledger, finance_home
+from fiscalm.ledger import INVOICE_READING, Ledger, finance_home, invoice_copy
 from fiscalm.payments.orders import parse_payment_pdf
 from fiscalm.pdftext import pdf_text, sha256
 from fiscalm.storage import read_file
@@ -145,17 +145,26 @@ def ingest_op(ledger: Ledger, path: Path, allowed_companies: list[str] | None = 
     """A mailed OP may name only a firm configured for its sender, before any ledger write."""
     try:
         res = parse_payment_pdf(path)
-    except RuntimeError:  # a damaged or oversized PDF: this file is refused, the others of the call still run
+    except (
+        RuntimeError,
+        ValueError,
+    ):  # a damaged PDF or an impossible date: this file is refused, the others still run
         return {"file": str(path), "status": "refused", "errors": ["Cannot read the PDF; check the file"]}
     if not res.ok:
         return {"file": str(path), "status": "refused", "errors": res.errors}
     item = res.item
+    if ledger.has_payment(item):  # already imported, whoever sends it again
+        return {"file": str(path), "status": "duplicate", "item_id": item.item_id, "company": item.company}
     if allowed_companies is not None and item.company not in allowed_companies:
         return {
             "file": str(path),
             "status": "refused",
             "code": "outside_scope",
             "errors": ["OP payer is not a firm configured for this sender"],
+            "company": item.company,
+            "item_id": item.item_id,
+            "amount": f"{item.amount:.2f}",
+            "payee": item.payee_name,
         }
     # Paid only when a statement shows it; the issue date proves nothing.
     added = ledger.add_payment(item, status="pending", note="")
@@ -527,6 +536,7 @@ def _receipts(ledger: Ledger, company: str):
     read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits)."""
     rows = ledger.documents(company=company, kind="receipt", joined=True)
     out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
+    out = [d for d in out if not invoice_copy(d)]  # the invoice explains its debit, never its copy
     off = ledger.receipts_off_debits(company)
     paid: dict[str, dict] = {}  # an invoice whose receipt joined it (same_invoice): the receipt's date and card
     for r in rows:
@@ -662,6 +672,7 @@ def month_view(ledger: Ledger, company: str, month: str, rows: list[dict], parse
             "direction": t["direction"],
             "orig": f"{t['orig']['amount']} {t['orig']['currency']}" if t["orig"] else "",
             "awaiting": bool(t["awaiting"]),
+            "bank_says": t.get("bank_says"),  # the bank's own fee or interest: to label, never a missing document
         }
         if t["explanation"]:
             view["matched"].append(row | {"doc": t["explanation_text"]})

@@ -217,7 +217,7 @@ describe("Rapoarte", () => {
     expect(advance).toHaveTextContent("Avans de trezorerie, 10 sep");
     expect(advance).toHaveTextContent("500,00 lei");
     // preparing doesn't wait for the open debits: their count links to them, next to the one action
-    expect(screen.getByRole("button", { name: "Descarcă dosarul" }).previousElementSibling).toHaveTextContent("2 tranzacții fără document");
+    expect(screen.getByRole("button", { name: "Descarcă dosarul" }).previousElementSibling).toHaveTextContent("2 plăți fără document, 1.373,45 lei");
     await userEvent.click(screen.getByRole("button", { name: "Descarcă dosarul" }));
     expect(document.querySelector(".ask")).toBeNull(); // preparing asks nothing
     await waitFor(() => expect(api.posts()[0].body).toEqual({ co: "NORD", month: "2026-09" }));

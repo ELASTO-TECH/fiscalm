@@ -85,6 +85,8 @@ export type Invoice = {
   paid_at: string | null;
   /** How the person who marked it said they paid (`mark-paid`), null when unsaid: a fact, never proof. */
   paid_method: PaidMethod | null;
+  /** Marked as paid from the firm's account or card, and the firm's whole statements show no such debit. */
+  unproved: boolean;
   /** card: its last four digits; own: who paid; other: the person's note. */
   paid_detail: string | null;
   /** Past due and not paid by the user yet (the engine's rule, the same as `late`). */
@@ -125,11 +127,16 @@ export type CardInvoice = {
   currency: string;
   note: string;
   sent: boolean;
+  /** A person said it reached the accountant outside fiscalm (document-sent): the mark can be taken back. */
+  marked_sent: boolean;
   /** An upload no card payment names yet: it stays out of the accountant's pack until it is uploaded from that payment. */
   held: boolean;
-  /** Why a held upload with no amount is not being read: no AI integration, or the integration did not answer at the
-   * last check (a CLI missing or logged out). Null when it is read or waits for its reading. */
-  unread: "no_ai" | "ai_unavailable" | null;
+  /** Why a held upload with no amount is not being read: no AI integration, the integration did not answer at the
+   * last check (a CLI missing or logged out), or it was read without a usable answer (unreadable: a person gives its
+   * date and amount). Null when it is read or waits for its reading. */
+  unread: "no_ai" | "ai_unavailable" | "unreadable" | null;
+  /** The received e-Factura invoice this upload is a copy of: it stays out of the pack. Null otherwise. */
+  copy_of: string | null;
   /** The card's last 4 digits, when known. */
   card: string | null;
   /** Paid partly by card, the rest with vouchers: both parts; null when paid one way. */
@@ -210,6 +217,8 @@ export type Issued = SalesOrderFields & {
     /** Not yet sent: the day the scheduled run sends it on its own; null when only a person can send it. */
     upload_on?: string | null };
   can_storno?: boolean;
+  /** Not in SPV (never sent, or rejected): what an issued-edit starts from; null once it can no longer change. */
+  edit?: { version: number; due_date: string; notes: string; lines: InvoiceLine[]; line_count: number } | null;
   can_upload?: boolean;
   pdf?: boolean;
   storno_of?: string | null;
@@ -409,7 +418,8 @@ export type Dashboard = {
   charts: DashboardCharts;
 };
 
-export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string };
+/** `late`: a receipt dated in an earlier month than the pack's. */
+export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string; late: boolean };
 
 /** A debit that needs a document: how it left the account (`kind`) names it, "Plată cu cardul" or "Transfer". */
 export type CardPayment = { date: string; who: string; kind: "card" | "transfer"; amount: string; orig: string; doc: string | null; currency: string; direction: "debit" | "credit"; awaiting: boolean };
@@ -421,6 +431,8 @@ export type Bank = {
   balanced: boolean | null;
   card: CardPayment[];
   efactura_suppliers: number;
+  /** The month's debits nothing explains yet, per currency: how many and their total. */
+  open_debits: { currency: string; count: number; total: string }[];
   advances: { date: string; amount: string }[];
   /** Accounts, at any bank, whose statement for the month is still to come: "USD 0001" (currency, last four). */
   missing: string[];
@@ -444,6 +456,10 @@ export type Report = {
   counts?: Record<"received" | "documents" | "issued" | "to_check" | "docs" | "not_mailed" | "purchases" | "card" | "matched" | "advances" | "ambiguous" | "statements" | "open", number>;
   /** The suppliers whose documents of the month stay out of the pack (their partner's "Nu pune în dosarul contabilului"). */
   not_mailed: string[];
+  /** Unsent uploads up to this month that stay out of its pack until their date and amount are known. */
+  held: number;
+  /** Receipts in this pack that are dated in an earlier month. */
+  late: number;
   received: string[];
   documents: string[];
   issued: string[];
@@ -562,7 +578,9 @@ export type State = {
   mail_proofs: MailProof[];
   /** Tranzacții: the statement transactions of the last 13 months, newest first, and how many have no explanation. */
   transactions: { rows: Transaction[]; to_explain: number; reasons: Record<Transaction["direction"], { less: Reason[]; more: Reason[] }>;
-    remembered: Remembered[] };
+    remembered: Remembered[];
+    /** Debits of one account with the same card reference (RRN) and amount: one purchase may have been debited twice. */
+    double_debits: { id: string; rrn: string; amount: string; currency: string; date: string; who: string; count: number; latest: string }[] };
   settlements?: Settlement[];
   settlement_tasks?: { kind: "settlement_review"; id: string; company: Co; reason: string; line: number | null; credit: SettlementCredit | null; invoice_count: number; net: string; currency: string; sheet: { co: Co; set: string } }[];
   settlement_transactions?: { id: string; company: Co; settlement: string; sheet: { co: Co; tx: string }; links: { settlement: string; issued: string[] }; fee: string; currency: string }[];
@@ -1071,8 +1089,9 @@ export type MailQuestion = {
   number: string | null;
   /** no-firm: no firm on it; two-firms: several; other-firm: the sender's remembered firm isn't the one named;
    * total: one firm, but no single total; buyer-unclear: a firm is named, but not clearly as the buyer;
-   * outside-scope: the inbox it came to doesn't serve the firm named (a statement or OP offers no firm). */
-  reason: "upload-firm" | "no-firm" | "two-firms" | "other-firm" | "total" | "buyer-unclear" | "outside-scope";
+   * outside-scope: the inbox it came to doesn't serve the firm named (a statement or OP offers no firm);
+   * op-sender: a payment order for the firm offered, from a sender not saved as its accountant. */
+  reason: "upload-firm" | "no-firm" | "two-firms" | "other-firm" | "total" | "buyer-unclear" | "outside-scope" | "op-sender";
   /** The firms it may be for: the answers offered. */
   companies: Co[];
   /** The totals read on it; one is picked when there are several, [] when none was found. */

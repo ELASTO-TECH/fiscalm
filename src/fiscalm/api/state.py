@@ -42,7 +42,7 @@ from fiscalm import (
 from fiscalm.api import dashboard_rows, tasks, upload_assignment
 from fiscalm.api.receipts import inbox
 from fiscalm.api.responses import fail, page
-from fiscalm.bank import connections as bank_connect, intake, statements
+from fiscalm.bank import connections as bank_connect, coverage, intake, statements
 from fiscalm.commerce import emag_sync, state as commerce_state
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura, partners as partner_anaf
 from fiscalm.identity import firm_id, firm_name, partner_id, partner_identity
@@ -52,6 +52,7 @@ from fiscalm.ledger import (
     Ledger,
     covered,
     finance_home,
+    invoice_copy,
     is_live,
     statement_tx,
     user_note,
@@ -442,7 +443,11 @@ def _invoices(
     `can_approve` is true exactly when `approve` would pass now, with one of `accounts` picked when it lists any
     (efactura.payment_refusal, the rule behind `refused[].why`); named-file preparation is local in Sandbox."""
     where = {p["item_id"]: k for k in ("held", "in_file", "lost") for p in st[k]}
-    marked = {r["message_id"] for r in efactura.awaiting(L, co)}
+    waiting = efactura.awaiting(L, co)
+    marked = {r["message_id"] for r in waiting}
+    unproved = efactura.unproved(
+        waiting, lambda r, first, last: _debit_absent(L, co, r, first, last), lambda: _debit_candidates(L, co), today
+    )
     unpaid = {r["message_id"]: r for r in efactura.unpaid(L, co)}
     facts = facts or efactura.PaymentFacts(L, [r for r in unpaid.values() if r["status"] == "open"])
     payments = {p["item_id"]: p for p in L.payments()}
@@ -532,11 +537,27 @@ def _invoices(
                 "can_mark_paid": status == "open",
                 "can_withdraw": ps in ("held", "in_file"),
                 "can_reopen": status == "marked",
+                # marked as paid from the firm's account or card, and the whole statements show no such debit
+                "unproved": status == "marked" and r["message_id"] in unproved,
                 "proved": proof is not None,
                 "bon": proof[4:] if proof and proof.startswith("bon:") else None,
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
+
+
+def _debit_absent(L: Ledger, co: str, invoice, first: date, last: date) -> bool:
+    """The bank's own record of every account the firm held in those days is in and proven by its balances (a CSV
+    export or the feed proves no day whole), its lines already through the matchers (bank.coverage), and no recorded
+    debit fits the invoice."""
+    held = [a for a in companies.get(co, L=L).accounts if a.held_between(first, last)]
+    whole = bool(held) and all(coverage.covered(L, co, a.iban, first, last, trusted_only=True) for a in held)
+    return whole and not efactura.debit_on_record(L, co, invoice, first, last)
+
+
+def _debit_candidates(L: Ledger, co: str) -> set[str]:
+    """The received invoices a recorded debit is already asked about (Plată de lămurit)."""
+    return {c[1] for a in L.ambiguous(co) for c in json.loads(a["candidates"]) if c[0] == "efactura"}
 
 
 def doc_roots(co: str) -> list[Path]:
@@ -606,13 +627,13 @@ def _mail_document_type(co: str, sha: str, path: str, stored: str | None) -> str
 
 def _document_metadata(L: Ledger, co: str) -> dict[str, dict]:
     rows = L.db.execute(
-        "SELECT documents.sha AS document_sha,documents.path AS document_path,m.*,c.value AS corrections,t.value AS document_type,("
-        + DOCUMENT_CORRECTABLE
-        + ") AS can_correct FROM documents "
+        "SELECT documents.sha AS document_sha,documents.path AS document_path,m.*,c.value AS corrections,t.value AS document_type,"
+        "s.key AS marked_sent,(" + DOCUMENT_CORRECTABLE + ") AS can_correct FROM documents "
         "LEFT JOIN mail_documents m ON m.sha=documents.sha "
         "LEFT JOIN meta c ON c.key='document-corrections:'||documents.sha "
+        "LEFT JOIN meta s ON s.key=?||documents.sha "
         "LEFT JOIN meta t ON t.key='document-type:'||documents.sha WHERE documents.company=? AND documents.kind='receipt'",
-        (co,),
+        (pack.SENT_BY, co),
     )
     result = {}
     for m in rows:
@@ -623,6 +644,7 @@ def _document_metadata(L: Ledger, co: str) -> dict[str, dict]:
             if m["sha"] is not None
             else "receipt",
             "can_correct": bool(m["can_correct"]),
+            "marked_sent": m["marked_sent"] is not None,
             "mail": {
                 "sender": m["sender"] or "",
                 "subject": m["subject"] or "",
@@ -652,7 +674,14 @@ def _documents(L: Ledger, co: str) -> list[dict]:
             {
                 "id": d["sha"],
                 **metadata.get(
-                    d["sha"], {"mail": None, "number": None, "can_correct": False, "document_type": "receipt"}
+                    d["sha"],
+                    {
+                        "mail": None,
+                        "number": None,
+                        "can_correct": False,
+                        "marked_sent": False,
+                        "document_type": "receipt",
+                    },
                 ),
                 "company": co,
                 "vendor": d["vendor"] or "",  # unknown until read: the app names it by its day, never by its file
@@ -665,6 +694,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "sent": bool(d["sent_at"]),
                 "held": held,
                 "unread": None,  # set below, for uploads still to read
+                "copy_of": invoice_copy(d),
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
                 **_vouchers(d),
@@ -675,8 +705,8 @@ def _documents(L: Ledger, co: str) -> list[dict]:
     waiting = [x for x in out if x["held"] and x["amount"] is None]
     if waiting:  # the configuration is read only when an upload waits on it
         reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
-        for x in waiting:
-            x["unread"] = None if x["id"] in done else reason
+        for x in waiting:  # read and refused, or out of tries: only a person can give it its date and amount now
+            x["unread"] = "unreadable" if x["id"] in done else reason
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
 
 
@@ -1187,6 +1217,7 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
         "balanced": None,
         "card": [],
         "efactura_suppliers": 0,
+        "open_debits": [],
         "advances": [],
         "missing": missing,
     }
@@ -1218,9 +1249,26 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
             [row(t, t.get("doc")) for t in v["matched"]] + [row(t, None) for t in v["missing"]], key=lambda t: t["date"]
         ),
         "efactura_suppliers": v["domestic"],
+        "open_debits": _open_debits(v["missing"]),
         "advances": [{"date": x["date"], "amount": money(x["amount"])} for x in v["advances"]],
         "missing": missing,
     }
+
+
+def _open_debits(rows: list[dict]) -> list[dict]:
+    """The debits nothing explains, per currency: how many and how much. The bank's own fees and interest are
+    labelled, not documented: they are left out."""
+    totals: dict[str, list] = {}
+    for t in rows:
+        if t.get("direction", "debit") == "debit" and not t.get("bank_says"):
+            held = totals.setdefault(t.get("currency", "RON"), [0, Decimal(0)])
+            held[0], held[1] = held[0] + 1, held[1] + Decimal(t["amount"])
+    return [{"currency": c, "count": n, "total": money(total)} for c, (n, total) in sorted(totals.items())]
+
+
+def open_debits(L: Ledger, co: str, mo: str) -> list[dict]:
+    """A month's debits without an explanation (`_bank`), for `status`: [] while its statement is not read."""
+    return _bank(L, co, mo)["open_debits"]
 
 
 def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
@@ -1235,10 +1283,11 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
     )
     if status in ("prepared", "sent"):
         shas = json.loads(L.get_meta(f"pack_shas:{co}:{mo}", "[]"))
-        docs = [d for sha in shas if (d := L.document(sha)) and d["company"] == co]
+        frozen = docs = [d for sha in shas if (d := L.document(sha)) and d["company"] == co]
     else:
         sent = L.sent_months(co)
-        docs = [d for d in pack.pending_docs(L, co, mo) if d["month"] == mo or d["month"] in sent]
+        frozen = pack.pending_docs(L, co, mo)  # what preparing now would put in the ZIP
+        docs = [d for d in frozen if d["month"] == mo or d["month"] in sent]
     note = (pk["note"] if pk else "") or ""
     return {
         "status": status,
@@ -1246,12 +1295,15 @@ def _pack(L: Ledger, co: str, mo: str, registry: dict | None = None) -> dict:
         "prepared_at": pk["updated_at"] if status == "prepared" else None,
         "version": L.get_meta(f"pack_version:{co}:{mo}"),
         "mark": pack.mark(pk),
+        "late": sum(x["kind"] != "statement" and x["month"] < mo for x in frozen),
         "docs": [
             {
                 "kind": "statement" if x["kind"] == "statement" else "invoice",
                 "vendor": None if x["kind"] == "statement" else x["vendor"] or Path(x["path"]).name,
                 "date": x["doc_date"],
                 "note": x["note"] or "",
+                # a receipt of an earlier month: it rides in this pack
+                "late": x["kind"] != "statement" and x["month"] < mo,
             }
             for x in docs
         ],
@@ -1333,6 +1385,7 @@ def monthly_report(
         "to_check": [m["key"] for m in to_check if m["month"] == mo],
         "bank": _bank(L, co, mo, tx_rows) if mo < today.isoformat()[:7] else None,
         "not_mailed": sorted({d["vendor"] for d in pack.pending_docs(L, co, mo, left_out=True) if d["month"] == mo}),
+        "held": sum(d["held"] and not d["sent"] and d["month"] <= mo for d in documents),
         **_pack(L, co, mo, registry),
     }
 

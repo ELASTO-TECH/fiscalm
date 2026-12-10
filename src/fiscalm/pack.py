@@ -10,16 +10,18 @@ import re
 import unicodedata
 import zipfile
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from fiscalm import companies
+from fiscalm.api import receipts
 from fiscalm.bank import catalogue as banks, statements
 from fiscalm.bank.intake import month_missing
 from fiscalm.identity import partner_id
-from fiscalm.ledger import Ledger, finance_home, now
+from fiscalm.ledger import Ledger, finance_home, invoice_copy, now
 from fiscalm.payments.engine import pay_lock
 from fiscalm.recon import month_dir
 
@@ -86,6 +88,7 @@ def pending_docs(ledger: Ledger, company: str, month: str, *, left_out: bool = F
         d
         for d in docs
         if not held_upload(d, named)
+        and not invoice_copy(d)  # the accountant has that invoice from SPV: its copy is never sent
         and (d["kind"] == "receipt" and partner_of(company, d) in held) == left_out
         and not (d["kind"] == "statement" and d["month"] in waiting)
     ]
@@ -93,10 +96,18 @@ def pending_docs(ledger: Ledger, company: str, month: str, *, left_out: bool = F
 
 def held_upload(d, named: set[str]) -> bool:
     """An uploaded file stays out of the accountant's pack until its date, amount and currency are known: read from
-    it for its own firm (receipt_header) or taken from the card payment a person linked it to (links.receipt). The
-    bytes alone, a photo nobody could read, prove nothing (maintainer decision, #44, 2026-11-25)."""
+    it for its own firm (receipt_header), typed by a person (docs.correct) or taken from the card payment a person
+    linked it to (links.receipt). The bytes alone, a photo nobody could read, prove nothing (maintainer decision, #44,
+    2026-11-25)."""
     unread = not (d["doc_date"] and d["amount"] and d["currency"])
-    return (d["source"] or "").startswith("upload:") and d["sha"] not in named and unread
+    return (d["source"] or "").startswith("upload:") and d["sha"] not in named and unread and not invoice_copy(d)
+
+
+def held(ledger: Ledger, company: str, month: str) -> int:
+    """How many of the firm's uploads up to `month` stay out of its pack (`held_upload`): never left unsaid."""
+    docs = ledger.documents(company=company, up_to_month=month, unsent_only=True)
+    named = ledger.linked_receipts(company, docs)
+    return sum(held_upload(d, named) for d in docs)
 
 
 def ready(ledger: Ledger, company: str, month: str) -> bool:
@@ -135,9 +146,16 @@ def _amount(doc) -> str:
     return f"{abs(value):.2f}{currency if re.fullmatch(r'[A-Z]{3}', currency) else ''}"
 
 
-def member_name(doc, company: companies.Company, taken: set[str]) -> str:
+def _typed(data: bytes) -> str:
+    with suppress(receipts.Refused):
+        return "." + receipts.sniff(data)
+    return ".bin"
+
+
+def member_name(doc, company: companies.Company, taken: set[str], data: bytes = b"") -> str:
     """A document's name in the ZIP, built only from allowlisted parts: "2026-10_extras_BT_RON.sta",
-    "2026-10-06_cheltuiala_Benzinaria-Exemplu_86.40RON.pdf"; a second one with the same name gets "_2"."""
+    "2026-10-06_cheltuiala_Benzinaria-Exemplu_86.40RON.pdf"; a second one with the same name gets "_2". A file stored
+    without a known extension is named by what its bytes (`data`) are, a photo or a PDF, else ".bin"."""
     suffix = Path(doc["path"]).suffix.lower()
     if doc["kind"] == "statement":
         ibans = set(json.loads(doc["accounts"] or "[]"))
@@ -148,7 +166,7 @@ def member_name(doc, company: companies.Company, taken: set[str]) -> str:
         day = doc["doc_date"] if re.fullmatch(r"\d{4}-\d{2}-\d{2}", doc["doc_date"] or "") else doc["month"]
         parts = [day, "cheltuiala", _word(doc["vendor"]) or "fara-nume", _amount(doc)]
     stem = "_".join(p for p in parts if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", p or "") and ".." not in p)
-    extension = suffix if suffix in _EXTENSIONS else ".bin"
+    extension = suffix if suffix in _EXTENSIONS else _typed(data)
     name, n = stem + extension, 1
     while name.lower() in taken or name.lower() == SUMMARY:  # a ZIP opened on macOS or Windows ignores case
         n += 1
@@ -240,7 +258,8 @@ def _freeze(
                     with source.open("rb") as stream:
                         if not Path(f"/proc/self/fd/{stream.fileno()}").resolve().is_relative_to(root):
                             raise ValueError("Document outside company storage")
-                        archive.writestr(member_name(doc, firm, taken), stream.read())
+                        data = stream.read()
+                        archive.writestr(member_name(doc, firm, taken, data), data)
             version = hashlib.sha256(temporary.read_bytes()).hexdigest()
             # each version its own file: a version's download never changes, even when the month is prepared again
             path = folder / f"pack-{company}-{month}-{version[:16]}.zip"
@@ -325,9 +344,44 @@ def unmark_sent(ledger: Ledger, company: str, month: str, version: str, shown: s
             for sha in json.loads(ledger.get_meta(f"pack_shas:{company}:{other}", "[]"))
         }
         for sha in set(json.loads(ledger.get_meta(f"pack_shas:{company}:{month}", "[]"))) - covered:
-            db.execute(
-                "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=?", (sha, company)
+            db.execute(  # one a person marked as sent by other means (mark_document) stays sent
+                "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=? "
+                "AND NOT EXISTS (SELECT 1 FROM meta WHERE key=?)",
+                (sha, company, SENT_BY + sha),
             )
+        return True
+
+
+SENT_BY = "document-sent-by:"  # meta: a person said this receipt reached the accountant outside fiscalm
+
+
+def mark_document(ledger: Ledger, company: str, sha: str, sent: bool, by: str) -> bool:
+    """A person says a receipt already reached the accountant by other means (`sent`), so it stays out of every pack
+    to come, as one a sent pack froze does; or takes that back. Only an unsent receipt of the firm that a pack would
+    carry is marked (never a held upload or an invoice's copy), and only a person's own mark is undone, never one a
+    sent pack covers. A prepared snapshot that held it turns stale (`stale`)."""
+    with pay_lock(), ledger.tx() as db:
+        doc = ledger.document(sha)
+        if not doc or doc["company"] != company or doc["kind"] != "receipt":
+            return False
+        marked = ledger.get_meta(SENT_BY + sha)
+        if sent:
+            if doc["sent_at"] or held_upload(doc, ledger.linked_receipts(company, [doc])) or invoice_copy(doc):
+                return False
+            ledger.mark_documents_sent([sha], now())
+            ledger.set_meta(SENT_BY + sha, json.dumps({"by": by, "at": now()}))
+            return True
+        frozen = {
+            s
+            for month in ledger.sent_months(company)
+            for s in json.loads(ledger.get_meta(f"pack_shas:{company}:{month}", "[]"))
+        }
+        if not marked or sha in frozen:
+            return False
+        db.execute(
+            "UPDATE documents SET sent_at=NULL, sent_message_date=NULL WHERE sha=? AND company=?", (sha, company)
+        )
+        db.execute("DELETE FROM meta WHERE key=?", (SENT_BY + sha,))
         return True
 
 

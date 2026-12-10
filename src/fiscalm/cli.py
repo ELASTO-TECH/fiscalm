@@ -560,6 +560,8 @@ def _status_packs(L: Ledger) -> list[dict]:
                         "month": mo,
                         "status": pk["status"] if pk else "ready",
                         "unsent_docs": len(pack.pending_docs(L, co, mo)),
+                        "held_docs": pack.held(L, co, mo),
+                        "debits_without_document": api.open_debits(L, co, mo),
                     }
                 )
     return packs
@@ -699,7 +701,8 @@ def _status_data(L: Ledger, open_pay: list[dict], packs: list[dict], to_import: 
 
 
 def cmd_pack_build(a, L: Ledger) -> int:
-    _out(pack.build(L, a.company, a.month, summary=lambda: api.pack_summary(L, a.company, a.month)))
+    built = pack.build(L, a.company, a.month, summary=lambda: api.pack_summary(L, a.company, a.month))
+    _out(built | {"held_docs": pack.held(L, a.company, a.month)})
     return 0
 
 

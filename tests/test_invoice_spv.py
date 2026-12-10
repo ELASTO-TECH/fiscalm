@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -15,7 +16,7 @@ from test_api import (
     _api,  # noqa: F401
     server as server,
 )
-from test_invoicing import DATA, UPLOAD_DAY, draft, setup_invoice as setup_invoice
+from test_invoicing import DATA, UPLOAD_DAY, confirm_rate, draft, race, setup_invoice as setup_invoice
 
 from fiscalm import cli, companies, integrations, rules
 from fiscalm.api import state as state_api
@@ -330,7 +331,7 @@ def test_rejected_retry_replaces_checksum(ready, monkeypatch):
     L, iid = ready
     spv.upload(L, iid, lambda *_: b'<header ExecutionStatus="1"/>', company="NORD")
     raw = ubl.generate(L, iid, company="NORD") + b"\n"
-    monkeypatch.setattr(ubl, "generate", lambda *_args, **_kwargs: raw)
+    monkeypatch.setattr(ubl, "build", lambda _inv: raw)
     spv.upload(L, iid, lambda *_: b'<header index_incarcare="10001"/>', company="NORD")
     assert spv.submission(L, iid)["xml_sha"] == hashlib.sha256(raw).hexdigest()
 
@@ -890,3 +891,190 @@ def test_poll_continues_after_one_firms_authentication_failure(ready, monkeypatc
     monkeypatch.setattr(anaf, "prepare_invoice_request", prepare)
     assert [r["status"] for r in spv.poll(L)] == ["error", "processing"]
     assert calls == ["NORD", "STUDIO9"]
+
+
+EDIT = dict(DATA, notes="Plătit din proiectul de test", lines=[DATA["lines"][0] | dict(unit_price="150")])
+
+
+def edit(L, iid, version=1, **changes):
+    return i.edit_issued(L, iid, EDIT | changes, company="NORD", version=version)
+
+
+def test_an_unsent_invoice_changes_keeping_its_number_and_spv_gets_the_new_content(ready):
+    L, iid = ready
+    before = i.invoice(L, iid, company="NORD")
+    after = edit(L, iid)
+    assert (after["number"], after["version"], after["data"]["seller"]) == (42, 2, before["data"]["seller"])
+    assert (after["data"]["notes"], after["data"]["totals"]["total"]) == (EDIT["notes"], "181.50")
+    local = L.db.execute("SELECT total,status FROM issued WHERE company='NORD'").fetchall()
+    assert [tuple(r) for r in local] == [("181.50", "open")]  # collections expect the new total, once
+    calls = []
+    spv.upload(L, iid, fake_for(L, iid, calls), company="NORD")  # the fake checks the body is the new XML
+    assert b"Pl\xc4\x83tit din proiectul de test" in calls[0][2]
+    with pytest.raises(i.InvoiceError, match="nu a ajuns în SPV"):
+        edit(L, iid, version=2)
+
+
+@pytest.mark.parametrize(
+    "change, kw, match",
+    [
+        ("UPDATE invoices SET version=version", dict(version=2), "Trebuie reîncărcată"),
+        ("UPDATE invoices SET version=version", dict(issue_date="2026-11-01"), "Data emiterii"),
+        ("UPDATE invoices SET version=version", dict(currency="EUR"), "Moneda"),
+        ("UPDATE invoices SET version=version", dict(supply_country="DE"), "Locul livrării"),
+        ("UPDATE issued SET status='collected'", {}, "încasată"),
+        ("INSERT INTO invoice_submissions VALUES('{iid}','test','unknown',NULL,NULL,'[]',NULL,'x',0)", {}, "SPV"),
+        ("INSERT INTO invoice_reversals VALUES('{iid}',1,'other')", {}, "stornare"),
+        (
+            "INSERT INTO tx_link_items(tx_key,item,amount) SELECT 'k','issued '||message_id,'10.00' FROM issued",
+            {},
+            "încasare",
+        ),
+        (
+            "INSERT INTO issued(message_id,company,doc_type,number,issue_date,currency,total,client_name,client_cui,"
+            "billing_ref,raw_path,status,created_at) SELECT '1234','NORD','credit_note','TEST-50',issue_date,currency,"
+            "'-10.00',client_name,client_cui,number,'','credit',created_at FROM issued",
+            {},
+            "stornare",
+        ),
+    ],
+)
+def test_an_invoice_spv_may_hold_or_money_depends_on_never_changes(ready, change, kw, match):
+    L, iid = ready
+    with L.tx() as db:
+        db.execute(change.format(iid=iid))
+    with pytest.raises(i.InvoiceError, match=match):
+        edit(L, iid, **kw)
+    assert i.invoice(L, iid, company="NORD")["version"] == 1
+
+
+def test_the_client_stays_as_issued_so_spv_scope_and_credit_notes_do_not_move(ready):
+    L, iid = ready
+    before = i.invoice(L, iid, company="NORD")["data"]["client"]
+    cid = L.get_meta("draft_client:" + iid)
+    i.save_client(L, "NORD", before | dict(name="Alt Nume SRL", country="DE", cui="", vat_id="DE123456789"), cid)
+    assert edit(L, iid)["data"]["client"] == before
+
+
+def test_an_edit_that_leaves_out_the_place_of_supply_keeps_the_one_issued(ready, setup_invoice):
+    L, _ = ready
+    iid = draft(setup_invoice, DATA | dict(supply_country="DE"))
+    i.issue(L, iid, "2026-10-31", company="NORD", version=1)
+    assert edit(L, iid)["data"]["supply_country"] == "DE"
+
+
+def test_an_invoice_anaf_rejected_can_be_fixed_and_sent_again(ready):
+    L, iid = ready
+    calls = []
+    spv.upload(L, iid, fake_for(L, iid, calls, "nok"), company="NORD")
+    spv.poll(L, fake_for(L, iid, calls, "nok"))
+    edit(L, iid)
+    assert spv.upload(L, iid, fake_for(L, iid, calls), company="NORD")["status"] == "uploaded"
+
+
+def test_an_edit_after_the_upload_built_its_xml_sends_nothing(ready, monkeypatch):
+    L, iid = ready
+    real, edited = ubl.build, []
+
+    def build(inv):  # the edit lands between the snapshot the upload built its XML from and its claim
+        xml = real(inv)
+        if not edited:
+            edited.append(1)
+            edit(L, iid)
+        return xml
+
+    monkeypatch.setattr(spv.ubl, "build", build)
+    with pytest.raises(i.InvoiceError, match="modificată"):
+        spv.upload(L, iid, lambda *a: pytest.fail("sent"), company="NORD")
+    assert spv.submission(L, iid) is None
+
+
+def test_the_app_and_cli_edit_the_same_way(ready, tmp_path, capsys):
+    L, iid = ready
+    cid = L.get_meta("draft_client:" + iid)
+    body = dict(
+        id=iid, version=1, client_id=cid, due_date="2026-11-30", notes="Din aplicație", lines=[DATA["lines"][0]]
+    )
+    assert invoicing_api.act(L, "issued-edit", "NORD", body) == dict(
+        ok=True, message="Factura a fost modificată.", id=iid, version=2
+    )
+    path = tmp_path / "edit.json"
+    path.write_text(json.dumps({"data": dict(DATA, notes="Din CLI")}))
+    assert cli.main(["invoice", "edit", iid, str(path), "--company", "NORD", "--version", "2"]) == 0
+    assert '"version": 3' in capsys.readouterr().out
+    assert i.invoice(L, iid, company="NORD")["data"]["notes"] == "Din CLI"
+
+
+def test_a_foreign_currency_invoice_keeps_the_tax_date_its_bnr_rate_belongs_to(ready, setup_invoice):
+    L, _ = ready
+    eur = DATA | dict(currency="EUR", exchange_rate="4.9753", exchange_date="2026-10-29", delivery_date="2026-10-30")
+    iid = draft(setup_invoice, eur)
+    confirm_rate(L, iid)
+    i.issue(L, iid, "2026-10-31", company="NORD", version=1)
+    with pytest.raises(i.InvoiceError, match="data exigibilității"):
+        edit(L, iid, currency="EUR", delivery_date="")  # no delivery date now: the tax date moves to the issue date
+
+
+def test_an_edit_racing_an_upload_on_another_connection_never_leaves_spv_with_other_content(ready):
+    L, iid = ready
+    sent = []
+
+    def run(other, k):
+        if k == 0:
+            return edit(other, iid)
+        return spv.upload(other, iid, lambda m, url, body: sent.append(body) or OK, company="NORD")
+
+    done, refused = race(L.path, run)
+    assert done  # one of them went through: the other refused, or ran on the result
+    current = ubl.generate(L, iid, company="NORD")
+    assert all(body == current for body in sent)  # an upload that went out sent what the ledger holds now
+    if sent:
+        sha = L.db.execute("SELECT xml_sha FROM invoice_submissions WHERE invoice_id=?", (iid,)).fetchone()[0]
+        assert sha == hashlib.sha256(current).hexdigest()
+
+
+OK = b'<header ExecutionStatus="0" index_incarcare="10001"/>'
+
+
+def test_the_sheet_offers_the_edit_until_the_invoice_reaches_spv(ready):
+    L, iid = ready
+    row = next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)
+    assert row["edit"] == dict(
+        version=1, due_date=DATA["due_date"], notes="", lines=[DATA["lines"][0] | dict(exemption="")], line_count=1
+    )
+    spv.upload(L, iid, lambda *_: OK, company="NORD")
+    assert next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)["edit"] is None
+
+
+def test_a_note_alone_keeps_lines_prices_delivery_and_advance_as_issued(ready, setup_invoice):
+    L, _ = ready
+    gross = DATA["lines"][0] | dict(unit_price="0", gross_unit_price="0.03")
+    data = DATA | dict(
+        lines=[gross], delivery_date="2026-10-20", advance_invoice=True, advance_payment_date="2026-10-15"
+    )
+    iid = draft(setup_invoice, data)
+    i.issue(L, iid, "2026-10-31", company="NORD", version=1)
+    before = i.invoice(L, iid, company="NORD")
+    result = invoicing_api.act(L, "issued-edit", "NORD", dict(id=iid, version=1, notes="Doar o mențiune"))
+    assert result["ok"], result
+    after = i.invoice(L, iid, company="NORD")
+    assert after["lines"] == before["lines"] and after["data"]["notes"] == "Doar o mențiune"
+    assert after["data"] == before["data"] | dict(notes="Doar o mențiune")
+
+
+@pytest.mark.parametrize(
+    "body, ok",
+    [
+        (dict(currency="EUR", lines=[DATA["lines"][0] | dict(unit_price="150")]), False),
+        (dict(issue_date="2026-11-02"), False),
+        (dict(supply_country="DE"), False),
+        (dict(delivery_date=None, advance_payment_date=None), True),
+    ],
+)
+def test_the_api_runs_the_engines_guards_and_null_clears_a_date(ready, body, ok):
+    L, iid = ready
+    result = invoicing_api.act(L, "issued-edit", "NORD", dict(id=iid, version=1) | body)
+    assert result["ok"] is ok, result
+    after = i.invoice(L, iid, company="NORD")
+    assert after["version"] == (2 if ok else 1) and after["data"]["totals"]["total"] == "121.00"
+    assert not after["data"].get("delivery_date")

@@ -685,6 +685,17 @@ def document_correct(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     return _res(True, "Datele documentului au fost salvate.")
 
 
+def document_sent(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
+    """A receipt the accountant already has by other means leaves the packs to come (pack.mark_document), or the mark
+    is taken back: `sent` "1" or "0". Local in both modes; nothing is sent."""
+    if ctx.get("sent") not in ("0", "1"):
+        return _res(False, "Cerere incompletă. Reîncarcă pagina.")
+    sent = ctx.get("sent") == "1"
+    ok = pack.mark_document(L, co, ctx.get("id"), sent, audit.actor.get() or ctx.created_by or "app")
+    done = "Documentul a fost marcat ca trimis contabilului." if sent else "Marcarea a fost anulată."
+    return _res(ok, done if ok else "Documentul s-a schimbat între timp. Reîncarcă pagina.")
+
+
 def upload_assign(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     ok = api.upload_assignment.assign(L, ctx.get("key"), ctx.get("who"))
     return _res(ok, "Documentul a fost atribuit firmei." if ok else "Documentul nu mai așteaptă un răspuns.")
@@ -715,6 +726,12 @@ def mail_answer(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
         same = " Regula se aplică documentelor viitoare de la acest expeditor." if ctx.get("remember") == "1" else ""
         if done["status"] == "not-invoice":
             out = _res(True, "Documentul a fost marcat: nu este factură. Nu intră în dosar." + same)
+        elif done["status"] == "op-ignored":
+            out = _res(True, "Ordinul de plată nu a fost importat.")
+        elif done["status"] in ("op-added", "op-duplicate"):
+            name = companies.all(L)[who].name
+            was = "a fost importat" if done["status"] == "op-added" else "era deja importat"
+            out = _res(True, f"Ordinul de plată {was} la firma {name}.")
         else:
             name = companies.all(L)[who].name
             out = _res(
@@ -1309,7 +1326,8 @@ ACTIONS = {
     'pack-sent': Action(pack_action, 'month version mark', public_description='month, version: exact prepared ZIP SHA-256; optional mark: the report\'s mark as shown, refused once the pack was sent or unsent since. Human confirms sending only that snapshot.'),
     'pack-unsent': Action(pack_action, 'month version mark', public=False, description='month, version: the sent ZIP SHA-256; mark: the report\'s mark as shown. Undoes pack-sent: the snapshot is prepared again and the documents only it covers are unsent. Local operation.'),
     'check': Action(check, '', public_description='No fields. Starts the tick; permitted in shadow mode, which the tick respects.'),
-    'document-correct': Action(document_correct, 'id amount currency date number', public=False, strings=True, actor=True, description='Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional. Refuses settled proof and sent accountant packs; records actor, time and previous values. Never settles money.'),
+    'document-correct': Action(document_correct, 'id amount currency date number', public=False, strings=True, actor=True, description='Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.'),
+    'document-sent': Action(document_sent, 'id sent', public=False, strings=True, actor=True, description='A receipt that already reached the accountant outside fiscalm: sent "1" keeps it out of every pack to come, "0" takes that back. Only an unsent receipt a pack would carry is marked; only a mark made here is undone, never a document a sent pack froze. Sends nothing.'),
     'upload-assign': Action(upload_assign, 'key who', public=False, strings=True, description='Assign an unassigned upload to a configured firm. First answer wins.'),
     'mail-answer': Action(mail_answer, 'key who total remember', public_description='In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1: the exact sender address goes the same way next time)'),
     'rule-pause': Action(_rule_pause, 'id', role='manage_rules', public=False, description='id (company-qualified rule id)'),

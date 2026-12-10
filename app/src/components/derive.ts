@@ -161,7 +161,7 @@ export const owed = (r: Invoice) => r.status === "open" || (r.status === "linked
  * only with the engine's `proved`; paid on a person's word alone (marked, or any paid without proof) stays "În curs de
  * confirmare" until a statement or a mail proves it. */
 /** A marking's method in a list's words: "Marcată ca plătită, cu cardul". */
-const PAID_HOW: Record<PaidMethod, string> = {
+export const PAID_HOW: Record<PaidMethod, string> = {
   bank: "din contul firmei", card: "cu cardul", cash: "numerar", own: "din fonduri proprii", other: "prin altă metodă",
 };
 
@@ -227,7 +227,7 @@ export const past = (s: State, r: Report) => r.month < s.today.slice(0, 7);
 export function missing(s: State, r: Report): string {
   const out = [];
   if (past(s, r) && (!r.bank?.statement || r.bank.missing.length)) out.push("extrasul");
-  const n = r.counts ? r.counts.card - r.counts.matched : r.bank?.card.filter((t) => !t.doc).length ?? 0;
+  const n = (r.bank?.open_debits ?? []).reduce((sum, o) => sum + o.count, 0);  // debits only: a credit needs no invoice
   if (n) out.push(nOf(n, "o factură", "facturi"));
   const mails = r.counts?.to_check ?? r.to_check.length;
   if (mails) out.push(nOf(mails, "o factură din e-mail de verificat", "facturi din e-mail de verificat"));

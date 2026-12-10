@@ -76,6 +76,9 @@ def sniff(data: bytes) -> str:
     raise Refused(415)
 
 
+TYPES = ("jpg", "png", "pdf", "heic")  # what sniff names: the stored file's extension and receipt_uploads.file_type
+
+
 def storage_root(company: str) -> Path:
     root = finance_home().resolve()
     return root / "inbox" / "uploads" if company == "ALL" else root / company / "documents" / "inbox"
@@ -403,6 +406,8 @@ def _prepare(files: list[tuple[str, bytes | BinaryIO]]) -> list[tuple[str, str, 
         raise Refused(413)
     prepared = []
     for ext, data in files:
+        if ext not in TYPES:  # a file whose type was never read is refused, not stored without one
+            raise Refused(415)
         fh = io.BytesIO(data) if isinstance(data, bytes) else data
         fh.seek(0, 2)
         size = fh.tell()

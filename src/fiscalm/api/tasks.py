@@ -49,8 +49,13 @@ def _invoice_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
     for r in s["invoices"]:
         if r["status"] == "open" and r["due_date"] and r["due_date"] < s["today"]:
             yield co + "late" + r["id"], True, {"invoices": [r]}
+    for r in s["invoices"]:
+        if r.get("unproved"):  # marked as paid from the firm's account or card; the whole statements show no such debit
+            yield co + "unp" + r["id"], False, {"invoices": [r]}
     for r in s["ambiguous"]:
         yield co + "amb" + r["tx"], False, {"ambiguous": [r | {"candidate_count": len(r["candidates"])}]}
+    for r in s["transactions"]["double_debits"]:  # the same purchase debited twice: a person checks with the bank
+        yield co + "dbl" + r["id"], False, {"transactions": s["transactions"] | {"rows": [], "double_debits": [r]}}
     for r in s.get("mail_proofs", []):
         yield co + "mp" + r["id"], False, {"mail_proofs": [r]}
     for r in s["invoices"]:
@@ -104,6 +109,9 @@ def _other_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
             yield "pk" + r["month"], False, {"reports": [report]}
     for r in s["to_check"]:
         yield "m" + r["key"], False, {"to_check": [r]}
+    for d in s["documents"]:  # an upload nothing will read: it stays out of the pack until a person gives its data
+        if d["held"] and d["unread"] in ("unreadable", "no_ai") and d["files"]:  # its file gone: nothing to complete
+            yield co + "doc" + d["id"], False, {"documents": [d]}
     for r in s["recurring_refused"]:
         yield co + "rec" + r["id"], True, {"recurring_refused": [r]}
     for r in s.get("emag_tasks", []):

@@ -146,6 +146,8 @@ def test_the_months_open_debits_are_named_by_their_words_never_the_booking_code(
         ("POS PLATA CARD BENZINARIA EXEMPLU " + statements.masked(SUPPLIER), "card"),
         ("Comision administrare cont", "transfer"),
     ]
+    # the two payments still without a document, with their total; the bank's fee is not one
+    assert api.open_debits(ledger, "NORD", "2026-10") == [{"currency": "RON", "count": 2, "total": "140.00"}]
 
 
 def test_an_mt940_is_imported_by_the_operator_and_through_an_upload(ledger, tmp_path):

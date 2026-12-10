@@ -301,7 +301,7 @@ export async function getPaymentFile(id: number, signal?: AbortSignal): Promise<
 }
 
 export type UserAction = "user-create" | "user-update" | "user-disable" | "user-enable" | "user-unlock" | "user-setup-link" | "user-reset" | "session-close";
-export type Action = "upload-assign" | "document-correct" | "mode-switch" | UserAction | "history-review" | "history-track" | "emag-refund" | "emag-resolve" | "mark-paid" | "reopen" | "withdraw" | "pack-prepare" | "pack-sent" | "pack-unsent" | "check" | "mail-answer"
+export type Action = "upload-assign" | "document-correct" | "document-sent" | "mode-switch" | UserAction | "history-review" | "history-track" | "emag-refund" | "emag-resolve" | "mark-paid" | "reopen" | "withdraw" | "pack-prepare" | "pack-sent" | "pack-unsent" | "check" | "mail-answer"
   | "settlement-confirm" | "settlement-withdraw" | "settlement-format-delete" | "settlement-format-senders" | "issued-mark" | "issued-unmark" | "resolve-debit" | "mail-proof" | "credit-pick" | "card-owner" | "tx-link" | "tx-unlink" | "tx-await" | "tx-receipt" | "memory-forget" | ProductAction | ConfigAction;
 export type ProductAction = "product-add" | "product-update" | "product-archive" | "product-delete";
 
@@ -317,7 +317,7 @@ export const actionRole = (action: Action | FileActionName): keyof Capabilities 
 export const allowedInShadow = (a: Action | FileActionName) => (ACTION_EFFECTS as Record<string, string>)[a] === "local";
 
 export type InvoicingOp = "logo-remove" | "seller-save" | "series-create" | "series-continue" | "series-default" | "series-remove" | "client-lookup" | "client-save" | "draft-save" | "draft-delete"
-  | "issue" | "storno" | "upload" | "resolve-upload" | "recover-upload" | "auto-upload" | "recurrence-create" | "recurrence-pause" | "recurrence-resume" | "recurrence-delete";
+  | "issued-edit" | "issue" | "storno" | "upload" | "resolve-upload" | "recover-upload" | "auto-upload" | "recurrence-create" | "recurrence-pause" | "recurrence-resume" | "recurrence-delete";
 
 export async function getInvoicing(co: Co): Promise<Invoicing> {
   if (FIXTURES) return (await fx()).fixtureInvoicing(co);

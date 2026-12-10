@@ -122,6 +122,13 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             m.MIGRATIONS.index(m.receipt_headers) < version <= m.MIGRATIONS.index(m.receipt_reads_retried)
         ):  # refused TRIES times
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt',NULL,3,'2026-01-01')")
+        elif version > m.MIGRATIONS.index(m.receipt_reads_retried):  # kept as read without ever being shown to the AI
+            db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt','{}',1,'2026-01-01')")
+            db.execute(  # an upload read and filled, still flagged
+                "INSERT INTO documents(sha,company,month,kind,path,created_at,source,amount,doc_date,issues) VALUES"
+                "('read','EXAMPLE','2026-01','receipt','/read.jpg','2026-01-01','upload:phone','1.00','2026-01-01',?)",
+                ('["to-check"]',),
+            )
         db.execute(
             "INSERT INTO receipt_uploads VALUES('synthetic-receipt','phone','2026-01-01','jpg')"
             if version < 27
@@ -206,6 +213,7 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
     assert ledger.db.execute("SELECT count(*) FROM mail_documents").fetchone()[0] == 0
     assert ledger.db.execute("SELECT count(*) FROM history_documents").fetchone()[0] == 0
     assert ledger.db.execute("SELECT count(*) FROM receipt_headers").fetchone()[0] == 0  # read again from scratch
+    assert [r[0] for r in ledger.db.execute("SELECT issues FROM documents WHERE sha='read'")] in ([], ["[]"])
     assert (
         ledger.db.execute("SELECT count(*) FROM meta WHERE key LIKE 'schema_migration:%'").fetchone()[0]
         == m.SCHEMA_VERSION

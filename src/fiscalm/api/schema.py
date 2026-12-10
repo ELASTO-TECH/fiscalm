@@ -99,6 +99,13 @@ def schemas() -> dict:
         "previous_iban_last4": STRINGS,
         "accounts": array(obj({"index": INTEGER, "bank": STRING, "ending": STRING})),
         **bools("overdue", "can_approve", "can_mark_paid", "can_withdraw", "can_reopen", "proved"),
+        "unproved": {
+            **BOOL,
+            "description": "Marked as paid from the firm's account or with its card, and the bank's record of "
+            "every account, complete from five days before the invoice to a week past the mark, shows no such "
+            "debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or "
+            "mark it again as it was really paid.",
+        },
     }
     issued = {
         **strings("id", "company", "number", "client", "currency", "status", "note"),
@@ -113,6 +120,11 @@ def schemas() -> dict:
         "order_number": NULL_STRING,
         "awb": {"type": ["object", "null"]},
         "cod_at_courier": BOOL,
+        "edit": {
+            "type": ["object", "null"],
+            "description": "Issued in fiscalm and not in SPV (never sent, or rejected): the version, due date, note "
+            "and lines an issued-edit starts from. Null once it can no longer change.",
+        },
         "origin": {"enum": ["fiscalm", "spv"]},
         "local_id": NULL_STRING,
         "storno_of": NULL_STRING,
@@ -197,17 +209,28 @@ def schemas() -> dict:
         },
         "can_correct": BOOL,
         "sent": BOOL,
+        "marked_sent": {
+            **BOOL,
+            "description": "A person said this receipt reached the accountant outside fiscalm (document-sent): it "
+            "is sent, in no pack, and the mark can be taken back.",
+        },
         "held": {
             **BOOL,
             "description": "An uploaded file whose date, amount and currency are not known yet: it stays out of the "
-            "accountant's pack until they are read from it or a person uploads it from its card payment's sheet "
-            "(pack.held_upload).",
+            "accountant's pack until they are read from it, a person types them (document-correct) or uploads it "
+            "from its card payment's sheet (pack.held_upload).",
+        },
+        "copy_of": {
+            **NULL_STRING,
+            "description": "The received e-Factura invoice this upload is a copy of (same supplier tax id, number, "
+            "total and issue date): it stays out of the accountant's pack and explains no payment. Null otherwise.",
         },
         "unread": {
-            "enum": ["no_ai", "ai_unavailable", None],
-            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), or the "
-            "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out). Null when "
-            "it is read, waits for its reading, or was already read or tried in full (no configuration reads it again).",
+            "enum": ["no_ai", "ai_unavailable", "unreadable", None],
+            "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the "
+            "integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was "
+            "read without a usable answer or tried in full (unreadable: a person gives its date and amount with "
+            "document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task.",
         },
         "files": {
             **array(obj(strings("id", "type"))),
@@ -235,6 +258,11 @@ def schemas() -> dict:
                 )
             ),
             "efactura_suppliers": INTEGER,
+            "open_debits": {
+                **array(obj({"currency": STRING, "count": INTEGER, "total": MONEY})),
+                "description": "The month's debits that nothing explains yet, per currency: how many and their total. "
+                "A pack is prepared without waiting for them; they are never left unsaid.",
+            },
             "advances": array(obj({"date": STRING, "amount": MONEY})),
             "missing": {
                 **array(STRING),
@@ -260,8 +288,17 @@ def schemas() -> dict:
             "refused once it changed.",
         },
         "stale": stale,
-        "docs": array(obj({**nullable("vendor", "date"), **strings("kind", "note")})),
+        "docs": array(obj({**nullable("vendor", "date"), **strings("kind", "note"), "late": BOOL})),
         "not_mailed": STRINGS,
+        "late": {
+            **INTEGER,
+            "description": "Receipts in this pack that are dated in an earlier month (docs[].late).",
+        },
+        "held": {
+            **INTEGER,
+            "description": "Unsent uploads up to this month that stay out of its pack until their date and amount "
+            "are known (documents[].held).",
+        },
         **{k: STRINGS for k in ("received", "documents", "issued", "to_check")},
         "bank": {"anyOf": [bank, {"type": "null"}]},
     }
@@ -514,7 +551,29 @@ def schemas() -> dict:
         "task_summary": ref("TaskPage"),
         "accountant": obj({"cui": STRING, "senders": STRINGS, "recipient": STRING}),
         "transactions": obj(
-            {"rows": array(transaction), "to_explain": INTEGER, "reasons": reasons, "remembered": remembered}
+            {
+                "rows": array(transaction),
+                "to_explain": INTEGER,
+                "reasons": reasons,
+                "remembered": remembered,
+                "double_debits": {
+                    **array(
+                        obj(
+                            {
+                                **strings("id", "rrn", "currency", "date", "who", "latest"),
+                                "amount": MONEY,
+                                "count": INTEGER,
+                            }
+                        )
+                    ),
+                    "description": "Debits of one account that are the same line twice (the same card reference (RRN), "
+                    "amount, kind of line and stated original amount), less the refunds of that reference: the bank "
+                    "may have taken one purchase's money twice. One purchase the bank posts as two different lines "
+                    "of that reference is never listed. count: how many "
+                    "debits; latest: the newest one's transaction id; date: its day. Each is a task while one of "
+                    "its debits is still to explain; nothing is settled or explained by it.",
+                },
+            }
         ),
         "setup": {
             "description": "Administrators only: what the Configurează card on Acasă lists as not yet set up for this "
@@ -1515,6 +1574,11 @@ def openapi() -> dict:
                     "App admin required; bearer tokens cannot change automation rules."
                 )
             body_schema = invoicing_api.ACTIONS[op].public_schema
+            if op == "issued-edit":
+                operation["description"] = (
+                    "Change an issued invoice SPV has no copy of (never uploaded, or rejected by ANAF): number, "
+                    "issue date, client, seller, currency and place of supply stay. Echo its version; stale versions return stale_draft (409)."
+                )
             if op in ("draft-save", "issue"):
                 operation["description"] = (
                     "Echo the draft version read from the workspace. Existing-draft saves require it; "

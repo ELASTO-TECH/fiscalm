@@ -42,9 +42,15 @@ expired delta token starts again from the last 30 days. No mailbox state changes
 when its bytes are a PDF (`%PDF-`) or a UBL Invoice (XML, parsed with DTDs refused). Mails from the install's
 own addresses are skipped; a current account's bank statement (a BT-style bank: its "allmerge" PDFs, imported
 together; one that holds only some of the firm's accounts at that bank is imported and the rest are still to come) and a firm's
-accountant's OPs (PDFs named op…) go to statement and payment-order intake instead. Payment-confirmation mails are
+accountant's OPs (PDFs that are payment orders by their content, whatever their name) go to statement and
+payment-order intake instead. An OP from any other address, or for a firm that address is not the accountant of, is
+never imported on its own and never dropped: it waits in Sarcini (Importă ordinul de plată / Nu îl importa). Saving
+its address in Setări › Contabil makes that address's next OPs import on their own; a copy the accountant sends closes
+the question. Payment-confirmation mails are
 found by an IMAP search of the same folders; Microsoft payment-proof search is not yet supported (#637). No Sent-folder scan or draft write is performed. A PDF counts as an invoice when its text carries a fiscal document title (factură, invoice, receipt,
-Rechnung, facture, …) and a total. That list is a fixed rule of the document's content, like the proforma check,
+Rechnung, facture, …) and a total. A title word inside the document's own statement that it is no invoice ("Aceasta nu
+este o factură fiscală", "This is not a tax invoice") does not count: a summary that says so and carries no other title
+is refused, a receipt that says so stays a receipt. That list is a fixed rule of the document's content, like the proforma check,
 not a setting; the mail's subject plays no part. The fiscal title, or a matching UBL invoice, also distinguishes an invoice from a receipt: invoices appear in Facturi, receipts in Bonuri și chitanțe until linked to an invoice. Card details describe payment and do not change that type.
 
 **Refused, never filed:** proformas, credit notes (or a negative total), documents of a Romanian supplier (a Romanian tax id that is not one
@@ -70,7 +76,12 @@ on the document. It never overrules the rules: a firm they found must include it
 include its total. A confident reading may file the document; a low-confidence one, a disagreement, or a refusal only the AI sees
 (proforma, credit note, the firm as seller, a Romanian seller, a number the firm issued) leaves the question open. The
 number the AI reads is only shown in the question, never used to refuse or match a document. A scan without text is
-asked about once the AI has read it; without an answer from the AI it stays unreadable. Only the rules refuse.
+asked about once the AI has read it; without an answer from the AI it stays unreadable. The rules refuse, with one
+exception: a document the AI confidently reads as no fiscal document at all (a contract, terms and conditions that only
+mention an invoice), on which neither it nor the rules read a total, is not asked about, like a PDF without a fiscal
+title. That holds only when the AI saw everything the rules read: the whole text in one reading (longer text keeps
+the question), and a picture of every page with little or no text among the first ten, each read on its own; a page read as a
+fiscal document, a page with a total or a page it could not read keeps the question.
 
 **In doubt, one question (Sarcini).** No firm on the document, a firm without a clear buyer's role, two firms, a sender tied to another firm, or a total
 that isn't clear: the document waits in Sarcini as one question with the answers to pick (each firm, each total

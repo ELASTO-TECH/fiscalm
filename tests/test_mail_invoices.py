@@ -2,6 +2,7 @@
 the firms are NORD (Atelier Nord SRL, CUI 11111111) and STUDIO9 (Studio 9 SRL, CUI 33333333) from the example config."""
 
 import hashlib
+import io
 import json
 import threading
 from contextlib import closing
@@ -10,9 +11,10 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import call, patch
 
+import pikepdf
 import pytest
 from conftest import go_live
-from firms import set_firms
+from firms import iban, set_firms
 from imap_fake import Fake, mail, plain_connect
 from pdf_fake import text_pdf
 
@@ -69,6 +71,41 @@ def invoice(
             )
             if x
         ]
+    )
+
+
+def op_pdf(amount="1 800", words="unamieoptsute", details="TVA trimestrial", cui="11111111"):
+    """A treasury payment order as the accountant's software prints it (monospace, so pdftotext keeps the columns)."""
+    return text_pdf(
+        [
+            f"ORDIN DE PLATA    2    {amount}",
+            words,
+            "PLATITOR Atelier Nord SRL",
+            "Cod de identificare fiscala",
+            cui,
+            f"platitor {iban('RO00BTRLRONCRT0000000001')} BTRLRO22",
+            "BENEFICIAR",
+            "BUGETUL DE STAT",
+            f"beneficiar {iban('RO00TREZ0000000000000001')} TREZROBU",
+            "Reprezentand",
+            details,
+            "Data emiterii 08/12/2026",
+        ],
+        font="Courier",
+    )
+
+
+def accountant_mail(*names, address="ops@accountant.example"):
+    """The accountant's mail of 2026-12-08: OPs named after the tax, not "op…" (BUGET.pdf, TVA.pdf)."""
+    pdfs = {"BUGET.pdf": op_pdf("1", "unleu", "Buget"), "TVA.pdf": op_pdf(), "factura.pdf": invoice()}
+    return imapread.Message(
+        "mail-00000001",
+        "op@accountant.example",
+        f"Accountant <{address}>",
+        address,
+        "OP ESALONARE",
+        "2026-12-08",
+        tuple(imapread.Attachment("pdf", pdfs[n], n) for n in names),
     )
 
 
@@ -208,12 +245,25 @@ def test_a_card_debit_matches_the_mailed_invoice(ledger):
         (invoice("Supplier: Furnizor Local SRL, CUI 22222222"), "efactura"),
         (invoice("Seller VAT RO22222222"), "efactura"),
         (text_pdf(["Newsletter", "Bill to: Atelier Nord SRL", "Total 12.10 EUR"]), "not-invoice"),
+        (invoice("Aceasta nu este o factura fiscala, ci un rezumat.", title="Declaratie", number=""), "not-invoice"),
+        (invoice("This is not a tax invoice.", title="Statement", number=""), "not-invoice"),
         (b"%PDF-1.4\nnot really a pdf", "unreadable"),
     ],
 )
 def test_refusals_file_nothing_and_ask_nothing(ledger, pdf, result):
     assert mi.handle(ledger, message(("pdf", pdf))) == f"{result}:1"
     assert docs_of(ledger) == [] and mi.questions(ledger) == []
+
+
+def test_a_document_saying_it_is_no_invoice_keeps_its_other_titles(ledger):
+    assert (
+        mi.handle(ledger, message(("pdf", invoice("If this is not an invoice you expected, write to us."))))
+        == "filed:1"
+    )
+    titled = invoice(title="This is not a quotation", number="INVOICE 42")  # the next line's title is its own
+    assert mi.read_pdf(titled).refused == ""
+    receipt = invoice("This is not a VAT invoice.", title="Receipt")
+    assert mi.document_type(receipt) == "receipt" and mi.document_type(invoice()) == "invoice"
 
 
 def test_an_invoice_the_firm_issued_is_not_a_purchase(ledger):
@@ -494,6 +544,57 @@ def test_a_scanned_invoice_is_read_from_its_picture(ledger):
     assert mi.handle(ledger, message(("pdf", low), mid="m2"), ask=reading(confidence="low")) == "asked:1"
     (q,) = mi.questions(ledger)
     assert (q["data"]["reason"], q["data"]["number_read"], q["data"]["totals"]) == ("no-firm", "INV-2026-0042", [])
+
+
+@pytest.mark.parametrize(
+    ("lines", "fields", "result"),
+    [
+        ([], {}, "not-invoice:1"),  # a scanned contract
+        (["Terms of sale", "The price is shown in the invoice."], {}, "not-invoice:1"),  # the title word in passing
+        ([], {"confidence": "low"}, "asked:1"),
+        ([], {"doc_type": ""}, "asked:1"),  # no type given is no reading of "other"
+        ([], {"total": "80.00", "currency": "EUR"}, "asked:1"),  # an amount to pay is never dropped on the AI's word
+        (["Order, invoice to follow", "Total 80.00 EUR"], {}, "asked:1"),
+    ],
+)
+def test_no_fiscal_document_by_a_confident_ai_reading_is_not_asked_about(ledger, lines, fields, result):
+    other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+    ask = reading(**{"doc_type": "other"} | other | fields)
+    assert mi.handle(ledger, message(("pdf", text_pdf(lines))), ask=ask) == result
+
+
+def _joined(*pdfs: bytes) -> bytes:
+    with pikepdf.Pdf.new() as out, io.BytesIO() as joined:
+        for pdf in pdfs:
+            out.pages.extend(pikepdf.open(io.BytesIO(pdf)).pages)
+        out.save(joined)
+        return joined.getvalue()
+
+
+TERMS = "Terms of sale: the price is shown in the invoice."
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        _joined(text_pdf([]), text_pdf([])),  # a scanned cover page, then perhaps an invoice
+        _joined(text_pdf([TERMS] * 5), text_pdf([])),  # a text cover page, then a scanned page
+        _joined(text_pdf([TERMS] * 5), text_pdf(["Page 2"])),  # the scanned page carries its number as text
+    ],
+    ids=["scan-scan", "text-scan", "text-numbered-scan"],  # PDF bytes carry a timestamp: xdist workers must agree
+)
+@pytest.mark.parametrize(("second", "result"), [("other", "not-invoice:1"), ("invoice", "asked:1")])
+def test_no_fiscal_document_only_when_every_part_the_ai_read_says_so(ledger, pdf, second, result):
+    other = dict.fromkeys(("buyer_name", "buyer_tax_id", "number", "issue_date", "total", "currency"), "")
+    first, later = reading(doc_type="other", **other), reading(**{"doc_type": second} | other)
+    ask = lambda *a, **k: (later if first.calls else first)(*a, **k)  # noqa: E731
+    assert mi.handle(ledger, message(("pdf", pdf)), ask=ask) == result
+
+
+def test_text_longer_than_one_ai_reading_takes_is_never_refused_on_its_word(ledger, monkeypatch):
+    monkeypatch.setattr(ai_extract, "TEXT_LIMIT", 20)
+    other = reading(doc_type="other", buyer_name="", buyer_tax_id="", number="", issue_date="", total="", currency="")
+    assert mi.handle(ledger, message(("pdf", text_pdf([TERMS]))), ask=other) == "asked:1"
 
 
 @pytest.mark.parametrize(
@@ -1142,8 +1243,8 @@ def test_two_questions_for_one_invoice_answered_at_once_file_it_once(ledger):
             ["notice.pdf", "ALLMERGE_1.pdf"],
             ("statement", ["ALLMERGE_1.pdf"]),
         ),  # BT: only allmerge
-        ("ops@accountant.example", ["op12.pdf", "factura.pdf"], ("op", ["op12.pdf"])),
-        ("Office <evil-ops@accountant.example>", ["op12.pdf"], None),  # exact addresses only
+        ("ops@accountant.example", ["BUGET.pdf", "op12.pdf"], ("op", ["BUGET.pdf"])),  # by content, not by name
+        ("Office <evil-ops@accountant.example>", ["BUGET.pdf"], None),  # exact addresses only
     ],
 )
 def test_statement_and_accountant_mail_go_to_their_intake(ledger, sender, names, want):
@@ -1158,7 +1259,7 @@ def test_statement_and_accountant_mail_go_to_their_intake(ledger, sender, names,
         address,
         "s",
         "2026-11-02",
-        tuple(imapread.Attachment("pdf", PDF_BYTES + n.encode(), n) for n in names),
+        tuple(imapread.Attachment("pdf", op_pdf() if n == "BUGET.pdf" else PDF_BYTES + n.encode(), n) for n in names),
     )
     got = mi.known(ledger, msg)
     assert (got and (got[0], [a.name for a in got[1]])) == (want or None)
@@ -1324,8 +1425,6 @@ def test_scope_is_rechecked_inside_the_filing_transaction(ledger, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["statement", "op"])
 def test_statements_and_ops_outside_inbox_scope_become_questions(ledger, monkeypatch, kind):
-    from types import SimpleNamespace
-
     integrations.update(ledger, "mail-00000001", {}, firm_scope=["STUDIO9"])
     msg = message(("pdf", PDF_BYTES))
     monkeypatch.setattr(mi, "known", lambda *args: (kind, list(msg.attachments), ["NORD"]))
@@ -1338,9 +1437,7 @@ def test_statements_and_ops_outside_inbox_scope_become_questions(ledger, monkeyp
 
         monkeypatch.setattr(statements, "parse", parse)
     else:
-        monkeypatch.setattr(
-            recon, "parse_payment_pdf", lambda *a: SimpleNamespace(ok=True, item=SimpleNamespace(company="NORD"))
-        )
+        msg = message(("pdf", op_pdf()))
     assert "refused" in mi.handle(ledger, msg)
     assert len(mi.questions(ledger)) == 1
     assert not ledger.documents() and not ledger.payments()
@@ -1367,3 +1464,88 @@ def test_scope_preserves_existing_document_refusals(ledger, title, buyer, expect
     integrations.update(ledger, "mail-00000001", {}, firm_scope=["STUDIO9"])
     assert mi.handle(ledger, message(("pdf", invoice(title=title, buyer=buyer, number="Reference SYN-42")))) == expected
     assert not mi.questions(ledger) and not docs_of(ledger)
+
+
+def _accountant(ledger, co, *senders):
+    ledger.set_meta(f"accountant:{co}", json.dumps({"cui": "", "senders": list(senders), "recipient": ""}))
+
+
+def test_accountant_ops_are_read_by_content_whatever_their_file_name(ledger):
+    _accountant(ledger, "NORD", "ops@accountant.example")
+    assert mi.handle(ledger, accountant_mail("BUGET.pdf", "TVA.pdf", "factura.pdf")) == "op:added,op:added"
+    assert sorted(p["amount"] for p in ledger.payments()) == ["1.00", "1800.00"]
+    assert not mi.questions(ledger) and not docs_of(ledger)
+
+
+def test_an_op_from_a_colleague_of_the_accountant_waits_in_sarcini_until_confirmed(ledger):
+    _accountant(ledger, "NORD", "ops@accountant.example")
+    mail = accountant_mail("BUGET.pdf", "TVA.pdf", "factura.pdf", address="colleague@accountant.example")
+    assert mi.handle(ledger, mail) == "op:asked,op:asked,filed:1"  # the invoice still goes the supplier way
+    assert not ledger.payments()
+    buget, tva = sorted(mi.questions(ledger), key=lambda q: q["data"]["totals"])
+    assert (tva["data"]["reason"], tva["data"]["companies"], tva["data"]["totals"]) == (
+        "op-sender",
+        ["NORD"],
+        [["1800.00", "RON"]],
+    )
+    tva_again = replace(mail.attachments[1], data=mail.attachments[1].data + b"\n")  # re-exported: other bytes
+    assert mi.handle(ledger, replace(mail, message_id="copy@x", attachments=(tva_again,))) == "op:asked"
+    assert mi.answer(ledger, tva["sha"], "NORD", remember=True) == {"status": "op-added", "company": "NORD"}
+    assert [q["sha"] for q in mi.questions(ledger)] == [buget["sha"]]  # the copy's question closed with it
+    assert mi.sender_firm(ledger, "colleague@accountant.example") == (False, None)  # no invoice rule from an OP
+    # The accountant sends the same OPs, BUGET re-exported (other bytes, same order): the confirmed one is a duplicate,
+    # the other one imported closes its question.
+    resent = accountant_mail("BUGET.pdf", "TVA.pdf")
+    buget_again = replace(resent.attachments[0], data=resent.attachments[0].data + b"\n")
+    assert (
+        mi.handle(ledger, replace(resent, attachments=(buget_again, resent.attachments[1]))) == "op:added,op:duplicate"
+    )
+    assert sorted(p["amount"] for p in ledger.payments()) == ["1.00", "1800.00"] and not mi.questions(ledger)
+    assert mi.handle(ledger, replace(mail, message_id="again@x")) == "op:duplicate,op:duplicate,duplicate:1"
+
+
+@pytest.mark.parametrize("scope,reason", [("all", "op-sender"), (["STUDIO9"], "outside-scope")])
+def test_an_accountant_never_imports_an_op_for_a_firm_it_does_not_serve(ledger, scope, reason):
+    _accountant(ledger, "STUDIO9", "ops@accountant.example")
+    integrations.update(ledger, "mail-00000001", {}, firm_scope=scope)
+    assert "op:" in mi.handle(ledger, accountant_mail("TVA.pdf"))
+    (q,) = mi.questions(ledger)
+    assert q["data"]["reason"] == reason and not ledger.payments()
+    if reason == "outside-scope":  # the same OP again, to an inbox that serves NORD: it can be confirmed from there
+        integrations.add(
+            ledger,
+            "mail",
+            "NORD inbox",
+            {"host": "imap.example.test", "username": "u", "password": "x", "from_address": "nord@example.test"},
+        )
+        nord = next(i.id for i in integrations.enabled(ledger, "mail") if i.id != "mail-00000001")
+        assert mi.handle(ledger, replace(accountant_mail("TVA.pdf"), account=nord, message_id="again@x")) == "op:asked"
+        (q,) = mi.questions(ledger)
+        assert (q["account"], q["data"]["reason"], q["data"]["companies"]) == (nord, "op-sender", ["NORD"])
+    assert mi.answer(ledger, q["sha"], "none") == {"status": "op-ignored"}
+    assert not ledger.payments() and not mi.questions(ledger)
+    assert mi.handle(ledger, replace(accountant_mail("TVA.pdf"), message_id="third@x")) != "op:asked"  # answered once
+
+
+def test_an_accountant_removed_meanwhile_no_longer_imports(ledger):
+    _accountant(ledger, "NORD", "ops@accountant.example")
+    mail = accountant_mail("TVA.pdf")
+    kind, files, firms = mi.known(ledger, mail)
+    _accountant(ledger, "NORD")  # committed between judging the mail and importing its OP
+    assert mi._ingest_known(ledger, kind, files, firms, account=mail.account, msg=mail) == "op:asked"
+    assert not ledger.payments() and mi.questions(ledger)[0]["data"]["reason"] == "op-sender"
+
+
+@pytest.mark.parametrize(
+    "address,pdf,want",
+    [
+        ("billing@cloud.example", op_pdf(cui="99999999"), "not-invoice:1"),  # no firm of ours pays it
+        ("billing@cloud.example", invoice("Plata: ORDIN DE PLATA", "PLATITOR Atelier Nord SRL"), "filed:1"),
+        ("ops@accountant.example", op_pdf().replace(b"08/12/2026", b"31/02/2026"), "op:refused"),
+    ],
+)
+def test_what_is_no_valid_op_of_ours_is_never_imported(ledger, address, pdf, want):
+    _accountant(ledger, "NORD", "ops@accountant.example")
+    mail = replace(accountant_mail(address=address), attachments=(imapread.Attachment("pdf", pdf, "OP.pdf"),))
+    assert mi.handle(ledger, mail) == want
+    assert not ledger.payments() and not mi.questions(ledger)

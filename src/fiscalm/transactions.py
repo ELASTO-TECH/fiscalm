@@ -12,7 +12,9 @@ the partner its text points to (links.suggest).
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -60,7 +62,8 @@ def view(
     co = company.key
     found = [r for r in L.account_lines(co, cutoff(today)) if r["tx"] is not None]
     if not found:
-        return {"rows": [], "to_explain": 0, "reasons": REASONS, "remembered": links.remembered(L.memories(co))}
+        kept = links.remembered(L.memories(co))
+        return {"rows": [], "to_explain": 0, "reasons": REASONS, "remembered": kept, "double_debits": []}
 
     paid, payments, received = _debit_proofs(L, co)
     collected, settled, waiting = _credit_proofs(L, co, settlements)
@@ -93,7 +96,58 @@ def view(
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
     loose, kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
-    return {"rows": rows, "to_explain": len(loose), "reasons": REASONS, "remembered": links.remembered(kept)}
+    return {
+        "rows": rows,
+        "to_explain": len(loose),
+        "reasons": REASONS,
+        "remembered": links.remembered(kept),
+        "double_debits": double_debits(rows, txs),
+    }
+
+
+RRN = re.compile(r"\bRRN\b\s*:?\s*(\d{9,12})\b")  # the card network's reference of one purchase, as the bank writes it
+
+
+def double_debits(rows: list[dict], txs: dict[str, statements.Tx]) -> list[dict]:
+    """Debits of one account that are the same line twice: the same RRN and amount, the same kind of line (its title)
+    and the same original amount stated or not. The bank may have taken the money of one purchase twice. A bank also
+    posts ONE purchase as two different lines of that RRN (a POS line that states the original amount, then a card
+    entry line for the rest): those are one purchase, never a double. A credit of that account, RRN and amount (its
+    refund) takes one repeated line away, once. Listed while two or more remain and one of them is still to explain, for a person to
+    check with the bank; it explains and settles nothing. The account is the whole IBAN and the RRN is read from the
+    bank's whole text, never from what a row shows of them."""
+    groups: dict[tuple, dict[str, list[dict]]] = defaultdict(lambda: {"debit": [], "credit": []})
+    for row in reversed(rows):  # oldest first: the rows come newest first
+        t = txs[row["id"]]
+        found = RRN.search(t.description or "")
+        if found and t.iban:
+            groups[(t.iban, t.currency, t.amount, found.group(1))][row["direction"]].append(row)
+    out = []
+    for (iban, currency, amount, rrn), lines in groups.items():
+        kinds: dict[tuple, list[dict]] = defaultdict(list)
+        for r in lines["debit"]:
+            t = txs[r["id"]]
+            kinds[(" ".join(t.title.split()).upper(), t.orig_amount, t.orig_currency)].append(r)
+        refunds = len(lines["credit"])  # each refund takes one repeated line away, once
+        for kind, same in kinds.items():  # each kind on its own: an explained pair never hides an unexplained one
+            debits = sorted(same, key=lambda r: r["date"])
+            back = min(refunds, len(debits) - 1)
+            refunds -= back
+            if len(debits) - back < 2 or all(r["explanation"] for r in debits):
+                continue
+            out.append(
+                {
+                    "id": hashlib.sha256(f"{iban}|{rrn}|{amount}|{kind}".encode()).hexdigest()[:12],
+                    "rrn": rrn,
+                    "amount": f"{amount:.2f}",
+                    "currency": currency,
+                    "date": debits[-1]["date"],
+                    "who": next((r["counterparty"] for r in debits if r["counterparty"]), ""),
+                    "count": len(debits),
+                    "latest": debits[-1]["id"],
+                }
+            )
+    return sorted(out, key=lambda d: (d["date"], d["id"]), reverse=True)
 
 
 def _debit_proofs(L: Ledger, co: str) -> tuple[dict, dict, dict]:
@@ -177,8 +231,10 @@ def _receipt_matches(
     L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], found: list[dict], mine: dict, owners: dict
 ) -> dict[int, tuple[str, str]]:
     # Card debits a receipt proves: the same matcher Rapoarte uses (recon.match_receipts), month by month, on the
-    # debits that need a receipt. An exact amount explains the debit; a match by the shop's name alone is a proposal.
-    receipts = recon._receipts(L, co)
+    # debits that need a receipt. An exact amount explains the debit; a match by the shop's name alone is a proposal,
+    # and so is any match of an upload whose date and amount a person typed: nothing read says how it was paid, and
+    # a match by the amount cannot be taken back.
+    receipts, typed = recon._receipts(L, co), L.typed_uploads(co)
     recon.classify(L, co, [txs[r["id"]] for r in rows])
     by_month: dict[str, list[tuple[int, statements.Tx]]] = defaultdict(list)
     # in the order the lines were recorded, which is the statement's (account after account, each in its own order,
@@ -201,7 +257,7 @@ def _receipt_matches(
         hi = ((first + timedelta(days=32)).replace(day=1) + timedelta(days=recon.MATCH_DAYS)).isoformat()
         near = [d for d in receipts if lo <= d["doc_date"] <= hi]  # outside the window none can match: same answer
         for n, (how, doc) in recon.match_receipts([t for _, t in need], near).items():
-            receipt_of[need[n][0]] = (how, doc["sha"])
+            receipt_of[need[n][0]] = ("typed" if doc["sha"] in typed else how, doc["sha"])
 
     return receipt_of
 

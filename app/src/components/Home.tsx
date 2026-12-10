@@ -8,7 +8,7 @@ import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, weekday } from "
 import { FirmStatementUpload } from "./Accounts";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type MailProof, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { anafExpiringSoon, findIssued, openInvoices, refusalReason, REPORT_LABEL } from "./derive";
+import { anafExpiringSoon, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard } from "./Dashboard";
@@ -47,14 +47,20 @@ export function PackButtons({ month }: { month: string }) {
   const s = useCompany();
   const r = s.reports.find(x => x.month === month);
   if (!r || (r.status !== "ready" && !r.version)) return null;
-  // preparing never waits for them: the pack lists them as missing in its rezumat.csv
-  // a task's own report arrives whole (api/tasks.py), a summary's with counts: the same count as `missing`
-  const unexplained = r.status !== "ready" && !r.stale ? 0 : r.counts ? r.counts.card - r.counts.matched : r.bank?.card.filter((t) => !t.doc).length ?? 0;
+  // preparing never waits for them: the pack lists them as missing in its rezumat.csv. Only the debits (the engine's
+  // bank.open_debits, in a whole report and in a summary alike): a credit without an explanation is no missing document
+  const open = r.status !== "ready" && !r.stale ? [] : r.bank?.open_debits ?? [];
+  const unexplained = open.reduce((n, o) => n + o.count, 0);
+  const total = open.map((o) => `${lei(o.total)} ${curOf(o.currency)}`).join(" + ");
   const prepared = r.status === "prepared" && r.version && r.prepared_at ? `Pregătit pe ${dmt(r.prepared_at, s.today)}. ` : "";
   return <>
-    {prepared || r.stale || unexplained > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
+    {prepared || r.stale || unexplained > 0 || r.held > 0 || r.late > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
       {prepared}{r.stale ? "Între timp s-au schimbat tranzacții sau documente. " : null}
-      {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{cap(nOf(unexplained, "o tranzacție fără document", "tranzacții fără document"))}</L> : null}
+      {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{`${cap(nOf(unexplained, "o plată fără document", "plăți fără document"))}, ${total}`}</L> : null}
+      {unexplained > 0 && r.held > 0 ? ". " : null}
+      {r.held > 0 ? <L to={{ co: s.co, tab: "cheltuieli", side: "bonuri" }}>{cap(nOf(r.held, "un document în afara dosarului", "documente în afara dosarului"))}</L> : null}
+      {(unexplained > 0 || r.held > 0) && r.late > 0 ? ". " : null}
+      {r.late > 0 ? <L to={{ co: s.co, tab: "rapoarte", month }}>{cap(nOf(r.late, "un document dintr-o lună anterioară", "documente din luni anterioare"))}</L> : null}
     </p> : null}
     <PackDownload month={month}>{r.stale ? "Pregătește din nou" : undefined}</PackDownload>
     {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }} label="Marchează ca trimis" cls="btn g" /> : null}
@@ -228,10 +234,28 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
       </Task>,
     );
   }
+  for (const r of s.invoices.filter((r) => r.unproved)) {
+    const how = r.paid_method ? PAID_HOW[r.paid_method] : "";
+    add(
+      <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`${r.supplier}: plată negăsită în extras`}
+        body={`Factura ${r.number} de ${lei(r.total)} ${curOf(r.currency)} este marcată ca plătită ${how} pe ${dm(r.paid_at?.slice(0, 10), today)}, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.`}>
+        <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
+      </Task>,
+    );
+  }
   for (const a of s.ambiguous) {
     add(
       <Task co={own} key={`${co}amb${a.tx}`} icon="warning-circle" title="Plată de lămurit" body={ambiguousBody(a, today)}>
         {a.can_resolve ? <ResolveBtns a={a} today={today} /> : null}
+      </Task>,
+    );
+  }
+  for (const d of s.transactions.double_debits) {
+    const n = nOf(d.count, "o debitare", "debitări");
+    add(
+      <Task co={own} key={`${co}dbl${d.id}`} icon="warning-circle" title="Posibilă debitare dublă"
+        body={`${d.who ? `${d.who}: ` : ""}${n} de câte ${lei(d.amount)} ${curOf(d.currency)} pe ${dm(d.date, today)}. Verifică la bancă și contestă dacă e nevoie.`}>
+        <L to={{ co, tx: d.latest }} className="btn g">Vezi tranzacția</L>
       </Task>,
     );
   }
@@ -279,9 +303,17 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   }
   for (const m of s.to_check) {
     add(
-      <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : "Factură din e-mail de verificat"}
+      <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : m.reason === "op-sender" ? "Ordin de plată din e-mail de verificat" : "Factură din e-mail de verificat"}
         body={m.reason === "upload-firm" ? "Document încărcat" : `${m.supplier || m.subject}. ${questionLine(m)}`}>
         <L to={{ mail: m.key }} className="btn g">Vezi documentul</L>
+      </Task>,
+    );
+  }
+  for (const d of s.documents) {
+    if (!d.held || (d.unread !== "unreadable" && d.unread !== "no_ai") || !d.files.length) continue;
+    add(
+      <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Document de completat" body="Adaugă data și suma.">
+        <L to={{ co, doc: d.id }} className="btn g">Vezi documentul</L>
       </Task>,
     );
   }

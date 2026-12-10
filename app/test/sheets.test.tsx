@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderSignedIn as render } from "./helpers";
 import axe from "axe-core";
 import userEvent from "@testing-library/user-event";
@@ -257,5 +257,46 @@ describe("Document corrections", () => {
     expect(screen.getByRole("combobox", { name: "Monedă" })).toHaveTextContent("PLN");
     await userEvent.click(screen.getByRole("button", { name: "Salvează" }));
     await waitFor(() => expect(api.posts().map((p) => p.body)).toContainEqual({ co: "NORD", id: d.id, amount: "125.40", currency: "PLN", date: d.date ?? "", number: d.number ?? d.mail?.number ?? "" }));
+  });
+  it.each([
+    [{ sent: false, marked_sent: false }, "Marchează ca trimis contabilului", "1"],
+    [{ sent: true, marked_sent: true }, "Anulează marcarea", "0"],
+  ] as const)("marks a receipt as sent by other means, and takes that back: %j", async (state, button, sent) => {
+    const s = fixture();
+    const d = s.documents.find((x) => x.mail)!;
+    Object.assign(d, state, { held: false, copy_of: null });
+    at(`?co=NORD&tab=cheltuieli&doc=${d.id}`);
+    const api = renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
+    const dialog = await screen.findByRole("dialog", { busy: false });
+    if (state.marked_sent) expect(within(dialog).getByText("Marcat ca trimis separat. Nu intră în dosar.")).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: button }));
+    await waitFor(() => expect(api.posts().map((p) => p.body)).toContainEqual({ co: "NORD", id: d.id, sent }));
+  });
+  it("says a copy of an e-Factura invoice stays out of the pack and offers no mark", async () => {
+    const s = fixture();
+    const d = s.documents.find((x) => x.mail)!;
+    Object.assign(d, { sent: false, marked_sent: false, held: false, copy_of: s.invoices[0].id, invoice: null });
+    at(`?co=NORD&tab=cheltuieli&doc=${d.id}`);
+    renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
+    const dialog = await screen.findByRole("dialog", { busy: false });
+    expect(within(dialog).getByText("Copie după factura din e-Factura. Nu intră în dosar.")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining(`inv=${encodeURIComponent(s.invoices[0].id)}`));
+    expect(within(dialog).queryByRole("button", { name: "Marchează ca trimis contabilului" })).toBeNull();
+  });
+  it("raises an upload nothing could read as a task and takes its date and amount from a person", async () => {
+    const s = fixture();
+    const d = s.documents.find((x) => !x.mail)!;
+    Object.assign(d, { amount: null, date: null, held: true, unread: "unreadable", can_correct: true, number: null });
+    at("?co=NORD&tab=sarcini");
+    const api = renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
+    const task = (await screen.findByText("Document de completat")).closest(".task") as HTMLElement;
+    await userEvent.click(within(task).getByRole("link", { name: "Vezi documentul" }));
+    expect(await screen.findByText("Documentul nu s-a putut citi automat.")).toBeVisible();
+    await userEvent.click(await screen.findByRole("button", { name: "Completează datele" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Sumă" }), "86,4");
+    expect(screen.getByRole("button", { name: "Salvează" })).toBeDisabled(); // an upload has no day of its own
+    fireEvent.change(screen.getByLabelText("Data documentului"), { target: { value: "2026-10-06" } });
+    await userEvent.click(screen.getByRole("button", { name: "Salvează" }));
+    await waitFor(() => expect(api.posts().map((p) => p.body)).toContainEqual({ co: "NORD", id: d.id, amount: "86.40", currency: d.currency, date: "2026-10-06", number: "" }));
   });
 });

@@ -6,7 +6,7 @@ import { actionRole, docFile, mailFile } from "@/lib/api";
 import { AddToFile, useCanFile } from "./AddToFile";
 import { curOf, dm, dmt, docAmount, docName, isRon, lei, lunaName, phrase, UNKNOWN_AMOUNT, UNREAD } from "@/lib/format";
 import { PRODUCT } from "@/lib/product";
-import { coName, type CardInvoice, type CollectedMethod, type DetailKind, type Invoice, type Issued } from "@/lib/types";
+import { coName, type CardInvoice, type CollectedMethod, type DetailKind, type Invoice, type Issued, type State } from "@/lib/types";
 import { DocumentDetail, DetailPages } from "./DocumentDetail";
 import { useApp, useCan, useCompany } from "./context";
 import { expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
@@ -311,6 +311,7 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
   let note = "";
   let btns: ReactNode = null;
   if (r.status === "marked") {
+    if (r.unproved) note = "Plata nu apare în extrasele din acea perioadă.";
     if (r.can_reopen) {
       btns = <Actions><Act action="reopen" body={{ id }} label="Anulează marcarea" cls="btn g" /></Actions>;
     }
@@ -457,9 +458,10 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
       <CloseX onClose={onClose} />
       <DetailPages />
       {d.amount === null ? <SheetHead title={UNKNOWN_AMOUNT} sub={name} /> : <SheetHead amount={d.amount} cur={cur} sub={name} />}
-      {d.unread ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]} <L to={{ tab: "setari", sec: "integrari" }} className="font-semibold text-ink underline">Integrări</L>.</p> : null}
+      {d.unread === "unreadable" ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]}</p>
+        : d.unread ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]} <L to={{ tab: "setari", sec: "integrari" }} className="font-semibold text-ink underline">Integrări</L>.</p> : null}
       <DocumentFields d={d} preview={<DocFiles d={d} />} />
-      {invoice ? <Actions><L to={{ inv: invoice.id }} className="btn g">Vezi factura</L></Actions> : null}
+      {invoice || d.copy_of ? <Actions><L to={{ inv: invoice?.id ?? d.copy_of! }} className="btn g">Vezi factura</L></Actions> : null}
       {d.files.length ? <DocFiles d={d} /> : (
         <p className={noteLeftStyle}>Fișierul lipsește de pe server.</p>
       )}
@@ -480,11 +482,24 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
         </Panel>
       ) : null}
       <Panel className="my-4">
-        <dl className={`${detailListStyle} py-2`}><dt>Contabil</dt><dd className={`st ${d.sent ? "ok" : ""} whitespace-normal wrap-anywhere ${statusTextStyle} ${statusStyle[d.sent ? "ok" : ""]}`}>{d.sent ? "Trimisă" : d.held ? "Nu intră în dosarul contabilului până nu are data și suma" : `Intră în raportul pe ${lunaName(d.month)}`}</dd></dl>
+        <dl className={`${detailListStyle} py-2`}><dt>Contabil</dt><dd className={`st ${d.sent ? "ok" : ""} whitespace-normal wrap-anywhere ${statusTextStyle} ${statusStyle[d.sent ? "ok" : ""]}`}>{packLine(s, d)}</dd></dl>
+        {d.marked_sent ? <Actions><Act action="document-sent" body={{ id: d.id, sent: "0" }} label="Anulează marcarea" cls="btn g" /></Actions>
+          : !d.sent && !d.held && !d.copy_of ? <Actions><Act action="document-sent" body={{ id: d.id, sent: "1" }} label="Marchează ca trimis contabilului" cls="btn g" /></Actions> : null}
         {d.note ? <dl className={`${detailListStyle} py-2`}><dt>Notă</dt><dd>{d.note}</dd></dl> : null}
       </Panel>
     </Sheet>
   );
+}
+
+/** Where a receipt stands with the accountant's pack. One whose month was sent without it rides in the next pack. */
+function packLine(s: State, d: CardInvoice): string {
+  if (d.marked_sent) return "Marcat ca trimis separat. Nu intră în dosar.";
+  if (d.sent) return "Trimisă";
+  if (d.copy_of) return "Copie după factura din e-Factura. Nu intră în dosar.";
+  if (d.held) return "Nu intră în dosarul contabilului până nu are data și suma";
+  const next = s.reports.filter((r) => r.month > d.month && r.status !== "sent").map((r) => r.month).sort()[0];
+  const gone = s.reports.some((r) => r.month === d.month && r.status === "sent");
+  return gone && next ? `Intră în dosarul pe ${lunaName(next)}. Cel pe ${lunaName(d.month)} a fost trimis.` : `Intră în raportul pe ${lunaName(d.month)}`;
 }
 
 /** An issued invoice: what the client owes, how it was collected; "Marchează ca încasată" with a short note, and its undo. */

@@ -128,6 +128,7 @@ export function questionLine(m: MailQuestion): string {
     "buyer-unclear": "Nu reiese clar din document că firma este cumpărătorul.",
     total: "Suma totală nu reiese clar din document.",
     "outside-scope": "Această adresă de e-mail nu include firma de pe document. Pentru facturi, adaugă firma la această adresă în Setări › Integrări, apoi atribuie documentul. Extrasele și ordinele de plată se încarcă manual.",
+    "op-sender": "Ordin de plată (OP) de la o adresă care nu este a contabilului firmei. Importă-l dacă îl recunoști. Adresa se adaugă în Setări › Contabil.",
   }[m.reason];
 }
 
@@ -137,7 +138,8 @@ export function MailAnswer({ m }: { m: MailQuestion }) {
   const state = useCompany();
   const [total, setTotal] = useState<number | null>(m.totals.length > 1 ? null : 0);
   // The sender's next documents go the same way; not for a document outside the inbox's firms (the engine ignores it).
-  const scoped = m.reason === "outside-scope" || m.reason === "upload-firm";
+  const scoped = m.reason === "outside-scope" || m.reason === "upload-firm" || m.reason === "op-sender";
+  const op = m.reason === "op-sender";
   const [remember, setRemember] = useState(!scoped);
   const id = `qa${useId().replace(/:/g, "")}`; // one per instance: Rapoarte and its sheet show the same question
   const firms = state.companies.filter((c) => m.companies.includes(c.key));
@@ -164,11 +166,11 @@ export function MailAnswer({ m }: { m: MailQuestion }) {
       </Label>}
       <Actions>
         {firms.map((c) => (
-          <Act key={c.key} action={m.reason === "upload-firm" ? "upload-assign" : "mail-answer"} body={{ key: m.key, who: c.key, ...(m.reason === "upload-firm" ? {} : extra) }} label={`Atribuie ${c.name}`}
+          <Act key={c.key} action={m.reason === "upload-firm" ? "upload-assign" : "mail-answer"} body={{ key: m.key, who: c.key, ...(m.reason === "upload-firm" ? {} : extra) }} label={op ? "Importă ordinul de plată" : `Atribuie ${c.name}`}
             cls={c.key === state.co ? "btn" : "btn g"} off={pick} describedBy={pick ? `${id}-pick` : undefined} />
         ))}
         {m.reason !== "upload-firm" && <Act action="mail-answer" body={{ key: m.key, who: "none", ...(remember ? { remember: "1" } : {}) }}
-          label="Nu este factură" cls="btn g" />}
+          label={op ? "Nu îl importa" : "Nu este factură"} cls="btn g" />}
       </Actions>
     </div>
   );

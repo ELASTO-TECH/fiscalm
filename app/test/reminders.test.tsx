@@ -62,15 +62,41 @@ it("undoes a sent mark on the month", async () => {
   expect(api.posts()[0].body).toEqual({ co: "NORD", month: "2026-09", version: "a".repeat(64), mark: "m2" });
 });
 
+it("raises two debits of one purchase as a task that opens the second one", async () => {
+  at("?co=NORD&tab=sarcini");
+  const s = fixture();
+  s.transactions.double_debits = [{ id: "0f3a9c1d7b2e", rrn: "630700123456", amount: "2473.49", currency: "RON", date: "2026-10-03", who: "AEROLINII EXEMPLU", count: 2, latest: "second" }];
+  renderApp({ state: () => json(s) });
+  const task = (await screen.findByText("Posibilă debitare dublă")).closest(".task") as HTMLElement;
+  expect(task).toHaveTextContent("AEROLINII EXEMPLU: 2 debitări de câte 2.473,49 lei pe 3 oct. Verifică la bancă și contestă dacă e nevoie.");
+  expect(within(task).getByRole("link", { name: "Vezi tranzacția" })).toHaveAttribute("href", "?co=NORD&tab=sarcini&tx=second");
+});
+
+it("asks about an invoice marked as paid with the firm's card that the statements don't show", async () => {
+  at("?co=NORD&tab=sarcini");
+  const s = fixture();
+  const r = s.invoices.find((x) => x.status === "marked")!;
+  Object.assign(r, { unproved: true, paid_method: "card", paid_at: "2026-10-17T10:00:00" });
+  renderApp({ state: () => json(s) });
+  const task = (await screen.findByText(`${r.supplier}: plată negăsită în extras`)).closest(".task") as HTMLElement;
+  expect(task).toHaveTextContent(`Factura ${r.number} de`);
+  expect(task).toHaveTextContent("este marcată ca plătită cu cardul pe 17 oct, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.");
+  expect(within(task).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&inv=${r.id}`);
+});
+
 it("offers a readonly account the prepared ZIP but not the prepare", async () => {
   at("?co=NORD&tab=sarcini");
   const s = fixture();
   const ready = s.reports.find((r) => r.status === "ready")!;
   const prepared = { ...ready, month: "2026-08", status: "prepared" as const, version: "b".repeat(64) };
   s.reports = [...s.reports.filter((r) => r.month !== prepared.month), prepared];
+  ready.held = 1; // an upload without date and amount stays out of the pack: said next to it
+  ready.late = 2; // receipts of a month already sent ride in this pack: said too
   const api = renderApp({ state: () => json(s), principal: fixtureIdentity("readonly") });
   await screen.findByText(`Dosarul pe ${lunaName(ready.month)}: de pregătit`);
-  expect(screen.getByRole("link", { name: "2 tranzacții fără document" })).toHaveAttribute("href", `?co=NORD&tab=tranzactii&month=${ready.month}`); // a task's report has no counts
+  expect(screen.getByRole("link", { name: "Un document în afara dosarului" })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&side=bonuri");
+  expect(screen.getByRole("link", { name: "2 documente din luni anterioare" })).toHaveAttribute("href", `?co=NORD&tab=rapoarte&month=${ready.month}`);
+  expect(screen.getByRole("link", { name: "2 plăți fără document, 1.373,45 lei" })).toHaveAttribute("href", `?co=NORD&tab=tranzactii&month=${ready.month}`); // a task's report has no counts
   expect(screen.queryByRole("button", { name: "Descarcă dosarul" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Descarcă dosarul" })).toHaveAttribute("href", "/web/packfile?co=NORD&month=2026-08&v=" + "b".repeat(64));
   expect(api.posts()).toEqual([]);

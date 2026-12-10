@@ -261,8 +261,8 @@ def upload(
     anaf.require_configured(L)
     environment = environment or anaf.env()
     _live(environment)
-    xml = ubl.generate(L, invoice_id, company=company)
     inv = invoice(L, invoice_id, company=company)
+    xml = ubl.build(inv)  # from the snapshot the claim below checks is still the invoice
     if scope(inv) == "not_required":
         raise InvoiceError("Factura nu se transmite în SPV pentru această operațiune.")
     with _uploading():
@@ -272,6 +272,8 @@ def upload(
                 authorize()
             # Take the write lock before checking both submissions and imported acceptance.
             db.execute("UPDATE invoices SET status=status WHERE id=?", (invoice_id,))
+            if invoice(L, invoice_id, company=company) != inv:  # edited since its scope and XML were checked above
+                raise InvoiceError("Factura a fost modificată. Încearcă din nou să o trimiți.")
             previous = submission(L, invoice_id, environment=environment)
             if previous and previous["status"] != "rejected":
                 raise InvoiceError(
@@ -407,6 +409,8 @@ def auto_upload(
         return {"invoice_id": invoice_id, "status": "scheduled", "upload_on": day}
 
     def still_due() -> None:  # under the claim's write lock: a pause or a longer delay saved meanwhile wins
+        if invoice(L, invoice_id, company=company) != inv:  # edited since its scope was checked: next run decides
+            raise _NotDue
         due = upload_on(L, inv)
         if due is None or today < due or submission(L, invoice_id, environment=environment):
             raise _NotDue  # an attempt made meanwhile (a person's, even a rejected one) is never retried here

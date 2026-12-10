@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from fiscalm import companies, integrations, ledger as ledger_module, pack, storage
-from fiscalm.ledger import Ledger, finance_home, now
+from fiscalm.ledger import Ledger, finance_home, invoice_copy, now
 from fiscalm.pdftext import sha256
 
 RCLONE = os.environ.get("FISCALM_RCLONE", str(Path.home() / ".local/bin/rclone"))
@@ -109,8 +109,8 @@ def archive_all(ledger: Ledger, dry_run: bool = False, drive_factory=Drive) -> l
         if (doc["source"] or "").startswith("upload:"):
             if doc["company"] not in named:
                 named[doc["company"]] = ledger.linked_receipts(doc["company"])
-            if pack.held_upload(doc, named[doc["company"]]):
-                continue
+            if pack.held_upload(doc, named[doc["company"]]) or invoice_copy(doc):
+                continue  # nothing known of it yet, or the invoice itself is already with the accountant
         if ledger.db.execute("SELECT 1 FROM archive WHERE sha=?", (doc["sha"],)).fetchone():
             continue
         rec = {"file": Path(doc["path"]).name, "dest": ""}

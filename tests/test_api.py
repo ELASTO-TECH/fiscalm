@@ -91,6 +91,7 @@ TOP = {
     "transactions",
 }
 INVOICE = {
+    "unproved",
     "payment_file",
     "amount_changed",
     "previous_iban_last4",
@@ -159,6 +160,7 @@ ISSUED = {
     "can_storno",
     "can_upload",
     "can_resolve",
+    "edit",
     "pdf",
     "storno_of",
     "reversed_by",
@@ -168,6 +170,8 @@ ISSUED = {
 DOCUMENT = {
     "document_type",
     "can_correct",
+    "copy_of",
+    "marked_sent",
     "number",
     "id",
     "company",
@@ -204,6 +208,8 @@ REPORT = {
     "to_check",
     "bank",
     "not_mailed",
+    "held",
+    "late",
 }
 
 

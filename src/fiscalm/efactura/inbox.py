@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -80,6 +80,42 @@ OPEN = "open"
 def awaiting(L: Ledger, company: str | None = None) -> list:
     """Invoices the user marked paid that no statement debit or mail has confirmed yet (ledger.USER_MARKED)."""
     return net_invoices(L, _marked(L, company))
+
+
+EARLY_DAYS = 5  # a card payment can precede its invoice by a few days (_fits)
+DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
+
+
+def unproved(
+    marked: Iterable, absent: Callable[[object, date, date], bool], claimed: Callable[[], set[str]], today: date
+) -> set[str]:
+    """Of a firm's invoices a person marked as paid (`marked`: awaiting's rows), those said to be paid from the firm's
+    account or with its card whose debit should be on record and is not (`absent`: the bank's record of every
+    account is whole and proven, and holds no debit that fits the invoice) from the first day a debit may fit it
+    (EARLY_DAYS before it, as _fits) to DEBIT_DAYS past the mark. Never one a recorded debit is already asked about
+    (`claimed`: the candidates of its Plată de lămurit). The person says how it was really paid, or takes the mark
+    back; nothing is changed here. A mark that says cash, own money or something else expects no debit."""
+    out = set()
+    for r in marked:
+        if r["paid_method"] not in ("bank", "card") or not r["paid_at"] or not r["issue_date"]:
+            continue
+        first = date.fromisoformat(r["issue_date"][:10]) - timedelta(days=EARLY_DAYS)
+        last = date.fromisoformat(r["paid_at"][:10]) + timedelta(days=DEBIT_DAYS)
+        if first <= last < today and absent(r, first, last):
+            out.add(r["message_id"])
+    return out - claimed() if out else out
+
+
+def debit_on_record(L: Ledger, company: str, invoice, first: date, last: date) -> bool:
+    """A recorded debit of the firm in those days fits the invoice (_fits) and nothing has used it: its payment is
+    there, only not tied to it yet (a statement read before the invoice arrived)."""
+    used = L.used_txs()
+    rows = L.db.execute(
+        "SELECT tx_key, tx FROM statement_txs WHERE company=? AND direction='debit' AND day BETWEEN ? AND ? "
+        "AND tx IS NOT NULL",
+        (company, first.isoformat(), last.isoformat()),
+    )
+    return any(r["tx_key"] not in used and _fits(invoice, statements.Tx.from_dict(json.loads(r["tx"]))) for r in rows)
 
 
 def _marked(L: Ledger, company: str | None = None, *, proved: bool = False) -> list:
@@ -767,21 +803,27 @@ def number_of(n: str | None) -> str:
 
 
 def _fits(r, t: statements.Tx) -> str:
-    """How a debit fits an e-Factura invoice ("iban", "full name", "name", "amount"), "" when it doesn't. A transfer
-    to another IBAN fits only when it names exactly this firm; a debit without an IBAN (a card payment, a direct
-    debit) fits by its exact amount alone, its bank text often naming no supplier ('EPOS ... SHOPX7K2'): the
-    matchers settle it only when it fits no other candidate (rivals)."""
+    """How a debit fits an e-Factura invoice ("iban", "full name", "number", "name", "amount"), "" when it doesn't. A
+    transfer to another IBAN fits only when it names exactly this firm, or its payee is the firm's name cut short
+    (_cut_short) and its text writes this invoice's whole reference, one with a letter in it (a supplier collects
+    through an account its invoice doesn't list, and the bank shortens its name; a number alone could be a date or
+    someone else's contract, a shared word another firm);
+    a debit without an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often
+    naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
     issued = date.fromisoformat(r["issue_date"])
-    if not (issued - timedelta(days=5) <= t.date <= issued + timedelta(days=180)):
+    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=180)):
         return ""  # card payments can precede the invoice by a few days
     if t.counterparty_iban:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):
             return "iban"
         # Paid to another account of the same firm (e.g. its bank account when the invoice lists only
-        # the Treasury one): only when the transfer names exactly this supplier.
-        return "full name" if same_firm(r["supplier_name"], t.counterparty) else ""
+        # the Treasury one): only when the transfer names exactly this supplier, or this very invoice.
+        if same_firm(r["supplier_name"], t.counterparty):
+            return "full name"
+        named = _cut_short(r["supplier_name"], t.counterparty) and _names_reference(r["number"], t)
+        return "number" if named else ""
     return "name" if name_on(r["supplier_name"], f"{t.counterparty} {t.description}") else "amount"
 
 
@@ -863,8 +905,11 @@ def rivals(L: Ledger, company: str):
     cands += [(("history", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in old]
     cands += [(("partial", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in partial]
 
+    own = companies.get(company, L=L).own_ibans
+
     def of(t: statements.Tx) -> set[tuple[str, str]]:
-        if not L.card_allows(company, t.card_last4) or statements.cash_withdrawal(t):
+        # money moved between the firm's own accounts pays nobody, whatever its text names
+        if not L.card_allows(company, t.card_last4) or statements.cash_withdrawal(t) or t.counterparty_iban in own:
             return set()
         names = named(t)
         return {key for key, ids, fits in cands if (not names or ids & names) and fits(t)}
@@ -901,19 +946,35 @@ def _idents(number: str | None) -> set[str]:
 def _naming(known: set[str], refs: set[str]) -> Callable[[statements.Tx], set[str]]:
     """The invoice numbers (digits as written) and whole references a debit names; a reference may be written with
     separators ("INV-2026-0042"), never as part of a longer code ("9INV20260042")."""
-    patterns: dict[str, re.Pattern] = {}
 
     def named(t: statements.Tx) -> set[str]:
         text = _BANK_FIELDS.sub(" ", t.description).upper()
         whole = re.sub(r"[^A-Z0-9]", "", text)
         found = {ref for ref in refs if ref in whole}  # cheap first: most debits name none
-        for ref in found:
-            patterns.setdefault(
-                ref, re.compile(r"(?<![A-Z0-9])" + r"[^A-Z0-9]{0,2}".join(map(re.escape, ref)) + r"(?![A-Z0-9])")
-            )
-        return _named(known, t) | {ref for ref in found if patterns[ref].search(text)}
+        return _named(known, t) | {ref for ref in found if _written(ref).search(text)}
 
     return named
+
+
+@lru_cache(maxsize=4096)
+def _written(ref: str) -> re.Pattern:
+    """A whole reference as a debit writes it: maybe with separators, never inside a longer code."""
+    return re.compile(r"(?<![A-Z0-9])" + r"[^A-Z0-9]{0,2}".join(map(re.escape, ref)) + r"(?![A-Z0-9])")
+
+
+def _names_reference(number: str | None, t: statements.Tx) -> bool:
+    """The debit's own text (never the bank's fields) writes this invoice's whole reference, one with a letter in it:
+    digits alone are also how a date or a contract is written."""
+    ref = _reference(number)
+    lettered = bool(re.search(r"[A-Z]", ref))
+    return lettered and bool(_written(ref).search(_BANK_FIELDS.sub(" ", t.description).upper()))
+
+
+def _cut_short(supplier: str, payee: str) -> bool:
+    """The payee is the supplier's name cut short by the bank: all of its words, legal forms aside, are the first
+    words of the supplier's ('CENTRUL' for 'CENTRUL MEDICAL EXEMPLU SRL'), never one shared word somewhere."""
+    whole, cut = firm_core(supplier), firm_core(payee)
+    return len(" ".join(cut)) >= 4 and whole[: len(cut)] == cut
 
 
 def _reference(number: str | None) -> str:
@@ -967,7 +1028,7 @@ def candidates(L: Ledger, company: str, fit=None) -> Callable[[statements.Tx], s
             for r in invoices
             if (not names or _idents(r["number"]) & names)
             and _amount_matches(t, Decimal(r["total"]), r["currency"])
-            and -5 <= (t.date - date.fromisoformat(r["issue_date"])).days <= AMOUNT_DAYS
+            and -EARLY_DAYS <= (t.date - date.fromisoformat(r["issue_date"])).days <= AMOUNT_DAYS
         }
 
     return lambda t: fit(t) or alone(t)
@@ -977,7 +1038,8 @@ def match_statement(L: Ledger, st: statements.Statement) -> list[str]:
     """Mark open e-Factura invoices paid from statement debits. Wrongly "paid" hides a debt, so every
     doubt leaves the invoice open:
       - same amount, and the supplier's IBAN (a transfer to any other IBAN matches only when it names exactly this
-        firm); a debit without an IBAN (card, direct debit) fits by its exact amount alone;
+        firm, or its payee is the firm's name cut short and its text writes the invoice's whole reference); a debit
+        without an IBAN (card, direct debit) fits by its exact amount alone;
       - a debit that names a known invoice number (any supplier invoice or accountant's/OP item, whatever its
         status) settles only that invoice;
       - a debit to an IBAN and amount the payments path tracks (approved e-Factura, accountant's invoice) is left to it;

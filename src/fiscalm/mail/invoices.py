@@ -13,7 +13,7 @@ Every attachment imapread hands over (a PDF or an XML by its bytes) is judged by
 
 Nothing here guesses: a document in doubt waits for the user (AGENTS.md rules 2 and 3). When the rules can't settle a
 PDF, the AI integration, when configured, reads it once (ai_reading); its checked answer completes the rules' reading
-and never overrules it. Mail content is untrusted: no link is followed, no name becomes a path (files are named by their SHA-256), XML
+and never overrules a firm or a total they found. Mail content is untrusted: no link is followed, no name becomes a path (files are named by their SHA-256), XML
 is parsed with DTDs refused, PDFs are read by pdftotext with a time and memory limit.
 """
 
@@ -40,6 +40,7 @@ from fiscalm.bank import catalogue as banks, statements
 from fiscalm.efactura import inbox as efactura
 from fiscalm.ledger import Ledger, finance_home, now
 from fiscalm.mail import imap as imapread, reader
+from fiscalm.payments import orders
 from fiscalm.pdftext import PDFTOTEXT, _preview_limits, first_page_png
 from fiscalm.settlements import upload as settlement_upload
 from fiscalm.storage import read_file
@@ -52,6 +53,15 @@ TOTALS_ASKED = 6  # totals offered in one question
 TITLE = re.compile(
     r"\b(?:(?P<invoice>fa[ck]tur[aăi]|invoice|rechnung|facture|fattura|factuur|faktura|tax invoice)|"
     r"receipt|quittung|ricevuta|bon fiscal|chitan[țţt][aă]|recibo)\b",
+    re.I,
+)
+# The document's own statement that it is no invoice ("Aceasta nu este o factură fiscală", "This is not a tax invoice"):
+# the verb, an article and at most a qualifier before the title word, never across a page.
+_GAP = r"[^\S\f]+"
+NOT_INVOICE = re.compile(
+    r"\b(?:nu_(?:este|e|reprezint[aă]|constituie|[țţt]ine_loc_de)_(?:o_)?factur[aă]|"
+    r"not_(?:constitute_)?an?_(?:(?:tax|vat|valid|fiscal|official)_){0,2}invoice|keine_rechnung|"
+    r"(?:n['’]est|ne_constitue)_pas_une_facture|non_(?:[eè]|costituisce)_(?:una_)?fattura)\b".replace("_", _GAP),
     re.I,
 )
 PROFORMA = re.compile(r"\bpro\s?-?\s?forma", re.I)
@@ -161,11 +171,17 @@ def pdf_text(data: bytes) -> str | None:
     return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
 
 
+def fiscal_title(text: str) -> re.Match | None:
+    """The first fiscal title word of the text, outside a statement that the document is no invoice: a summary that
+    says so and carries no other title is no fiscal document, a receipt that says so stays a receipt."""
+    return TITLE.search(NOT_INVOICE.sub(" ", text))
+
+
 def document_type(data: bytes, text: str = "", *, accepted: bool = False) -> str:
     """Classify the fiscal title, not its delivery channel or payment method."""
     if data.startswith(b"%PDF-"):
         text = text or pdf_text(data) or ""
-        title = TITLE.search(text)
+        title = fiscal_title(text)
         # Intake accepts a title-less PDF only as the verified copy of a UBL invoice.
         return "invoice" if (title and title["invoice"]) or (accepted and text and not title) else "receipt"
     try:
@@ -366,8 +382,11 @@ def numbers(text: str) -> list[str]:
     )
 
 
-def read_pdf(data: bytes, *, allow_ro_supplier: bool = False, strict_fields: bool = False) -> Doc:
-    text = pdf_text(data)
+def read_pdf(
+    data: bytes, *, allow_ro_supplier: bool = False, strict_fields: bool = False, text: str | None = None
+) -> Doc:
+    """`text`: the PDF's text when the caller already read it ("" when unreadable), so it is read once."""
+    text = pdf_text(data) if text is None else text
     if not text or not text.strip():
         return Doc("pdf", refused="unreadable")
     ev = docs.inspect_text(text)
@@ -383,7 +402,7 @@ def read_pdf(data: bytes, *, allow_ro_supplier: bool = False, strict_fields: boo
     )
     found_numbers = numbers(text)
     doc.number = found_numbers[0] if found_numbers and (not strict_fields or len(found_numbers) == 1) else ""
-    if not TITLE.search(text):
+    if not fiscal_title(text):
         doc.refused = "not-invoice"
     elif ev.is_proforma or PROFORMA.search(text):
         doc.refused = "proforma"
@@ -502,10 +521,16 @@ def sender_firm(L: Ledger, address: str) -> tuple[bool, str | None]:
     return (r is not None, r["company"] if r else None)
 
 
+def is_op(att: imapread.Attachment, text: str | None = None) -> bool:
+    """A treasury payment order by its content, whatever the file is called (`text`: already read, "" unreadable)."""
+    return att.kind == "pdf" and orders.is_op((pdf_text(att.data) if text is None else text) or "")
+
+
 def known(L: Ledger, msg: imapread.Message) -> tuple[str, list[imapread.Attachment], list[str] | None] | None:
     """Mail that isn't a supplier's: ("own", [], None) for the install's own addresses; ("statement", PDFs, None) from
-    a current account's bank (a BT-style bank: only its "allmerge" PDFs, imported together); ("op", PDFs named op…,
-    the sender's firms) from a firm's accountant. None for any other sender. Exact addresses only."""
+    a current account's bank (a BT-style bank: only its "allmerge" PDFs, imported together); ("op", the PDFs that are
+    payment orders by content, the sender's firms) from a firm's accountant. None for any other sender. Exact
+    addresses only."""
     address = msg.address
     if not address:
         return None
@@ -517,8 +542,13 @@ def known(L: Ledger, msg: imapread.Message) -> tuple[str, list[imapread.Attachme
         if "bt-allmerge-pdf" in by_bank[address].statement_formats:
             pdfs = [a for a in pdfs if "allmerge" in a.name.lower()]
         return "statement", pdfs, None
-    firms = [co for co in companies.all(L) if address in {s.lower() for s in accountant.settings(L, co)["senders"]}]
-    return ("op", [a for a in pdfs if a.name.lower().startswith("op")], firms) if firms else None
+    firms = _accountant_of(L, address, list(companies.all(L)))
+    return ("op", [a for a in pdfs if is_op(a)], firms) if firms else None
+
+
+def _accountant_of(L: Ledger, address: str, firms: list[str]) -> list[str]:
+    """The firms, among `firms`, that saved this exact address as their accountant's."""
+    return [co for co in firms if address in {s.lower() for s in accountant.settings(L, co)["senders"]}]
 
 
 OUTSIDE_SCOPE = "Firm outside inbox scope"
@@ -556,17 +586,78 @@ def _ingest_known(
     if kind == "statement":
         results = _scoped_statements(L, paths, account) if paths else []
     else:
-        results = []
-        for path in paths:
-            with L.tx():
-                allowed = account_firms(L, account)
-                results.append(recon.ingest_op(L, path, [co for co in (firms or []) if co in allowed]))
+        results = _ingest_ops(L, files, paths, firms or [], account=account, msg=msg)
     for att, path in zip(files, paths, strict=True):
         if any(r.get("code") == "outside_scope" and str(path) in r["file"].split(", ") for r in results):
             ask_user(L, msg, att, Doc("pdf"), Outcome("asked", reason="outside-scope", choices=[]))
     if any(r["status"] == "error" for r in results):
         raise RuntimeError(f"{kind} not ingested yet")
     return ",".join(f"{kind}:{r['status']}" for r in results) or f"{kind}:none"
+
+
+def _ingest_ops(
+    L: Ledger, files: list[imapread.Attachment], paths: list[Path], firms: list[str], *, account: str, msg
+) -> list[dict]:
+    """Each OP in one transaction that re-reads, under the write lock, the inbox's firms and the firms that saved the
+    sender as their accountant: a change committed since the mail was judged counts. A valid OP for a firm the sender
+    does not serve waits for a person (op-sender); importing an OP closes every question about it (same order, any
+    copy), in that same transaction."""
+    results, closed = [], []
+    for att, path in zip(files, paths, strict=True):
+        with L.tx():
+            allowed = account_firms(L, account)
+            got = recon.ingest_op(L, path, [co for co in _accountant_of(L, msg.address, firms) if co in allowed])
+            if got["status"] in ("added", "duplicate"):
+                closed += _close_op_questions(L, got["item_id"], got["company"])
+            elif got.get("code") == "outside_scope" and got["company"] in allowed:
+                status = "asked" if _ask_op(L, msg, att, got) else "duplicate"
+                got = {k: v for k, v in got.items() if k != "code"} | {"status": status}
+        results.append(got)
+    for pending in closed:
+        _drop(Path(pending))
+    return results
+
+
+def _close_op_questions(L: Ledger, item_id: str, co: str) -> list[str]:
+    """Answer the open op-sender questions about this order (inside the caller's transaction); their waiting files."""
+    rows = L.db.execute(
+        "SELECT sha, path FROM mail_questions WHERE answered_at IS NULL AND json_extract(data,'$.reason')='op-sender' "
+        "AND json_extract(data,'$.item_id')=?",
+        (item_id,),
+    ).fetchall()
+    answer = json.dumps({"who": co, "total": None, "by": "accountant"})
+    for r in rows:
+        L.db.execute("UPDATE mail_questions SET answered_at=?, answer=? WHERE sha=?", (now(), answer, r["sha"]))
+    return [r["path"] for r in rows]
+
+
+def _ask_op(L: Ledger, msg: imapread.Message, att: imapread.Attachment, got: dict) -> bool:
+    """A person confirms in Sarcini an OP for a firm the sender does not serve (inside the caller's transaction). A
+    question already open for the same file outside the inbox's firms becomes this one, from this delivery."""
+    co = got["company"]
+    converted = L.db.execute(
+        "UPDATE mail_questions SET account=?, message_id=?, address=?, sender=?, subject=?, received=?, "
+        "data=json_set(data,'$.reason','op-sender','$.companies',json(?),'$.firms',json(?)) "
+        "WHERE sha=? AND answered_at IS NULL AND json_extract(data,'$.reason')='outside-scope'",
+        (
+            msg.account,
+            msg.message_id,
+            msg.address,
+            msg.sender,
+            msg.subject,
+            msg.date,
+            json.dumps([co]),
+            json.dumps([co]),
+            att.sha,
+        ),
+    ).rowcount
+    doc = Doc("pdf", firms=[co], totals=[(got["amount"], "RON")], supplier=got["payee"])
+    asked = ask_user(L, msg, att, doc, Outcome("asked", reason="op-sender", choices=[co]))
+    L.db.execute(
+        "UPDATE mail_questions SET data=json_set(data,'$.item_id',?) WHERE sha=? AND answered_at IS NULL",
+        (got["item_id"], att.sha),
+    )
+    return bool(converted or asked)
 
 
 def _issued_by(L: Ledger, co: str, number: str) -> bool:
@@ -812,6 +903,7 @@ def ask_user(L: Ledger, msg: imapread.Message, att: imapread.Attachment, doc: Do
 
 # ------------------------------------------------------------------ the AI reading
 
+SPARSE = 200  # characters: a page with less text than this may be a picture
 UNSURE = ("no-firm", "buyer-unclear", "two-firms", "total")  # questions an AI reading may answer
 
 
@@ -824,12 +916,50 @@ def _unsure(doc: Doc, out: Outcome) -> bool:
 
 
 def _ai_would_refuse(L: Ledger, x: ai_extract.Extraction) -> bool:
-    """The AI would refuse the document; alone, that only keeps the question open (the rules refuse, never the AI)."""
+    """The AI would refuse the document; that keeps the question open (only _no_fiscal_document refuses on its word)."""
     return (
         x.doc_type in ("proforma", "credit_note", "other")
         or bool(x.seller)
         or ai_extract.ro_seller(x, companies.all(L).values())
     )
+
+
+def _plainly_other(doc: Doc, x: ai_extract.Extraction) -> bool:
+    return x.confident and not x.rejected and x.doc_type == "other" and not (x.total or doc.totals)
+
+
+def _unread(doc: Doc, data: bytes) -> list[tuple[str, bytes]] | None:
+    """What the first AI reading did not see, as the pictures still to read: every page with little or no text (a
+    scan may carry a page number or a watermark as text) among those the rules read; a scan's first page was the first
+    reading. None when the AI can't see all of it: the text is longer than one reading takes (ai_extract.TEXT_LIMIT),
+    or a page can't be rendered."""
+    pages = (doc.text or pdf_text(data) or "").split("\f")[:-1]  # pdftotext ends every page with a form feed
+    scans = [n for n, page in enumerate(pages, 1) if len("".join(page.split())) < SPARSE]
+    scans = scans[0 if doc.text.strip() else 1 :]
+    pictures = [first_page_png(data, page=n) for n in scans]
+    whole = pages and len(doc.text) <= ai_extract.TEXT_LIMIT and all(pictures)
+    return [("image/png", png) for png in pictures] if whole else None
+
+
+def _no_fiscal_document(L: Ledger, doc: Doc, x: ai_extract.Extraction, data: bytes, ask: Callable | None) -> bool:
+    """The AI plainly reads no fiscal document (a contract, terms and conditions) and neither it nor the rules read a
+    total: refused like a PDF without a fiscal title. Only when the AI saw all the rules read: every part its first
+    reading left out (_unread) is read too and must say the same; a page read as a fiscal document, one with a total
+    or one that can't be read keeps the question."""
+    rest = _unread(doc, data) if _plainly_other(doc, x) else None
+    firms = list(companies.all(L))
+    return rest is not None and all(
+        (more := ai_extract.extract(L, firms, image=page, ask=ask)) and _plainly_other(doc, more) for page in rest
+    )
+
+
+def _in_doubt(L: Ledger, doc: Doc, x: ai_extract.Extraction, totals: list[tuple[str, str]] | None) -> bool:
+    """The reading can't settle the document: low confidence, a contradiction, a refusal only the AI sees, a number
+    the firm issued, a buyer that is none of the firms or stands under a delivery label or conflicting ones."""
+    own = any(_issued_by(L, co, x.number) for co in {*doc.firms, x.buyer} - {""})
+    other_buyer = bool(x.buyer_name or x.buyer_tax_id) and not x.buyer
+    doubt = not x.confident or x.rejected or own or other_buyer or _ai_would_refuse(L, x) or totals is None
+    return bool(doubt) or x.buyer in disputed(doc.text, doc.firms)
 
 
 def printed_total(text: str, amount: str, currency: str) -> bool:
@@ -870,7 +1000,7 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     its total. A confident reading adds the buyer's role, the total and the date; anything else (low confidence, a
     disagreement, a refusal only the AI sees: proforma, credit note, a firm as seller, a Romanian seller, a number the
     firm issued) fills only the supplier's name. The number it reads is only shown (number_read), never used to refuse
-    or match a document. Only the rules refuse.
+    or match a document. The rules refuse, with one exception (_no_fiscal_document).
     """
     image = None
     if not doc.text.strip():
@@ -881,6 +1011,8 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     x = ai_extract.extract(L, list(companies.all(L)), text=doc.text, image=image, ask=ask)
     if x is None:
         return None
+    if _no_fiscal_document(L, doc, x, data, ask):
+        return replace(doc, refused="not-invoice")
     out = replace(
         doc,
         number_read=x.number,
@@ -888,11 +1020,8 @@ def ai_reading(L: Ledger, doc: Doc, data: bytes, *, ask: Callable | None = None)
     )
     out.refused = ""  # read now: a scan without text waits as a question, never as a silent refusal
     totals = _agreed_totals(doc, x)
-    own = any(_issued_by(L, co, x.number) for co in {*doc.firms, x.buyer} - {""})
-    other_buyer = bool(x.buyer_name or x.buyer_tax_id) and not x.buyer  # the AI read a buyer that is none of the firms
-    doubt = not x.confident or x.rejected or own or other_buyer or _ai_would_refuse(L, x) or totals is None
-    if doubt or x.buyer in disputed(doc.text, doc.firms):  # disputed: under a delivery label, or conflicting ones
-        return out  # in doubt: the question stays, with the fields read
+    if _in_doubt(L, doc, x, totals):
+        return out  # the question stays, with the fields read
     out.date, out.totals, out.card_last4 = doc.date or x.issue_date, totals, doc.card_last4 or x.card_last4
     if x.buyer and (not doc.firms or x.buyer in doc.firms):
         out.firms = doc.firms or [x.buyer]
@@ -935,13 +1064,34 @@ def scoped_outcome(L: Ledger, account: str, doc: Doc, out: Outcome) -> Outcome:
     return out
 
 
+def _valid_op(text: str) -> bool:
+    """A whole, valid treasury OP of one of the firms: two words that an invoice may also print are not enough."""
+    try:
+        return orders.is_op(text) and orders.parse_op_text(text).ok
+    except ValueError:  # an impossible date: not an OP to route
+        return False
+
+
+def _strangers_ops(L: Ledger, msg: imapread.Message) -> tuple[str, imapread.Message, dict[str, str]]:
+    """A payment order from a sender not saved as the firm's accountant is never imported on its own and never dropped:
+    it waits in Sarcini. Returns what happened to them, the message without them and every PDF's text by digest (each
+    PDF is read once)."""
+    texts = {a.sha: pdf_text(a.data) or "" for a in msg.attachments if a.kind == "pdf"}
+    op = [a.kind == "pdf" and _valid_op(texts[a.sha]) for a in msg.attachments]
+    ops = [a for a, o in zip(msg.attachments, op, strict=True) if o]
+    seen = _ingest_known(L, "op", ops, [], account=msg.account, msg=msg) if ops else ""
+    return seen, replace(msg, attachments=tuple(a for a, o in zip(msg.attachments, op, strict=True) if not o)), texts
+
+
 def handle(L: Ledger, msg: imapread.Message, *, ask=None) -> str:
     """Judge every attachment of one message; returns what happened, e.g. "filed:1,not-invoice:1"."""
     other = known(L, msg)
     if other:
         return "elsewhere" if other[0] == "own" else _ingest_known(L, *other, account=msg.account, msg=msg)
+    ops_seen, msg, texts = _strangers_ops(L, msg)
     # Tables from a sender a person named are settlement reports; the message's PDFs and XMLs are still read below.
     reports = settlement_upload.from_mail(L, msg.address, msg.tables, lambda: account_firms(L, msg.account))
+    reports = ",".join(filter(None, (reports, ops_seen)))
     if not msg.attachments:
         return reports or "no-documents"
     counts: dict[str, int] = {}
@@ -949,7 +1099,7 @@ def handle(L: Ledger, msg: imapread.Message, *, ask=None) -> str:
     ubl = [d for d in xml if d and not d.refused]
     # PDFs first: a PDF and the UBL of the same invoice file once, as the PDF with the UBL's fields.
     for att, pre in sorted(zip(msg.attachments, xml, strict=True), key=lambda x: x[0].kind != "pdf"):
-        doc = pre or read_pdf(att.data)
+        doc = pre or read_pdf(att.data, text=texts.get(att.sha))
         if pre is None and len(ubl) == 1 and _same_invoice(doc, ubl[0]):
             # The PDF of the same invoice as the message's UBL: the structured fields win, the PDF is the copy kept.
             doc = Doc(
@@ -1036,6 +1186,8 @@ def answer(
     data = json.loads(q["data"])
     if who != "none" and who not in offered(data, account_firms(L, q["account"])):
         raise AnswerError("Firma nu este una dintre cele propuse pentru acest document.")
+    if data["reason"] == "op-sender":
+        return _answer_op(L, q, who, by)
     picked = None
     if who != "none":
         totals = [tuple(t) for t in data["totals"]]
@@ -1080,6 +1232,34 @@ def answer(
     if who == "none":
         return {"status": "not-invoice"}
     return {"status": "filed" if filed else "duplicate", "company": who}
+
+
+def _answer_op(L: Ledger, q, who: str, by: str | None) -> dict:
+    """A person answers about a payment order from a sender that is not the firm's accountant: "none" leaves it out;
+    a firm imports it as the accountant's would be (to pay, paid only when a statement shows it), and only when its
+    payer is still that firm. Never a sender rule: an OP says nothing about the sender's invoices."""
+    path = None
+    if who != "none":
+        raw = _pending_file(q)
+        if raw is None:
+            raise AnswerError("Documentul nu mai poate fi citit. Se găsește în contul de e-mail, după subiect.")
+        path = _store(("inbox", "mail"), q["sha"], "pdf", raw)
+    with L.tx(immediate=True) as db:
+        if who != "none" and who not in account_firms(L, q["account"]):
+            raise AnswerError("Firma nu este inclusă în contul de e-mail.")
+        done = db.execute(
+            "UPDATE mail_questions SET answered_at=?, answer=? WHERE sha=? AND answered_at IS NULL",
+            (now(), json.dumps({"who": who, "total": None, "by": by}), q["sha"]),
+        ).rowcount
+        if not done:
+            raise AnswerError("Documentul nu mai așteaptă un răspuns.")
+        got = recon.ingest_op(L, path, [who]) if path else {"status": "ignored"}
+        if got["status"] not in ("added", "duplicate", "ignored"):
+            raise AnswerError("Ordinul de plată nu poate fi importat pentru această firmă.")
+        siblings = _close_op_questions(L, got["item_id"], who) if path else []  # other copies of the same order
+    for pending in [q["path"], *siblings]:
+        _drop(Path(pending))
+    return {"status": f"op-{got['status']}"} | ({"company": who} if path else {})
 
 
 def pending_file(L: Ledger, sha: str) -> tuple[str, bytes] | None:
