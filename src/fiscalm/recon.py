@@ -145,7 +145,10 @@ def ingest_op(ledger: Ledger, path: Path, allowed_companies: list[str] | None = 
     """A mailed OP may name only a firm configured for its sender, before any ledger write."""
     try:
         res = parse_payment_pdf(path)
-    except RuntimeError:  # a damaged or oversized PDF: this file is refused, the others of the call still run
+    except (
+        RuntimeError,
+        ValueError,
+    ):  # a damaged PDF or an impossible date: this file is refused, the others still run
         return {"file": str(path), "status": "refused", "errors": ["Cannot read the PDF; check the file"]}
     if not res.ok:
         return {"file": str(path), "status": "refused", "errors": res.errors}

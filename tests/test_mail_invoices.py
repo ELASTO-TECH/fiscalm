@@ -1490,10 +1490,10 @@ def test_an_op_from_a_colleague_of_the_accountant_waits_in_sarcini_until_confirm
     )
     assert mi.answer(ledger, tva["sha"], "NORD", remember=True) == {"status": "op-added", "company": "NORD"}
     assert mi.sender_firm(ledger, "colleague@accountant.example") == (False, None)  # no invoice rule from an OP
-    _accountant(ledger, "NORD", "ops@accountant.example", "colleague@accountant.example")
-    assert mi.recheck(ledger) == 1  # saved as the accountant's address since: imported on the next run
+    # The accountant sends the same OPs: the confirmed one is a duplicate, the other one imported closes its question.
+    assert mi.handle(ledger, accountant_mail("BUGET.pdf", "TVA.pdf")) == "op:added,op:duplicate"
     assert sorted(p["amount"] for p in ledger.payments()) == ["1.00", "1800.00"] and not mi.questions(ledger)
-    assert mi.handle(ledger, replace(mail, message_id="again@x")) == "op:duplicate,op:duplicate"
+    assert mi.handle(ledger, replace(mail, message_id="again@x")) == "op:duplicate,op:duplicate,duplicate:1"
 
 
 @pytest.mark.parametrize("scope,reason", [("all", "op-sender"), (["STUDIO9"], "outside-scope")])
@@ -1503,12 +1503,34 @@ def test_an_accountant_never_imports_an_op_for_a_firm_it_does_not_serve(ledger, 
     assert "op:" in mi.handle(ledger, accountant_mail("TVA.pdf"))
     (q,) = mi.questions(ledger)
     assert q["data"]["reason"] == reason and not ledger.payments()
-    if reason == "op-sender":
-        assert mi.answer(ledger, q["sha"], "none") == {"status": "op-ignored"}
-        assert not ledger.payments() and not mi.questions(ledger)
+    if reason == "outside-scope":  # the inbox serves NORD since: the same OP again can be confirmed
+        integrations.update(ledger, "mail-00000001", {}, firm_scope="all")
+        assert mi.handle(ledger, replace(accountant_mail("TVA.pdf"), message_id="again@x")) == "op:asked"
+        (q,) = mi.questions(ledger)
+        assert (q["data"]["reason"], q["data"]["companies"]) == ("op-sender", ["NORD"])
+    assert mi.answer(ledger, q["sha"], "none") == {"status": "op-ignored"}
+    assert not ledger.payments() and not mi.questions(ledger)
 
 
-def test_an_op_naming_no_firm_of_ours_is_refused(ledger):
-    mail = replace(accountant_mail(), attachments=(imapread.Attachment("pdf", op_pdf(cui="99999999"), "OP.pdf"),))
-    assert mi.handle(ledger, mail) == "op:refused"
+def test_an_accountant_removed_meanwhile_no_longer_imports(ledger):
+    _accountant(ledger, "NORD", "ops@accountant.example")
+    mail = accountant_mail("TVA.pdf")
+    kind, files, firms = mi.known(ledger, mail)
+    _accountant(ledger, "NORD")  # committed between judging the mail and importing its OP
+    assert mi._ingest_known(ledger, kind, files, firms, account=mail.account, msg=mail) == "op:asked"
+    assert not ledger.payments() and mi.questions(ledger)[0]["data"]["reason"] == "op-sender"
+
+
+@pytest.mark.parametrize(
+    "address,pdf,want",
+    [
+        ("billing@cloud.example", op_pdf(cui="99999999"), "not-invoice:1"),  # no firm of ours pays it
+        ("billing@cloud.example", invoice("Plata: ORDIN DE PLATA", "PLATITOR Atelier Nord SRL"), "filed:1"),
+        ("ops@accountant.example", op_pdf().replace(b"08/12/2026", b"31/02/2026"), "op:refused"),
+    ],
+)
+def test_what_is_no_valid_op_of_ours_is_never_imported(ledger, address, pdf, want):
+    _accountant(ledger, "NORD", "ops@accountant.example")
+    mail = replace(accountant_mail(address=address), attachments=(imapread.Attachment("pdf", pdf, "OP.pdf"),))
+    assert mi.handle(ledger, mail) == want
     assert not ledger.payments() and not mi.questions(ledger)

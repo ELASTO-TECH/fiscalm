@@ -542,8 +542,13 @@ def known(L: Ledger, msg: imapread.Message) -> tuple[str, list[imapread.Attachme
         if "bt-allmerge-pdf" in by_bank[address].statement_formats:
             pdfs = [a for a in pdfs if "allmerge" in a.name.lower()]
         return "statement", pdfs, None
-    firms = [co for co in companies.all(L) if address in {s.lower() for s in accountant.settings(L, co)["senders"]}]
+    firms = _accountant_of(L, address, list(companies.all(L)))
     return ("op", [a for a in pdfs if is_op(a)], firms) if firms else None
+
+
+def _accountant_of(L: Ledger, address: str, firms: list[str]) -> list[str]:
+    """The firms, among `firms`, that saved this exact address as their accountant's."""
+    return [co for co in firms if address in {s.lower() for s in accountant.settings(L, co)["senders"]}]
 
 
 OUTSIDE_SCOPE = "Firm outside inbox scope"
@@ -581,23 +586,62 @@ def _ingest_known(
     if kind == "statement":
         results = _scoped_statements(L, paths, account) if paths else []
     else:
-        results = []
-        for att, path in zip(files, paths, strict=True):
-            with L.tx():
-                allowed = account_firms(L, account)
-                got = recon.ingest_op(L, path, [co for co in (firms or []) if co in allowed])
-            if got.get("code") == "outside_scope" and got["company"] in allowed:
-                # A valid order for a firm whose accountant this sender is not: a person confirms it in Sarcini.
-                doc = Doc("pdf", firms=[got["company"]], totals=[(got["amount"], "RON")], supplier=got["payee"])
-                ask_user(L, msg, att, doc, Outcome("asked", reason="op-sender", choices=[got["company"]]))
-                got = {k: v for k, v in got.items() if k != "code"} | {"status": "asked"}
-            results.append(got)
+        results = _ingest_ops(L, files, paths, firms or [], account=account, msg=msg)
     for att, path in zip(files, paths, strict=True):
         if any(r.get("code") == "outside_scope" and str(path) in r["file"].split(", ") for r in results):
             ask_user(L, msg, att, Doc("pdf"), Outcome("asked", reason="outside-scope", choices=[]))
     if any(r["status"] == "error" for r in results):
         raise RuntimeError(f"{kind} not ingested yet")
     return ",".join(f"{kind}:{r['status']}" for r in results) or f"{kind}:none"
+
+
+def _ingest_ops(
+    L: Ledger, files: list[imapread.Attachment], paths: list[Path], firms: list[str], *, account: str, msg
+) -> list[dict]:
+    """Each OP in its own transaction that re-reads, under the write lock, the inbox's firms and the firms that saved the
+    sender as their accountant: a change committed since the mail was judged counts. A valid OP for a firm the sender
+    does not serve waits for a person (op-sender); an imported OP closes that question left by another copy of it."""
+    results = []
+    for att, path in zip(files, paths, strict=True):
+        with L.tx():
+            allowed = account_firms(L, account)
+            got = recon.ingest_op(L, path, [co for co in _accountant_of(L, msg.address, firms) if co in allowed])
+            if got["status"] in ("added", "duplicate"):
+                closed = L.db.execute(
+                    "SELECT path FROM mail_questions WHERE sha=? AND answered_at IS NULL AND json_extract(data,'$.reason')=?",
+                    (att.sha, "op-sender"),
+                ).fetchone()
+                L.db.execute(
+                    "UPDATE mail_questions SET answered_at=?, answer=? WHERE sha=? AND answered_at IS NULL "
+                    "AND json_extract(data,'$.reason')=?",
+                    (
+                        now(),
+                        json.dumps({"who": got["company"], "total": None, "by": "accountant"}),
+                        att.sha,
+                        "op-sender",
+                    ),
+                )
+        if got["status"] in ("added", "duplicate") and closed:
+            _drop(Path(closed["path"]))
+        if got.get("code") == "outside_scope" and got["company"] in allowed:
+            _ask_op(L, msg, att, got)
+            got = {k: v for k, v in got.items() if k != "code"} | {"status": "asked"}
+        results.append(got)
+    return results
+
+
+def _ask_op(L: Ledger, msg: imapread.Message, att: imapread.Attachment, got: dict) -> None:
+    """A person confirms in Sarcini an OP for a firm the sender does not serve; a question already open for the same
+    file outside the inbox's firms (before its scope changed) becomes this one."""
+    co = got["company"]
+    with L.tx(immediate=True) as db:
+        db.execute(
+            "UPDATE mail_questions SET data=json_set(data,'$.reason','op-sender','$.companies',json(?)) "
+            "WHERE sha=? AND answered_at IS NULL AND json_extract(data,'$.reason')='outside-scope'",
+            (json.dumps([co]), att.sha),
+        )
+    doc = Doc("pdf", firms=[co], totals=[(got["amount"], "RON")], supplier=got["payee"])
+    ask_user(L, msg, att, doc, Outcome("asked", reason="op-sender", choices=[co]))
 
 
 def _issued_by(L: Ledger, co: str, number: str) -> bool:
@@ -1004,12 +1048,20 @@ def scoped_outcome(L: Ledger, account: str, doc: Doc, out: Outcome) -> Outcome:
     return out
 
 
+def _valid_op(text: str) -> bool:
+    """A whole, valid treasury OP of one of the firms: two words that an invoice may also print are not enough."""
+    try:
+        return orders.is_op(text) and orders.parse_op_text(text).ok
+    except ValueError:  # an impossible date: not an OP to route
+        return False
+
+
 def _strangers_ops(L: Ledger, msg: imapread.Message) -> tuple[str, imapread.Message, dict[str, str]]:
     """A payment order from a sender not saved as the firm's accountant is never imported on its own and never dropped:
     it waits in Sarcini. Returns what happened to them, the message without them and every PDF's text by digest (each
     PDF is read once)."""
     texts = {a.sha: pdf_text(a.data) or "" for a in msg.attachments if a.kind == "pdf"}
-    op = [is_op(a, texts.get(a.sha)) for a in msg.attachments]
+    op = [a.kind == "pdf" and _valid_op(texts[a.sha]) for a in msg.attachments]
     ops = [a for a, o in zip(msg.attachments, op, strict=True) if o]
     seen = _ingest_known(L, "op", ops, [], account=msg.account, msg=msg) if ops else ""
     return seen, replace(msg, attachments=tuple(a for a, o in zip(msg.attachments, op, strict=True) if not o)), texts
@@ -1261,13 +1313,6 @@ def recheck(L: Ledger) -> int:
     n = 0
     for q in questions(L):
         data = q["data"]
-        if data["reason"] == "op-sender":  # its sender has since been named the firm's accountant: imported now
-            ops_firm = data["companies"][0] if data["companies"] else ""
-            if ops_firm and q["address"] in accountant.settings(L, ops_firm)["senders"]:
-                with contextlib.suppress(AnswerError):
-                    answer(L, q["sha"], ops_firm, by="sender")
-                    n += 1
-            continue
         known, co = sender_firm(L, q["address"] or "")
         if not known or len(data["totals"]) != 1:
             continue
