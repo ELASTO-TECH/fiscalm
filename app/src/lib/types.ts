@@ -1089,8 +1089,9 @@ export type MailQuestion = {
   number: string | null;
   /** no-firm: no firm on it; two-firms: several; other-firm: the sender's remembered firm isn't the one named;
    * total: one firm, but no single total; buyer-unclear: a firm is named, but not clearly as the buyer;
-   * outside-scope: the inbox it came to doesn't serve the firm named (a statement or OP offers no firm). */
-  reason: "upload-firm" | "no-firm" | "two-firms" | "other-firm" | "total" | "buyer-unclear" | "outside-scope";
+   * outside-scope: the inbox it came to doesn't serve the firm named (a statement or OP offers no firm);
+   * op-sender: a payment order for the firm offered, from a sender not saved as its accountant. */
+  reason: "upload-firm" | "no-firm" | "two-firms" | "other-firm" | "total" | "buyer-unclear" | "outside-scope" | "op-sender";
   /** The firms it may be for: the answers offered. */
   companies: Co[];
   /** The totals read on it; one is picked when there are several, [] when none was found. */

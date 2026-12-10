@@ -48,6 +48,18 @@ describe("mailed invoices", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Nu este factură" }));
     expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "none" }]);
   });
+
+  it("imports a payment order from an unsaved sender without a sender rule", async () => {
+    const s: State = fixture();
+    const q = { ...s.to_check[0], reason: "op-sender" as const, companies: ["NORD"], totals: [{ amount: "1800.00", currency: "RON" }] };
+    s.to_check = [q];
+    at(`?co=NORD&tab=sarcini&mail=${q.key}`);
+    const api = renderApp({ state: () => json(s) });
+    const dialog = within(await screen.findByRole("dialog", { busy: false }));
+    expect(dialog.queryByRole("checkbox")).toBeNull();
+    await userEvent.click(dialog.getByRole("button", { name: "Importă ordinul de plată" }));
+    expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "NORD" }]);
+  });
 });
 
 it("assigns an uploaded photo from its preview without a sender rule", async () => {
