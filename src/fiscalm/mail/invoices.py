@@ -598,50 +598,66 @@ def _ingest_known(
 def _ingest_ops(
     L: Ledger, files: list[imapread.Attachment], paths: list[Path], firms: list[str], *, account: str, msg
 ) -> list[dict]:
-    """Each OP in its own transaction that re-reads, under the write lock, the inbox's firms and the firms that saved the
+    """Each OP in one transaction that re-reads, under the write lock, the inbox's firms and the firms that saved the
     sender as their accountant: a change committed since the mail was judged counts. A valid OP for a firm the sender
-    does not serve waits for a person (op-sender); an imported OP closes that question left by another copy of it."""
-    results = []
+    does not serve waits for a person (op-sender); importing an OP closes every question about it (same order, any
+    copy), in that same transaction."""
+    results, closed = [], []
     for att, path in zip(files, paths, strict=True):
         with L.tx():
             allowed = account_firms(L, account)
             got = recon.ingest_op(L, path, [co for co in _accountant_of(L, msg.address, firms) if co in allowed])
             if got["status"] in ("added", "duplicate"):
-                closed = L.db.execute(
-                    "SELECT path FROM mail_questions WHERE sha=? AND answered_at IS NULL AND json_extract(data,'$.reason')=?",
-                    (att.sha, "op-sender"),
-                ).fetchone()
-                L.db.execute(
-                    "UPDATE mail_questions SET answered_at=?, answer=? WHERE sha=? AND answered_at IS NULL "
-                    "AND json_extract(data,'$.reason')=?",
-                    (
-                        now(),
-                        json.dumps({"who": got["company"], "total": None, "by": "accountant"}),
-                        att.sha,
-                        "op-sender",
-                    ),
-                )
-        if got["status"] in ("added", "duplicate") and closed:
-            _drop(Path(closed["path"]))
-        if got.get("code") == "outside_scope" and got["company"] in allowed:
-            _ask_op(L, msg, att, got)
-            got = {k: v for k, v in got.items() if k != "code"} | {"status": "asked"}
+                closed += _close_op_questions(L, got["item_id"], got["company"])
+            elif got.get("code") == "outside_scope" and got["company"] in allowed:
+                status = "asked" if _ask_op(L, msg, att, got) else "duplicate"
+                got = {k: v for k, v in got.items() if k != "code"} | {"status": status}
         results.append(got)
+    for pending in closed:
+        _drop(Path(pending))
     return results
 
 
-def _ask_op(L: Ledger, msg: imapread.Message, att: imapread.Attachment, got: dict) -> None:
-    """A person confirms in Sarcini an OP for a firm the sender does not serve; a question already open for the same
-    file outside the inbox's firms (before its scope changed) becomes this one."""
+def _close_op_questions(L: Ledger, item_id: str, co: str) -> list[str]:
+    """Answer the open op-sender questions about this order (inside the caller's transaction); their waiting files."""
+    rows = L.db.execute(
+        "SELECT sha, path FROM mail_questions WHERE answered_at IS NULL AND json_extract(data,'$.reason')='op-sender' "
+        "AND json_extract(data,'$.item_id')=?",
+        (item_id,),
+    ).fetchall()
+    answer = json.dumps({"who": co, "total": None, "by": "accountant"})
+    for r in rows:
+        L.db.execute("UPDATE mail_questions SET answered_at=?, answer=? WHERE sha=?", (now(), answer, r["sha"]))
+    return [r["path"] for r in rows]
+
+
+def _ask_op(L: Ledger, msg: imapread.Message, att: imapread.Attachment, got: dict) -> bool:
+    """A person confirms in Sarcini an OP for a firm the sender does not serve (inside the caller's transaction). A
+    question already open for the same file outside the inbox's firms becomes this one, from this delivery."""
     co = got["company"]
-    with L.tx(immediate=True) as db:
-        db.execute(
-            "UPDATE mail_questions SET data=json_set(data,'$.reason','op-sender','$.companies',json(?)) "
-            "WHERE sha=? AND answered_at IS NULL AND json_extract(data,'$.reason')='outside-scope'",
-            (json.dumps([co]), att.sha),
-        )
+    converted = L.db.execute(
+        "UPDATE mail_questions SET account=?, message_id=?, address=?, sender=?, subject=?, received=?, "
+        "data=json_set(data,'$.reason','op-sender','$.companies',json(?),'$.firms',json(?)) "
+        "WHERE sha=? AND answered_at IS NULL AND json_extract(data,'$.reason')='outside-scope'",
+        (
+            msg.account,
+            msg.message_id,
+            msg.address,
+            msg.sender,
+            msg.subject,
+            msg.date,
+            json.dumps([co]),
+            json.dumps([co]),
+            att.sha,
+        ),
+    ).rowcount
     doc = Doc("pdf", firms=[co], totals=[(got["amount"], "RON")], supplier=got["payee"])
-    ask_user(L, msg, att, doc, Outcome("asked", reason="op-sender", choices=[co]))
+    asked = ask_user(L, msg, att, doc, Outcome("asked", reason="op-sender", choices=[co]))
+    L.db.execute(
+        "UPDATE mail_questions SET data=json_set(data,'$.item_id',?) WHERE sha=? AND answered_at IS NULL",
+        (got["item_id"], att.sha),
+    )
+    return bool(converted or asked)
 
 
 def _issued_by(L: Ledger, co: str, number: str) -> bool:

@@ -1490,8 +1490,13 @@ def test_an_op_from_a_colleague_of_the_accountant_waits_in_sarcini_until_confirm
     )
     assert mi.answer(ledger, tva["sha"], "NORD", remember=True) == {"status": "op-added", "company": "NORD"}
     assert mi.sender_firm(ledger, "colleague@accountant.example") == (False, None)  # no invoice rule from an OP
-    # The accountant sends the same OPs: the confirmed one is a duplicate, the other one imported closes its question.
-    assert mi.handle(ledger, accountant_mail("BUGET.pdf", "TVA.pdf")) == "op:added,op:duplicate"
+    # The accountant sends the same OPs, BUGET re-exported (other bytes, same order): the confirmed one is a duplicate,
+    # the other one imported closes its question.
+    resent = accountant_mail("BUGET.pdf", "TVA.pdf")
+    buget_again = replace(resent.attachments[0], data=resent.attachments[0].data + b"\n")
+    assert (
+        mi.handle(ledger, replace(resent, attachments=(buget_again, resent.attachments[1]))) == "op:added,op:duplicate"
+    )
     assert sorted(p["amount"] for p in ledger.payments()) == ["1.00", "1800.00"] and not mi.questions(ledger)
     assert mi.handle(ledger, replace(mail, message_id="again@x")) == "op:duplicate,op:duplicate,duplicate:1"
 
@@ -1503,13 +1508,20 @@ def test_an_accountant_never_imports_an_op_for_a_firm_it_does_not_serve(ledger, 
     assert "op:" in mi.handle(ledger, accountant_mail("TVA.pdf"))
     (q,) = mi.questions(ledger)
     assert q["data"]["reason"] == reason and not ledger.payments()
-    if reason == "outside-scope":  # the inbox serves NORD since: the same OP again can be confirmed
-        integrations.update(ledger, "mail-00000001", {}, firm_scope="all")
-        assert mi.handle(ledger, replace(accountant_mail("TVA.pdf"), message_id="again@x")) == "op:asked"
+    if reason == "outside-scope":  # the same OP again, to an inbox that serves NORD: it can be confirmed from there
+        integrations.add(
+            ledger,
+            "mail",
+            "NORD inbox",
+            {"host": "imap.example.test", "username": "u", "password": "x", "from_address": "nord@example.test"},
+        )
+        nord = next(i.id for i in integrations.enabled(ledger, "mail") if i.id != "mail-00000001")
+        assert mi.handle(ledger, replace(accountant_mail("TVA.pdf"), account=nord, message_id="again@x")) == "op:asked"
         (q,) = mi.questions(ledger)
-        assert (q["data"]["reason"], q["data"]["companies"]) == ("op-sender", ["NORD"])
+        assert (q["account"], q["data"]["reason"], q["data"]["companies"]) == (nord, "op-sender", ["NORD"])
     assert mi.answer(ledger, q["sha"], "none") == {"status": "op-ignored"}
     assert not ledger.payments() and not mi.questions(ledger)
+    assert mi.handle(ledger, replace(accountant_mail("TVA.pdf"), message_id="third@x")) != "op:asked"  # answered once
 
 
 def test_an_accountant_removed_meanwhile_no_longer_imports(ledger):

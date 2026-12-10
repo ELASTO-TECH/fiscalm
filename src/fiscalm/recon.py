@@ -162,6 +162,7 @@ def ingest_op(ledger: Ledger, path: Path, allowed_companies: list[str] | None = 
             "code": "outside_scope",
             "errors": ["OP payer is not a firm configured for this sender"],
             "company": item.company,
+            "item_id": item.item_id,
             "amount": f"{item.amount:.2f}",
             "payee": item.payee_name,
         }
