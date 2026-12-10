@@ -1256,7 +1256,9 @@ def _answer_op(L: Ledger, q, who: str, by: str | None) -> dict:
         got = recon.ingest_op(L, path, [who]) if path else {"status": "ignored"}
         if got["status"] not in ("added", "duplicate", "ignored"):
             raise AnswerError("Ordinul de plată nu poate fi importat pentru această firmă.")
-    _drop(Path(q["path"]))
+        siblings = _close_op_questions(L, got["item_id"], who) if path else []  # other copies of the same order
+    for pending in [q["path"], *siblings]:
+        _drop(Path(pending))
     return {"status": f"op-{got['status']}"} | ({"company": who} if path else {})
 
 

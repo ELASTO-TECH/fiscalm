@@ -1488,7 +1488,10 @@ def test_an_op_from_a_colleague_of_the_accountant_waits_in_sarcini_until_confirm
         ["NORD"],
         [["1800.00", "RON"]],
     )
+    tva_again = replace(mail.attachments[1], data=mail.attachments[1].data + b"\n")  # re-exported: other bytes
+    assert mi.handle(ledger, replace(mail, message_id="copy@x", attachments=(tva_again,))) == "op:asked"
     assert mi.answer(ledger, tva["sha"], "NORD", remember=True) == {"status": "op-added", "company": "NORD"}
+    assert [q["sha"] for q in mi.questions(ledger)] == [buget["sha"]]  # the copy's question closed with it
     assert mi.sender_firm(ledger, "colleague@accountant.example") == (False, None)  # no invoice rule from an OP
     # The accountant sends the same OPs, BUGET re-exported (other bytes, same order): the confirmed one is a duplicate,
     # the other one imported closes its question.
