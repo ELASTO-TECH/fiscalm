@@ -382,8 +382,11 @@ def numbers(text: str) -> list[str]:
     )
 
 
-def read_pdf(data: bytes, *, allow_ro_supplier: bool = False, strict_fields: bool = False) -> Doc:
-    text = pdf_text(data)
+def read_pdf(
+    data: bytes, *, allow_ro_supplier: bool = False, strict_fields: bool = False, text: str | None = None
+) -> Doc:
+    """`text`: the PDF's text when the caller already read it ("" when unreadable), so it is read once."""
+    text = pdf_text(data) if text is None else text
     if not text or not text.strip():
         return Doc("pdf", refused="unreadable")
     ev = docs.inspect_text(text)
@@ -518,9 +521,9 @@ def sender_firm(L: Ledger, address: str) -> tuple[bool, str | None]:
     return (r is not None, r["company"] if r else None)
 
 
-def is_op(att: imapread.Attachment) -> bool:
-    """A treasury payment order by its content, whatever the file is called."""
-    return att.kind == "pdf" and orders.is_op(pdf_text(att.data) or "")
+def is_op(att: imapread.Attachment, text: str | None = None) -> bool:
+    """A treasury payment order by its content, whatever the file is called (`text`: already read, "" unreadable)."""
+    return att.kind == "pdf" and orders.is_op((pdf_text(att.data) if text is None else text) or "")
 
 
 def known(L: Ledger, msg: imapread.Message) -> tuple[str, list[imapread.Attachment], list[str] | None] | None:
@@ -1001,13 +1004,15 @@ def scoped_outcome(L: Ledger, account: str, doc: Doc, out: Outcome) -> Outcome:
     return out
 
 
-def _strangers_ops(L: Ledger, msg: imapread.Message) -> tuple[str, imapread.Message]:
+def _strangers_ops(L: Ledger, msg: imapread.Message) -> tuple[str, imapread.Message, dict[str, str]]:
     """A payment order from a sender not saved as the firm's accountant is never imported on its own and never dropped:
-    it waits in Sarcini. Returns what happened to them and the message without them."""
-    op = [is_op(a) for a in msg.attachments]
+    it waits in Sarcini. Returns what happened to them, the message without them and every PDF's text by digest (each
+    PDF is read once)."""
+    texts = {a.sha: pdf_text(a.data) or "" for a in msg.attachments if a.kind == "pdf"}
+    op = [is_op(a, texts.get(a.sha)) for a in msg.attachments]
     ops = [a for a, o in zip(msg.attachments, op, strict=True) if o]
     seen = _ingest_known(L, "op", ops, [], account=msg.account, msg=msg) if ops else ""
-    return seen, replace(msg, attachments=tuple(a for a, o in zip(msg.attachments, op, strict=True) if not o))
+    return seen, replace(msg, attachments=tuple(a for a, o in zip(msg.attachments, op, strict=True) if not o)), texts
 
 
 def handle(L: Ledger, msg: imapread.Message, *, ask=None) -> str:
@@ -1015,7 +1020,7 @@ def handle(L: Ledger, msg: imapread.Message, *, ask=None) -> str:
     other = known(L, msg)
     if other:
         return "elsewhere" if other[0] == "own" else _ingest_known(L, *other, account=msg.account, msg=msg)
-    ops_seen, msg = _strangers_ops(L, msg)
+    ops_seen, msg, texts = _strangers_ops(L, msg)
     # Tables from a sender a person named are settlement reports; the message's PDFs and XMLs are still read below.
     reports = settlement_upload.from_mail(L, msg.address, msg.tables, lambda: account_firms(L, msg.account))
     reports = ",".join(filter(None, (reports, ops_seen)))
@@ -1026,7 +1031,7 @@ def handle(L: Ledger, msg: imapread.Message, *, ask=None) -> str:
     ubl = [d for d in xml if d and not d.refused]
     # PDFs first: a PDF and the UBL of the same invoice file once, as the PDF with the UBL's fields.
     for att, pre in sorted(zip(msg.attachments, xml, strict=True), key=lambda x: x[0].kind != "pdf"):
-        doc = pre or read_pdf(att.data)
+        doc = pre or read_pdf(att.data, text=texts.get(att.sha))
         if pre is None and len(ubl) == 1 and _same_invoice(doc, ubl[0]):
             # The PDF of the same invoice as the message's UBL: the structured fields win, the PDF is the copy kept.
             doc = Doc(
