@@ -3,6 +3,24 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.3.0 (2026-12-10)
+
+- Ledger schema 52, upgraded automatically at startup. Back up first.
+- Payment orders mailed by the accountant are recognised by their content, not their file name.
+  A valid OP from an address not saved in Setări › Contabil waits in Sarcini to be imported or
+  refused; it is no longer dropped as a non-invoice.
+- An issued invoice that SPV has no copy of can be edited from its sheet instead of reversed.
+- Mail intake: documents that plainly are no invoices are no longer filed or asked about; a
+  scanned page is read as a picture too.
+- Uploads nothing could read are counted, raised as a task and completed by a person.
+- A transfer that names its invoice's whole number and exact amount settles it, whatever account
+  it went to.
+- A purchase debited twice is raised; a card purchase the bank posts as two lines is not.
+- A copy of an e-Factura invoice stays out of the accountant's pack; a late receipt is said and
+  can be marked as sent.
+- An invoice marked paid from the firm's account or card is asked about when the statements show
+  no such debit.
+
 ## 0.2.0 (2026-12-05)
 
 - Ledger schema 51, upgraded automatically at startup. Back up first.
