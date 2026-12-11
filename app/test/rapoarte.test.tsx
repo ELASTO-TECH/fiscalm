@@ -319,9 +319,9 @@ it("keeps report sections mounted during an action refresh and scrolls the saved
 it("keeps credits in their currency, labels a card refund as income, and names an awaited invoice", async () => {
   const s = fixture(), r = report(s, "2026-09");
   r.bank!.card = [
-    { date: "2026-09-12", who: "Client Exemplu", kind: "transfer", amount: "100.00", currency: "EUR", direction: "credit", orig: "", doc: null, awaiting: false },
-    { date: "2026-09-13", who: "Retur Exemplu", kind: "card", amount: "46.00", currency: "RON", direction: "credit", orig: "", doc: null, awaiting: false },
-    { date: "2026-09-14", who: "Chirie Exemplu", kind: "transfer", amount: "43.00", currency: "RON", direction: "debit", orig: "", doc: null, awaiting: true },
+    { tx: "credit-id", date: "2026-09-12", who: "Client Exemplu", kind: "transfer", amount: "100.00", currency: "EUR", direction: "credit", orig: "", doc: null, awaiting: false },
+    { tx: null, date: "2026-09-13", who: "Retur Exemplu", kind: "card", amount: "46.00", currency: "RON", direction: "credit", orig: "", doc: null, awaiting: false },
+    { tx: "debit-id", date: "2026-09-14", who: "Chirie Exemplu", kind: "transfer", amount: "43.00", currency: "RON", direction: "debit", orig: "", doc: null, awaiting: true },
   ];
   at("?co=NORD&tab=rapoarte&month=2026-09");
   renderApp({ state: () => json(s) });
@@ -335,6 +335,8 @@ it("keeps credits in their currency, labels a card refund as income, and names a
     expect(row).toHaveTextContent("Fără explicație");
   }
   expect(within(card).getByText("Aștept factura")).toBeInTheDocument();
+  expect(links(card)).toEqual(["?co=NORD&tab=rapoarte&tx=credit-id&month=2026-09", null, "?co=NORD&tab=rapoarte&tx=debit-id&month=2026-09"]);
+  expect(screen.getByRole("link", { name: "Vezi dosarul" })).toHaveAttribute("href", "?co=NORD&tab=rapoarte&month=2026-09#pachet");
 });
 
 it("lists what was invoiced per year and month, marking the part from history", async () => {

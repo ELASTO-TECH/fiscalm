@@ -106,7 +106,11 @@ function ReportDetail({ s, r }: { s: State; r: Report }) {
     <div className={`w-full min-w-0 ${formTypography}`}>
       <L to={{ tab: "rapoarte" }} className={backLinkStyle} label="Înapoi la rapoarte"><I n="arrow-left" />Rapoarte</L>
       <Title>Raport pentru {luna(r.month)}</Title>
-      <p className={leadStyle}><StatusPill r={r} /></p>
+      <div className={`${leadStyle} flex flex-wrap items-center justify-between gap-2`}>
+        <StatusPill r={r} />
+        {pages.length ? <L to={{ tab: "rapoarte", month: r.month }} at="pachet" className="btn g"
+          onGo={() => document.getElementById("pachet")?.focus({ preventScroll: true })}>Vezi dosarul</L> : null}
+      </div>
 
       <PageNav page={initial} label="Rapoarte" />
       {pages.length ? <ReportContent s={s} r={r} initial={pages} /> : null}
@@ -125,12 +129,10 @@ function ReportContent({ s, r, initial }: { s: State; r: Report; initial: Report
         before={<Row icon="bank" title="Extrasul de cont" sub={line} subcls={tone} badge={tone} sign={bankSign(b)} />} />
       <ReportSection s={s} r={r} initial={initial} screen="report_advances" label="Confirmări de plată" empty />
 
-      <div className={sectionHeadingStyle} id="pachet"><h2>Dosar pentru contabil</h2><StatusPill r={r} pack /></div>
+      <div className={sectionHeadingStyle} id="pachet" tabIndex={-1}><h2>Dosar pentru contabil</h2><StatusPill r={r} pack /></div>
       <Panel padded={false}>
         {!(r.counts?.statements ?? r.docs.filter((x) => x.kind === "statement").length) && r.status !== "sent"
           ? <Row icon="bank" title="Extrasul de cont" sub="Dosarul se pregătește după sosirea extrasului." /> : null}
-        <ReportSection s={s} r={r} initial={initial} screen="report_docs" label="Dosar pentru contabil" inline />
-        <ReportSection s={s} r={r} initial={initial} screen="report_not_mailed" label="Nu se trimit contabilului" inline />
         {r.status === "sent" ? (
           <Row icon="paper-plane-tilt" title={`Dosarul pe ${luna(r.month).split(" ")[0]}`}
             sub={`Trimis${r.sent_on ? ", " + dm(r.sent_on, s.today) : ""}`} subcls="ok" badge="ok" />
@@ -138,6 +140,8 @@ function ReportContent({ s, r, initial }: { s: State; r: Report; initial: Report
         {r.status === "ready" || r.status === "prepared" || r.status === "sent" ?
           <Actions className="btns mt-0! px-5 py-4"><PackButtons month={r.month} /></Actions> : null}
         {s.accountant.recipient ? <p className={`${noteLeftStyle} px-3 pb-4`}>Destinatar: {s.accountant.recipient}</p> : null}
+        <ReportSection s={s} r={r} initial={initial} screen="report_docs" label="Dosar pentru contabil" inline />
+        <ReportSection s={s} r={r} initial={initial} screen="report_not_mailed" label="Nu se trimit contabilului" inline />
       </Panel>
   </>;
 }
@@ -170,7 +174,8 @@ function ReportRow({ row, s, r }: { row: ReportSectionRow; s: State; r: Report }
     case "issued": return <IssuedRow r={row.data} today={today} />;
     case "card": { // unresolved ones only under De rezolvat; Extras și plăți lists the ones with their document
       const t = row.data;
-      return <Row icon={t.kind === "card" ? "credit-card" : "bank"} title={t.who} sub={`${t.direction === "credit" ? "Încasare" : DEBIT_KIND[t.kind]}, ${dm(t.date, today)}${t.orig ? ", " + t.orig : ""}`}
+      return <Row to={t.tx ? { tx: t.tx } : undefined} chevron={!!t.tx}
+        icon={t.kind === "card" ? "credit-card" : "bank"} title={t.who} sub={`${t.direction === "credit" ? "Încasare" : DEBIT_KIND[t.kind]}, ${dm(t.date, today)}${t.orig ? ", " + t.orig : ""}`}
         subcls={t.doc || t.awaiting ? "" : "soon"} val={`${lei(t.amount)} ${curOf(t.currency)}`} vsub={t.doc ?? (t.awaiting ? "Aștept factura" : t.direction === "credit" ? "Fără explicație" : "Lipsește factura")}
         badge={t.doc ? "ok" : ""} sign={t.doc ? "=" : ""} />;
     }

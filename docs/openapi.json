@@ -11809,6 +11809,13 @@
                     "items": {
                       "type": "object",
                       "properties": {
+                        "tx": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Original transaction id when the statement row is available."
+                        },
                         "date": {
                           "type": "string"
                         },
@@ -11849,6 +11856,7 @@
                         }
                       },
                       "required": [
+                        "tx",
                         "date",
                         "who",
                         "orig",
@@ -15111,6 +15119,13 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "tx": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Original transaction id when the statement row is available."
+                              },
                               "date": {
                                 "type": "string"
                               },
@@ -15151,6 +15166,7 @@
                               }
                             },
                             "required": [
+                              "tx",
                               "date",
                               "who",
                               "orig",
@@ -18859,6 +18875,13 @@
                         "data": {
                           "type": "object",
                           "properties": {
+                            "tx": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "Original transaction id when the statement row is available."
+                            },
                             "date": {
                               "type": "string"
                             },
@@ -18899,6 +18922,7 @@
                             }
                           },
                           "required": [
+                            "tx",
                             "date",
                             "who",
                             "orig",
@@ -18956,6 +18980,13 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "tx": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "description": "Original transaction id when the statement row is available."
+                                  },
                                   "date": {
                                     "type": "string"
                                   },
@@ -18996,6 +19027,7 @@
                                   }
                                 },
                                 "required": [
+                                  "tx",
                                   "date",
                                   "who",
                                   "orig",
@@ -20596,6 +20628,13 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "tx": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Original transaction id when the statement row is available."
+                              },
                               "date": {
                                 "type": "string"
                               },
@@ -20636,6 +20675,7 @@
                               }
                             },
                             "required": [
+                              "tx",
                               "date",
                               "who",
                               "orig",

@@ -422,7 +422,7 @@ export type Dashboard = {
 export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string; late: boolean };
 
 /** A debit that needs a document: how it left the account (`kind`) names it, "Plată cu cardul" or "Transfer". */
-export type CardPayment = { date: string; who: string; kind: "card" | "transfer"; amount: string; orig: string; doc: string | null; currency: string; direction: "debit" | "credit"; awaiting: boolean };
+export type CardPayment = { tx: string | null; date: string; who: string; kind: "card" | "transfer"; amount: string; orig: string; doc: string | null; currency: string; direction: "debit" | "credit"; awaiting: boolean };
 
 export type Bank = {
   statement: boolean;
