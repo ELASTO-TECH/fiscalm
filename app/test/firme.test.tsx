@@ -285,12 +285,32 @@ describe("Firme", () => {
     expect(api.posts()[1].url).toBe("/web/api/company-update");
   });
 
+  it("jumps within the firm being edited without switching firms or saving its draft", async () => {
+    at("?co=NORD&tab=setari&sec=firme");
+    const cfg = config();
+    cfg.companies[1] = { ...cfg.companies[1], accounts: [], banks: [], history: { start: null, issued: 0, received: 0 } };
+    const { api, p } = await page({ companies: () => json(cfg) });
+    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
+    const banks = p.getByRole("button", { name: "Bănci și conturi" });
+    expect(banks).toHaveFocus();
+    await userEvent.type(p.getByLabelText("Nume în aplicație"), " edit");
+    await userEvent.click(banks);
+    expect(p.getByRole("heading", { name: "Bănci și conturi" })).toHaveFocus();
+    await userEvent.click(p.getByRole("button", { name: "Facturi anterioare" }));
+    expect(p.getByRole("heading", { name: "Facturi din alt program" })).toHaveFocus();
+    expect(p.getByLabelText("Nume în aplicație")).toHaveValue("STUDIO9 edit");
+    expect(window.location.search + window.location.hash).toBe("?co=NORD&tab=setari&sec=firme");
+    expect(api.posts().some((c) => c.url.endsWith("company-update"))).toBe(false);
+  });
+
   it("an older engine without account fields shows no account section", async () => {
     at("?co=NORD&tab=setari&sec=firme");
     const { p } = await page({ companies: () => json(config()) });
     await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
     expect(p.getByLabelText("Nume în aplicație")).toBeInTheDocument(); // the editor itself opens
     expect(p.queryByRole("region", { name: "Bănci și conturi" })).toBeNull();
+    expect(p.queryByRole("button", { name: "Bănci și conturi" })).toBeNull();
+    expect(p.queryByRole("button", { name: "Facturi anterioare" })).toBeNull();
     expect(p.queryByRole("form", { name: /^Contul în lei pentru|^Adaugă un cont pentru/ })).toBeNull();
   });
 

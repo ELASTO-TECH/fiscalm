@@ -47,6 +47,16 @@ describe("Integrări", () => {
       .toHaveTextContent(/Expiră curând, până pe 16 nov\. ANAF Producție\. Toate firmele$/);
   });
 
+  it("opens an available integration directly and keeps restricted AI setup out of the list", async () => {
+    at("?co=NORD&tab=setari&sec=integrari");
+    renderApp({ integrations: () => json({ ...fixtureIntegrations(), items: [], can_manage_ai: false }) });
+    expect(within(await page()).queryByRole("link")).toBeNull();
+    const shop = within(screen.getByRole("region", { name: "Magazin online" }));
+    expect(shop.queryByText("Niciun element")).toBeNull();
+    await userEvent.click(shop.getByRole("link", { name: "Adaugă: Magazin online" }));
+    expect(await screen.findByRole("dialog", { name: "Adaugă: Magazin online" })).toBeVisible();
+  });
+
   it("names the default when a kind has several, and the ones switched off", async () => {
     at("?co=NORD&tab=setari&sec=integrari");
     const d = fixtureIntegrations();
