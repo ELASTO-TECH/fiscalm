@@ -79,7 +79,7 @@ describe("integrations not set up", () => {
   it("shows no connection warning on Setări when no connection is set up, and still links to Integrări", async () => {
     await setari(withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL));
     expect(screen.getByRole("heading", { name: "Setări", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Configurare", "Sistem"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Configurare", "Cont și acces", "Sistem"]);
     expect(integrari()).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
     expect(integrari()).not.toHaveTextContent(/ANAF|e-mail/);
   });

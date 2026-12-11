@@ -1,5 +1,5 @@
 "use client";
-import { Button, surfaceStyle, Input, Label, Actions, formTypography, noteLeftStyle, legendStyle } from "./Controls";
+import { Button, surfaceStyle, Input, Label, Actions, settingsPageStyle, noteLeftStyle, legendStyle } from "./Controls";
 import { Mod } from "./Mode";
 // The quieter tabs: Sarcini, Setări and the phone's Mai mult (its link is in the top bar); the answers to a mailed document in doubt;
 // the Nou menu.
@@ -186,15 +186,13 @@ export function Setari() {
   if (route.sec === "firme" && firms) return <Firme />;
   if (route.sec === "integrari" && integrations) return <Integrari />;
   if (route.sec === "acces") return <Acces />;
-  return <Overview />;
-}
-
-function Overview() {
   return (
-    <div className={`mx-auto w-full max-[1099px]:max-w-[880px] min-w-0 ${formTypography}`}>
+    <div className={settingsPageStyle}>
       <Title>Setări</Title>
-      <ConfigCard />
-      <SystemCard />
+      <div className="grid items-start gap-x-6 min-[1100px]:grid-cols-2">
+        <ConfigCard />
+        <SystemCard />
+      </div>
     </div>
   );
 }

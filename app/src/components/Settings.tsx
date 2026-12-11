@@ -1,7 +1,8 @@
 "use client";
 // Setări's configuration pages: Integrări (any number of outside connections, keys write-only); Acces is in Access.tsx.
-import { Button, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
-import { useState } from "react";
+import { Button, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, rowIconStyle, rowStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
+import { useState, type ReactNode } from "react";
+import type { Section } from "@/lib/nav";
 import { useLoaded } from "./Paging";
 import { getIntegrations, post } from "@/lib/api";
 import { cap, dm, dmt, nOf, type Tone } from "@/lib/format";
@@ -16,10 +17,10 @@ import { AnafConnect, AnafRedirectField, AnafSetupGuide, connectionLine } from "
 import { anafExpiringSoon } from "./derive";
 import { useApp, useCan, useCompany } from "./context";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
-import { Act, Empty, I, L, Loading, Row, Title, Summary } from "./ui";
+import { Act, I, ICON_TINT, L, Loading, Row, Title, Summary } from "./ui";
 
 const KIND_ICON: Record<string, string> = {
-  anaf: "link-simple", ai: "sparkle", mail: "envelope-simple", storage: "hard-drives",
+  openbanking: "bank", anaf: "link-simple", ai: "sparkle", mail: "envelope-simple", storage: "hard-drives",
 };
 
 /** How a choice reads in the app (the value stays what the engine stores). */
@@ -100,41 +101,47 @@ function integrationsLine(s: State, n: number | null): [string, Tone | ""] {
   return [n === null ? "" : n ? cap(nOf(n, "o integrare", "integrări")) : "Nicio integrare", ""];
 }
 
-/** Setări's menu of configuration pages. */
+function Setting({ sec, icon, title, sub, tone }: {
+  sec: Section; icon: string; title: string; sub: ReactNode; tone?: Tone;
+}) {
+  return <Row icon={icon} title={title} sub={sub} badge={tone} subcls={tone} to={{ tab: "setari", sec }} chevron />;
+}
+
 export function ConfigCard() {
   const { data, failed } = useIntegrations();
   const firms = useCan("manage_firms"), integrations = useCan("manage_integrations"), users = useCan("manage_users");
   const { view } = useApp();
-  const s = useCompany();
-  const companies = view.companies; // the configured companies, from the state the app already has
-  const [intSub, intTone] = integrationsLine(s, data ? data.items.length : null);
+  const [intSub, intTone] = integrationsLine(useCompany(), data ? data.items.length : null);
+  const count = view.companies.length;
   return (
-    <>
+    <div className="min-w-0">
       <div className={sectionHeadingStyle}><h2>Configurare</h2></div>
-      <Panel padded={false}>
-        {firms && <Row icon="sliders" title="Mod" sub={view.live ? "Live" : "Sandbox"} to={{ tab: "setari", sec: "mod" }} />}
-        <Row icon="user" title="Cont" sub="Autentificare și sesiuni" to={{ tab: "setari", sec: "cont" }} />
-        {firms && <Row icon="bank" title="Firme" sub={companies.length ? cap(nOf(companies.length, "o firmă", "firme")) : ""}
-          to={{ tab: "setari", sec: "firme" }} />}
-        <Row icon="calculator" title="Contabil" sub="Partener și adrese de e-mail" to={{ tab: "setari", sec: "contabil" }} />
-        <Row icon="receipt" title="Facturare" sub="Serii de facturi" to={{ tab: "setari", sec: "facturare" }} />
-        {integrations && <Row icon="plugs" title="Integrări" sub={intSub || (data || failed ? "" : <Skeleton className="my-1 h-3 w-24" />)} subcls={intTone} badge={intTone}
-          to={{ tab: "setari", sec: "integrari" }} />}
-        {users && <Row icon="user" title="Utilizatori" sub="Conturi și roluri pentru toate firmele" to={{ tab: "setari", sec: "utilizatori" }} />}
-        <Row icon="link-simple" title="Linkuri și chei API" sub="Bondrop și alte aplicații" to={{ tab: "setari", sec: "acces" }} />
+      <Panel padded={false} className="card divide-x-0 divide-y divide-solid divide-line/60">
+        {firms && <Setting sec="firme" icon="bank" title="Firme"
+          sub={count ? `${cap(nOf(count, "o firmă", "firme"))}, bănci și conturi` : "Bănci și conturi"} />}
+        <Setting sec="facturare" icon="receipt" title="Facturare" sub="Serii de facturi" />
+        <Setting sec="contabil" icon="calculator" title="Contabil" sub="Partener și adrese de e-mail" />
+        {integrations && <Setting sec="integrari" icon="plugs" title="Integrări" tone={intTone}
+          sub={intSub || (data || failed ? "" : <Skeleton className="my-1 h-3 w-24" />)} />}
       </Panel>
-    </>
+      <div className={sectionHeadingStyle}><h2>Cont și acces</h2></div>
+      <Panel padded={false} className="card divide-x-0 divide-y divide-solid divide-line/60">
+        <Setting sec="cont" icon="fingerprint" title="Cont" sub="Autentificare și sesiuni" />
+        {users && <Setting sec="utilizatori" icon="user" title="Utilizatori" sub="Roluri pentru toate firmele" />}
+        <Setting sec="acces" icon="link-simple" title="Linkuri și chei API" sub="Bondrop și alte aplicații" />
+      </Panel>
+    </div>
   );
 }
 
 /** Setări's last group: the version; for administrators also the release check, the last check, backups and the log. */
 export function SystemCard() {
   const s = useCompany();
-  const { run, busy } = useApp();
+  const { run, busy, view } = useApp();
   const firms = useCan("manage_firms");
   const update = s.system.updates;
   return (
-    <section aria-labelledby="sistem">
+    <section className="min-w-0" aria-labelledby="sistem">
       <div className={sectionHeadingStyle}><h2 id="sistem">Sistem</h2></div>
       {firms && update?.release && <div className={`${bannerStyle} space-y-2`} role="status">
         <b>Versiune nouă disponibilă</b>
@@ -143,6 +150,7 @@ export function SystemCard() {
         <p className="[overflow-wrap:anywhere]"><code>{update.command}</code></p>
       </div>}
       <Panel padded={false}>
+        {firms && <Setting sec="mod" icon="sliders" title="Mod" sub={view.live ? "Live" : "Sandbox"} />}
         <Row icon="gear-six" title="Versiune" sub={`fiscalm ${s.system.version}`} />
         {update && firms && <div className="-mt-1 pr-5 pb-3 pl-16">
           <Label><Input type="checkbox" role="switch" checked={update.enabled} disabled={busy}
@@ -171,6 +179,8 @@ export function SystemCard() {
 export function Integrari() {
   const { data, failed, reload } = useIntegrations();
   const { view } = useApp();
+  const groups = data?.kinds.map((kind) => ({ kind, items: data.items.filter((i) => i.kind === kind.key) }))
+    .sort((a, b) => Number(!a.items.length) - Number(!b.items.length));
   return (
     <div className={settingsPageStyle}>
       <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L>
@@ -183,31 +193,35 @@ export function Integrari() {
         </div>
       ) : null}
       {data?.items.some((i) => i.kind === "ai" && i.enabled && i.default && i.config.provider?.endsWith("-cli")) ? <div className={`${bannerStyle} [&_p]:m-0`}><SubscriptionNote /></div> : null}
-      {data?.kinds.map((k) => {
-        const items = data.items.filter((i) => i.kind === k.key);
-        const warnings = k.key === "anaf" ? anafWarnings(data.coverage, data.items, view.companies) : [];
-        return (
-          <section key={k.key} aria-labelledby={`k-${k.key}`}>
-            <div className={sectionHeadingStyle}>
-              <h2 id={`k-${k.key}`}>{k.label}</h2>
-              {(!k.single || !items.length) && (k.key !== "ai" || data.can_manage_ai !== false)
-                ? <L to={{ int: `new:${k.key}` }} label={`Adaugă: ${k.label}`} className="btn g !text-ink">
-                  {k.key === "mail" && items.length ? "Adaugă încă o adresă" : "Adaugă"}</L> : null}
-            </div>
-            {warnings.length ? <div className={bannerStyle} role="status">
-              <ul className="m-0 flex list-none flex-col gap-2 p-0">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-            </div> : null}
-            <Panel padded={false}>
-              {items.length ? items.map((it) => {
-                const [line, c] = summary(k, it, items.length > 1, view.today, data.live, view.companies);
-                const sub = [line, scopeLine(it.firm_scope, view.companies)].filter(Boolean).join(". ");
-                return <Row key={it.id} icon={KIND_ICON[k.key] ?? "plugs"} title={it.name} sub={sub} subcls={c}
-                  badge={c === "late" || c === "soon" ? c : ""} to={{ int: it.id }} />;
-              }) : <Empty />}
-            </Panel>
-          </section>
-        );
-      })}
+      {data && <div className="grid gap-x-3 gap-y-2 md:grid-cols-2">
+        {groups?.map(({ kind: k, items }) => {
+          const empty = !items.length;
+          const warnings = k.key === "anaf" ? anafWarnings(data.coverage, data.items, view.companies) : [];
+          const icon = KIND_ICON[k.key] ?? "plugs";
+          return (
+            <section key={k.key} aria-labelledby={`k-${k.key}`} className={empty ? surfaceStyle : "col-span-full min-w-0"}>
+              <div className={empty ? rowStyle : sectionHeadingStyle}>
+                {empty && <span className={`${rowIconStyle} ${ICON_TINT}`}><I n={icon} /></span>}
+                <h2 id={`k-${k.key}`} className={empty ? "m-0 min-w-0 flex-1 text-sm! leading-5! [overflow-wrap:anywhere]" : undefined}>{k.label}</h2>
+                {(!k.single || empty) && (k.key !== "ai" || data.can_manage_ai !== false)
+                  ? <L to={{ int: `new:${k.key}` }} label={`Adaugă: ${k.label}`} className="btn g !text-ink">
+                    {k.key === "mail" && !empty ? "Adaugă încă o adresă" : "Adaugă"}</L> : null}
+              </div>
+              {warnings.length ? <div className={bannerStyle} role="status">
+                <ul className="m-0 flex list-none flex-col gap-2 p-0">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+              </div> : null}
+              {!empty && <Panel padded={false}>
+                {items.map((it) => {
+                  const [line, c] = summary(k, it, items.length > 1, view.today, data.live, view.companies);
+                  const sub = [line, scopeLine(it.firm_scope, view.companies)].filter(Boolean).join(". ");
+                  return <Row key={it.id} icon={icon} title={it.name} sub={sub} subcls={c}
+                    badge={c === "late" || c === "soon" ? c : ""} to={{ int: it.id }} />;
+                })}
+              </Panel>}
+            </section>
+          );
+        })}
+      </div>}
     </div>
   );
 }

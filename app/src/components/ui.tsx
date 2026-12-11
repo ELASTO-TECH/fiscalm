@@ -131,9 +131,9 @@ export const ROW_NEW = "bg-ok/8";
 /** `mark`: a short tag before the text under the name ("Factură și bon"), read as part of it. `sign`: the state's sign
  * (derive.ts `Sign`), drawn in the icon's place and hidden from screen readers, which read the state in words. A row
  * that opens something draws its focus ring inside, so a card that clips it never hides it. */
-export function Row({ icon, title, sub = "", subcls = "", val = "", vsub = "", to, file, at, badge = "", cls = "", mark = "", sign = "", onGo, onClick }: {
+export function Row({ icon, title, sub = "", subcls = "", val = "", vsub = "", to, file, at, badge = "", cls = "", mark = "", sign = "", chevron, onGo, onClick }: {
   icon: string; title: string; sub?: ReactNode; subcls?: Tone; val?: string; vsub?: string; to?: Partial<Route>; file?: string; at?: string;
-  badge?: Tone | "quiet"; cls?: string; mark?: string; sign?: Sign | ""; onGo?: () => void; onClick?: () => void;
+  badge?: Tone | "quiet"; cls?: string; mark?: string; sign?: Sign | ""; chevron?: boolean; onGo?: () => void; onClick?: () => void;
 }) {
   // `file`: the row opens a document the engine serves, in a new tab, instead of a place in the app. `onClick`: a sheet here.
   const rowClass = `row ${cls} ${rowStyle} ${tableRowStyle} text-ink ${cls.split(" ").includes("rule") ? "items-start [&>.v]:self-center" : ""} ${to || file || onClick ? "hover:bg-inset focus-visible:rounded-card focus-visible:outline-offset-[-2px]" : ""}`;
@@ -157,6 +157,7 @@ export function Row({ icon, title, sub = "", subcls = "", val = "", vsub = "", t
           {vsub ? <small className="mt-0.5 block text-xs font-normal text-muted min-w-0 [overflow-wrap:anywhere] min-[1100px]:in-[.tbl]:col-start-4 min-[1100px]:in-[.tbl]:row-start-1 min-[1100px]:in-[.tbl]:text-left">{vsub}</small> : null}
         </span>
       ) : null}
+      {chevron && <span className="flex shrink-0 text-muted [&_svg]:size-4"><I n="caret-right" /></span>}
     </>
   );
   if (file) return <a href={file} target="_blank" rel="noreferrer" className={rowClass} ref={rowRef}>{inner}</a>;
