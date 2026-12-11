@@ -1,11 +1,11 @@
 "use client";
 // Caută: bounded API matches for the company on screen or all companies; sections stay local.
 import { Button, noteStyle } from "./Controls";
-import { useContext, useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase } from "@/lib/format";
 import { getSearch } from "@/lib/api";
-import { href, type Route } from "@/lib/nav";
+import { href, NO_SHEET, type Route } from "@/lib/nav";
 import { parts, type Capabilities, type SearchResults, type View } from "@/lib/types";
 import { IdentityContext, useApp } from "./context";
 import { fold } from "./derive";
@@ -15,6 +15,7 @@ import { EMPTY, I, targetOf, typing } from "./ui";
 
 export type Hit = { key: string; title: string; sub: string; to: Partial<Route> };
 export type Group = { title: string; hits: Hit[] };
+type LastHit = { query: string; key: string };
 
 const SECTIONS: [string, Partial<Route>, string, (keyof Capabilities)?][] = [
   ["Acasă", { tab: "home" }, ""], ["Sarcini", { tab: "sarcini" }, ""], ["Vânzări", { tab: "vanzari" }, ""],
@@ -58,7 +59,16 @@ const shortcut = () => (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.te
 /** The button that opens Caută; with `keys` (the desktop column), ⌘K or Ctrl+K opens it too, unless the user is typing or
  * a dialog is already open. */
 export function SearchButton({ className, keys = false, children }: { className: string; keys?: boolean; children: ReactNode }) {
+  // Authentication remounts on account changes. A sheet keeps its page, firm and filters.
+  const { route } = useApp();
+  const page = href({ ...route, ...NO_SHEET });
   const [open, setOpen] = useState(false);
+  const [last, setLast] = useState<LastHit & { page: string }>();
+  if (last && last.page !== page) setLast(undefined);
+  const close = (selection?: LastHit) => {
+    setLast(selection && { ...selection, page });
+    setOpen(false);
+  };
   useEffect(() => {
     if (!keys) return;
     const f = (e: globalThis.KeyboardEvent) => {
@@ -77,18 +87,20 @@ export function SearchButton({ className, keys = false, children }: { className:
         {children}
         {keys ? <kbd aria-hidden="true">{shortcut()}</kbd> : null}
       </button>
-      {open ? createPortal(<Finder onClose={() => setOpen(false)} />, document.body) : null}
+      {open ? createPortal(<Finder key={route.co} last={last} onClose={close} />, document.body) : null}
     </>
   );
 }
 
 /** The dialog: a combobox and its grouped listbox. Arrows move through the results, Enter opens one, Escape closes. */
-function Finder({ onClose }: { onClose: () => void }) {
+function Finder({ last, onClose }: { last?: LastHit; onClose: (selection?: LastHit) => void }) {
   const { view, route, go } = useApp();
   const identity = useContext(IdentityContext);
   const id = useId();
-  const [query, setQuery] = useState("");
-  const [at, setAt] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState(last?.query ?? "");
+  const [selected, setSelected] = useState(last?.key);
+  useEffect(() => { if (last) input.current?.select(); }, [last]);
   const [result, setResult] = useState<{ view: View; query: string; data?: SearchResults; error?: boolean } | null>(null);
   const [retry, setRetry] = useState(0);
   const ready = wordsOf(query).join("").length >= 2;
@@ -106,13 +118,13 @@ function Finder({ onClose }: { onClose: () => void }) {
   }, [view, query, ready, retry]);
   const groups = useMemo(() => search(view, query, identity?.identity.me.can ?? {}, current?.data), [view, query, identity, current?.data]);
   const hits = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
-  const active = hits.length ? Math.min(at, hits.length - 1) : -1;
+  const active = hits.length ? Math.max(0, hits.findIndex((h) => h.key === selected)) : -1;
   const opt = (i: number) => `${id}-o${i}`;
   useEffect(() => {
     if (active >= 0) document.getElementById(opt(active))?.scrollIntoView?.({ block: "nearest" });
   });
   const open = (h: Hit) => {
-    onClose();
+    onClose(h.to.tab ? undefined : { query, key: h.key });
     go(targetOf(route, h.to), { focus: true });
   };
   const key = (e: KeyboardEvent) => {
@@ -120,7 +132,7 @@ function Finder({ onClose }: { onClose: () => void }) {
     if (!hits.length || e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setAt((active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
+      setSelected(hits[(active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length].key);
     } else if (e.key === "Enter") {
       e.preventDefault();
       open(hits[active]);
@@ -131,22 +143,23 @@ function Finder({ onClose }: { onClose: () => void }) {
     e.preventDefault();
     open(h);
   };
+  const dismiss = () => onClose();
   let n = 0;
   return (
-    <Sheet label="Caută" cls="find" onClose={onClose}>
+    <Sheet label="Caută" cls="find" onClose={dismiss}>
       <div className="mb-4 flex items-center gap-2">
         <label className="m-0 flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-control border border-solid border-line bg-canvas px-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus [&>svg]:size-[18px] [&>svg]:text-muted">
           <I n="magnifying-glass" />
-          <input className="min-h-11 w-full min-w-0 flex-1 border-0 bg-transparent p-0 font-[inherit] text-base text-ink outline-none placeholder:text-muted" data-autofocus role="combobox" aria-label="Caută" aria-expanded={hits.length > 0} aria-controls={`${id}-list`}
+          <input ref={input} className="min-h-11 w-full min-w-0 flex-1 border-0 bg-transparent p-0 font-[inherit] text-base text-ink outline-none placeholder:text-muted" data-autofocus role="combobox" aria-label="Caută" aria-expanded={hits.length > 0} aria-controls={`${id}-list`}
             aria-autocomplete="list" aria-activedescendant={active >= 0 ? opt(active) : undefined} value={query}
             onChange={(e) => {
               setResult(null);
               setQuery(e.target.value);
-              setAt(0);
+              setSelected(undefined);
             }}
             onKeyDown={key} placeholder="Parteneri, facturi, sume, bonuri…" autoComplete="off" spellCheck={false} enterKeyHint="go" />
         </label>
-        <CloseButton onClose={onClose} />
+        <CloseButton onClose={dismiss} />
       </div>
       <div className="[&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0 [&_.fh]:px-3 [&_.fh]:pt-4 [&_.fh]:pb-2 [&_.fh]:text-xs [&_.fh]:font-medium [&_.fh]:text-muted" id={`${id}-list`} role="listbox" aria-label="Rezultate">
         {groups.map((g, gi) => (
@@ -158,7 +171,7 @@ function Finder({ onClose }: { onClose: () => void }) {
                 <li key={h.key} role="presentation">
                   <a className="flex min-h-14 flex-col justify-center gap-1 rounded-control px-3 py-2 text-ink no-underline hover:bg-inset aria-selected:bg-selected [&_b]:text-sm [&_b]:font-medium [&_small]:text-xs [&_small]:text-muted [&_small]:break-words" role="option" id={opt(i)} aria-selected={i === active} tabIndex={-1} href={href(targetOf(route, h.to))}
                     aria-label={h.sub ? `${h.title}, ${h.sub}` : undefined}
-                    onClick={(e) => click(e, h)} onMouseMove={() => i !== active && setAt(i)}>
+                    onClick={(e) => click(e, h)} onMouseMove={() => i !== active && setSelected(h.key)}>
                     <b>{h.title}</b>
                     {h.sub ? <small>{h.sub}</small> : null}
                   </a>
@@ -172,7 +185,7 @@ function Finder({ onClose }: { onClose: () => void }) {
       <p role="status" className={hits.length && !loading && !current?.error ? "vh sr-only" : noteStyle}>
         {loading ? "Se încarcă…" : current?.error ? "Datele nu au putut fi încărcate. Încearcă din nou." : !query.trim() ? "" : hits.length ? cap(nOf(hits.length, "un rezultat", "rezultate")) : EMPTY}
       </p>
-      {current?.error ? <Button type="button" className="btn g" onClick={(e) => { e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus(); setResult(null); setRetry((n) => n + 1); }}>Reîncearcă</Button> : null}
+      {current?.error ? <Button type="button" className="btn g" onClick={() => { input.current?.focus(); setResult(null); setRetry((n) => n + 1); }}>Reîncearcă</Button> : null}
     </Sheet>
   );
 }

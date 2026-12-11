@@ -50,6 +50,11 @@ it("reads all partner histories without root rows and keeps later invoice links 
   expect(within(within(dialog).getByRole("region", { name: "Reguli salvate" })).getByText("Partenerul Cheie 0")).toBeVisible();
   const received = within(dialog).getByRole("region", { name: "Facturi primite" });
   const held = within(dialog).getByRole("heading", { name: "La curieri și procesatori" }).closest("section")!;
+  const details = within(dialog).getByText("Detalii");
+  expect(details).toAppearBefore(held);
+  expect(within(dialog).getByText("CUI")).not.toBeVisible();
+  await userEvent.click(details);
+  expect(within(dialog).getByText("CUI")).toBeVisible();
   expect(within(received).getAllByRole("link")).toHaveLength(50);
   expect(within(held).getAllByRole("link")).toHaveLength(50);
   expect(api.calls.filter((c) => c.url.includes("api/partner-pages"))).toHaveLength(1);
