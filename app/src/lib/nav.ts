@@ -192,7 +192,10 @@ export function useRoute(): [Route | null, (to: To, opts?: GoOpts) => void] {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => null);
   const go = useCallback((to: To, opts: GoOpts = {}) => {
     const was = parse(window.location.search);
-    const url = window.location.pathname + href(to, opts.at);
+    // A task beyond page one stays mounted while its sheet opens and closes, so focus can return to it.
+    const task = was.tab === "sarcini" && to.tab === was.tab && to.co === was.co
+      && window.location.hash.startsWith("#task-") && SHEETS.some((k) => was[k] || to[k]);
+    const url = window.location.pathname + href(to, opts.at ?? (task ? window.location.hash.slice(1) : ""));
     if (opts.replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
     // A correction on the same page (the company filled in) keeps what the user asked for; another page replaces it.

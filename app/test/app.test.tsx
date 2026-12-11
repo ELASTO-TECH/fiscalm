@@ -496,17 +496,23 @@ describe("Toate firmele", () => {
     const all = fixtureAll();
     const ready = fixture().reports.find((r) => r.status === "ready")!;
     const reports = Array.from({ length: 51 }, (_, i) => ({ ...ready, month: `${2000 + i}-01` }));
+    const invoice = fixture("STUDIO9").invoices.find((r) => r.id === "201")!;
     all.parts = [taskState({ reports, reminder_tasks: [] }),
-      taskState({ co: "STUDIO9", reminder_tasks: [], unreadable: [{ id: "8000000001", listed: "2026-10-14" }] })];
+      taskState({ co: "STUDIO9", reminder_tasks: [], invoices: [{ ...invoice, due_date: "2026-10-01" }] })];
     const api = renderApp({ all: () => json(all) });
-    await userEvent.click(await screen.findByRole("link", { name: /Factură e-Factura ilizibilă.*STUDIO9/ }));
-    const urgent = await screen.findByText("Factură e-Factura ilizibilă");
+    await userEvent.click(await screen.findByRole("link", { name: /Laborator Analize SRL: plată restantă.*STUDIO9/ }));
+    const urgent = await screen.findByText("Laborator Analize SRL: plată restantă");
     expect(urgent.closest(".task")).toHaveTextContent("STUDIO9.");
     expect(document.querySelectorAll(".tasks .task")).toHaveLength(50);
     expect(api.calls.filter((c) => c.url.includes("api/tasks"))).toHaveLength(1);
+    const open = screen.getByRole("link", { name: "Vezi factura" });
+    await userEvent.click(open);
+    expect(await screen.findByRole("dialog", { busy: false })).toHaveAccessibleName(/^Laborator Analize SRL/);
+    await userEvent.keyboard("{Escape}");
+    expect(open).toHaveFocus();
     await userEvent.click(screen.getByRole("button", { name: "Pagina următoare" }));
-    await waitFor(() => expect(document.querySelector(".tasks")).toHaveTextContent("Factură e-Factura ilizibilă"));
-    expect(screen.getAllByText("Factură e-Factura ilizibilă")).toHaveLength(1);
+    await waitFor(() => expect(document.querySelector(".tasks")).toHaveTextContent("Laborator Analize SRL: plată restantă"));
+    expect(screen.getAllByText("Laborator Analize SRL: plată restantă")).toHaveLength(1);
   });
 
   it("is chosen from the company menu; from Fișiere de plăți it leads to Acasă, and the screen shows the last company chosen", async () => {

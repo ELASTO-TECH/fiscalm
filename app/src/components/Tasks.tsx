@@ -1,5 +1,5 @@
 "use client";
-import { rowRef, surfaceStyle } from "./Controls";
+import { surfaceStyle } from "./Controls";
 import { useCallback, useEffect, useRef } from "react";
 import { getTasks } from "@/lib/api";
 import { useHash } from "@/lib/nav";
@@ -37,7 +37,7 @@ export function Tasks() {
     const card = source && taskCardNode(source, entry, { tag: ss.length > 1 });
     if (!card) return null;
     const id = taskAnchor(entry.key);
-    return <div key={id} id={id} ref={rowRef} tabIndex={-1}
+    return <div key={id} id={id} tabIndex={-1}
       className={id === target ? "scroll-mt-4 rounded-control bg-selected px-3" : undefined}>{card}</div>;
   };
   const pinned = page.data.find((entry) => entry.pinned && taskAnchor(entry.key) === target);
