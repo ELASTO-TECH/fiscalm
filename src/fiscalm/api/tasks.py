@@ -106,7 +106,7 @@ def _other_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
     for r in s["reports"]:
         if r["status"] in ("ready", "prepared"):
             report = r | {"doc_count": sum(x["kind"] != "statement" for x in r["docs"])}
-            yield "pk" + r["month"], False, {"reports": [report]}
+            yield co + "pk" + r["month"], False, {"reports": [report]}
     for r in s["to_check"]:
         yield "m" + r["key"], False, {"to_check": [r]}
     for d in s["documents"]:  # an upload nothing will read: it stays out of the pack until a person gives its data

@@ -69,12 +69,12 @@ export function PackButtons({ month }: { month: string }) {
 }
 
 /** The pack's task, in words for what this person may do: only someone who can mark it sent is asked to send it. */
-function PackTask({ r, title }: { r: Report; title: string }) {
+function PackTask({ r, title, co }: { r: Report; title: string; co?: string }) {
   const sends = useCan(actionRole("pack-sent"));
   const body = !sends ? r.status === "ready" ? "Doar un membru sau un administrator poate pregăti dosarul."
     : "Doar un membru sau un administrator poate marca dosarul ca trimis."
     : r.status === "ready" ? "Descarcă-l și trimite-l contabilului." : "Trimite-l contabilului prin e-mail.";
-  return <Task icon="paper-plane-tilt" title={title} body={body}><PackButtons month={r.month} /></Task>;
+  return <Task co={co} icon="paper-plane-tilt" title={title} body={body}><PackButtons month={r.month} /></Task>;
 }
 
 /** "Plată de lămurit": one button per invoice the debit may have paid (one when nothing on the statement proves it: only
@@ -298,7 +298,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const name = lunaName(r.month);
     if (r.status === "ready" || r.status === "prepared") {
       // the pack's state names the task, as in Rapoarte: "De pregătit" is prepared by the download, "De trimis" waits for the person
-      add(<PackTask key={`pk${r.month}`} r={r} title={`Dosarul pe ${name}: ${REPORT_LABEL[r.status][1].toLowerCase()}`} />);
+      add(<PackTask co={own} key={`${co}pk${r.month}`} r={r} title={`Dosarul pe ${name}: ${REPORT_LABEL[r.status][1].toLowerCase()}`} />);
     }
   }
   for (const m of s.to_check) {

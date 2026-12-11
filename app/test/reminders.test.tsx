@@ -84,6 +84,16 @@ it("asks about an invoice marked as paid with the firm's card that the statement
   expect(within(task).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&inv=${r.id}`);
 });
 
+it("keeps both firms' tasks for the same month and prepares the chosen firm's pack", async () => {
+  at("?co=ALL&tab=sarcini");
+  const api = renderApp({ onPost: () => json({ ok: true, state: fixture("STUDIO9") }) });
+  const buttons = await screen.findAllByRole("button", { name: "Descarcă dosarul" });
+  expect(buttons.map((b) => b.closest(".task")?.querySelector("p")?.textContent))
+    .toEqual([expect.stringMatching(/^NORD\./), expect.stringMatching(/^STUDIO9\./)]);
+  await userEvent.click(buttons[1]);
+  expect(api.posts()).toEqual([{ url: "/web/api/pack-prepare", method: "POST", body: { co: "STUDIO9", month: "2026-09" } }]);
+});
+
 it("offers a readonly account the prepared ZIP but not the prepare", async () => {
   at("?co=NORD&tab=sarcini");
   const s = fixture();
