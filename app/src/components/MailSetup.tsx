@@ -55,7 +55,9 @@ type Settings = { host: string; username: string; read_folder: string; own_addre
 const resultStyle = "mt-4 border-0 border-l-[3px] border-solid pl-3 text-sm leading-snug [&>b]:block";
 
 /** An inbox's sheet. `actions`: a saved one's pause and remove buttons, from Integrări. */
-export function MailSheet({ item, fresh, actions, onClose }: { item?: Integration; fresh: boolean; actions?: ReactNode; onClose: () => void }) {
+export function MailSheet({ item, fresh, loadError, actions, onClose }: {
+  item?: Integration; fresh: boolean; loadError: ReactNode; actions?: ReactNode; onClose: () => void;
+}) {
   const { run, busy, view } = useApp();
   const co = useCompany().co;
   const permitted = useCan("manage_integrations");
@@ -150,6 +152,7 @@ export function MailSheet({ item, fresh, actions, onClose }: { item?: Integratio
       <CloseX onClose={onClose} />
       <SheetHead title={item ? item.name : "Adaugă o adresă de e-mail"}
         sub={line ? <span className={`inline-block rounded-badge px-1.5 py-0.5 text-xs font-medium ${statePillStyle[tone]}`}>{line}</span> : undefined} />
+      {loadError}
       <Form onSubmit={(e) => { e.preventDefault(); submit(); }} autoComplete="off">
         <Label htmlFor="mail-address">Adresa de e-mail</Label>
         <Input id="mail-address" type="email" inputMode="email" value={address} maxLength={254} spellCheck={false} data-autofocus

@@ -271,14 +271,14 @@ it("does not restore a confirmed offer from an older pending list response", asy
 });
 
 
-it.each([["conn", "Bănci și conturi", "Bănci și conturi"], ["hist", "Facturi anterioare", "Facturi din alt program"]])("the Configurează card's #%s opens only that part of the firm", async (part, title, heading) => {
+it.each([["conn", "Bănci și conturi"], ["hist", "Facturi anterioare"]])("the Configurează card's #%s opens only that part of the firm", async (part, title) => {
   at(`?co=NORD&tab=setari&sec=firme#${part}-NORD`);
   const c = config([BT]); c.companies[0].history = { start: null, first_statement: null, issued: 0, received: 0 };
   renderApp({ companies: () => json(c), historyReview: () => json({ rows: [] }) });
   expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
-  expect(screen.getByRole("heading", { level: 3, name: heading })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 3, name: title })).toBeInTheDocument();
   expect(screen.queryByLabelText("Nume în aplicație")).toBeNull(); // not the whole firm editor
-  expect(screen.queryByRole("heading", { name: part === "conn" ? "Facturi din alt program" : "Bănci și conturi" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: part === "conn" ? "Facturi anterioare" : "Bănci și conturi" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Continuă" })).toBeNull();
   act(() => { window.history.pushState(null, "", "?co=NORD&tab=setari&sec=firme"); window.dispatchEvent(new PopStateEvent("popstate")); });
   expect(await screen.findByRole("button", { name: "Modifică NORD" })).toBeInTheDocument(); // Firme without the hash: the whole list
