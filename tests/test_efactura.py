@@ -706,9 +706,13 @@ def test_a_debit_settles_only_the_invoice_its_whole_reference_names(
 
 
 def test_a_pick_between_invoices_of_the_same_amount_teaches_no_name(ledger, home, sec, monkeypatch):
-    _stored(ledger, monkeypatch, **{"3001": ubl(total="11.22"), "3002": ubl(total="11.22", number="X2")})
+    # Even the supplier names, invoice numbers and dates coincide. Two distinct firms issued these invoices.
+    firms = {"3001": "9000004", "3002": "9000012"}
+    _stored(ledger, monkeypatch, **{mid: ubl(total="11.22", supplier_cui=f"RO{cui}") for mid, cui in firms.items()})
     card = _tx("11.22", D, "PAYPROC*XYZ", desc="Plata la POS PAYPROC*XYZ")  # a processor, not the supplier
     assert efactura.match_statement(ledger, _debit_st(card)) == []
+    [shown] = api.ambiguous(ledger, "NORD")
+    assert {c["id"]: c["supplier_cui"] for c in shown["candidates"]} == firms
     assert efactura.resolve_debit(ledger, "NORD", efactura.tx_key(card), "3001") == ("efactura", "3001")
     assert ledger.memories("NORD") == []
 
@@ -1474,6 +1478,7 @@ def test_ambiguous_debit_is_recorded_refreshed_and_dropped(ledger, home, sec):
         assert a["tx_key"] == statements.tx_key(plain) and json.loads(a["tx"])["amount"] == "350.00"
         assert sorted(c[1] for c in json.loads(a["candidates"])) == sorted(ids)
     [shown] = api.ambiguous(ledger, "NORD")
+    assert {(c["supplier"], c["iban_last4"]) for c in shown["candidates"]} == {("ACCOUNTANT SRL", "0001")}
     assert [c["number"] for c in shown["candidates"]] == ["AA 3384", "AA 3385"] and shown[
         "counterparty"
     ] == "ACCOUNTANT SRL"

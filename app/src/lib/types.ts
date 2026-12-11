@@ -704,7 +704,8 @@ export type Ambiguous = {
   description: string;
   month: string;
   can_resolve: boolean;
-  candidates: { id: string; kind: "efactura" | "payment"; number: string; amount: string; currency: string; date: string | null }[];
+  candidates: ({ id: string; supplier: string; number: string; amount: string; currency: string; date: string | null } &
+    ({ kind: "efactura"; supplier_cui: string } | { kind: "payment"; iban_last4: string }))[];
 };
 
 /** An open invoice autopay left out of the payment file (docs/openapi.json). */

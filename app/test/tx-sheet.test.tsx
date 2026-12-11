@@ -536,17 +536,28 @@ describe("Plată de lămurit", () => {
   it("shows a debit that fits several invoices and posts { co, tx, target } for the one the user picks", async () => {
     at("?co=STUDIO9&tab=sarcini");
     const s = fixture("STUDIO9");
-    const [a] = s.ambiguous;
+    const [a] = s.ambiguous, invoice = a.candidates[1];
+    a.candidates = [
+      { ...invoice, kind: "efactura", id: "203", supplier_cui: "9000004" },
+      { ...invoice, kind: "efactura", id: "204", supplier_cui: "9000012" },
+      { ...invoice, kind: "payment", id: "private-payment-key", iban_last4: "0021" },
+      { ...invoice, kind: "efactura", id: "205", supplier: "Atelier Test SRL", supplier_cui: "9000020" },
+    ];
     const api = server({ state: () => json(s),
       onPost: () => json({ ok: true, message: "Factura CX-1010 este confirmată ca plătită, cu plata de pe extras ca dovadă.", state: s }) });
     render(<App />);
     const card = (await screen.findByText("Plată de lămurit")).closest(".task") as HTMLElement;
     expect(card).toHaveTextContent(
-      "Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL. Se potrivește cu mai multe facturi. Alege factura plătită.");
-    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(
-      ["Factura CX-1009, 350,00 lei, din 22 sep", "Factura CX-1010, 350,00 lei, din 21 oct"]);
-    await userEvent.click(within(card).getByRole("button", { name: "Factura CX-1010, 350,00 lei, din 21 oct" }));
-    expect(await answer()).toBe("Plata de pe extras devine dovada facturii CX-1010?");
+      "Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL. Alege ce ai plătit.");
+    const chosen = "CX-1010 de la Contabil Expert SRL (CUI 9000012), 350,00 lei, din 21 oct";
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Factura CX-1010 de la Contabil Expert SRL (CUI 9000004), 350,00 lei, din 21 oct",
+      `Factura ${chosen}`,
+      "Plata către Contabil Expert SRL (cont ••••0021), CX-1010, 350,00 lei, din 21 oct",
+      "Factura CX-1010 de la Atelier Test SRL, 350,00 lei, din 21 oct",
+    ]);
+    await userEvent.click(within(card).getByRole("button", { name: `Factura ${chosen}` }));
+    expect(await answer()).toBe(`Asociezi tranzacția din extras cu factura ${chosen}?`);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].body).toEqual({ co: "STUDIO9", tx: a.tx, target: "204" });
     expect(await screen.findByText("Factura CX-1010 este confirmată ca plătită, cu plata de pe extras ca dovadă.")).toBeInTheDocument();

@@ -541,20 +541,16 @@ def issued_unmark(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 def resolve_debit(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
-    """A statement debit that fit several invoices: the user picks the one it paid (efactura.resolve_debit)."""
-    number = next(
-        (
-            c["number"]
-            for a in api.ambiguous(L, co)
-            if a["tx"] == ctx.get("tx")
-            for c in a["candidates"]
-            if c["id"] == ctx.get("target")
-        ),
-        "",
-    )
+    """A statement debit may have confirmed an invoice or a prepared payment."""
     try:
-        efactura.resolve_debit(L, co, ctx.get("tx"), ctx.get("target"))
-        out = _res(True, f"Factura {number} este confirmată ca plătită, cu plata de pe extras ca dovadă.")
+        kind, target = efactura.resolve_debit(L, co, ctx.get("tx"), ctx.get("target"))
+        invoice = L.efactura(target) if kind == "efactura" else None
+        if invoice:
+            out = _res(
+                True, f"Factura {invoice['number']} este confirmată ca plătită, cu plata de pe extras ca dovadă."
+            )
+        else:
+            out = _res(True, "Plata a fost confirmată cu extrasul de cont.")
     except efactura.ResolveError:
         out = _res(False, "Plata nu mai așteaptă un răspuns.")
     ctx.log(f"web: resolve-debit {ctx.get('tx')[:20]}: {'ok' if out['ok'] else 'nothing'}")
