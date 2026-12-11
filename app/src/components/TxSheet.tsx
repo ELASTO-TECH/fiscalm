@@ -4,7 +4,7 @@ import { Button, Input, Select, Label, Form, Actions, Panel, detailListStyle, no
 // the form that explains it: De la cine (Către cine for a debit), Ce acoperă and, when the amounts differ, what the difference is
 // (docs/information-architecture.md section 4). The engine decides what can be linked, what closes and what stays owed
 // (`tx-link`); the app lists the partner's open invoices, shows the difference and posts the choice.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { post } from "@/lib/api";
 import { cents, fromCents, curOf, dm, lei, lunaName, phrase } from "@/lib/format";
 import { type Label as TransactionLabel, type LinkKind, type MemoryKey, type Partner, type Reason, type Transaction,
@@ -22,7 +22,6 @@ import { Act, I, L, Row } from "./ui";
 const transactionFormStyle = "mt-5 min-w-0 [&_fieldset]:m-0 [&_fieldset]:mb-5 [&_fieldset]:min-w-0 [&_fieldset]:border-0 [&_fieldset]:p-0 [&_legend]:mb-3 [&_legend]:text-base [&_legend]:font-semibold";
 const transactionChoiceStyle = "min-h-11 cursor-pointer rounded-control bg-inset px-3 py-3 has-[:checked]:bg-selected";
 
-const choiceGrid = "grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2";
 const gridChoice = "m-0! min-h-11 cursor-pointer items-center! gap-2! rounded-control border border-solid border-line px-2.5 py-2 has-checked:border-action has-checked:bg-selected";
 
 /** A difference's name, as the user picks it; a part still owed reads by the transaction's direction. */
@@ -31,14 +30,12 @@ export function reasonLabel(r: Reason, direction: Transaction["direction"]): str
     bank_fee: "Comision bancar", fx: "Diferență de curs", other: "Altceva" }[r];
 }
 
-/** What the user says a transaction is, as the sheet offers it. */
-export const KIND_LABEL: Record<LinkKind, string> = { documents: "Factură emisă", label: "Fără document",
-  transfer: "Transfer între conturi", advance: "Avans de trezorerie" };
+const NON_DOCUMENT_KINDS = { label: "Fără document", transfer: "Transfer între conturi", advance: "Avans de trezorerie" };
+const KIND_LABEL: Record<LinkKind, string> = { documents: "Factură emisă", ...NON_DOCUMENT_KINDS };
 /** A debit's answers: a bon or chitanță uploaded from here explains it (document-upload with `tx`); one whose invoice
  * hasn't come yet waits for it (tx-await), reserving nothing. */
 type Kind = LinkKind | "receipt" | "await";
-const DEBIT_LABEL: Record<Kind, string> = { documents: "Factură", await: "Aștept factura", receipt: "Bon / chitanță",
-  label: "Fără document", transfer: "Transfer între conturi", advance: "Avans de trezorerie" };
+const DEBIT_LABEL: Record<Kind, string> = { documents: "Factură", await: "Aștept factura", receipt: "Bon / chitanță", ...NON_DOCUMENT_KINDS };
 /** Fără document's labels (fiscalm.links.LABELS). */
 export const LABEL_NAME: Record<TransactionLabel, string> = { bank_fee: "Comision bancar", interest: "Dobândă",
   personal: "Cheltuială personală", other: "Altceva" };
@@ -363,6 +360,21 @@ function LinkForm({ t, link, onDone, onCancel }: {
   </Form>;
 }
 
+function ChoiceGrid<T extends string>({ name, labels, value, onChange, selectedRef }: {
+  name: "tx-kind" | "tx-label"; labels: Partial<Record<T, string>>; value: T | ""; onChange: (choice: T) => void; selectedRef?: Ref<HTMLInputElement>;
+}) {
+  const prefix = name === "tx-kind" ? "tx-k" : "tx-l";
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+    {(Object.keys(labels) as T[]).map((choice) => {
+      const id = `${prefix}-${choice}`;
+      return <Label key={choice} className={gridChoice} htmlFor={id}>
+        <Input id={id} type="radio" name={name} checked={value === choice} ref={value === choice ? selectedRef : undefined} onChange={() => onChange(choice)} />
+        {labels[choice]}
+      </Label>;
+    })}
+  </div>;
+}
+
 /** What the transaction is, then its form: documents (LinkForm), a bon (Receipt) or a label, a transfer, an advance
  * (MarkForm). A line the bank marks as its fee or interest starts on Fără document with that label; a card payment no
  * partner or invoice points to starts on its bon (a merchant abroad has no invoice to cover). */
@@ -389,15 +401,7 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
       </Actions> : null}
       <div className={transactionFormStyle}><fieldset>
         <legend>Tip tranzacție</legend>
-        <div className={choiceGrid}>
-          {(Object.keys(labels) as Kind[]).map((k) => (
-            <Label key={k} className={gridChoice} htmlFor={`tx-k-${k}`}>
-              <Input id={`tx-k-${k}`} ref={k === kind ? first : undefined} type="radio" name="tx-kind" checked={kind === k}
-                onChange={() => setKind(k)} />
-              {labels[k]}
-            </Label>
-          ))}
-        </div>
+        <ChoiceGrid name="tx-kind" labels={labels} value={kind} onChange={setKind} selectedRef={first} />
       </fieldset></div>
       {kind === "documents" ? <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
         : kind === "receipt" ? <Receipt t={t} />
@@ -474,14 +478,7 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
       {kind === "label" ? (
         <fieldset>
           <legend>Fără document</legend>
-          <div className={choiceGrid}>
-            {(Object.keys(LABEL_NAME) as TransactionLabel[]).map((l) => (
-              <Label key={l} className={gridChoice} htmlFor={`tx-l-${l}`}>
-                <Input id={`tx-l-${l}`} type="radio" name="tx-label" checked={label === l} onChange={() => setLabel(l)} />
-                {LABEL_NAME[l]}
-              </Label>
-            ))}
-          </div>
+          <ChoiceGrid name="tx-label" labels={LABEL_NAME} value={label} onChange={setLabel} />
           <Label htmlFor="tx-mark">Notă pentru contabil</Label>
           <Input id="tx-mark" value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoComplete="off" />
         </fieldset>
