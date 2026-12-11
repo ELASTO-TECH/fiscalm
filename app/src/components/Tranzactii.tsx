@@ -44,7 +44,7 @@ export function Tranzactii() {
   const q = fold(query.trim());
   const filter = route.f === "" || route.f === "in" || route.f === "out" ? route.f : "all";
   const read = useCallback((cursor: string, signal?: AbortSignal) => getBrowse(s.co, "tranzactii", { cursor, f: filter, month, from, to, q }, signal), [s, filter, month, from, to, q]);
-  const page = usePage(read, q ? 200 : 0, s.co, undefined, `${s.co}|${filter}|${month}|${from}|${to}|${q}`);
+  const page = usePage(read, q ? 200 : 0, s.co, undefined, `${s.co}|${filter}|${month}|${from}|${to}|${q}`, { keepPage: true });
   const months = [...new Set([...page.months, ...(month ? [month] : [])])].sort().reverse();
   const pick = (m: string) => go({ co: route.co, tab: "tranzactii", f: route.f, month: m }, { replace: true });
   const companies = useCompanies();
@@ -66,7 +66,7 @@ export function Tranzactii() {
             </L>
           ))}
         </nav>
-        <ListTools range={range} month={month} months={months} onMonth={pick} query={query} onQuery={setQuery} label="Caută nume, sumă sau factură" />
+        <ListTools range={range} monthLabel={range ? "Perioada" : "Luna"} month={month} months={months} onMonth={pick} query={query} onQuery={setQuery} label="Caută nume, sumă sau factură" />
         <Panel padded={false} aria-busy={page.loading} className="card rounded-panel!">
           <ListCount page={page} text={cap(nOf(page.total, "o tranzacție", "tranzacții"))} />
           <PageNav page={page} />

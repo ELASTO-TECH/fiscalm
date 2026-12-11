@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
 import { fixtureBrowseData } from "@/lib/fixtures";
 import type { State } from "@/lib/types";
-import { companiesConfig as config, at, browseResult, deferred, fixture as scenario, json, server as fake, type Call } from "./helpers";
+import { companiesConfig as config, at, becomeVisible, browseResult, deferred, fixture as scenario, json, server as fake, type Call } from "./helpers";
 
 /** The scenario's state without Acasă's six months of account history (tests/synthetic_world.py HISTORY, all De explicat):
  * the lines these tests name, counted as the engine counts them. */
@@ -104,6 +104,14 @@ it("pages and searches complete explanations without root transactions or invoic
   for (let i = 0; i < 3; i++) { await userEvent.click(next); await rows(); }
   expect(await rows()).toEqual([["Partener sintetic 150", "Plata facturii SYN150, 24 oct", "−12,34 lei", "cont 0001", "?co=NORD&tab=tranzactii&inv=read-150&f=all"]]);
   expect(next).toHaveFocus(); expect(next).toHaveAttribute("aria-disabled", "true");
+  full.transactions.rows[150].counterparty = "Partener actualizat";
+  act(() => becomeVisible());
+  await screen.findByText("Partener actualizat"); // fresh data on the same page
+  expect(next).toHaveFocus();
+  full.transactions.rows.splice(149, 1); // only three pages remain
+  act(() => becomeVisible());
+  await screen.findByText("Partener sintetic 100");
+  expect(next).toHaveFocus();
   await userEvent.type(screen.getByRole("searchbox", { name: "Caută nume, sumă sau factură" }), "SYN150");
   expect(await rows()).toHaveLength(1);
   expect(api.calls.filter((c) => c.url.includes("api/browse")).at(-1)?.url).toContain("q=syn150");
@@ -345,6 +353,22 @@ describe("Tranzacții", () => {
     expect(api.posts()).toHaveLength(0);
   });
 
+  it("starts a fresh column selection when replacing a CSV on the only account", async () => {
+    at("?co=NORD&tab=tranzactii");
+    const cfg = config();
+    cfg.companies[0].accounts = [{ id: "a-ron", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania",
+      pays: true, retired: null, opened: null, statement_senders: [], last_statement: null }];
+    const csv = { columns: ["Data", "Detalii", "Suma"], account: "a-ron", detected: { dates: {}, decimals: {} } };
+    await page({ companies: () => json(cfg), onPost: (c) => json({ ok: false, state: null,
+      csv: { ...csv, rows: [["02.10.2026", (c.raw as File).name, "-100,00"]] } }, 409) });
+    const input = (await openUpload("Încarcă extras"))!;
+    await userEvent.upload(input, new File(["a"], "a.csv", { type: "text/csv" }));
+    await choose(await screen.findByLabelText("Data"), "Data");
+    await userEvent.upload(input, new File(["b"], "b.csv", { type: "text/csv" }));
+    await screen.findByText("b.csv");
+    expect(screen.getByLabelText("Data")).toHaveValue("");
+  });
+
   it("a CSV goes on an account, its first upload asks which column is what the engine could not tell, then it is sent again", async () => {
     at("?co=NORD&tab=tranzactii");
     const cfg = config();
@@ -395,7 +419,7 @@ describe("Tranzacții", () => {
     expect(want.length).toBeGreaterThan(0);
     expect(document.querySelectorAll(".row.tx")).toHaveLength(want.length);
     expect(screen.queryByText("NIMBUS HOSTING INC")).toBeNull(); // a debit of the same days: not money in
-    const period = screen.getByRole("combobox", { name: "Luna" });
+    const period = screen.getByRole("combobox", { name: "Perioada" });
     expect(period).toHaveTextContent("1 oct – 27 oct");
     await userEvent.click(screen.getByRole("link", { name: "Ieșiri" }));
     expect(window.location.search).toBe("?co=NORD&tab=tranzactii&f=out&from=2026-10-01&to=2026-10-27");
