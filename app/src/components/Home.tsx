@@ -14,6 +14,8 @@ import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard } from "./Dashboard";
 import { bankTasks } from "./BankConnect";
 import { PageNav, usePage } from "./Paging";
+import { FirmMark, markOf } from "./CompanyLogo";
+import { pal } from "@/lib/palette";
 import { SetupCard } from "./SetupCard";
 import { Act, I, L, Task, Title, Summary } from "./ui";
 
@@ -372,29 +374,23 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   return out;
 }
 
-/** Acasă's quick actions, each the flow that already exists elsewhere: Factură nouă (as in Nou), a bon through a receipt link
- * (Bondrop: Setări › Acces, as in Nou), the payments to prepare (Plăți), and the accountant's message for the month that is ready
- * (as on Rapoarte). Under Toate firmele none of them knows the firm: the tiles choose the firm instead, each opening its Acasă. */
-/** On a phone a two-by-two grid of tiles, the icon above the name; in a wide window one row of buttons. */
-const quickActionStyle = "m-0 flex min-h-[76px] min-w-0 cursor-pointer flex-col items-start justify-between gap-2 rounded-card border border-solid border-line bg-surface p-3 text-left font-[inherit] text-sm font-semibold leading-5 text-ink no-underline transition-colors hover:bg-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none min-[1100px]:min-h-[38px] min-[1100px]:flex-row min-[1100px]:items-center min-[1100px]:justify-start min-[1100px]:rounded-full min-[1100px]:px-4 min-[1100px]:py-2 min-[1100px]:text-[13px] min-[1100px]:font-medium [&_b]:grid [&_b]:size-9 [&_b]:place-items-center [&_b]:rounded-card [&_b]:bg-muted/12 [&_b]:text-ink min-[1100px]:[&_b]:size-auto min-[1100px]:[&_b]:bg-transparent [&_svg]:size-5 min-[1100px]:[&_svg]:size-4";
-// an odd last tile spans the row (the upload's hidden input is not a tile)
-const quickActionsStyle = "my-0 grid grid-cols-2 gap-2 min-[1100px]:flex min-[1100px]:flex-wrap [&>:nth-child(odd_of_:not(input)):last-child]:col-span-2";
+const quickActionStyle = `${buttonStyle} ${buttonTone.secondary} min-w-0 max-w-full max-[1099px]:justify-start max-[1099px]:rounded-field max-[1099px]:px-3 max-[1099px]:text-left wrap-anywhere`;
+// The upload input is hidden. An odd last action takes the whole row on phones.
+const quickActionsStyle = "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap [&>:nth-child(odd_of_:not(input)):last-child]:col-span-2";
 
-export function QuickActions() {
+function QuickActions() {
   const { view } = useApp();
   const allowed = useCan("member");
   if (!allowed) return null;
-  if (isAll(view)) {
-    return (
-      <nav aria-labelledby="pick-co">
-        <p id="pick-co" className="mt-0 mb-2 text-[13px] text-muted">Alege firma</p>
-        <div className={quickActionsStyle}>
-          {parts(view).map((s) => <L key={s.co} className={quickActionStyle} to={{ co: s.co, tab: "home" }}><b><I n="bank" /></b>{coName(s)}</L>)}
-        </div>
-      </nav>
-    );
-  }
-  return <CompanyActions />;
+  if (!isAll(view)) return <CompanyActions />;
+  return (
+    <nav aria-label="Alege firma" className={quickActionsStyle}>
+      {view.companies.map((c) => <L key={c.key} className={quickActionStyle} to={{ co: c.key, tab: "home" }}>
+        <FirmMark co={c.key} logo={c.logo} pal={pal(c.palette)} letters={markOf(c.name)} className="size-6 text-[11px]" />
+        {c.name}
+      </L>)}
+    </nav>
+  );
 }
 
 function CompanyActions() {
@@ -402,10 +398,10 @@ function CompanyActions() {
   const rp = packToSend(s);
   return (
     <div className={quickActionsStyle}>
-      <NewInvoice className={quickActionStyle}><b><I n="plus" /></b>Factură nouă</NewInvoice>
+      <NewInvoice className={quickActionStyle}><I n="plus" />Factură nouă</NewInvoice>
       <UploadTile />
-      <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><b><I n="list-checks" /></b>Pregătește plățile</L>
-      {rp ? <PackDownload month={rp.month} className={quickActionStyle}><b><I n="paper-plane-tilt" /></b>Dosar pentru contabil</PackDownload> : null}
+      <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><I n="list-checks" />Pregătește plățile</L>
+      {rp ? <PackDownload month={rp.month} className={quickActionStyle}><I n="paper-plane-tilt" />Dosar pentru contabil</PackDownload> : null}
     </div>
   );
 }
@@ -417,7 +413,7 @@ function UploadTile() {
     <>
       {up.input}
       <button type="button" className={quickActionStyle} disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
-        <b><I n="camera" /></b>{up.busy ? "Se încarcă…" : UPLOAD_LABEL}
+        <I n="camera" />{up.busy ? "Se încarcă…" : UPLOAD_LABEL}
       </button>
     </>
   ) : null;
@@ -442,8 +438,10 @@ export function taskCardNode(source: State, entry: TaskEntry, opts: TaskOpts = {
   return card ? <Company key={entry.key} s={state}>{card.node}</Company> : null;
 }
 
-/** A highlighted task as Acasă lists it: one line, its title and what it says, red when urgent. */
-export type TaskLine = { key: string; title: string; body: string; late: boolean };
+export const taskAnchor = (key: string) => `task-${encodeURIComponent(key)}`;
+
+/** A highlighted task as Acasă lists it, red when urgent. */
+type TaskLine = { key: string; title: string; body: string; late: boolean };
 
 /** Complete server counts and the already-selected three task highlights, each as its card would say it. */
 export function homeTasks(view: View): { total: number; brief: TaskLine[]; urgent: number } {
@@ -453,14 +451,13 @@ export function homeTasks(view: View): { total: number; brief: TaskLine[]; urgen
     const source = ss.find((s) => s.co === entry.company);
     const node = source ? taskCards(cardState(source, entry.patch), { tag: ss.length > 1 }).find((c) => String(c.node.key) === entry.key)?.node : null;
     if (!node) return [];
-    const p = node.props as { title?: string; body?: string; late?: boolean; co?: string };
-    return [{ key: entry.key, title: p.title ?? "", body: p.co ? `${p.co}. ${p.body ?? ""}` : p.body ?? "", late: !!p.late }];
+    const { title, co, body } = node.props as { title: string; co?: string; body?: string };
+    return [{ key: entry.key, title, body: [co, body].filter(Boolean).join(". "), late: entry.urgent }];
   }) };
 }
 
-/** Necesită atenție: the three tasks the engine picked, a line each opening Sarcini where they are answered, and the way to
- * all of them; nothing when there is nothing to do. */
-export function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urgent: number }) {
+/** The engine picks up to three highlights. Each links to its own card in Sarcini. */
+function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urgent: number }) {
   if (!all) return null;
   return (
     <section className={`${surfaceStyle} mt-6 py-1`} aria-labelledby="atentie">
@@ -471,9 +468,12 @@ export function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: numb
       </div>
       <ul className="asks m-0 list-none p-0">
         {brief.map((t) => <li key={t.key} className="task border-0 border-t border-solid border-line">
-          <L to={{ tab: "sarcini" }} className="flex min-h-12 items-center gap-3 px-4 py-2 text-[13px] text-ink no-underline hover:bg-inset">
+          <L to={{ tab: "sarcini" }} at={taskAnchor(t.key)} className="flex min-h-12 items-center gap-3 px-4 py-2.5 text-ink no-underline hover:bg-inset">
             <i aria-hidden="true" className={`ic size-2 shrink-0 rounded-full ${t.late ? "late bg-danger" : "bg-wait"}`} />
-            <span className="h min-w-0 flex-1"><b className="block truncate font-medium">{t.title}</b><span className="block truncate text-[12.5px] text-muted">{t.body}</span></span>
+            <span className="h min-w-0 flex-1 wrap-anywhere">
+              <b className="line-clamp-2 text-sm font-medium">{t.title}</b>
+              {t.body ? <span className="line-clamp-2 text-[13px] leading-5 text-muted">{t.body}</span> : null}
+            </span>
             <span className="flex text-muted [&_svg]:size-4"><I n="caret-right" /></span>
           </L>
         </li>)}
@@ -482,27 +482,20 @@ export function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: numb
   );
 }
 
-/** Acasă's title, with today's date under it, on the phone and in a wide window alike. */
-export function HomeTitle({ className = "" }: { className?: string }) {
-  const { view } = useApp();
-  return (
-    <div className={className}>
-      <Title className="mb-0!">Acasă</Title>
-      <p className={`${leadStyle} mb-0!`}>{weekday(view.today)}</p>
-    </div>
-  );
-}
-
-/** Acasă on the phone: quick actions, what is left to set up, the tasks that need a person, then the firm's numbers. */
 export function Home() {
   const { view } = useApp();
   const { total, brief, urgent } = homeTasks(view);
   return (
     <div className="home pb-4">
-      <HomeTitle className="mb-5" />
-      <QuickActions />
-      <SetupCard />
+      <div className="hdr flex flex-col gap-4 min-[1100px]:flex-row min-[1100px]:flex-wrap min-[1100px]:items-center min-[1100px]:justify-between">
+        <div>
+          <Title className="mb-0!">Acasă</Title>
+          <p className={`${leadStyle} mb-0!`}>{weekday(view.today)}</p>
+        </div>
+        <QuickActions />
+      </div>
       <Attention brief={brief} all={total} urgent={urgent} />
+      <SetupCard />
       <Dashboard />
     </div>
   );

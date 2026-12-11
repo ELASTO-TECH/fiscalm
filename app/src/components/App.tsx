@@ -15,7 +15,7 @@ import { Facturi } from "./Facturi";
 import { Home } from "./Home";
 import { PaymentFileSheet, Plati } from "./Plati";
 import { Rapoarte } from "./Rapoarte";
-import { CoMenu, HomeDesk, Spine, SpineSkeleton, navCounts, updateDot, useWide } from "./Desk";
+import { CoMenu, Spine, SpineSkeleton, navCounts, updateDot, useWide } from "./Desk";
 import { OrderSheet, DocSheet, InvoiceSheet, IssuedSheet, MailSheet } from "./Sheets";
 import { PartnerSheet } from "./Partners";
 import { Products } from "./Products";
@@ -507,7 +507,7 @@ export default function App() {
   }
   // Until a company is picked (the effect above), a tab that shows one company has nothing to draw.
   if (co !== route.co || (view.co === "ALL" && !BOTH.includes(route.tab))) return <ShellSkeleton />;
-  const Body = wide && route.tab === "home" ? HomeDesk : BODY[route.tab];
+  const Body = BODY[route.tab];
   const page = <main id="main-content" tabIndex={-1} className={`min-w-0 scroll-mt-4 ${motion.fade}`}>{route.tab === "setari" && route.sec === "cont" ? <UserAccount /> : <Body />}</main>;
   const notes = (
     <>
