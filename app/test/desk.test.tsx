@@ -35,7 +35,7 @@ describe("desktop", () => {
     expect(compact).not.toHaveProperty("payments");
     renderApp({ state: () => json(compact) });
     await screen.findByRole("region", { name: "De plătit" });
-    expect(document.querySelectorAll(".dk-home .asks .task")).toHaveLength(compact.task_summary.highlights.length);
+    expect(document.querySelectorAll(".home .asks .task")).toHaveLength(compact.task_summary.highlights.length);
     expect(screen.getByRole("link", { name: `Toate (${compact.task_summary.total})` })).toHaveAttribute("href", "?co=NORD&tab=sarcini");
     expect(within(screen.getByRole("navigation", { name: "Secțiuni" })).getByRole("link", { name: /^Sarcini/ })).toHaveTextContent(String(compact.task_summary.total));
     expect(screen.getByRole("link", { name: /În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");
@@ -74,12 +74,12 @@ describe("desktop", () => {
     expect(width(container.querySelector(".dk"))).toBeDefined();
     // Titled as on the phone, with the day under it.
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Acasă$/);
-    expect(container.querySelector(".dk-home .hdr p")).toHaveTextContent("Marți, 27 octombrie");
-    expect([...container.querySelectorAll(".dk-home .dash h2")].map((h) => h.textContent)).toEqual(
+    expect(container.querySelector(".home .hdr p")).toHaveTextContent("Marți, 27 octombrie");
+    expect([...container.querySelectorAll(".home .dash h2")].map((h) => h.textContent)).toEqual(
       ["Încasat și cheltuit", "Conturi bancare", "Facturi emise, după scadență", "Facturi primite, după scadență", "TVA colectată și deductibilă",
         "Clienți principali", "Furnizori principali", "Vânzări pe produse",
         "La curieri și procesatori", "Următoarele 30 de zile"]);
-    expect(container.querySelector(".dk-home .strip, .dk-home .reg")).toBeNull(); // the old calendar moved into the 30 days
+    expect(container.querySelector(".home .strip, .home .reg")).toBeNull(); // the old calendar moved into the 30 days
   });
 
   it("names the company switch with what it shows, and closes its menu when Tab leaves it", async () => {
@@ -149,8 +149,8 @@ describe("desktop", () => {
     const badge = () => within(container.querySelector(".spine nav") as HTMLElement).getByRole("link", { name: /^Sarcini/ })
       .querySelector(".n")?.textContent;
     expect(badge()).toBe(String(count));
-    expect(container.querySelectorAll(".dk-home .asks .task")).toHaveLength(3);
-    expect(container.querySelectorAll(".dk-home .asks .task .ic.late")).toHaveLength(3);
+    expect(container.querySelectorAll(".home .asks .task")).toHaveLength(3);
+    expect(container.querySelectorAll(".home .asks .task .ic.late")).toHaveLength(3);
     await userEvent.click(screen.getByRole("link", { name: `Toate (${count})` }));
     await screen.findByRole("heading", { name: `Sarcini ${count}` });
     expect(container.querySelectorAll(".tasks .task")).toHaveLength(count);
@@ -170,10 +170,10 @@ describe("desktop", () => {
     expect(within(screen.getByRole("region", { name: "Facturi primite, după scadență" })).getByRole("link", { name: /^În curs de confirmare/ }))
       .toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
     expect(pay.getByRole("link", { name: /^În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");
-    expect(within(container.querySelector(".dk-home .hdr") as HTMLElement).getByRole("link", { name: "Pregătește plățile" }))
+    expect(within(container.querySelector(".home .hdr") as HTMLElement).getByRole("link", { name: "Pregătește plățile" }))
       .toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
-    expect(container.querySelectorAll(".dk-home .money")).toHaveLength(2); // De plătit and De încasat
-    expect(container.querySelector(".dk-home .totals")).toBeNull();
+    expect(container.querySelectorAll(".home .money")).toHaveLength(2); // De plătit and De încasat
+    expect(container.querySelector(".home .totals")).toBeNull();
   });
 
   it("offers no new invoice under Toate firmele, where it isn't clear which company issues it", async () => {

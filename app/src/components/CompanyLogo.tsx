@@ -6,6 +6,10 @@ import { I } from "./ui";
 import { useApp } from "./context";
 import { imageKind } from "@/lib/logo";
 
+/** A company's mark: its first letter, and its first digits if the name has any (ACME: A, STUDIO9: S9). */
+export const markOf = (name: string): string =>
+  (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase() + (name.match(/\d+/)?.[0]?.slice(0, 2) ?? "");
+
 /** A firm's mark: with a logo (its sha), the whole logo fitted on a white tile, never cropped or stretched, so dark and
  * coloured logos stay legible in both themes; without one, or when it fails to load, its letters on its own colour
  * (`--co`, from `pal`). `className` sizes the tile; `children` (a dot) sit on top of either. */

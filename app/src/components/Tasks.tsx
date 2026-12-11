@@ -1,25 +1,51 @@
 "use client";
-import { surfaceStyle } from "./Controls";
-import { useCallback } from "react";
+import { rowRef, surfaceStyle } from "./Controls";
+import { useCallback, useEffect, useRef } from "react";
 import { getTasks } from "@/lib/api";
-import { parts } from "@/lib/types";
+import { useHash } from "@/lib/nav";
+import { parts, type Page, type TaskEntry } from "@/lib/types";
 import { useApp } from "./context";
-import { taskCardNode } from "./Home";
+import { taskAnchor, taskCardNode } from "./Home";
 import { PageNav, usePage } from "./Paging";
 import { Empty, Title } from "./ui";
 
 export function Tasks() {
   const { view } = useApp();
-  const read = useCallback((cursor: string) => getTasks(view.co, cursor), [view]);
+  const target = useHash().slice(1);
+  const read = useCallback(async (cursor: string): Promise<Page<TaskEntry & { pinned?: boolean }>> => {
+    const result = await getTasks(view.co, cursor);
+    // An urgent task in a later firm can be beyond page one. Show the current highlight above
+    // the pager in that case, without changing its counts or fetching intervening pages.
+    if (cursor) return result;
+    const extras = result.highlights.filter((t) => !result.data.some((row) => row.key === t.key));
+    return { ...result, data: [...extras.map((t) => ({ ...t, pinned: true })), ...result.data] };
+  }, [view]);
   const page = usePage(read, 0, view.co);
   const ss = parts(view);
+  const scrolled = useRef("");
+  // The list can arrive after navigation's scroll. Never pull the reader back on refresh.
+  useEffect(() => {
+    if (!target.startsWith("task-") || scrolled.current === target || page.loading || page.error || page.index) return;
+    scrolled.current = target;
+    const card = document.getElementById(target);
+    if (!card) return window.scrollTo(0, 0);
+    card.scrollIntoView();
+    if (document.activeElement?.matches("main h1")) card.focus({ preventScroll: true });
+  }, [target, page.loading, page.error, page.index]);
+  const show = (entry: TaskEntry) => {
+    const source = ss.find((s) => s.co === entry.company);
+    const card = source && taskCardNode(source, entry, { tag: ss.length > 1 });
+    if (!card) return null;
+    const id = taskAnchor(entry.key);
+    return <div key={id} id={id} ref={rowRef} tabIndex={-1}
+      className={id === target ? "scroll-mt-4 rounded-control bg-selected px-3" : undefined}>{card}</div>;
+  };
+  const pinned = page.data.find((entry) => entry.pinned && taskAnchor(entry.key) === target);
   return <div className="narrow max-w-none">
     <Title>Sarcini {page.total ? <small>{page.total}</small> : null}</Title>
+    {pinned && show(pinned)}
     <PageNav page={page} />
-    <div className="asks tasks">{page.data.map((entry) => {
-      const source = ss.find((s) => s.co === entry.company);
-      return source ? taskCardNode(source, entry, { tag: ss.length > 1 }) : null;
-    })}</div>
+    <div className="asks tasks">{page.data.filter((entry) => !entry.pinned).map(show)}</div>
     {!page.loading && !page.error && !page.total ? <div className={surfaceStyle}><Empty ok /></div> : null}
   </div>;
 }
