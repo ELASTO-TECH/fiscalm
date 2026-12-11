@@ -94,10 +94,12 @@ export function Tranzactii() {
   const [query, setQuery] = useState("");
   // a month asked for in the link is kept even without transactions: the list then says so
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(route.month) ? route.month : "";
+  const { from, to } = route;
+  const range = from || to ? phrase(month && cap(luna(month)), `${dm(from, s.today) || "…"} – ${dm(to, s.today) || "…"}`) : "";
   const q = fold(query.trim());
   const filter = route.f === "" || route.f === "in" || route.f === "out" ? route.f : "all";
-  const read = useCallback((cursor: string, signal?: AbortSignal) => getBrowse(s.co, "tranzactii", { cursor, f: filter, month, from: route.from, to: route.to, q }, signal), [s, filter, month, route.from, route.to, q]);
-  const page = usePage(read, q ? 200 : 0, s.co, undefined, `${s.co}|${filter}|${month}|${route.from}|${route.to}|${q}`);
+  const read = useCallback((cursor: string, signal?: AbortSignal) => getBrowse(s.co, "tranzactii", { cursor, f: filter, month, from, to, q }, signal), [s, filter, month, from, to, q]);
+  const page = usePage(read, q ? 200 : 0, s.co, undefined, `${s.co}|${filter}|${month}|${from}|${to}|${q}`);
   const months = [...new Set([...page.months, ...(month ? [month] : [])])].sort().reverse();
   const pick = (m: string) => go({ co: route.co, tab: "tranzactii", f: route.f, month: m }, { replace: true });
   const companies = useCompanies();
@@ -114,12 +116,12 @@ export function Tranzactii() {
       <div className="min-w-0">
         <nav className="my-4 flex flex-wrap gap-1" aria-label="Filtru">
           {FILTERS.map(([f, label]) => (
-            <L key={f} to={{ tab: "tranzactii", f, month }} className={filterLinkStyle} current={route.f === f}>
+            <L key={f} to={{ tab: "tranzactii", f, month, from, to }} className={filterLinkStyle} current={route.f === f}>
               {label}{f === "" && s.transactions.to_explain ? <>{" "}<small className="n">{s.transactions.to_explain}</small></> : null}
             </L>
           ))}
         </nav>
-        <ListTools month={month} months={months} onMonth={pick} query={query} onQuery={setQuery} label="Caută nume, sumă sau factură" />
+        <ListTools range={range} month={month} months={months} onMonth={pick} query={query} onQuery={setQuery} label="Caută nume, sumă sau factură" />
         <Panel padded={false} aria-busy={page.loading} className="card rounded-panel!">
           <ListCount page={page} text={cap(nOf(page.total, "o tranzacție", "tranzacții"))} />
           <PageNav page={page} />

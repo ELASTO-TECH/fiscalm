@@ -22,6 +22,9 @@ import { Act, I, L, Row } from "./ui";
 const transactionFormStyle = "mt-5 min-w-0 [&_fieldset]:m-0 [&_fieldset]:mb-5 [&_fieldset]:min-w-0 [&_fieldset]:border-0 [&_fieldset]:p-0 [&_legend]:mb-3 [&_legend]:text-base [&_legend]:font-semibold";
 const transactionChoiceStyle = "min-h-11 cursor-pointer rounded-control bg-inset px-3 py-3 has-[:checked]:bg-selected";
 
+const choiceGrid = "grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2";
+const gridChoice = "m-0! min-h-11 cursor-pointer items-center! gap-2! rounded-control border border-solid border-line px-2.5 py-2 has-checked:border-action has-checked:bg-selected";
+
 /** A difference's name, as the user picks it; a part still owed reads by the transaction's direction. */
 export function reasonLabel(r: Reason, direction: Transaction["direction"]): string {
   return { rest: direction === "credit" ? "Rest de încasat" : "Rest de plătit", courier_fee: "Comision curier sau procesator",
@@ -59,18 +62,18 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
     <Sheet onClose={onClose} cls={SHEET_SHAPES.transaction.cls} label={`${who}, ${credit ? "+" : "−"}${lei(t.amount)} ${cur}`}>
       <CloseX onClose={onClose} />
       <SheetHead amount={t.amount} sign={credit ? "+" : "−"} cur={cur} sub={who} />
-      <Panel className="my-4">
-        <dl className={`${detailListStyle} py-2`}><dt>Data</dt><dd>{dm(t.date, s.today)}</dd></dl>
-        {t.account ? <dl className={`${detailListStyle} py-2`}><dt>Cont</dt><dd>{`cont ${t.account}`}</dd></dl> : null}
-        {t.orig ? <dl className={`${detailListStyle} py-2`}><dt>Suma originală</dt><dd>{`${lei(t.orig.amount)} ${curOf(t.orig.currency)}`}</dd></dl> : null}
-        {t.details && t.details !== who ? <dl className={`${detailListStyle} py-2`}><dt>Detalii</dt><dd>{t.details}</dd></dl> : null}
-        {t.awaiting && !link ? <dl className={`${detailListStyle} py-2`}><dt>Aștept factura</dt>
-          <dd>{phrase(t.awaiting.note, dm(t.awaiting.at.slice(0, 10), s.today))}</dd></dl> : null}
+      <dl className={`${detailListStyle} gap-y-1! border-0 border-y border-solid border-line py-3`}>
+        <dt>Data</dt><dd>{dm(t.date, s.today)}</dd>
+        {t.account ? <><dt>Cont</dt><dd>{`cont ${t.account}`}</dd></> : null}
+        {t.orig ? <><dt>Suma originală</dt><dd>{`${lei(t.orig.amount)} ${curOf(t.orig.currency)}`}</dd></> : null}
+        {t.details && t.details !== who ? <><dt>Detalii</dt><dd>{t.details}</dd></> : null}
+        {t.awaiting && !link ? <><dt>Aștept factura</dt>
+          <dd>{phrase(t.awaiting.note, dm(t.awaiting.at.slice(0, 10), s.today))}</dd></> : null}
         {what && !link ? (
-          <dl className={`${detailListStyle} py-2`}><dt>{what.proposal ? "Propunere" : "Explicație"}</dt>
-            <dd>{what.to ? <L to={what.to}>{what.text}</L> : what.text}</dd></dl>
+          <><dt>{what.proposal ? "Propunere" : "Explicație"}</dt>
+            <dd>{what.to ? <L to={what.to}>{what.text}</L> : what.text}</dd></>
         ) : null}
-      </Panel>
+      </dl>
       {t.explanation?.kind === "collection" && t.explanation.settlement ? <Panel className="my-4">
         <dl className={`${detailListStyle} py-2`}><dt>Comision curier sau procesator</dt><dd>{lei(s.settlements?.find((r) => r.id === (t.explanation?.kind === "collection" ? t.explanation.settlement : null))?.fee ?? "0.00")} {cur}</dd></dl>
       </Panel> : null}
@@ -386,13 +389,15 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
       </Actions> : null}
       <div className={transactionFormStyle}><fieldset>
         <legend>Tip tranzacție</legend>
-        {(Object.keys(labels) as Kind[]).map((k) => (
-          <Label key={k} className={transactionChoiceStyle} htmlFor={`tx-k-${k}`}>
-            <Input id={`tx-k-${k}`} ref={k === kind ? first : undefined} type="radio" name="tx-kind" checked={kind === k}
-              onChange={() => setKind(k)} />
-            {labels[k]}
-          </Label>
-        ))}
+        <div className={choiceGrid}>
+          {(Object.keys(labels) as Kind[]).map((k) => (
+            <Label key={k} className={gridChoice} htmlFor={`tx-k-${k}`}>
+              <Input id={`tx-k-${k}`} ref={k === kind ? first : undefined} type="radio" name="tx-kind" checked={kind === k}
+                onChange={() => setKind(k)} />
+              {labels[k]}
+            </Label>
+          ))}
+        </div>
       </fieldset></div>
       {kind === "documents" ? <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
         : kind === "receipt" ? <Receipt t={t} />
@@ -469,12 +474,14 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
       {kind === "label" ? (
         <fieldset>
           <legend>Fără document</legend>
-          {(Object.keys(LABEL_NAME) as TransactionLabel[]).map((l) => (
-            <Label key={l} className={transactionChoiceStyle} htmlFor={`tx-l-${l}`}>
-              <Input id={`tx-l-${l}`} type="radio" name="tx-label" checked={label === l} onChange={() => setLabel(l)} />
-              {LABEL_NAME[l]}
-            </Label>
-          ))}
+          <div className={choiceGrid}>
+            {(Object.keys(LABEL_NAME) as TransactionLabel[]).map((l) => (
+              <Label key={l} className={gridChoice} htmlFor={`tx-l-${l}`}>
+                <Input id={`tx-l-${l}`} type="radio" name="tx-label" checked={label === l} onChange={() => setLabel(l)} />
+                {LABEL_NAME[l]}
+              </Label>
+            ))}
+          </div>
           <Label htmlFor="tx-mark">Notă pentru contabil</Label>
           <Input id="tx-mark" value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoComplete="off" />
         </fieldset>

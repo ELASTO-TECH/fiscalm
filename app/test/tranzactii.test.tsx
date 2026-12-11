@@ -395,6 +395,14 @@ describe("Tranzacții", () => {
     expect(want.length).toBeGreaterThan(0);
     expect(document.querySelectorAll(".row.tx")).toHaveLength(want.length);
     expect(screen.queryByText("NIMBUS HOSTING INC")).toBeNull(); // a debit of the same days: not money in
+    const period = screen.getByRole("combobox", { name: "Luna" });
+    expect(period).toHaveTextContent("1 oct – 27 oct");
+    await userEvent.click(screen.getByRole("link", { name: "Ieșiri" }));
+    expect(window.location.search).toBe("?co=NORD&tab=tranzactii&f=out&from=2026-10-01&to=2026-10-27");
+    expect((await rows()).map((r) => r[0])).not.toContain("CHIRIE SPATIU SRL");
+    await choose(period, "");
+    expect(window.location.search).toBe("?co=NORD&tab=tranzactii&f=out");
+    expect((await rows()).map((r) => r[0])).toContain("CHIRIE SPATIU SRL");
   });
 });
 

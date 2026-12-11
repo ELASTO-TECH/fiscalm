@@ -120,17 +120,16 @@ export function ListCount({ page, text }: { page: ReturnType<typeof usePage>; te
   return page.loading && !page.refreshing ? <p className={listCountStyle} aria-hidden="true"><Skeleton className="h-3.5 w-24" /></p> : null;
 }
 
-/** Above a list: the month (when the list has months) and a search, side by side: Contra's filter chip and search pill. The month's name is
- * its first choice ("Toate lunile") and its label. */
-export function ListTools({ month, months, onMonth, monthLabel = "Luna", query, onQuery, label }: {
-  month?: string; months?: string[]; onMonth?: (month: string) => void; monthLabel?: string;
+export function ListTools({ month, months, range, onMonth, monthLabel = "Luna", query, onQuery, label }: {
+  month?: string; months?: string[]; range?: string; onMonth?: (month: string) => void; monthLabel?: string;
   query: string; onQuery: (query: string) => void; label: string;
 }) {
   return (
     <div className="mb-4 flex min-w-0 flex-col gap-2 sm:flex-row">
       {onMonth ? (
-        <Select className="sm:w-52 sm:shrink-0" aria-label={monthLabel} value={month} onChange={(e) => onMonth(e.target.value)}>
+        <Select className={range ? "sm:w-64 sm:shrink-0" : "sm:w-52 sm:shrink-0"} aria-label={monthLabel} value={range ? "range" : month} onChange={(e) => onMonth(e.target.value)}>
           <option value="">Toate lunile</option>
+          {range ? <option value="range">{range}</option> : null}
           {months?.map((m) => <option key={m} value={m}>{cap(luna(m))}</option>)}
         </Select>
       ) : null}
