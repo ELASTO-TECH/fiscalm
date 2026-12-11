@@ -1230,6 +1230,7 @@ def _bank(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) -> dic
 
     def row(t, doc):
         return {
+            "tx": t.get("tx"),
             "date": t["date"],
             "who": t["who"],
             "kind": t["kind"],

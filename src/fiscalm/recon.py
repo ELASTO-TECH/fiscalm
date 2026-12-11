@@ -664,6 +664,7 @@ def month_view(ledger: Ledger, company: str, month: str, rows: list[dict], parse
         if not t["date"].startswith(month):
             continue
         row = {
+            "tx": t["id"],
             "date": t["date"],
             "who": t["counterparty"] or t["details"] or "",
             "kind": "card" if t["card"] or re.search(r"\bPOS\b", (t["details"] or "").upper()) else "transfer",

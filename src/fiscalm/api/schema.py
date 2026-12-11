@@ -248,6 +248,10 @@ def schemas() -> dict:
             "card": array(
                 obj(
                     {
+                        "tx": {
+                            **NULL_STRING,
+                            "description": "Original transaction id when the statement row is available.",
+                        },
                         **strings("date", "who", "orig", "currency"),
                         "direction": {"enum": ["debit", "credit"]},
                         "kind": {"enum": ["card", "transfer"]},
