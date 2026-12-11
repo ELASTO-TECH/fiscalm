@@ -66,12 +66,21 @@ export function batches(files: File[]): File[][] {
   return out;
 }
 
-/** Whether the engine would take the file, by its first bytes, with the engine's own rule (`receipt_upload.sniff`): JPEG, PNG,
- * PDF, or an ISO box `ftyp` whose size is sane (16 up to the bytes read, at most 4096) and whose main or compatible
- * brands include heic/heix. A name or a type the browser guessed doesn't count. Checked before sending, so one file
- * The engine would refuse doesn't stop the others in its batch. */
-export async function accepted(f: File): Promise<boolean> {
-  const b = new Uint8Array(await f.slice(0, 4096).arrayBuffer());
+export type FileCheck = "ready" | "large" | "unreadable" | "unsupported";
+
+export async function checkFile(file: File): Promise<FileCheck> {
+  if (file.size > MAX_FILE) return "large";
+  let header: ArrayBuffer;
+  try {
+    header = await file.slice(0, 4096).arrayBuffer();
+  } catch {
+    return "unreadable";
+  }
+  return supported(new Uint8Array(header)) ? "ready" : "unsupported";
+}
+
+/** Match `receipt_upload.sniff` by bytes, regardless of the file name or MIME type. */
+function supported(b: Uint8Array): boolean {
   const at = (i: number, ...xs: number[]) => xs.every((x, j) => b[i + j] === x);
   const text = (i: number, s: string) => at(i, ...[...s].map((c) => c.charCodeAt(0)));
   if (at(0, 0xff, 0xd8, 0xff) || at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) || text(0, "%PDF-")) return true;

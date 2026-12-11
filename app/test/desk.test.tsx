@@ -171,7 +171,7 @@ describe("desktop", () => {
       .toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
     expect(pay.getByRole("link", { name: /^În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");
     expect(within(container.querySelector(".dk-home .hdr") as HTMLElement).getByRole("link", { name: "Pregătește plățile" }))
-      .toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
+      .toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
     expect(container.querySelectorAll(".dk-home .money")).toHaveLength(2); // De plătit and De încasat
     expect(container.querySelector(".dk-home .totals")).toBeNull();
   });

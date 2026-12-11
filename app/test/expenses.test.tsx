@@ -298,8 +298,6 @@ describe("Received invoices and payment confirmation", () => {
     await userEvent.type(screen.getByRole("searchbox"), "zzz");
     await listLoaded();
     expect(screen.getByText("Niciun element")).toBeInTheDocument();
-    await userEvent.clear(screen.getByRole("searchbox"));
-    await listLoaded();
     await userEvent.click(screen.getByRole("link", { name: "Bonuri și chitanțe" }));
     await listLoaded();
     expect(window.location.search).toBe("?co=NORD&tab=cheltuieli&side=bonuri");
@@ -473,6 +471,14 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
   };
   const ok = (s: State) => () => json({ ok: true, message: "", state: s });
   const chooser = () => screen.findByRole("dialog", { name: /^(Pune în fișier|Fișier nou)$/ });
+
+  it("opens selectable invoices from the payment shortcut", async () => {
+    at("?co=NORD");
+    renderApp();
+    await userEvent.click(await screen.findByRole("link", { name: "Pregătește plățile" }));
+    await listLoaded();
+    expect(box("Telecom Rapid SRL")).toBeEnabled();
+  });
 
   it("puts the chosen lei invoices in the newest open file with one request, and names the one the engine keeps out", async () => {
     const s = withFiles();
@@ -775,6 +781,17 @@ describe("Încarcă bon sau factură", () => {
     expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=NORD", files: ["bon.jpg"] }]);
     expect(new URLSearchParams(window.location.search).get("doc")).toBe(id);
     expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+  });
+
+  it("reports an unreadable file and uploads the remaining receipts", async () => {
+    const api = await cheltuieli();
+    const bad = photo("bad.jpg");
+    const header = bad.slice(0, 4096);
+    vi.spyOn(header, "arrayBuffer").mockRejectedValue(new DOMException("Not readable", "NotReadableError"));
+    vi.spyOn(bad, "slice").mockReturnValue(header);
+    await pick([photo("a.jpg"), bad, photo("b.jpg")]);
+    await waitFor(() => expect(toast()).toMatch(/nu s-a putut citi/i));
+    expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=NORD", files: ["a.jpg", "b.jpg"] }]);
   });
 
   it("sends several from Cheltuieli, skips what the engine wouldn't take, and opens Bonuri și chitanțe with the count", async () => {
