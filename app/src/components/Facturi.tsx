@@ -137,7 +137,7 @@ export function Facturi() {
           <L key={f} to={{ tab, side: route.side, f }} className={filterLinkStyle} current={route.f === f}>{label}</L>
         ))}
       </nav>
-      {page === "parteneri" ? <PartnerList /> : <InvoiceList screen={page} />}
+      {page === "parteneri" ? <PartnerList /> : <InvoiceList key={`${view.co}|${page}`} screen={page} />}
     </div>
   );
 }

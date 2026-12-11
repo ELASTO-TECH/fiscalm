@@ -404,7 +404,7 @@ function CompanyActions() {
     <div className={quickActionsStyle}>
       <NewInvoice className={quickActionStyle}><b><I n="plus" /></b>Factură nouă</NewInvoice>
       <UploadTile />
-      <L className={quickActionStyle} to={{ tab: "cheltuieli" }}><b><I n="list-checks" /></b>Pregătește plățile</L>
+      <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><b><I n="list-checks" /></b>Pregătește plățile</L>
       {rp ? <PackDownload month={rp.month} className={quickActionStyle}><b><I n="paper-plane-tilt" /></b>Dosar pentru contabil</PackDownload> : null}
     </div>
   );
