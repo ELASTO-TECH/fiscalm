@@ -779,7 +779,8 @@ def test_public_payment_candidate_resolves_only_in_its_company(token_owner, ledg
     secret = tokens.create(ledger, "Writer", "write", user_id=token_owner)["token"]
     # A public payment id from another company cannot resolve this debit.
     assert request(server, secret, "/companies/NORD/actions/resolve-debit", "POST", body)[0] == 409
-    assert request(server, secret, "/companies/STUDIO9/actions/resolve-debit", "POST", body)[0] == 200
+    status, result = request(server, secret, "/companies/STUDIO9/actions/resolve-debit", "POST", body)
+    assert status == 200 and result["message"] == "Plata a fost confirmată cu extrasul de cont."
     assert ledger.payment(item.item_id)["status"] == "paid"
 
 
