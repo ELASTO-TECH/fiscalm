@@ -155,12 +155,14 @@ export function Select({ className = "", value = "", onChange, children, disable
   useEffect(() => {
     if (!open) return;
     const outside = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) close(); };
+    // The window resizes before the navigation changes. Read the trigger in its new column.
+    const resize = () => requestAnimationFrame(measure);
     document.addEventListener("mousedown", outside);
-    window.addEventListener("resize", measure);
+    window.addEventListener("resize", resize);
     window.addEventListener("scroll", measure, true);
     return () => {
       document.removeEventListener("mousedown", outside);
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", measure, true);
     };
   });

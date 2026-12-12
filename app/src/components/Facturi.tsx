@@ -157,7 +157,8 @@ function InvoiceList({ screen, filters }: { screen: Exclude<Page, "parteneri">; 
       query={query} onQuery={setQuery} label="Caută firmă sau număr"
       count={<ListCount page={page} text={cap(nOf(page.total, ...COUNTED[screen]))} />} />
     {pick ? <PickedBar key={pick.place} sel={pick} table={table} /> : null}
-    <Panel ref={table} tabIndex={pick ? -1 : undefined} padded={false} aria-busy={page.loading}
+    <Panel ref={table} tabIndex={pick ? -1 : undefined} role={pick ? "region" : undefined} aria-label={pick ? "Facturi" : undefined}
+      padded={false} aria-busy={page.loading}
       className={`card tbl rounded-panel! ${pick?.list.length ? "mb-(--pick-gap)! [&_:is(a,input,button)]:scroll-mb-(--pick-gap)" : ""}`}>
       {page.total || page.loading ? <div className={`${tableHeaderStyle} ${pick ? "pl-[52px]!" : ""}`} aria-hidden="true">
         <span />{columnsOf(screen, tag).map((c, i) => <span key={c} className={i === 3 ? "text-right" : ""}>{c}</span>)}

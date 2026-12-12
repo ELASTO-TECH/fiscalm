@@ -258,7 +258,7 @@ export default function App() {
   const co = route ? (route.co && route.co !== gone ? route.co : "ALL") : undefined;
   const wide = useWide();
   const requestPage = JSON.stringify(route);
-  // A replaced page/layout cannot receive a one-time result, so its waiting confirmation is cancelled.
+  // Keep the one-time confirmation tied to its original page and layout, even when the page stays mounted.
   useLayoutEffect(() => () => { window.dispatchEvent(new Event(CANCEL_REAUTHENTICATION)); }, [requestPage, wide]);
 
   const say = useCallback((text: string) => setToast((t) => ({ text, n: (t?.n ?? 0) + 1 })), []);
@@ -535,20 +535,14 @@ export default function App() {
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-surface focus:p-3">Mergi la conținut</a>
       <div className={spine} role="status" aria-live="polite">{toast ? <Toast key={toast.n} text={toast.text} /> : null}</div>
       {lost ? <NoAnswer reload={() => load(lost).then((v) => { if (v) setLost(null); })} /> : null}
-      {wide ? (
-        <div className={`dk ${spine}`}>
-          <Spine />
-          <div className={`dk-main ${deskMain}`}><div className="mx-auto w-full max-w-[1440px] min-w-0">{notes}</div></div>
+      {/* Only the navigation changes at the breakpoint. Keep the page in place so filters, selections and focus survive. */}
+      <div className={wide ? `dk ${spine}` : pageStyle}>
+        {wide ? <Spine /> : <Top />}
+        <div className={wide ? `dk-main ${deskMain}` : "contents"}>
+          <div className={wide ? "mx-auto w-full max-w-[1440px] min-w-0" : "contents"}>{notes}</div>
         </div>
-      ) : (
-        <>
-          <div className={pageStyle}>
-            <Top />
-            {notes}
-          </div>
-          <TabBar />
-        </>
-      )}
+      </div>
+      {!wide && <TabBar />}
       {route.ord ? <OrderSheet id={route.ord} onClose={close} />
         : route.set ? <SettlementSheet id={route.set} onClose={close} />
         : route.tx ? <TxSheet key={route.tx} id={route.tx} onClose={close} />

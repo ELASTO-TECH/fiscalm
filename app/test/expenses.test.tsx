@@ -489,7 +489,7 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(screen.queryAllByRole("checkbox")).toHaveLength(query === "Telecom" ? 1 : 0);
     const bar = screen.getByRole("region", { name: "Facturi alese" });
     await userEvent.click(within(bar).getByRole("button", { name: "Renunță" }));
-    expect(query === "Telecom" ? box("Telecom Rapid SRL") : document.querySelector("main .tbl")).toHaveFocus();
+    expect(query === "Telecom" ? box("Telecom Rapid SRL") : screen.getByRole("region", { name: "Facturi" })).toHaveFocus();
     expect(bar).not.toBeInTheDocument();
     await userEvent.clear(search);
     await waitFor(() => expect(box("Software Licente SRL")).not.toBeChecked());
