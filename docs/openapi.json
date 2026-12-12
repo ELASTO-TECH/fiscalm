@@ -10582,7 +10582,7 @@
     "integration-enable": "id, on (\"1\" or \"0\")",
     "integration-default": "id",
     "integration-remove": "id",
-    "company-lookup": "{ \"cui\": \"12345674\" }. Refused with done.retry=true when ANAF gave no usable answer (ask again later), without it when ANAF does not know the CUI.",
+    "company-lookup": "{ \"cui\": \"12345674\" }. Invalid or already registered CUIs are refused before contacting ANAF. Only an unusable ANAF response sets done.retry=true. An unknown CUI is not retryable.",
     "company-add": "{ \"cui\": \"12345674\", \"name\": \"Exemplu\", \"palette\": \"blue\" } (name, palette optional). Looks the CUI up again; refused with done.retry=true when ANAF gave no usable answer.",
     "company-update": "{ \"key\": \"EXEMPLU\", \"name\": \"Alt nume\", \"palette\": \"rose\" } (at least one display field)",
     "company-bank": "{ \"key\": \"EXEMPLU\", \"iban\": \"<RON IBAN>\" } (both required)",

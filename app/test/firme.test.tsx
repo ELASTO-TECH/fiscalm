@@ -47,6 +47,7 @@ describe("Firme", () => {
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/company-lookup", method: "POST", body: { cui: "RO 3333 3330" } }));
     const status = await p.findByRole("form", { name: "Adaugă firma" });
     expect(status).toHaveTextContent("FIRMA NOUĂ SRL");
+    expect(status.querySelector('[tabindex="-1"]')).toHaveFocus();
     expect(status).toHaveTextContent("Plătitor de TVA");
     expect(status).toHaveTextContent("CUI 33333330");
     await userEvent.click(p.getByText("Nume, culoare și siglă"));

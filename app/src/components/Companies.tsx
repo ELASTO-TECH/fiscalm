@@ -177,7 +177,11 @@ export function AddCompanyForm({ config, busy, send, onDone, onCancel }: {
   const typed = useRef("");
   const result = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (found && document.activeElement?.id === "co-cui") result.current?.focus();
+    const active = document.activeElement;
+    // The disabled submit button gives focus back to the body in some browsers.
+    if (found && (active === document.body || document.getElementById("co-cui")?.closest("form")?.contains(active))) {
+      result.current?.focus();
+    }
   }, [found]);
   const lookup = async (e: FormEvent) => {
     e.preventDefault();

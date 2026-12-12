@@ -412,7 +412,10 @@ it("sets up a passkey with exact owner-bound bodies and keeps recovery codes beh
     finished = true; return json({ ok: true, codes: recoveryCodes });
   } });
   render(privateApp); await user.click(await screen.findByRole("button", { name: "Folosește parola și codul" })); await user.type(screen.getByLabelText("Parolă nouă"), "Unsent password 2026");
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getByRole("listitem", { current: "step" })).toHaveTextContent("Parolă");
   await user.click(screen.getByRole("button", { name: "Folosește o cheie de acces" })); expect(screen.queryByLabelText("Parolă nouă")).toBeNull();
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
   expect(screen.getByLabelText("Numele cheii de acces")).toHaveValue("Cheie de acces"); await user.click(screen.getByRole("button", { name: "Creează cheia de acces" }));
   expect(await screen.findByText(recoveryCodes[0])).toBeVisible(); expect(sessionStorage.length).toBe(0); expect(screen.queryByText("Conținut privat")).toBeNull();
   expect(screen.queryByRole("button", { name: "Folosește parola și codul" })).toBeNull();

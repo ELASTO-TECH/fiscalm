@@ -146,7 +146,7 @@ def test_add_asks_anaf_again_and_refuses_an_inactive_or_unconfirmed_firm(config,
 
     monkeypatch.setattr(cc, "lookup", lookup)
     old = entries()
-    assert actions.act("company-lookup", "", {"cui": "12345674"})["ok"]
+    assert actions.act("company-lookup", "", {"cui": "RO 1234 5674"})["ok"]
     result = actions.act("company-add", "", {"cui": "12345674"})  # the preview said active; ANAF now says inactive
     assert not result["ok"] and "inactivă" in result["message"] and calls == ["12345674", "12345674"]
     monkeypatch.setattr(cc, "lookup", lambda cui, today: (_ for _ in ()).throw(cc.AnafSilent(cc.SILENT)))

@@ -15,7 +15,7 @@ const UNAVAILABLE = "Cererea nu a fost confirmată. Încearcă din nou.";
 
 function SetupSteps({ method, step }: { method: "password" | "passkey"; step: number }) {
   const steps = method === "password" ? ["Parolă", "Cod", "Recuperare"] : ["Cheie de acces", "Recuperare"];
-  return <ol className="mb-5 flex list-none gap-2 p-0 text-[13px] leading-5 text-muted">
+  return <ol role="list" className="mb-5 flex list-none gap-2 p-0 text-[13px] leading-5 text-muted">
     {steps.map((label, i) => <li key={label} aria-current={i === step ? "step" : undefined}
       className={`flex min-w-0 flex-1 items-center gap-1 border-t-[3px] pt-1.5 wrap-anywhere aria-[current=step]:font-semibold aria-[current=step]:text-ink [&_svg]:size-4 ${i <= step ? "border-action" : "border-line"}`}>
       {i < step && <I n="check" />}{label}
