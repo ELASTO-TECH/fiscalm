@@ -3,11 +3,10 @@
 // (the engine looks it up again when adding and never takes the firm's details from the app); its name in the app and its
 // colours can change later, its key and CUI can't. Nothing is removed here: a company's records are tied to its key.
 import { Button, Input, Select, Label, Form, Actions, Panel, statePillStyle, rowStyle, rowTextStyle, sectionHeadingStyle, backLinkStyle, statusStyle, statusTextStyle, bannerStyle, noteLeftStyle, settingsPageStyle, detailListStyle, linkButtonStyle, legendStyle } from "./Controls";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLoaded } from "./Paging";
 import { getCompanies, historyType, postLogo, postCompany, postHistory, type CompanyResult } from "@/lib/api";
 import { cap, nOf } from "@/lib/format";
-import { useHash } from "@/lib/nav";
 import { PALETTES, pal } from "@/lib/palette";
 import type { CompaniesConfig, CompanyAccount, CompanyEntry, CompanyHistory, CompanyLookup } from "@/lib/types";
 import { BankAccountChoices, BankSources } from "./BankConnect";
@@ -56,10 +55,9 @@ export function useSend(reload: () => void) {
 export function Firme() {
   const { data, failed, reload } = useCompanies();
   // The session capability and current metadata must both allow company changes.
-  const { view } = useApp();
+  const { view, hash } = useApp();
   const manage = useCan("manage_firms") && view.can_manage_companies === true;
   // A link to a firm's banks (#conn-CO) or earlier invoices (#hist-CO), from Acasă's setup links, opens only that part.
-  const hash = useHash(); // going to Firme without it shows the whole list again
   const only = manage ? (["conn", "hist"] as const).find((p) => hash === `#${p}-${view.co}`) : undefined;
   const [editing, setEditing] = useState("");
   const [adding, setAdding] = useState(false);
@@ -294,11 +292,11 @@ export function EditCompany({ c, config, reload, onDone, only }: {
       ...(palette !== c.palette ? { palette } : {}) });
     if (r?.ok) onDone();
   };
-  const accounts = c.accounts && c.banks ? <div className={part}><BanksAndAccounts c={c} reload={reload} titled={!!only} /></div> : null;
-  const bank = <>
-    {accounts}
-    {c.has_ron_account === false ? <BankAccountForm c={c} busy={busy} send={send} title="Contul din care pleacă plățile" /> : null}
-  </>;
+  const paying = c.has_ron_account === false ? <BankAccountForm c={c} busy={busy} send={send} /> : null;
+  const accounts = c.accounts && c.banks;
+  const bank = accounts ? <div className={part}>
+    <BanksAndAccounts c={c} reload={reload} titled={!!only}>{paying}</BanksAndAccounts>
+  </div> : paying;
   const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} reload={reload} titled={!!only} /></div> : null;
   if (only) return <div>{only === "conn" ? bank : history}</div>;
   // The Acasă links replace the editor. Jump within this firm's open form so drafts survive.
@@ -361,7 +359,9 @@ function FirmIntegrations({ co }: { co: string }) {
 }
 
 /** A company's first RON account (the engine sets it once; a change is the administrator's, from the command line). */
-export function BankAccountForm({ c, busy, send, title = "Cont în lei, pentru fișierul de plăți" }: {
+export const PAYMENT_ACCOUNT_NOTE = "Fișierele de plăți vor folosi acest cont în lei. După salvare, îl schimbi doar din linia de comandă.";
+
+export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți" }: {
   c: { key: string; name: string }; busy: boolean; send: SendCompany; title?: string;
 }) {
   const [iban, setIban] = useState("");
@@ -373,14 +373,14 @@ export function BankAccountForm({ c, busy, send, title = "Cont în lei, pentru f
     if (r?.ok) setIban("");
   };
   return (
-    <Form className={part} onSubmit={save} aria-label={`Contul în lei pentru ${c.name}`}>
+    <Form onSubmit={save} aria-label={`Contul pentru plăți al firmei ${c.name}`}>
       <h3 className={partHeading}>{title}</h3>
-      <p className={noteLeftStyle}>Nu are încă un cont în lei.</p>
+      <p className={noteLeftStyle} id={`co-${c.key}-payment`}>{PAYMENT_ACCOUNT_NOTE}</p>
       <Label htmlFor={`co-${c.key}-iban`}>IBAN</Label>
       <Input id={`co-${c.key}-iban`} value={iban} onChange={(e) => setIban(e.target.value)} autoComplete="off" spellCheck={false}
-        inputMode="text" maxLength={42} data-1p-ignore data-lpignore="true" data-bwignore="true" />
+        aria-describedby={`co-${c.key}-payment`} inputMode="text" maxLength={42} data-1p-ignore data-lpignore="true" data-bwignore="true" />
       <Actions>
-        <Button type="submit" variant="secondary" disabled={busy || !clean}>Salvează contul</Button>
+        <Button type="submit" disabled={busy || !clean}>Salvează contul</Button>
       </Actions>
     </Form>
   );
@@ -418,7 +418,7 @@ function StatementPassword({ co, bank, name, set, reload }: { co: string; bank: 
     if (r?.ok) { if (typed.current === sent) close(); else setEditing(true); } // a newer one stays, its field open
   };
   const state = <p id={`${id}-state`} className={`st ${set ? "ok" : "late"} m-0 ${statusTextStyle} ${statusStyle[set ? "ok" : "late"]}`}>
-    {set ? "Parola e salvată." : "Lipsește: extrasele PDF nu se pot citi."}</p>;
+    {set ? "Parola e salvată." : "Introdu parola pentru a deschide extrasele PDF."}</p>;
   if (!open) return <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-control bg-inset px-3 py-2">
     <div><b className="block text-[13px] font-semibold text-ink">Parola extraselor PDF</b>{state}</div>
     <Button ref={change} type="button" variant="secondary" onClick={() => setEditing(true)}>Schimbă parola</Button>
@@ -440,9 +440,9 @@ function StatementPassword({ co, bank, name, set, reload }: { co: string; bank: 
 /** Setări › Firme, Bănci și conturi: everything about the firm's banks in one place. Each bank with its current accounts
  * (the one payment files debit is marked) and the ways its statements reach fiscalm; an account added by IBAN, or a bank
  * connected so its accounts can be chosen at the bank. Balances and statements are in Tranzacții. */
-export function BanksAndAccounts({ c, reload, titled = false }: { c: CompanyEntry; reload: () => void; titled?: boolean }) {
+function BanksAndAccounts({ c, reload, titled, children }: { c: CompanyEntry; reload: () => void; titled: boolean; children: ReactNode }) {
   const [chosen, setChosen] = useState("");
-  // each account's Date cont, kept here: closing or reopening moves its row to the other list, and what was typed (and
+  // Keep date edits here: closing or reopening moves the row to the other list, and what was typed (and
   // whether the editor was open) goes with it
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const row = (a: CompanyAccount) => <AccountRow key={a.id} c={c} a={a} reload={reload} draft={drafts[a.id] ?? NO_DRAFT}
@@ -452,41 +452,41 @@ export function BanksAndAccounts({ c, reload, titled = false }: { c: CompanyEntr
   const accounts = (c.accounts ?? []).filter((a) => !a.retired);
   const active = new Set(accounts.map((a) => a.bank));
   const closed = (c.accounts ?? []).filter((a) => a.retired);
-  const shown = banks.filter((b) => active.has(b.bank) || b.bank === chosen);
   const connectable = banks.filter((b) => !active.has(b.bank) && b.connect !== "not_supported");
+  const shown = [...connectable.filter((b) => b.bank === chosen), ...banks.filter((b) => active.has(b.bank))];
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`conn-${c.key}`}>
       {/* on its own page the page title already says it; the heading stays for screen readers and as the focus target */}
       <h3 className={`${partHeading} scroll-mt-4 ${titled ? "sr-only" : ""}`} id={`conn-${c.key}`} tabIndex={-1}>{sectionTitle.conn}</h3>
       <BankAccountChoices co={c.key} company={c.legal_name || c.name} banks={banks} onChanged={reload} />
+      {children}
+      <AddAccount c={c} accounts={accounts} reload={reload} />
+      {connectable.length ? <div>
+        <Label htmlFor={`bank-${c.key}`}>Conectează o bancă</Label>
+        <Select id={`bank-${c.key}`} value={connectable.some((b) => b.bank === chosen) ? chosen : ""} onChange={(e) => setChosen(e.target.value)}>
+          <option value="">Alege banca</option>
+          {connectable.map((b) => <option key={b.bank} value={b.bank}>{b.name}</option>)}
+        </Select>
+      </div> : null}
       {shown.map((b) => (
         <div key={b.bank} className="rounded-card border border-solid border-line p-4 sm:p-5">
           <h4 className="m-0 text-[15px] font-semibold leading-6">{b.name || "Altă bancă"}</h4>
           <p id={`acc-${c.key}-${b.bank}`} className={groupStyle}>Conturi</p>
           <ul className="m-0 mb-4 list-none p-0" aria-labelledby={`acc-${c.key}-${b.bank}`}>
             {accounts.filter((a) => a.bank === b.bank).map(row)}
-            {!active.has(b.bank) ? <li className="py-2 text-sm text-muted">Niciun cont încă.</li> : null}
+            {!active.has(b.bank) ? <li className="py-2 text-sm text-muted">Alege conturile după ce conectezi banca.</li> : null}
           </ul>
-          <p className={groupStyle}>Cum ajung tranzacțiile</p>
+          <p className={groupStyle}>Importul tranzacțiilor</p>
           <BankSources b={b} co={c.key} inboxes={inboxes}
             password={b.statement_password !== undefined ? <StatementPassword co={c.key} bank={b.bank} name={b.name} set={b.statement_password} reload={reload} /> : undefined} />
         </div>
       ))}
-      {!shown.length ? <p className={noteLeftStyle}>Firma nu are încă un cont bancar.</p> : null}
       {closed.length ? <>
         {/* every closed account, whatever its bank: one whose bank has no current account keeps its dates to correct */}
         <p id={`closed-${c.key}`} className={groupStyle}>Conturi închise</p>
         <ul className="m-0 list-none p-0" aria-labelledby={`closed-${c.key}`}>
           {closed.map(row)}
         </ul>
-      </> : null}
-      <AddAccount c={c} accounts={accounts} reload={reload} />
-      {connectable.length ? <>
-        <Label htmlFor={`bank-${c.key}`}>Conectează o bancă</Label>
-        <Select id={`bank-${c.key}`} value={chosen} onChange={(e) => setChosen(e.target.value)}>
-          <option value="">Alege banca</option>
-          {connectable.map((b) => <option key={b.bank} value={b.bank}>{b.name}</option>)}
-        </Select>
       </> : null}
       <p className={noteLeftStyle}>Soldurile și extrasele sunt în <L className={linkButtonStyle} to={{ co: c.key, tab: "tranzactii" }}>Tranzacții</L>.</p>
     </section>
@@ -499,8 +499,7 @@ function datesLine(a: CompanyAccount): string {
   return [opened, a.retired ? `închis pe ${ddmmyyyy(a.retired)}` : ""].filter(Boolean).join(", ");
 }
 
-/** One account in Bănci și conturi: its currency and last digits, its dates, whether payments leave from it, Date cont. */
-/** What a person typed in an account's Date cont (null: untouched, the engine's date shows) and whether it is open. */
+/** An untouched field (null) shows the engine's date. */
 type Draft = { opened: string | null; retired: string | null; open: boolean };
 const NO_DRAFT: Draft = { opened: null, retired: null, open: false };
 type DraftProps = { draft: Draft; setDraft: (change: (d: Draft) => Draft) => void };
@@ -513,13 +512,13 @@ function AccountRow({ c, a, reload, ...draft }: { c: CompanyEntry; a: CompanyAcc
       <span className={`mr-auto ${a.retired ? "text-muted" : ""}`}>
         {a.currency} ••••{a.iban_last4}{line ? <small className="block text-xs text-muted">{line}</small> : null}
       </span>
-      {a.pays ? <span className={`rounded-badge px-1.5 py-0.5 text-xs font-medium ${statePillStyle.ok}`}>Plățile pleacă de aici</span> : null}
+      {a.pays ? <span className={`rounded-badge px-1.5 py-0.5 text-xs font-medium ${statePillStyle.ok}`}>Cont pentru plăți</span> : null}
       <AccountDates c={c} a={a} reload={reload} {...draft} />
     </li>
   );
 }
 
-/** Date cont: the month or day an account opened and the day it closed ("" forgets one). A field nobody touched shows
+/** The month or day an account opened and the day it closed ("" forgets one). A field nobody touched shows
  * the date the engine has and is never sent, so a form shown before another person's change never undoes it; a
  * touched one sends what it holds. After a save a field shows the engine's date again, unless it was typed in since.
  * The engine checks both: an account can't open after it closed, closes only on a day already past or today, and the
@@ -551,11 +550,12 @@ function AccountDates({ c, a, reload, draft, setDraft }: { c: CompanyEntry; a: C
       const open = e.currentTarget.open;
       setDraft((d) => (d.open === open ? d : { ...d, open }));
     }}>
-      <Summary>Date cont</Summary>
+      <Summary>Deschiderea și închiderea contului</Summary>
       <Form className="mt-2" onSubmit={save} aria-label={`Datele contului ${a.currency} ••••${a.iban_last4}`}>
-        <Label htmlFor={`${id}-opened`}>Deschis din (luna AAAA-LL sau ziua AAAA-LL-ZZ)</Label>
+        <Label htmlFor={`${id}-opened`}>Deschis din</Label>
         <Input id={`${id}-opened`} value={opened ?? a.opened ?? ""} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, opened: v })); }} autoComplete="off"
-          maxLength={10} placeholder="2024-03" />
+          maxLength={10} placeholder="2024-03" aria-describedby={`${id}-format`} />
+        <p id={`${id}-format`} className={noteLeftStyle}>Scrie luna (2024-03) sau data completă (2024-03-15).</p>
         <Label htmlFor={`${id}-retired`}>Închis pe</Label>
         <Input id={`${id}-retired`} type="date" value={retired ?? a.retired ?? ""} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, retired: v })); }} />
         <Actions>
@@ -566,7 +566,7 @@ function AccountDates({ c, a, reload, draft, setDraft }: { c: CompanyEntry; a: C
   );
 }
 
-/** A group's caption inside a bank's card (Conturi, Cum ajung tranzacțiile). */
+/** A group caption inside a bank card. */
 const groupStyle = "mt-3 mb-1 text-xs font-semibold uppercase tracking-wide text-muted";
 
 const CURRENCIES = ["RON", "EUR", "USD", "GBP", "CHF"];
@@ -590,10 +590,11 @@ function AddAccount({ c, accounts, reload }: { c: CompanyEntry; accounts: Compan
   };
   return (
     <details>
-      <Summary>Adaugă un cont</Summary>
+      <Summary>Adaugă un cont pentru facturi și extrase</Summary>
       <Form className="mt-2" onSubmit={add} aria-label={`Adaugă un cont pentru ${c.name}`}>
+        <p id={`acc-${c.key}-note`} className={noteLeftStyle}>Acest cont nu intră în fișierele de plăți.</p>
         <Label htmlFor={`acc-${c.key}-iban`}>IBAN-ul contului nou</Label>
-        <Input id={`acc-${c.key}-iban`} value={iban} onChange={(e) => setIban(e.target.value)} autoComplete="off"
+        <Input id={`acc-${c.key}-iban`} value={iban} onChange={(e) => setIban(e.target.value)} autoComplete="off" aria-describedby={`acc-${c.key}-note`}
           spellCheck={false} maxLength={42} data-1p-ignore data-lpignore="true" data-bwignore="true" />
         <Label htmlFor={`acc-${c.key}-ccy`}>Moneda</Label>
         <Select id={`acc-${c.key}-ccy`} value={currency} onChange={(e) => setPicked(e.target.value)}>
@@ -634,8 +635,8 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
     <section className="flex flex-col gap-3" aria-labelledby={`hist-${c.key}`}>
       <h3 className={`${partHeading} scroll-mt-4 ${titled ? "sr-only" : ""}`} id={`hist-${c.key}`} tabIndex={-1}>{sectionTitle.hist}</h3>
       <p className={noteLeftStyle} id={`hist-${c.key}-note`}>
-        O singură arhivă ZIP cu facturile emise și primite, ca PDF sau XML. Formatul se recunoaște din conținut.
-        PDF-urile rămân în istoric, indiferent de dată.
+        Alege un fișier XML sau o arhivă ZIP cu facturi emise și primite (XML sau PDF).
+        Facturile disponibile doar în format PDF rămân în istoric.
       </p>
       {history.start ? (
         <p className={`${noteLeftStyle} [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>{`Data de început: ${ddmmyyyy(history.start)}. `}
@@ -647,17 +648,17 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
           <Label htmlFor={`hist-${c.key}-start`}>Data de început</Label>
           <Input id={`hist-${c.key}-start`} type="date" value={start} max={today} onChange={(e) => setStart(e.target.value)}
             aria-describedby={`hist-${c.key}-start-note`} />
-          <p className={noteLeftStyle} id={`hist-${c.key}-start-note`}>Facturile de dinainte apar fără stare de plată. Primul import fixează data.</p>
+          <p className={noteLeftStyle} id={`hist-${c.key}-start-note`}>De la această dată, fiscalm urmărește plățile și încasările. Facturile mai vechi rămân în istoric. După primul import, data nu se mai poate schimba.</p>
         </>
       )}
       <Actions>
-        <Button type="button" variant="secondary" disabled={busy || !day} aria-describedby={`hist-${c.key}-note${!history.start && !day ? ` hist-${c.key}-import-note` : ""}`}
+        <Button type="button" disabled={busy || !day} aria-describedby={`hist-${c.key}-note${!history.start && !day ? ` hist-${c.key}-import-note` : ""}`}
           onClick={() => input.current?.click()}>Importă facturi</Button>
       </Actions>
-      {!history.start && !day ? <p className={noteLeftStyle} id={`hist-${c.key}-import-note`}>Alege data de început pentru a putea importa facturile.</p> : null}
+      {!history.start && !day ? <p className={noteLeftStyle} id={`hist-${c.key}-import-note`}>{start > today ? "Alege o dată de început care nu este în viitor." : "Alege data de început."}</p> : null}
       <details className="rounded-control bg-inset p-3">
-        <Summary>Facturi vechi, încă neîncasate</Summary>
-        <p className="mt-2 text-[13px] leading-relaxed text-muted">Din SmartBill, exportă lista Facturi neîncasate ca XLSX și încarc-o aici, după facturi.
+        <Summary>Facturi neîncasate din SmartBill</Summary>
+        <p className="mt-2 text-[13px] leading-relaxed text-muted">După importul facturilor, apasă din nou „Importă facturi” și alege lista „Facturi neîncasate” (XLSX).
           Facturile din listă trec din istoric la facturi de încasat.</p>
       </details>
       <HistoryReview company={c} reload={reload} />

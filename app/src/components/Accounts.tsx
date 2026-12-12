@@ -85,23 +85,33 @@ export function Accounts({ c, accounts, manage, balances = [] }: {
 
 /** Tranzacții's Încarcă, for an administrator: a sheet with Încarcă extras and Încarcă raport de decontare. The report
  * keeps its own flow and every check (ReportUpload); only where it starts moved here. */
-export function UploadMenu({ c, accounts, reload, label = "Încarcă" }: { c: CompanyEntry; accounts: CompanyAccount[]; reload: () => void; label?: string }) {
+export function UploadMenu({ c, accounts, reload, label = "Încarcă", statement }: {
+  c: CompanyEntry; accounts: CompanyAccount[]; reload: () => void; label?: string; statement?: boolean;
+}) {
+  const { route, go } = useApp();
   const [open, setOpen] = useState<"" | "menu" | "report">("");
-  const close = () => setOpen("");
+  const close = () => {
+    setOpen("");
+    if (statement) go(route, { replace: true });
+  };
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (open === "report") heading.current?.focus(); }, [open]); // the menu button it replaces had focus
   return (
     <>
-      <Button type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open} onClick={() => setOpen("menu")}>{label}</Button>
-      {open ? createPortal(
-        <Sheet label={open === "report" ? "Încarcă raport de decontare" : "Încarcă"} onClose={close}>
+      <Button type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open || !!statement} onClick={() => setOpen("menu")}>{label}</Button>
+      {open || statement ? createPortal(
+        <Sheet label={statement ? "Încarcă extrasul" : open === "report" ? "Încarcă raport de decontare" : "Încarcă"} onClose={close}>
           <CloseX onClose={close} />
           {open === "report" ? <>
             <h2 className="m-0 text-xl font-semibold focus:outline-none" tabIndex={-1} ref={heading}>Încarcă raport de decontare</h2>
             <ReportUpload co={c.key} reload={() => { reload(); close(); }} />
           </> : <div className="grid gap-2 [&_.btn]:w-full [&_.btn]:justify-start">
-            <StatementUpload co={c.key} accounts={accounts.filter((a) => !a.retired)} reload={reload} />
-            <Button type="button" className="btn g" onClick={() => setOpen("report")}><I n="file-text" />Încarcă raport de decontare</Button>
+            {statement ? <>
+              <h2 className="m-0 text-xl font-semibold">Încarcă extrasul</h2>
+              <p className={noteLeftStyle}>{NOT_STATEMENT} {SEVERAL_PDFS}</p>
+            </> : null}
+            <StatementUpload co={c.key} accounts={accounts.filter((a) => !a.retired)} reload={reload} direct={statement} />
+            {!statement ? <Button type="button" className="btn g" onClick={() => setOpen("report")}><I n="file-text" />Încarcă raport de decontare</Button> : null}
           </div>}
         </Sheet>, document.body) : null}
     </>
@@ -126,7 +136,7 @@ export function FirmStatementUpload({ co }: { co: string }) {
   return manage && c ? <StatementUpload co={co} accounts={(c.accounts ?? []).filter((a) => !a.retired)} reload={reload} /> : null;
 }
 
-export function StatementUpload({ co, accounts, reload }: { co: string; accounts: CompanyAccount[]; reload: () => void }) {
+export function StatementUpload({ co, accounts, reload, direct }: { co: string; accounts: CompanyAccount[]; reload: () => void; direct?: boolean }) {
   const { busy, run } = useApp();
   const input = useRef<HTMLInputElement>(null);
   const [csv, setCsv] = useState<{ file: File; account: string; preview: CsvPreview | null } | null>(null);
@@ -162,7 +172,7 @@ export function StatementUpload({ co, accounts, reload }: { co: string; accounts
   const preview = csv?.preview;
   return (
     <>
-      <Button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}><I n="bank" />Încarcă extras</Button>
+      <Button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}><I n="bank" />{direct ? "Alege fișierele" : "Încarcă extras"}</Button>
       <Input ref={input} type="file" hidden accept=".pdf,.zip,.xml,.sta,.mt940,.940,.txt,.csv,application/pdf,application/zip,application/xml,text/xml,text/csv"
         multiple onChange={(e) => picked(Array.from(e.target.files ?? []))} tabIndex={-1} aria-hidden="true" />
       {/* the engine's answer stays beside the button until the next upload; the toast alone was gone before it was read */}

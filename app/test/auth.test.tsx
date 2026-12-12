@@ -728,7 +728,7 @@ it.each([
 ] as const)("shows shared action controls only for the %s principal's server capabilities", async (role, visible) => {
   const user = userEvent.setup(); const write = vi.fn(async () => {});
   const state = fixture();
-  const ctx = { view: state, route: parse("?co=NORD"), go: vi.fn(), act: write, run: async () => null, busy: false, say: vi.fn(), refresh: async () => null };
+  const ctx = { view: state, route: parse("?co=NORD"), hash: "", go: vi.fn(), act: write, run: async () => null, busy: false, say: vi.fn(), refresh: async () => null };
   const actions: Action[] = ["mark-paid", "rule-pause", "token-create"];
   const controls = <AppCtx.Provider value={ctx}>{actions.map(action => <Act key={action} action={action} body={{ id: "fixture-item" }} label={action} />)}</AppCtx.Provider>;
   if (role === "none") render(controls);

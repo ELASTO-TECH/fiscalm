@@ -287,6 +287,18 @@ describe("Tranzacții", () => {
     expect(api.posts()).toEqual([]);
   });
 
+  it("opens only the statement picker from the bank link and closes it without uploading", async () => {
+    at("?co=NORD&tab=tranzactii#incarca-extras");
+    const api = renderTransactions({ companies: () => json(config()) });
+    const dialog = within(await screen.findByRole("dialog", { name: "Încarcă extrasul" }));
+    expect(dialog.getByRole("button", { name: "Alege fișierele" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: /raport de decontare/ })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(location.hash).toBe("");
+    expect(api.posts()).toEqual([]);
+  });
+
   it.each([["extras.xml", "text/xml", "application/xml"], ["statement_2026-10.zip", "application/zip", "application/zip"]])("uploads a statement from Încarcă (%s): the file as it is, for that company, no bank named, and says what the engine answered", async (name, declared, sent) => {
     at("?co=NORD&tab=tranzactii");
     const cfg = config();

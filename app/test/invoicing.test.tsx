@@ -477,6 +477,7 @@ describe("Factură nouă", () => {
     await userEvent.type(f.getByLabelText("Preț unitar"), "100");
     await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
     await waitFor(() => expect(f.getByLabelText("IBAN-ul firmei")).toHaveFocus());
+    expect(f.getByLabelText("IBAN-ul firmei")).toHaveAccessibleDescription(/Fișierele de plăți.*doar din linia de comandă/);
     expect(api.posts()).toHaveLength(0);
     await userEvent.type(f.getByLabelText("IBAN-ul firmei"), "ro00 test 0000 0000 0000 0001");
     await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
@@ -1173,10 +1174,10 @@ describe("Factură nouă", () => {
     await userEvent.click(f.getByRole("button", { name: /Salvează datele firmei|Continuă/ }));
     expect(api.posts()).toHaveLength(0);
     await waitFor(() => expect(pick).toHaveFocus());
-    expect(pick).toHaveAccessibleDescription("Lipsește contul.");
+    expect(pick).toHaveAccessibleDescription("Alege contul pentru factură.");
   });
 
-  it("without account-management access, Save points to the account screen", async () => {
+  it("without account-management access, Save explains who can add the account", async () => {
     const inv = { ...invoicingData(), seller: null, series: [], accounts: [], required: REQUIRED() };
     const state = fixture();
     state.can_manage_companies = false;
@@ -1189,9 +1190,9 @@ describe("Factură nouă", () => {
     const save = f.getByRole("button", { name: /Salvează datele firmei|Continuă/ });
     await userEvent.click(save);
     expect(api.posts()).toHaveLength(0);
-    const link = f.getByRole("link", { name: "Tranzacții" });
-    await waitFor(() => expect(link).toHaveFocus());
-    expect(link).toHaveAccessibleDescription("Adaugă întâi contul firmei în Tranzacții.");
+    const note = f.getByText(/Cere unui administrator să adauge contul în Setări › Firme › Bănci și conturi/);
+    await waitFor(() => expect(note).toHaveFocus());
+    expect(f.queryByRole("link", { name: "Tranzacții" })).toBeNull();
     expect(save).not.toHaveAccessibleDescription(/Lipsesc date obligatorii/);
   });
 

@@ -10,9 +10,9 @@ import { L, Task } from "./ui";
 
 /** A bank connection's state as its badge says it, and what to know about it: [tone, badge, line]. */
 export function connectionLine(c: NonNullable<BankStatus["connection"]>, today: string): [Tone, string, string] {
-  const read = c.last_read ? `Citită pe ${dm(c.last_read, today)}.` : "Încă necitită.";
+  const read = c.last_read ? `Tranzacții actualizate pe ${dm(c.last_read, today)}.` : "Tranzacțiile nu s-au actualizat încă.";
   if (c.state === "expired") return ["late", "Expirată", "Accesul a expirat. Conectează din nou banca."];
-  if (c.state === "error") return ["late", "Nu se citește", `${c.error ?? "Ultima citire nu a reușit."} ${read}`];
+  if (c.state === "error") return ["late", "Actualizare eșuată", `${c.error ?? "Tranzacțiile nu s-au actualizat."} ${read}`];
   const until = c.valid_until ? ` Accesul expiră pe ${dm(c.valid_until, today)}.` : "";
   return [c.state === "expiring" ? "soon" : "ok", c.state === "expiring" ? "Expiră curând" : "Conectată", `${read}${until}`];
 }
@@ -63,14 +63,14 @@ export function bankTasks(s: State, own?: string): ReactElement[] {
     const again = b.connect === "ready" && s.co !== "ALL" ? <ConnectBank co={s.co} bank={b.bank} again /> : null;
     if (c.state === "expiring") {
       return [<Task co={own} key={key} icon="bank" title={`Accesul la ${b.name} expiră pe ${dm(c.valid_until, s.today)}`}
-        body="Conectează din nou banca pentru a continua citirea tranzacțiilor. Confirmă în aplicația băncii.">{again}</Task>];
+        body="Confirmă din nou accesul în aplicația băncii.">{again}</Task>];
     }
     if (c.state === "expired") {
       return [<Task co={own} key={key} icon="bank" title={`Accesul la ${b.name} a expirat`} late
-        body="Tranzacțiile din bancă nu se mai citesc până la reconectare. Plățile se confirmă în continuare din extrase.">{again}</Task>];
+        body="Reconectează banca pentru a actualiza tranzacțiile. Plățile se confirmă în continuare din extrase.">{again}</Task>];
     }
     return [<Task co={own} key={key} icon="bank" title={`Tranzacțiile de la ${b.name} nu au putut fi citite`}
-      body={`${c.error ?? "Ultima citire nu a reușit."}${c.last_read ? ` Ultima citire reușită: ${dm(c.last_read, s.today)}.` : ""}`} />];
+      body={`${c.error ?? "Tranzacțiile nu s-au actualizat."}${c.last_read ? ` Ultima actualizare pe ${dm(c.last_read, s.today)}.` : ""}`} />];
   });
 }
 
@@ -98,14 +98,14 @@ function DirectSource({ b, co, admin, s }: { b: BankStatus; co: string; admin: b
   const [tone, state, line]: [Tone, string, string] = c ? connectionLine(c, view.today)
     : b.connect === "not_supported" ? ["", "Indisponibilă", "Banca nu se poate conecta direct."]
     : b.connect === "not_set_up" ? ["", "Neconfigurată", "Enable Banking nu este configurat."]
-    : ["", "Neconectată", "Tranzacțiile se citesc zilnic, doar pentru citire."];
-  const stop = () => run(co, () => post("bank-disconnect", { co, bank: b.bank }), { text: `Oprești citirea directă de la ${b.name}? Istoricul și extrasele rămân. Accesul acordat în bancă rămâne activ până expiră sau până îl revoci din bancă.`, yes: "Oprește citirea directă", danger: true });
+    : ["", "Neconectată", "Acces doar pentru citire. Tranzacțiile se actualizează zilnic."];
+  const stop = () => run(co, () => post("bank-disconnect", { co, bank: b.bank }), { text: `Deconectezi ${b.name}? Istoricul și extrasele se păstrează. Accesul acordat la bancă rămâne activ până când expiră sau îl revoci din aplicația băncii.`, yes: "Deconectează banca", danger: true });
   const actions = !admin ? null : b.connect === "not_set_up" && !c ? <L className="btn" to={{ int: "new:openbanking" }}>Configurează Enable Banking</L>
     : <>{b.connect === "ready" ? <ConnectBank co={co} bank={b.bank} again={!!c} /> : null}
-      {c ? <Button type="button" variant="secondary" disabled={busy} onClick={() => void stop()}>Oprește citirea directă</Button> : null}</>;
+      {c ? <Button type="button" variant="secondary" disabled={busy} onClick={() => void stop()}>Deconectează banca</Button> : null}</>;
   return <SourceRow title="Conexiune directă" tone={tone} state={state} main={s?.default}>
     <p className={`st ${tone}`}>{line}</p>
-    {b.connect !== "not_supported" && !admin ? <p>Banca o conectează un administrator.</p> : null}
+    {b.connect !== "not_supported" && !admin ? <p>Doar administratorii pot conecta banca.</p> : null}
     {actions && b.connect !== "not_supported" ? <Actions className="btns mt-1!">{actions}</Actions> : null}
   </SourceRow>;
 }
@@ -117,11 +117,11 @@ function MailSource({ s, password, inboxes }: { s?: Source; password: ReactNode;
   const named = (s?.mailboxes ?? []).map((id) => inboxes?.find((i) => i.id === id)).filter((i) => !!i);
   const [tone, state]: [Tone, string] = !s?.supported ? ["", "Indisponibilă"] : s.available ? ["ok", "Activă"] : ["", "Neconfigurată"];
   return <SourceRow title="Extrase prin e-mail" tone={tone} state={state} main={s?.default}>
-    {!s?.supported ? <p>fiscalm nu citește încă extrasele acestei bănci din e-mail.</p>
+    {!s?.supported ? <p>Pentru această bancă, încarcă extrasele manual.</p>
       : named.length ? <p>Se citesc din {named.map((i, n) => <span key={i.id}>{n ? ", " : ""}<L className={linkButtonStyle} to={{ int: i.id }}>{i.name}</L></span>)}.</p>
       : s.available ? <p>Se citesc din contul de e-mail al firmei.</p>
-      : <p>Niciun cont de e-mail pornit nu citește pentru această firmă.</p>}
-    {s?.supported && !s.available && inboxes ? <Actions className="btns mt-1!"><L className="btn" to={{ tab: "setari", sec: "integrari" }}>Alege un cont de e-mail</L></Actions> : null}
+      : <p>Firma nu are un cont de e-mail activ.</p>}
+    {s?.supported && !s.available && inboxes ? <Actions className="btns mt-1!"><L className="btn" to={{ tab: "setari", sec: "integrari" }} at="k-mail">Conturi de e-mail</L></Actions> : null}
     {s?.supported ? password : null}
   </SourceRow>;
 }
@@ -134,14 +134,19 @@ export function BankSources({ b, co, password, inboxes }: { b: BankStatus; co: s
   const admin = view.can_manage_companies !== false;
   const source = (key: Source["source"]) => b.sources?.find((s) => s.source === key);
   const byMail = !!source("mail")?.supported;
-  return <ul className="m-0 list-none p-0" aria-label={`Surse de extrase de la ${b.name}`}>
-    <DirectSource b={b} co={co} admin={admin} s={source("open_banking")} />
-    <MailSource s={source("mail")} password={password} inboxes={inboxes} />
-    <SourceRow title="Încărcare manuală" tone="ok" state="Activă" main={source("upload")?.default}>
-      <p>Oricând, din Tranzacții.{password && byMail ? " Extrasele PDF folosesc aceeași parolă." : ""}</p>
+  const first = b.sources?.find((s) => s.default)?.source;
+  const rows = {
+    open_banking: <DirectSource key="direct" b={b} co={co} admin={admin} s={source("open_banking")} />,
+    mail: <MailSource key="mail" s={source("mail")} password={password} inboxes={inboxes} />,
+    upload: <SourceRow key="upload" title="Încărcare manuală" tone="ok" state="Activă" main={source("upload")?.default}>
+      {password && byMail ? <p>Folosește aceeași parolă ca pentru extrasele primite prin e-mail.</p> : null}
       {!byMail ? password : null}
-      {admin ? <Actions className="btns mt-1!"><L className="btn" to={{ co, tab: "tranzactii" }}>Încarcă extrasul</L></Actions> : <p>Extrasele le încarcă un administrator.</p>}
-    </SourceRow>
+      {admin ? <Actions className="btns mt-1!"><L className="btn" to={{ co, tab: "tranzactii" }} at="incarca-extras">Încarcă extrasul</L></Actions> : <p>Doar administratorii pot încărca extrase.</p>}
+    </SourceRow>,
+  };
+  return <ul className="m-0 list-none p-0" aria-label={`Surse de extrase de la ${b.name}`}>
+    {first && rows[first]}
+    {Object.entries(rows).filter(([id]) => id !== first).map(([, row]) => row)}
   </ul>;
 }
 
