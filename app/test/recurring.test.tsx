@@ -21,7 +21,7 @@ describe("recurring invoices in Automatizări", () => {
     const api = renderApp({ onPost: () => json({ ok: true, message: "Regula a fost oprită.", id: "rule-maintenance", recurrences: [] }) });
     await page();
     const before = api.gets("NORD").length;
-    await userEvent.click(main().getByRole("button", { name: "Oprește factura lunară pentru Client Exemplu SRL" }));
+    await userEvent.click(main().getByRole("button", { name: "Oprește emiterea lunară pentru Client Exemplu SRL" }));
     await waitFor(() => expect(toast()).toBe("Regula a fost oprită."));
     expect(api.posts().map((c) => [c.url, c.body])).toEqual([
       ["/web/api/invoicing/recurrence-pause", { co: "NORD", id: "rule-maintenance" }]]);
@@ -32,10 +32,11 @@ describe("recurring invoices in Automatizări", () => {
 
   it("Pornește posts recurrence-resume, and the engine's refusal is shown as it says it", async () => {
     at("?co=NORD&tab=automatizari");
-    const refusal = "Seria regulii nu mai există. După ce administratorul instalării reface aceeași serie, pornește regula.";
+    const refusal = "Seria nu mai există. Adaugă din nou seria în Setări › Facturare, apoi pornește regula.";
     const api = renderApp({ onPost: () => json({ ok: false, message: refusal, id: "rule-hosting" }) });
     await page();
-    await userEvent.click(main().getByRole("button", { name: "Pornește factura lunară pentru Persoană Exemplu" }));
+    await userEvent.click(main().getByRole("button", { name: "Pornește emiterea lunară pentru Persoană Exemplu" }));
+    expect(await answer()).toMatch(/Persoană Exemplu.*NORD/);
     await waitFor(() => expect(toast()).toBe(refusal));
     expect(api.posts().map((c) => [c.url, c.body])).toEqual([
       ["/web/api/invoicing/recurrence-resume", { co: "NORD", id: "rule-hosting" }]]);
@@ -45,9 +46,9 @@ describe("recurring invoices in Automatizări", () => {
     at("?co=NORD&tab=automatizari");
     const api = renderApp({ onPost: () => json({ ok: true, message: "Regula a fost ștearsă.", id: "rule-hosting", recurrences: [] }) });
     await page();
-    const del = main().getByRole("button", { name: "Șterge factura lunară pentru Persoană Exemplu" });
+    const del = main().getByRole("button", { name: "Șterge regula de emitere lunară pentru Persoană Exemplu" });
     await userEvent.click(del);
-    expect(await answer(false)).toBe("Ștergi factura lunară pentru Persoană Exemplu? Facturile emise și ciornele rămân.");
+    expect(await answer(false)).toBe("Ștergi regula de emitere lunară pentru Persoană Exemplu? Facturile emise și ciornele rămân.");
     expect(api.posts()).toEqual([]);
     await userEvent.click(del);
     await answer();
@@ -74,13 +75,14 @@ describe("recurring invoices in Automatizări", () => {
     renderApp({ state: () => json(s) });
     await page();
     expect(row("Client șters").textContent).toBe("Client ștersFactură lunară, scadența la 15 zile.Oprită"
-      + "Clientul regulii lipsește. Pentru o regulă nouă, alege un client existent.Șterge"); // the engine won't start it
+      + "Clientul nu mai există. Creează o regulă nouă dintr-o ciornă cu alt client.Șterge"); // the engine won't start it
     expect(row("Client Doi SRL").textContent).toBe("Client Doi SRL302,50 lei pe lună, scadența în ziua emiterii."
-      + "Pornită. Următoarea factură pe 1 nov. Ultima pentru septembrie 2026: NRD-44. 2 luni fără factură, până în august 2026."
+      + "Pornită. Următoarea emitere este programată pe 1 nov. 2 luni fără factură, până în august 2026.În septembrie 2026 s-a emis factura NRD-44."
       + "Cursul BNR nu a putut fi citit. Verificarea se reia automat.OpreșteȘterge");
+    expect(within(row("Client Doi SRL")).getByRole("link", { name: "NRD-44" })).toHaveAttribute("href", "?co=NORD&tab=vanzari&iss=i2");
     expect(row("Client Doi SRL").querySelector(".ic")).toHaveClass("soon");
-    expect(row("Client Trei SRL")).toHaveTextContent("Ultima pentru octombrie 2026.Seria regulii nu mai există.");
-    expect(row("Client Patru SRL")).toHaveTextContent("Ciorna regulii nu mai poate fi folosită. Creează o regulă nouă dintr-o ciornă salvată.");
+    expect(row("Client Trei SRL")).toHaveTextContent("În octombrie 2026 s-a pregătit o ciornă.Seria nu mai există.");
+    expect(row("Client Patru SRL")).toHaveTextContent("Datele facturii nu mai sunt valide. Creează o regulă nouă dintr-o ciornă actualizată.");
     expect(row("Client Cinci SRL")).toHaveTextContent("48,40 EUR pe lună");
     expect(row("Client Cinci SRL")).toHaveTextContent("BNR nu publică un curs pentru această monedă. Pentru o regulă nouă, alege altă monedă.");
   });
@@ -109,9 +111,9 @@ describe("recurring invoices in Automatizări", () => {
     renderApp({ state: () => json(s) });
     await page();
     const names = (n: string) => within(row(n)).queryAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(names("Client Unu SRL")).toEqual(["Șterge factura lunară pentru Client Unu SRL"]);
-    expect(names("Client Doi SRL")).toEqual(["Pornește factura lunară pentru Client Doi SRL"]);
-    expect(names("Client Trei SRL")).toEqual(["Șterge factura lunară pentru Client Trei SRL"]);
+    expect(names("Client Unu SRL")).toEqual(["Șterge regula de emitere lunară pentru Client Unu SRL"]);
+    expect(names("Client Doi SRL")).toEqual(["Pornește emiterea lunară pentru Client Doi SRL"]);
+    expect(names("Client Trei SRL")).toEqual(["Șterge regula de emitere lunară pentru Client Trei SRL"]);
   });
 
   it("under Toate firmele, a recurring invoice's switch posts for its own firm", async () => {
@@ -120,9 +122,14 @@ describe("recurring invoices in Automatizări", () => {
     await page();
     const nord = within(screen.getByRole("region", { name: "NORD" }));
     expect(within(screen.getByRole("region", { name: "STUDIO9" })).queryByText("Persoană Exemplu")).toBeNull();
-    expect(within(screen.getByRole("region", { name: "STUDIO9" })).getByRole("link", { name: /^Factură lunară nouă/ }))
+    expect(within(screen.getByRole("region", { name: "STUDIO9" })).getByRole("link", { name: /^Configurează emiterea lunară/ }))
       .toHaveAttribute("href", "?co=STUDIO9&tab=vanzari#drafts-h");
-    await userEvent.click(nord.getByRole("button", { name: "Pornește factura lunară pentru Persoană Exemplu" }));
+    const resume = nord.getByRole("button", { name: "Pornește emiterea lunară pentru Persoană Exemplu" });
+    await userEvent.click(resume);
+    expect(await answer(false)).toContain("NORD");
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(resume);
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].body).toEqual({ co: "NORD", id: "rule-hosting" });
     expect(window.location.search).toBe("?co=ALL&tab=automatizari");

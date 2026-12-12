@@ -170,8 +170,8 @@ def test_missing_dependencies_pause_and_scope(setup_invoice, table, reason):
     assert (
         str(refused.value)
         == {
-            "missing_client": "Clientul regulii lipsește. Pentru o regulă nouă, alege un client existent.",
-            "missing_series": "Seria regulii nu mai există. După ce administratorul instalării reface aceeași serie, pornește regula.",
+            "missing_client": "Clientul nu mai există. Creează o regulă nouă dintr-o ciornă cu alt client.",
+            "missing_series": "Seria nu mai există. Adaugă din nou seria în Setări › Facturare, apoi pornește regula.",
         }[reason]
     )
     with pytest.raises(i.InvoiceError, match="Regula este deja oprită."):
@@ -562,9 +562,9 @@ def test_recurrences_through_v1_the_app_and_mcp(token_owner, setup_invoice, serv
         db.execute("DELETE FROM invoice_clients")
     r.run(L, "2099-01-01")
     result = _api(server, "invoicing/recurrence-resume", dict(co="NORD", id=rid))[1]
-    assert not result["ok"] and "Clientul regulii lipsește" in result["message"]
+    assert not result["ok"] and "Clientul nu mai există" in result["message"]
     code, result = request(server, writer, path + "/recurrence-resume", "POST", {"id": rid})
-    assert code == 409 and "Clientul regulii lipsește" in result["error"]["message"]
+    assert code == 409 and "Clientul nu mai există" in result["error"]["message"]
     assert request(server, writer, path + "/recurrence-delete", "POST", {"id": rid})[0] == 200
     assert r.list_rules(L, "NORD", "2026-10-27") == []
 

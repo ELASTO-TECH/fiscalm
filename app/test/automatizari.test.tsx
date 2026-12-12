@@ -33,8 +33,8 @@ describe("Automatizări for one firm", () => {
       ["Facturare", [
         "Trimitere automată în SPVFiecare factură emisă se trimite în SPV.Pornită. Se trimite la 4 zile după emitere.ModificăOprește",
         "Persoană Exemplu48,40 lei pe lună, scadența la 15 zile.OprităPorneșteȘterge",
-        "Client Exemplu SRL302,50 lei pe lună, scadența la 15 zile.Pornită. Următoarea factură pe 1 nov.OpreșteȘterge",
-        "Factură lunară nouăDintr-o ciornă, cu Repetă lunar",
+        "Client Exemplu SRL302,50 lei pe lună, scadența la 15 zile.Pornită. Următoarea emitere este programată pe 1 nov.OpreșteȘterge",
+        "Configurează emiterea lunarăAlege o ciornă sau creează una în Vânzări.",
       ]],
       ["Încasări", [
         "Reamintiri de platăCopiază textul și trimite-l clientului din e-mail."
@@ -53,10 +53,10 @@ describe("Automatizări for one firm", () => {
     expect(main().getByRole("link", { name: /^Dosarul lunar pentru contabil/ })).toHaveAttribute("href", "?co=NORD&tab=rapoarte");
     expect(main().getByRole("link", { name: /^Telefonul de serviciu/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces");
     expect(main().getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Modifică regula Trimitere automată în SPV", "Oprește regula Trimitere automată în SPV", "Pornește factura lunară pentru Persoană Exemplu", "Șterge factura lunară pentru Persoană Exemplu",
-      "Oprește factura lunară pentru Client Exemplu SRL", "Șterge factura lunară pentru Client Exemplu SRL",
+      "Modifică regula Trimitere automată în SPV", "Oprește regula Trimitere automată în SPV", "Pornește emiterea lunară pentru Persoană Exemplu", "Șterge regula de emitere lunară pentru Persoană Exemplu",
+      "Oprește emiterea lunară pentru Client Exemplu SRL", "Șterge regula de emitere lunară pentru Client Exemplu SRL",
       "Modifică regula Reamintiri de plată", "Pornește regula Telecom Rapid SRL", "Oprește regula Paza Obiectiv SRL"]);
-    expect(main().getByRole("link", { name: /^Factură lunară nouă/ })).toHaveAttribute("href", "?co=NORD&tab=vanzari#drafts-h");
+    expect(main().getByRole("link", { name: /^Configurează emiterea lunară/ })).toHaveAttribute("href", "?co=NORD&tab=vanzari#drafts-h");
     expect(main().queryByText(/administratorii/)).toBeNull();
   });
 
@@ -220,7 +220,7 @@ describe("Automatizări for one firm", () => {
     await page();
     // Recurring invoices are drafts' configuration, which anyone with the firm can change (the engine's policy).
     expect(main().getAllByRole("button").map((b) => b.textContent)).toEqual(["Pornește", "Șterge", "Oprește", "Șterge"]);
-    expect(main().queryAllByRole("button", { name: /regula/ })).toEqual([]);
+    expect(main().queryAllByRole("button", { name: /^(Modifică|Pornește|Oprește) regula/ })).toEqual([]);
     expect(main().queryByText(/Doar administratorii/)).toBeNull();
   });
 });

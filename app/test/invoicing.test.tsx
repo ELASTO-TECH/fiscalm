@@ -67,6 +67,25 @@ describe("Factură nouă", () => {
     expect(within(drafts).getByRole("link", { name: /Client Alfa SRL/ })).toHaveTextContent("2.420,00 lei");
   });
 
+  it("keeps the monthly setup reachable without drafts, even after a failed read", async () => {
+    at("?co=NORD&tab=automatizari");
+    let down = true;
+    renderApp({ invoicing: () => (down ? json({}, 503) : json({ ...invoicingData(), drafts: [] })) });
+    await userEvent.click(await screen.findByRole("link", { name: /^Configurează emiterea lunară/ }));
+    const drafts = within(await screen.findByRole("region", { name: "Ciorne" }));
+    expect(drafts.getByRole("heading")).toHaveFocus();
+    const retry = await drafts.findByRole("button", { name: "Reîncearcă" });
+    down = false;
+    await userEvent.click(retry);
+    const start = await drafts.findByRole("link", { name: "Creează o factură" });
+    expect(start).toHaveAttribute("href", "?co=NORD&tab=vanzari&new=1#drafts-h");
+    await userEvent.click(start);
+    await screen.findByRole("dialog", { name: "Factură nouă" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(start).toHaveFocus());
+    expect(window.location.hash).toBe("#drafts-h");
+  });
+
   it("offers another read when the invoicing data can't be read", async () => {
     let down = true;
     at("?co=NORD&tab=vanzari&new=1");

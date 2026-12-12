@@ -96,8 +96,8 @@ def capabilities(paused: bool, missing: str | None) -> dict[str, bool]:
 _REFUSED = {
     "pause": "Regula este deja oprită.",
     "resume": "Regula este deja pornită.",
-    "missing_client": "Clientul regulii lipsește. Pentru o regulă nouă, alege un client existent.",
-    "missing_series": "Seria regulii nu mai există. După ce administratorul instalării reface aceeași serie, pornește regula.",
+    "missing_client": "Clientul nu mai există. Creează o regulă nouă dintr-o ciornă cu alt client.",
+    "missing_series": "Seria nu mai există. Adaugă din nou seria în Setări › Facturare, apoi pornește regula.",
 }
 
 
