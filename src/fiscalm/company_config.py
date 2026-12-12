@@ -26,6 +26,7 @@ class AnafSilent(CompanyError):
 
 
 BAD = "Datele firmei nu sunt valide."
+BAD_CUI = "CUI-ul nu este valid. Verifică cifrele."
 SILENT = "ANAF nu răspunde acum. Încearcă din nou peste câteva minute."
 UNKNOWN = "ANAF nu cunoaște CUI-ul {cui}. Verifică cifrele."
 
@@ -57,10 +58,20 @@ def normalize_cui(cui: str) -> str:
     if isinstance(cui, str):
         cui = re.sub(r"[\s\u200b-\u200d\ufeff-]+", "", cui).upper()
     if not isinstance(cui, str) or not re.fullmatch(r"(?:RO)?[0-9]{2,10}", cui):
-        raise CompanyError(BAD)
+        raise CompanyError(BAD_CUI)
     cui = str(int(cui.removeprefix("RO")))
     if len(cui) < 2:
-        raise CompanyError(BAD)
+        raise CompanyError(BAD_CUI)
+    return cui
+
+
+def new_cui(cui: str, current: dict[str, companies.Company]) -> str:
+    """Apply the same local checks before the preview and the independent lookup at save."""
+    cui = normalize_cui(cui)
+    if any(cui == str(int(c.cui)) for c in current.values() if c.cui):
+        raise CompanyError("Firma este deja configurată.")
+    if not valid_cui(cui):
+        raise CompanyError(BAD_CUI)
     return cui
 
 
@@ -184,21 +195,16 @@ def change(
     initial = companies.all(L)
     profile = None
     if cui is not None:
-        cui = normalize_cui(cui)
-        if cui in {c.cui for c in initial.values()}:
-            raise CompanyError("Firma este deja configurată.")
-        if not valid_cui(cui):
-            raise CompanyError(BAD)
+        cui = new_cui(cui, initial)
         profile = lookup(cui, today)  # server-side even after the preview
         if profile["inactive"]:
             raise CompanyError("Firma este inactivă la ANAF. Verifică situația ei înainte să o adaugi.")
     with editing(L) as L:
         current = companies.all(L)
-        if profile is not None:
-            if cui in {str(int(c.cui)) for c in current.values()}:
-                raise CompanyError("Firma este deja configurată.")
+        if profile is not None and cui is not None:
+            new_cui(cui, current)
             if not initial and current:
-                raise CompanyError("Prima firmă a fost deja adăugată.")
+                raise CompanyError("Există deja o firmă în fiscalm.")
             name = (name or profile["legal_name"][:100]).strip()
             stem = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().upper()
             stem = re.sub("[^A-Z0-9_-]+", "_", stem).strip("_-")[:20] or "FIRMA"

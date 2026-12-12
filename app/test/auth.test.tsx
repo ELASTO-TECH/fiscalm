@@ -195,7 +195,11 @@ it("requires TOTP after the password ticket, retains the factor step on refusal,
   expect(screen.queryByLabelText("Parolă")).not.toBeInTheDocument();
   await user.type(code, "123456"); await user.click(screen.getByRole("button", { name: "Intră în cont" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Refuz de test"); expect(code).toBeVisible();
-  await user.type(code, "654321"); await user.click(screen.getByRole("button", { name: "Intră în cont" }));
+  expect(code).toHaveFocus();
+  await user.paste("654 321");
+  expect(code).toHaveValue("654321");
+  expect(api.posts()).toHaveLength(2);
+  await user.click(screen.getByRole("button", { name: "Intră în cont" }));
   expect(await screen.findByText("Conținut privat")).toBeVisible();
   expect(api.posts()).toEqual([
     { url: "/auth/password", method: "POST", body: { username: "example", password: "Synthetic local password 2026" } },
@@ -356,7 +360,7 @@ it("keeps sign-out available while the first firm is asked", async () => {
   const user = userEvent.setup();
   server({ all: () => json({ setup: "needs_company", companies: [], live: false, can_manage_companies: true }) });
   render(<Authentication><App /></Authentication>);
-  await screen.findByRole("heading", { name: "Prima firmă" });
+  await screen.findByRole("heading", { name: "Adaugă o firmă" });
   await user.click(await screen.findByRole("button", { name: "Ieși din cont" }));
   expect(await screen.findByLabelText("Nume de utilizator")).toBeVisible();
 });
@@ -408,15 +412,18 @@ it("sets up a passkey with exact owner-bound bodies and keeps recovery codes beh
     finished = true; return json({ ok: true, codes: recoveryCodes });
   } });
   render(privateApp); await user.click(await screen.findByRole("button", { name: "Folosește parola și codul" })); await user.type(screen.getByLabelText("Parolă nouă"), "Unsent password 2026");
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getByRole("listitem", { current: "step" })).toHaveTextContent("Parolă");
   await user.click(screen.getByRole("button", { name: "Folosește o cheie de acces" })); expect(screen.queryByLabelText("Parolă nouă")).toBeNull();
-  expect(screen.getByLabelText("Numele cheii de acces")).toHaveValue("Dispozitiv Passkey"); await user.click(screen.getByRole("button", { name: "Configurează cheia de acces" }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByLabelText("Numele cheii de acces")).toHaveValue("Cheie de acces"); await user.click(screen.getByRole("button", { name: "Creează cheia de acces" }));
   expect(await screen.findByText(recoveryCodes[0])).toBeVisible(); expect(sessionStorage.length).toBe(0); expect(screen.queryByText("Conținut privat")).toBeNull();
   expect(screen.queryByRole("button", { name: "Folosește parola și codul" })).toBeNull();
   expect(screen.getByRole("button", { name: "Continuă" })).toBeDisabled(); fireEvent(window, new Event("focus")); expect(screen.getByText(recoveryCodes[0])).toBeVisible();
   await user.click(screen.getByRole("checkbox")); await user.click(screen.getByRole("button", { name: "Continuă" })); expect(await screen.findByText("Conținut privat")).toBeVisible();
   expect(window.location.hash).toBe(""); expect(api.posts()).toEqual([
     { url: "/auth/setup/inspect", method: "POST", body: { link: setupLink } },
-    { url: "/auth/setup/passkey/options", method: "POST", body: { link: setupLink, name: "Dispozitiv Passkey" } },
+    { url: "/auth/setup/passkey/options", method: "POST", body: { link: setupLink, name: "Cheie de acces" } },
     { url: "/auth/setup/passkey/finish", method: "POST", body: { link: setupLink, ticket: "fixture-create", credential_id: "-_8", client_data: "-_8", attestation: "-_8", transports: '["internal","hybrid"]' } },
   ]);
 });
@@ -429,7 +436,7 @@ it.each(["refused", "unreadable", "incomplete"])("offers only an explicit fresh 
     return ++finish === 1 ? failure === "unreadable" ? new Response("{", { status: 200 }) : failure === "incomplete" ? json({ ok: true }) : json({ ok: false }, 401) : json({ ok: true, codes: recoveryCodes });
   } });
   render(privateApp); await screen.findByLabelText("Numele cheii de acces");
-  await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie de test"); await user.click(screen.getByRole("button", { name: "Configurează cheia de acces" }));
+  await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie de test"); await user.click(screen.getByRole("button", { name: "Creează cheia de acces" }));
   expect(await screen.findByRole("alert")).toBeVisible(); expect(finish).toBe(1); expect(screen.queryByText("Conținut privat")).toBeNull();
   if (failure !== "refused") expect(screen.getByRole("link", { name: "Verifică accesul la cont" })).toHaveAttribute("href", "/?tab=setari&sec=cont");
   await user.click(screen.getByRole("button", { name: "Reîncepe configurarea" }));
@@ -437,7 +444,7 @@ it.each(["refused", "unreadable", "incomplete"])("offers only an explicit fresh 
     await waitFor(() => expect(screen.getByRole("button", { name: "Reîncepe configurarea" })).toBeEnabled());
     expect(options).toBe(2); expect(native.create).toHaveBeenCalledTimes(1); expect(finish).toBe(1);
     expect(screen.getByRole("link", { name: "Verifică accesul la cont" })).toBeVisible();
-    expect(screen.getByText(/Configurarea anterioară poate fi deja salvată/)).toBeVisible();
+    expect(screen.getByText(/E posibil ca cheia să fie deja salvată/)).toBeVisible();
   }
   else { expect(await screen.findByText(recoveryCodes[0])).toBeVisible(); expect(finish).toBe(2); }
   expect(api.posts().filter(c => c.url.endsWith("/options")).map(c => c.body)).toEqual(Array.from({ length: 2 }, () => ({ link: setupLink, name: "Cheie de test" })));
@@ -446,7 +453,7 @@ it.each(["refused", "unreadable", "incomplete"])("offers only an explicit fresh 
 it("aborts setup immediately on a cross-tab session change before a late native key resolves", async () => {
   const native = nativeBrowser(), proof = deferred<NativeKey>(), identity = deferred<Response>(), user = userEvent.setup(); window.history.replaceState(null, "", `/setup#${setupLink}`); let changed = false; native.create.mockReturnValue(proof.promise);
   const api = server({ identity: () => changed ? identity.promise : json({ methods: { passkey: true } }, 401), onPost: c => c.url.endsWith("/inspect") ? json({ ok: true, user: { username: "fixture" } }) : json({ ok: true, ticket: "fixture-create", publicKey: nativeCreation }) });
-  render(privateApp); await screen.findByLabelText("Numele cheii de acces"); await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie de test"); await user.click(screen.getByRole("button", { name: "Configurează cheia de acces" }));
+  render(privateApp); await screen.findByLabelText("Numele cheii de acces"); await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie de test"); await user.click(screen.getByRole("button", { name: "Creează cheia de acces" }));
   await waitFor(() => expect(native.create).toHaveBeenCalledOnce()); expect(screen.getByRole("button", { name: "Folosește parola și codul" })).toBeDisabled(); changed = true; fireEvent(window, new StorageEvent("storage", { key: SESSION_CHANGED })); expect(native.create.mock.calls[0][0].signal.aborted).toBe(true); expect(sessionStorage.length).toBe(0);
   await act(async () => proof.resolve(new NativeKey(new NativeAttestation()))); expect(api.posts().filter(c => c.url.endsWith("/finish"))).toEqual([]);
   await act(async () => identity.resolve(json(fixtureIdentity("member")))); expect(await screen.findByText("Conținut privat")).toBeVisible();
@@ -454,7 +461,7 @@ it("aborts setup immediately on a cross-tab session change before a late native 
 const newPassword = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.type(await screen.findByLabelText("Parolă nouă"), "Synthetic local password 2026");
   await user.type(screen.getByLabelText("Repetă parola"), "Synthetic local password 2026");
-  await user.click(screen.getByRole("button", { name: "Configurează autentificarea" }));
+  await user.click(screen.getByRole("button", { name: "Continuă" }));
 };
 
 it("hydrates the server shell at a setup URL without changing the first client markup", async () => {
@@ -518,8 +525,10 @@ it.each([false, true])("binds setup, retains its code gate, and clears it for an
   expect(screen.getByRole("img", { name: "Cod QR pentru aplicația de autentificare" })).toBeVisible();
   await user.type(input, "123456"); await user.click(screen.getByRole("button", { name: "Confirmă codul" }));
   expect(await screen.findByRole("alert")).toBeVisible(); expect(input).toHaveValue("");
+  expect(input).toHaveFocus();
   wrong = false; await user.type(input, "654321"); await user.click(screen.getByRole("button", { name: "Confirmă codul" }));
   expect(await screen.findByText(recoveryCodes[0])).toBeVisible(); expect(sessionStorage.length).toBe(0); expect(screen.queryByText("Conținut privat")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Coduri de recuperare" })).toHaveFocus();
   expect(screen.getByRole("button", { name: "Continuă" })).toBeDisabled();
   fireEvent(window, new Event("focus")); expect(screen.getByText(recoveryCodes[0])).toBeVisible();
   if (external) fireEvent(window, new StorageEvent("storage", { key: SESSION_CHANGED }));
@@ -603,9 +612,9 @@ it("recovers a key-only account without a password, replaces its key and require
     if (c.url.endsWith("/options")) return json({ ok: true, ticket: "fixture-recover-key", publicKey: nativeCreation });
     recovery = false; return json({ ok: true, codes: recoveryCodes });
   } });
-  render(privateApp); await recoveryEntry(user); expect(await screen.findByLabelText("Numele cheii de acces")).toHaveValue("Dispozitiv Passkey"); await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie nouă");
+  render(privateApp); await recoveryEntry(user); expect(await screen.findByLabelText("Numele cheii de acces")).toHaveValue("Cheie de acces"); await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie nouă");
   expect(screen.queryByText("Conținut privat")).toBeNull(); expect(screen.queryByLabelText("Parolă")).toBeNull(); expect(screen.queryByLabelText("Cod din aplicația de autentificare")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Configurează cheia de acces" })); expect(await screen.findByText(recoveryCodes[0])).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Creează cheia de acces" })); expect(await screen.findByText(recoveryCodes[0])).toBeVisible();
   fireEvent(window, new Event("focus")); expect(screen.getByRole("button", { name: "Continuă" })).toBeDisabled();
   await user.click(screen.getByRole("checkbox")); await user.click(screen.getByRole("button", { name: "Continuă" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Cheia de acces a fost configurată."); expect(screen.queryByText("Conținut privat")).toBeNull();
@@ -656,7 +665,7 @@ it("keeps code copying failures honest and downloads the one-time set locally", 
   await user.click(screen.getByRole("button", { name: "Copiază codurile" }));
   expect(screen.getByRole("status")).toHaveTextContent("Codurile nu au putut fi copiate.");
   expect(clipboard).toHaveBeenCalledWith(recoveryCodes.join("\n"));
-  await user.click(screen.getByRole("button", { name: "Salvează fișierul" }));
+  await user.click(screen.getByRole("button", { name: "Descarcă fișierul" }));
   const anchor = click.mock.instances[0] as HTMLAnchorElement;
   expect(anchor.href).toBe("blob:fixture-codes"); expect(anchor.download).toBe("fiscalm-coduri-recuperare.txt");
   const text = await new Promise(resolve => { const r = new FileReader(); r.onload = () => resolve(r.result); r.readAsText(create.mock.calls[0][0]); });
@@ -904,8 +913,8 @@ it.each(["admin", "member", "readonly"] as UserRole[])("manages only owned passk
   } }); renderSignedIn(<UserAccount back="/" />, { identity });
   const section = within(await screen.findByRole("region", { name: "Chei de acces (passkey)" })); expect(section.getByRole("button", { name: "Elimină cheia" })).toBeDisabled();
   expect(section.getByText(role === "readonly" ? "Cheie sincronizată." : role === "member" ? "Cheia permite sincronizarea." : "Cheie păstrată pe dispozitiv.")).toBeVisible();
-  await user.click(section.getByRole("button", { name: "Adaugă o cheie de acces" })); expect(section.getByLabelText("Numele cheii de acces")).toHaveValue("Dispozitiv Passkey"); await user.clear(section.getByLabelText("Numele cheii de acces")); await user.type(section.getByLabelText("Numele cheii de acces"), "Cheie nouă");
-  await user.click(section.getByRole("button", { name: "Configurează cheia de acces" })); await waitFor(() => expect(section.getAllByRole("button", { name: "Redenumește" })).toHaveLength(2));
+  await user.click(section.getByRole("button", { name: "Adaugă o cheie de acces" })); expect(section.getByLabelText("Numele cheii de acces")).toHaveValue("Cheie de acces"); await user.clear(section.getByLabelText("Numele cheii de acces")); await user.type(section.getByLabelText("Numele cheii de acces"), "Cheie nouă");
+  await user.click(section.getByRole("button", { name: "Creează cheia de acces" })); await waitFor(() => expect(section.getAllByRole("button", { name: "Redenumește" })).toHaveLength(2));
   await user.click(section.getAllByRole("button", { name: "Redenumește" })[1]); const input = section.getByLabelText("Numele cheii de acces"); expect(input).toHaveValue("Cheie de test"); await user.clear(input); await user.type(input, "Cheie secundară");
   await user.click(section.getByRole("button", { name: "Salvează numele" })); await section.findByText("Cheie secundară");
   await user.click(section.getAllByRole("button", { name: "Elimină cheia" })[0]);
@@ -949,7 +958,7 @@ it("drops a native own-key proof after its source unmounts", async () => {
   const native = nativeBrowser(), pending = deferred<NativeKey>(), user = userEvent.setup(); native.create.mockReturnValue(pending.promise);
   const api = server({ onPost: () => json({ ok: true, ticket: "fixture-own-key", publicKey: nativeCreation }) });
   const view = renderSignedIn(<UserAccount back="/" />); await user.click(await screen.findByRole("button", { name: "Adaugă o cheie de acces" }));
-  await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie nouă"); await user.click(screen.getByRole("button", { name: "Configurează cheia de acces" }));
+  await user.clear(screen.getByLabelText("Numele cheii de acces")); await user.type(screen.getByLabelText("Numele cheii de acces"), "Cheie nouă"); await user.click(screen.getByRole("button", { name: "Creează cheia de acces" }));
   await waitFor(() => expect(native.create).toHaveBeenCalledTimes(1)); const signal = native.create.mock.calls[0][0].signal as AbortSignal; view.unmount();
   await act(async () => { pending.resolve(new NativeKey(new NativeAttestation())); }); expect(signal.aborted).toBe(true);
   expect(api.posts()).toEqual([{ url: "/auth/me/passkey/options", method: "POST", body: { name: "Cheie nouă" } }]);
@@ -1208,9 +1217,9 @@ it.each([
   ["Macintosh; Intel Mac OS X", 0, "Mac"], ["Macintosh; Intel Mac OS X", 5, "iPad"],
   ["iPad", 1, "iPad"], ["iPhone; CPU iPhone OS", 5, "iPhone"],
   ["Windows NT 10.0", 0, "Windows"], ["Linux; Android 14", 5, "Android"],
-  ["X11; Linux x86_64", 0, "Linux"], ["", 0, "Dispozitiv"],
+  ["X11; Linux x86_64", 0, "Linux"], ["", 0, "Cheie de acces"],
 ])("suggests only a coarse device label for %s", (userAgent, maxTouchPoints, device) => {
-  expect(suggestedPasskeyName({ userAgent, maxTouchPoints })).toBe(`${device} Passkey`);
+  expect(suggestedPasskeyName({ userAgent, maxTouchPoints })).toBe(device);
 });
 
 it("hydrates passkey enrollment safely and preserves edits and intentional clearing across renders", async () => {
@@ -1222,7 +1231,7 @@ it("hydrates passkey enrollment safely and preserves edits and intentional clear
   const recover = vi.fn(); let root: ReturnType<typeof hydrateRoot>;
   await act(async () => { root = hydrateRoot(node, form, { onRecoverableError: recover }); });
   const input = within(node).getByLabelText("Numele cheii de acces");
-  expect(input).toHaveValue("Mac Passkey"); expect(input).toHaveAttribute("maxlength", "80"); expect(recover).not.toHaveBeenCalled();
+  expect(input).toHaveValue("Mac"); expect(input).toHaveAttribute("maxlength", "80"); expect(recover).not.toHaveBeenCalled();
   for (const value of ["Numele meu", ""]) {
     fireEvent.change(input, { target: { value } });
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT 10.0");

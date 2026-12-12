@@ -580,10 +580,11 @@ def schemas() -> dict:
             }
         ),
         "setup": {
-            "description": "Administrators only: what the Configurează card on Acasă lists as not yet set up for this "
+            "description": "Administrators only: what the firm setup card on Acasă lists as not yet set up for this "
             "firm, in order: bank, history, shops (`int`: the shop setup sheet in Setări › Integrări; null for bank and history). "
             "Installation services live only in Setări › Integrări; `hidden` when an administrator closed the "
-            "card for this firm. Null when nothing is left or the session can't manage firms.",
+            "card for this firm. `empty` when the firm has no bank activity, accounts, documents, payment files, "
+            "settlements or upcoming items to show. Null when nothing is left or the session can't manage firms.",
             "anyOf": [
                 obj(
                     {
@@ -596,6 +597,7 @@ def schemas() -> dict:
                             )
                         ),
                         "hidden": BOOL,
+                        "empty": BOOL,
                     }
                 ),
                 {"type": "null"},

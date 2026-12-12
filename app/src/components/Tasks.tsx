@@ -38,14 +38,15 @@ export function Tasks() {
     if (!card) return null;
     const id = taskAnchor(entry.key);
     return <div key={id} id={id} tabIndex={-1}
-      className={id === target ? "scroll-mt-4 rounded-control bg-selected px-3" : undefined}>{card}</div>;
+      className={`scroll-mt-4 px-3 focus-visible:-outline-offset-2 sm:px-5 ${id === target ? "bg-selected" : ""}`}>{card}</div>;
   };
   const pinned = page.data.find((entry) => entry.pinned && taskAnchor(entry.key) === target);
+  const list = `${surfaceStyle} divide-y divide-line overflow-hidden rounded-panel! empty:hidden`;
   return <div className="narrow max-w-none">
-    <Title>Sarcini {page.total ? <small>{page.total}</small> : null}</Title>
-    {pinned && show(pinned)}
+    <Title className="mb-4!">Sarcini {page.total ? <small>{page.total}</small> : null}</Title>
+    {pinned && <div className={list}>{show(pinned)}</div>}
     <PageNav page={page} />
-    <div className="asks tasks">{page.data.filter((entry) => !entry.pinned).map(show)}</div>
+    <div className={`asks tasks ${list}`}>{page.data.filter((entry) => !entry.pinned).map(show)}</div>
     {!page.loading && !page.error && !page.total ? <div className={surfaceStyle}><Empty ok /></div> : null}
   </div>;
 }

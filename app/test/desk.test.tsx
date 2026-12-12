@@ -28,6 +28,17 @@ it.each([
 });
 
 describe("desktop", () => {
+  it("keeps a checked invoice and its keyboard focus when the phone navigation takes over", async () => {
+    const layout = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => layout);
+    at("?co=NORD&tab=cheltuieli&f=open");
+    renderApp();
+    await userEvent.click(await screen.findByRole("checkbox", { name: /^Alege Telecom/ }));
+    act(() => { layout.matches = false; layout.dispatchEvent(new Event("change")); });
+    expect(document.querySelector(".tabs")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { checked: true })).toHaveFocus();
+  });
+
   it("keeps exact task counts, highlights and file money without historical root arrays", async () => {
     const full = fixture(); full.files = [paymentFile({ id: 9, total: "3000.00" }), paymentFile({ id: 8, total: "1871.00" })];
     const compact = summaryResult(full);
@@ -54,7 +65,7 @@ describe("desktop", () => {
   it("keeps account access available before the first firm on desktop", async () => {
     const setup = { setup: "needs_company", companies: [], live: false, can_manage_companies: true };
     renderApp({ state: () => json(setup), all: () => json(setup), companies: () => json({ companies: [], palettes: [], limits: { key_pattern: "", reserved_keys: [], name_max: 100 } }) });
-    await screen.findByRole("heading", { name: "Prima firmă", level: 1 });
+    await screen.findByRole("heading", { name: "Adaugă o firmă", level: 1 });
     act(() => {
       at(screen.getByRole("link", { name: "Cont" }).getAttribute("href")!);
       window.dispatchEvent(new PopStateEvent("popstate"));

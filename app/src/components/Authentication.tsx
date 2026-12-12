@@ -11,7 +11,7 @@ import { parse } from "@/lib/nav";
 import type { Bootstrap, Identity } from "@/lib/types";
 import { passkeysSupported, rememberedMethod, rememberMethod } from "@/lib/passkeys";
 import { PASSKEY_FLOW, PasskeySignIn, type PasskeyFlow } from "./Passkeys";
-import { SetupAccount, RecoveryAccount, AccessRecovery } from "./Enrollment";
+import { SetupAccount, RecoveryAccount, AccessRecovery, CodeInput } from "./Enrollment";
 import { SignOut } from "./UserAccount";
 import { CloseX, Sheet } from "./Sheets";
 import { BootstrapContext, IdentityContext } from "./context";
@@ -199,13 +199,13 @@ function PasswordForm({ onDone, stepUp, username }: { onDone: () => Promise<void
   const form = usePasswordCode(onDone, stepUp, username);
   const id = useId();
   const code = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (form.ticket) code.current?.focus(); }, [form.ticket]);
+  useEffect(() => { if (form.ticket) code.current?.focus(); }, [form.ticket, form.error]);
   return <Form aria-label={stepUp ? "Confirmarea identității" : "Conectare"} onSubmit={form.submit} aria-busy={form.busy}>
-    <p className={noteLeftStyle}>{form.ticket ? "Găsești codul în aplicația de autentificare." : stepUp ? "Confirmă cu parola și codul din aplicația de autentificare." : "Conectează-te cu parola și codul din aplicația de autentificare."}</p>
-    {form.ticket ? <><Label htmlFor={`${id}-code`}>Cod din aplicația de autentificare</Label>
-      <Input ref={code} id={`${id}-code`} value={form.code} onChange={e => form.setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
+    {form.ticket ? <>
+      {!stepUp && <p className="flex items-center gap-2 text-muted wrap-anywhere [&_svg]:size-4"><I n="user" />{form.username}</p>}
+      <CodeInput ref={code} value={form.code} setValue={form.setCode} />
     </> : <>{username ? <p className={noteLeftStyle}>Cont: <b>{username}</b>.</p> : !stepUp && <><Label htmlFor={`${id}-username`}>Nume de utilizator</Label>
-      <Input id={`${id}-username`} value={form.username} onChange={e => form.setUsername(e.target.value)} autoComplete="username" maxLength={64} required /></>}
+      <Input id={`${id}-username`} value={form.username} readOnly={form.busy} onChange={e => form.setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={64} required /></>}
       <Label htmlFor={`${id}-password`}>Parolă</Label>
       <Input id={`${id}-password`} type="password" value={form.password} onChange={e => form.setPassword(e.target.value)} autoComplete="current-password" data-autofocus={stepUp || username ? "" : undefined} required />
     </>}

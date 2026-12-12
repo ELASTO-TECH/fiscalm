@@ -128,5 +128,5 @@ const optionStyle = "flex cursor-pointer items-start gap-3 border-0 border-t bor
 export function totalOf(list: Invoice[]): string {
   const by = new Map<string, bigint>();
   for (const r of list) by.set(curOf(r.currency), (by.get(curOf(r.currency)) ?? 0n) + cents(r.left));
-  return [...by].map(([cur, c]) => `${lei(fromCents(c))} ${cur}`).join(" + ");
+  return [...by].map(([cur, c]) => `${lei(fromCents(c))}\u00a0${cur}`).join(" + ");
 }

@@ -59,16 +59,15 @@ export function Tranzactii() {
           : manage && !companies.data && !companies.failed ? <Skeleton className="h-11 w-28 rounded-full min-[1100px]:h-[38px]" /> : null}
       </div>
       <div className="min-w-0">
-        <nav className="my-4 flex flex-wrap gap-1" aria-label="Filtru">
-          {FILTERS.map(([f, label]) => (
+        <ListTools range={range} monthLabel={range ? "Perioada" : "Luna"} month={month} months={months} onMonth={pick}
+          query={query} onQuery={setQuery} label="Caută nume, sumă sau factură"
+          filters={FILTERS.map(([f, label]) => (
             <L key={f} to={{ tab: "tranzactii", f, month, from, to }} className={filterLinkStyle} current={route.f === f}>
-              {label}{f === "" && s.transactions.to_explain ? <>{" "}<small className="n">{s.transactions.to_explain}</small></> : null}
+              {label}{f === "" && s.transactions.to_explain ? <>{" "}<small className="n text-xs tabular-nums">{s.transactions.to_explain}</small></> : null}
             </L>
           ))}
-        </nav>
-        <ListTools range={range} monthLabel={range ? "Perioada" : "Luna"} month={month} months={months} onMonth={pick} query={query} onQuery={setQuery} label="Caută nume, sumă sau factură" />
-        <Panel padded={false} aria-busy={page.loading} className="card rounded-panel!">
-          <ListCount page={page} text={cap(nOf(page.total, "o tranzacție", "tranzacții"))} />
+          count={<ListCount page={page} text={cap(nOf(page.total, "o tranzacție", "tranzacții"))} />} />
+        <Panel padded={false} role="region" aria-label="Tranzacții" aria-busy={page.loading} className="card rounded-panel!">
           <PageNav page={page} />
           <div className="divide-x-0 divide-y divide-solid divide-line/60">
             {page.data.map((row) => <TxRow key={row.id} t={row.transaction} s={s} description={row.said} />)}

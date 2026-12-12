@@ -13,7 +13,7 @@ import { InvoicingFailed, useInvoicing } from "./Invoicing";
 import { ListTools, PageNav, usePage } from "./Paging";
 import { KIND, NEW_PRODUCT, ProductSheet, unitOf, vatLabel } from "./ProductForm";
 import { CloseX, SHEET_SHAPES, Sheet, SheetSkeleton } from "./Sheets";
-import { Empty, I, L, Off, Row, Title, tableColumns } from "./ui";
+import { Empty, I, L, Off, Row, Title, tableHeaderStyle } from "./ui";
 
 /** Firma › Produse: Active or Arhivate, searched by name or code. */
 export function Products() {
@@ -56,14 +56,12 @@ function ProductList({ co, archived, sheet, close }: { co: Co; archived: boolean
         <Title className="mb-0!">Produse</Title>
         <AddProductButton />
       </div>
-      <nav className="my-4 flex flex-wrap gap-1" aria-label="Filtru">
-        {([["", "Active"], ["archived", "Arhivate"]] as const).map(([to, label]) => (
+      <ListTools query={query} onQuery={setQuery} label="Caută produs sau cod"
+        filters={([["", "Active"], ["archived", "Arhivate"]] as const).map(([to, label]) => (
           <L key={to} to={{ tab: "produse", f: to }} className={filterLinkStyle} current={f === to}>{label}</L>
-        ))}
-      </nav>
-      <ListTools query={query} onQuery={setQuery} label="Caută produs sau cod" />
+        ))} />
       <Panel padded={false} aria-busy={page.loading} className="card tbl rounded-panel!">
-        {page.total ? <div className={`hidden min-h-[42px] items-center gap-x-4 border-0 border-b border-solid border-line px-4 text-[13px] text-muted min-[1100px]:grid ${tableColumns}`} aria-hidden="true">
+        {page.total ? <div className={tableHeaderStyle} aria-hidden="true">
           <span /><span>Denumire</span><span>Tip, UM și TVA</span><span>Cod</span><span className="text-right">Preț</span>
         </div> : null}
         <PageNav page={page} rows={4} />
