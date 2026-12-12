@@ -894,7 +894,7 @@ def company_action(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
             result = cc.add_account(L=L, **args)
         else:
             result = (
-                cc.lookup(args["cui"], date.today())
+                cc.lookup(cc.new_cui(args["cui"], companies.all(L)), date.today())
                 if ctx.action == "company-lookup"
                 else cc.change(L=L, **args, today=date.today())
             )

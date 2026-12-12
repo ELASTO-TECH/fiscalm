@@ -49,6 +49,7 @@ describe("Firme", () => {
     expect(status).toHaveTextContent("FIRMA NOUĂ SRL");
     expect(status).toHaveTextContent("Plătitor de TVA");
     expect(status).toHaveTextContent("CUI 33333330");
+    await userEvent.click(p.getByText("Nume, culoare și siglă"));
     expect(p.getByLabelText("Albastru")).not.toBeChecked(); // no colour until one is picked: the engine has the default
     await userEvent.type(p.getByLabelText("Nume în aplicație (opțional)"), "Noua");
     await userEvent.click(p.getByLabelText("Violet"));
@@ -114,13 +115,19 @@ describe("Firme", () => {
 
   it("a changed CUI forgets what was found for the old one", async () => {
     at("?co=NORD&tab=setari&sec=firme");
-    const { p } = await page({ companies: () => json(config()), onPost: () => answer(found) });
+    const { p, api } = await page({ companies: () => json(config()), onPost: c => answer({ ...found, cui: c.body?.cui }) });
     await userEvent.click(p.getByRole("button", { name: "Adaugă o firmă" }));
     await userEvent.type(p.getByLabelText("CUI"), "33333330{Enter}");
     await p.findByText("FIRMA NOUĂ SRL");
+    await userEvent.click(p.getByText("Nume, culoare și siglă"));
+    await userEvent.type(p.getByLabelText("Nume în aplicație (opțional)"), "Prima");
+    await userEvent.click(p.getByLabelText("Violet"));
     await userEvent.type(p.getByLabelText("CUI"), "1");
     expect(p.queryByText("FIRMA NOUĂ SRL")).toBeNull();
     expect(p.queryByRole("button", { name: "Adaugă firma" })).toBeNull();
+    await userEvent.type(p.getByLabelText("CUI"), "{Enter}");
+    await userEvent.click(await p.findByRole("button", { name: "Adaugă firma" }));
+    expect(api.posts().at(-1)?.body).toEqual({ cui: "333333301" });
   });
 
   it.each([
@@ -623,6 +630,7 @@ it("keeps a cancelled or invalid replacement, and clears a pending logo when the
   await userEvent.type(p.getByLabelText("CUI"), "33333330{Enter}");
   await p.findByRole("button", { name: "Adaugă firma" });
   const file = new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" });
+  await userEvent.click(p.getByText("Nume, culoare și siglă"));
   const input = p.getByLabelText("Sigla firmei");
   await userEvent.upload(input, file);
   await p.findByAltText("Sigla aleasă");
@@ -638,6 +646,7 @@ it("keeps a cancelled or invalid replacement, and clears a pending logo when the
   await userEvent.type(p.getByLabelText("CUI"), "33333330{Enter}");
   await p.findByRole("button", { name: "Adaugă firma" });
   expect(p.queryByAltText("Sigla aleasă")).toBeNull();
+  await userEvent.click(p.getByText("Nume, culoare și siglă"));
   await userEvent.upload(p.getByLabelText("Sigla firmei"), file);
   await p.findByAltText("Sigla aleasă");
   await userEvent.click(p.getByRole("button", { name: "Elimină sigla" }));
@@ -665,6 +674,7 @@ it("reads the shown firm's state again once a new firm's logo is saved, even aft
   await userEvent.click(p.getByRole("button", { name: "Adaugă o firmă" }));
   await userEvent.type(p.getByLabelText("CUI"), "33333330{Enter}");
   await p.findByRole("button", { name: "Adaugă firma" });
+  await userEvent.click(p.getByText("Nume, culoare și siglă"));
   await userEvent.upload(p.getByLabelText("Sigla firmei"), new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }));
   await p.findByAltText("Sigla aleasă");
   await userEvent.click(p.getByRole("button", { name: "Adaugă firma" }));
@@ -687,6 +697,7 @@ it("blocks a repeated lookup while reading a logo and recovers when CUI changes"
   const slow = deferred<ArrayBuffer>();
   const file = new File(["pending"], "image.png", { type: "image/png" });
   vi.spyOn(file, "slice").mockReturnValue({ arrayBuffer: () => slow.promise } as Blob);
+  await userEvent.click(p.getByText("Nume, culoare și siglă"));
   await userEvent.upload(p.getByLabelText("Sigla firmei"), file);
   expect(p.getByRole("button", { name: "Caută la ANAF" })).toBeDisabled();
   expect(p.getByRole("button", { name: "Adaugă firma" })).toBeDisabled();

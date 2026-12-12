@@ -61,7 +61,8 @@ describe("the first company", () => {
     at("");
     const api = install();
     const app = render(<App />);
-    expect(await screen.findByRole("heading", { name: "Prima firmă" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Adaugă o firmă" })).toBeInTheDocument();
+    expect(document.title).toBe("Adaugă o firmă, fiscalm");
     await addFirst();
     await onHome();
     expect(api.posts().map((p) => [p.url.split("/").pop(), p.body])).toEqual([
@@ -70,12 +71,12 @@ describe("the first company", () => {
     app.unmount();
     render(<App />); // PWA/browser reopened at the URL left by setup
     await onHome();
-    expect(screen.queryByRole("heading", { name: "Prima firmă" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Adaugă o firmă" })).toBeNull();
   });
 
   it("shows a refused add where the form is, keeps the firm found, and reads the state again", async () => {
     at("");
-    const REFUSED = "Prima firmă a fost deja adăugată.";
+    const REFUSED = "Există deja o firmă în fiscalm.";
     const api = renderApp({ state: () => json(SETUP), all: () => json(SETUP), companies: () => json(config()),
       onPost: (c: Call) => (c.url.endsWith("company-lookup")
         ? json({ ok: true, message: "", next: null, done: found, state: SETUP })
@@ -85,7 +86,7 @@ describe("the first company", () => {
     const before = api.gets("ALL").length;
     await userEvent.click(await screen.findByRole("button", { name: "Adaugă firma" }));
     expect(await screen.findByText(REFUSED)).toHaveAttribute("role", "alert");
-    expect(screen.getByRole("heading", { name: "Prima firmă" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Adaugă o firmă" })).toBeInTheDocument();
     expect(screen.getByText("FIRMA NOUĂ SRL")).toBeInTheDocument();
     await waitFor(() => expect(api.gets("ALL").length).toBe(before + 1));
   });
@@ -146,7 +147,7 @@ describe("the first company", () => {
     install(slow);
     render(<App />);
     await addFirst();
-    expect(screen.queryByRole("heading", { name: "Prima firmă" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Adaugă o firmă" })).toBeNull();
     slow.resolve(json({ ...fixture(), co: "NOUA", companies: [{ key: "NOUA", name: "Noua", legal_name: "FIRMA NOUĂ SRL", palette: "amber", late: 0, logo: null }] }));
     await onHome();
   });
@@ -161,7 +162,7 @@ describe("the first company", () => {
     act(() => void document.dispatchEvent(new Event("visibilitychange")));
     await addFirst();
     await act(async () => stale.resolve(json(SETUP)));
-    expect(screen.queryByRole("heading", { name: "Prima firmă" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Adaugă o firmă" })).toBeNull();
     slow.resolve(json({ ...fixture(), co: "NOUA", companies: [{ key: "NOUA", name: "Noua", legal_name: "FIRMA NOUĂ SRL", palette: "amber", late: 0, logo: null }] }));
     await onHome();
   });
@@ -169,7 +170,7 @@ describe("the first company", () => {
   it("isn't offered to someone who can't manage companies", async () => {
     at("");
     const api = renderApp({ state: () => json({ ...SETUP, can_manage_companies: false }), all: () => json({ ...SETUP, can_manage_companies: false }) });
-    expect(await screen.findByText("Administratorul configurează încă această instalare.")).toBeInTheDocument();
+    expect(await screen.findByText("Un administrator trebuie să adauge o firmă.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ieși din cont" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Cont" })).toHaveAttribute("href", "?tab=setari&sec=cont");
     expect(screen.queryByLabelText("CUI")).toBeNull();
@@ -180,7 +181,7 @@ describe("the first company", () => {
     at("?co=NORD&tab=cheltuieli");
     install();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Prima firmă" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Adaugă o firmă" })).toBeInTheDocument();
   });
 });
 
@@ -198,6 +199,7 @@ it("keeps the created first company and retries its logo without adding it twice
   await userEvent.type(await screen.findByLabelText("CUI"), "33333330{Enter}");
   await screen.findByRole("button", { name: "Adaugă firma" });
   const file = new File([new Uint8Array([137, 80, 78, 71])], "unrelated.png", { type: "image/png" });
+  await userEvent.click(screen.getByText("Nume, culoare și siglă"));
   await userEvent.upload(screen.getByLabelText("Sigla firmei"), file);
   await screen.findByAltText("Sigla aleasă");
   await userEvent.click(screen.getByRole("button", { name: "Adaugă firma" }));

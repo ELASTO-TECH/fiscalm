@@ -138,7 +138,7 @@ function PalettePicker({ value, onChange, palettes, optional = false }: {
 }) {
   return <fieldset className="m-0 mt-5 border-0 p-0">
     <legend className={legendStyle}>{optional ? "Culoare (opțional)" : "Culoarea firmei"}</legend>
-    <div className="flex flex-wrap gap-2">{palettes.filter(p => Object.hasOwn(PALETTES, p)).map(p => <label key={p} title={PALETTE_NAME[p]} className="m-0! relative grid size-11 cursor-pointer place-items-center rounded-control border border-solid border-transparent has-[:checked]:border-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-2">
+    <div className="flex flex-wrap gap-1">{palettes.filter(p => Object.hasOwn(PALETTES, p)).map(p => <label key={p} title={PALETTE_NAME[p]} className="m-0! relative grid size-11 cursor-pointer place-items-center rounded-control border border-solid border-transparent has-[:checked]:border-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-2">
       <input type="radio" name="palette" value={p} checked={value === p} onChange={() => onChange(p)} aria-label={PALETTE_NAME[p]} className="absolute inset-0 m-0 size-full cursor-pointer opacity-0" />
       <span data-pal={pal(p)} className="pointer-events-none grid size-8 place-items-center rounded-full bg-[var(--co)] text-[var(--co-ink)] [&_svg]:size-4" aria-hidden="true">{value === p && <I n="check" />}</span>
     </label>)}</div>
@@ -175,6 +175,10 @@ export function AddCompanyForm({ config, busy, send, onDone, onCancel }: {
   const [palette, setPalette] = useState("");
   // What the field held when the lookup went: an answer for a CUI no longer in the field is dropped.
   const typed = useRef("");
+  const result = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (found && document.activeElement?.id === "co-cui") result.current?.focus();
+  }, [found]);
   const lookup = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || looking || saving || readingLogo || created || found || !cui.trim()) return;
@@ -212,18 +216,21 @@ export function AddCompanyForm({ config, busy, send, onDone, onCancel }: {
     <Panel>
       <Form className="m-0" onSubmit={lookup} aria-label="Caută firma">
         <Label htmlFor="co-cui">CUI</Label>
-        <div className="flex flex-wrap items-center gap-2 [&>input]:flex-1 [&>input]:basis-40">
+        <div className="grid items-center gap-2 min-[380px]:grid-cols-[1fr_auto]">
           <Input id="co-cui" disabled={saving || !!created} value={cui} autoComplete="off" inputMode="text" maxLength={32}
+            autoFocus={!!onCancel} enterKeyHint="search" spellCheck={false}
             aria-invalid={refused && !refused.retry ? true : undefined} aria-describedby={refused ? "co-cui-refused" : undefined}
             onChange={(e) => {
               typed.current = e.target.value;
               setCui(e.target.value);
               setFound(null);
               setRefused(null);
+              setName("");
+              setPalette("");
               setLogo(null);
               setReadingLogo(false);
             }} />
-          <Button type="submit" variant="secondary" disabled={busy || looking || saving || readingLogo || !!created || !!found || !cui.trim()}>
+          <Button type="submit" variant={found ? "secondary" : "primary"} disabled={busy || looking || saving || readingLogo || !!created || !!found || !cui.trim()}>
             {looking ? "Se caută…" : refused?.retry ? "Încearcă din nou" : "Caută la ANAF"}</Button>
         </div>
         {refused ? <p id="co-cui-refused" className="m-0 mt-2 text-sm leading-relaxed text-danger" role="alert">{refused.text}</p> : null}
@@ -231,25 +238,28 @@ export function AddCompanyForm({ config, busy, send, onDone, onCancel }: {
       <p className="vh sr-only" role="status">{found ? `${found.legal_name}, CUI ${found.cui}` : ""}</p>
       {found ? (
         <Form onSubmit={add} aria-label="Adaugă firma">
-          <div className="my-5 grid gap-1 rounded-control bg-inset p-4 text-sm [&_span]:text-muted">
-            <b>{found.legal_name}</b>
-            <span>CUI {found.cui}</span>
-            <span>{found.address}</span>
-            <span>{found.vat_payer ? "Plătitor de TVA" : "Neplătitor de TVA"}</span>
+          <div ref={result} tabIndex={-1} className="my-4 flex items-start gap-3 rounded-field bg-inset p-4 text-sm wrap-anywhere">
+            <span className={found.inactive ? "text-danger" : "text-ok"}><I n={found.inactive ? "warning-circle" : "check-circle"} /></span>
+            <div className="min-w-0">
+              <b>{found.legal_name}</b>
+              <div className="mt-1 grid gap-0.5 text-[13px] text-muted">
+                <span>CUI {found.cui}</span>
+                <span>{found.address}</span>
+                <span>{found.vat_payer ? "Plătitor de TVA" : "Neplătitor de TVA"}</span>
+              </div>
+            </div>
           </div>
           {found.inactive ? <p className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată.</p> : (
-            <>
-              <div className="mt-5 flex flex-col gap-2">
-              <h3 className={partHeading}>Identitatea firmei</h3>
+            <details className="border-y border-line open:pb-4">
+              <Summary className="w-full! py-2">Nume, culoare și siglă</Summary>
               <Label htmlFor="co-name">Nume în aplicație (opțional)</Label>
               <Input id="co-name" disabled={saving || !!created} value={name} onChange={(e) => setName(e.target.value)} maxLength={config.limits.name_max}
                 autoComplete="off" placeholder={found.legal_name} />
               <fieldset disabled={saving || !!created} className="m-0 min-w-0 border-0 p-0">
                 <PalettePicker value={palette} onChange={setPalette} palettes={config.palettes} optional />
               </fieldset>
-              <LogoPicker key={found.cui} value={logo} onChange={setLogo} onBusy={setReadingLogo} disabled={saving} />
-              </div>
-            </>
+              <div className="mt-4"><LogoPicker key={found.cui} value={logo} onChange={setLogo} onBusy={setReadingLogo} disabled={saving} /></div>
+            </details>
           )}
           {created ? <p className={noteLeftStyle} role="status">Firma a fost adăugată. Sigla se salvează pentru {created.done?.name || found.legal_name}.</p> : null}
           {problem ? <p className={noteLeftStyle} role="alert">{problem}</p> : null}
