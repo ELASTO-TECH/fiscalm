@@ -211,7 +211,7 @@ describe("The logo on invoices", () => {
   it("isn't offered before the company's details exist", async () => {
     at("?co=NORD&tab=vanzari&new=1");
     renderApp({ invoicing: () => json({ ...invoicingData(), seller: null, series: [] }) });
-    await screen.findByRole("heading", { name: "Completează pentru facturare" });
+    await screen.findByRole("heading", { name: "Completează datele firmei" });
     expect(screen.queryByRole("group", { name: "Sigla pe factură" })).toBeNull();
   });
 });

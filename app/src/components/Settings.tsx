@@ -129,7 +129,7 @@ export function ConfigCard() {
           <Row icon="bank" title="Bănci și conturi" sub="IBAN, extrase și conexiuni bancare" to={{ tab: "setari", sec: "firme" }} at={`conn-${s.co}`} chevron />
           <Row icon="tray-arrow-down" title="Importă facturi" sub="Facturi emise și primite în alt program" to={{ tab: "setari", sec: "firme" }} at={`hist-${s.co}`} chevron />
         </>}
-        <Setting sec="facturare" icon="receipt" title="Facturare" sub="Serii de facturi" />
+        <Setting sec="facturare" icon="receipt" title="Facturare" sub="Datele firmei, sigla și seriile de facturi" />
         <Setting sec="contabil" icon="calculator" title="Contabil"
           sub={accountant.partner?.name || (accountant.cui ? `CUI ${accountant.cui}` : "Date de contact și dosarul lunar")} />
       </Panel>

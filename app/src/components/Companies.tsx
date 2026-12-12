@@ -377,7 +377,7 @@ export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți" }
       <h3 className={partHeading}>{title}</h3>
       <p className={noteLeftStyle} id={`co-${c.key}-payment`}>{PAYMENT_ACCOUNT_NOTE}</p>
       <Label htmlFor={`co-${c.key}-iban`}>IBAN</Label>
-      <Input id={`co-${c.key}-iban`} value={iban} onChange={(e) => setIban(e.target.value)} autoComplete="off" spellCheck={false}
+      <Input id={`co-${c.key}-iban`} value={iban} disabled={busy} onChange={(e) => setIban(e.target.value)} autoComplete="off" spellCheck={false}
         aria-describedby={`co-${c.key}-payment`} inputMode="text" maxLength={42} data-1p-ignore data-lpignore="true" data-bwignore="true" />
       <Actions>
         <Button type="submit" disabled={busy || !clean}>Salvează contul</Button>

@@ -559,7 +559,7 @@ export default function App() {
               : route.doc ? <DocSheet id={route.doc} onClose={close} />
                 : route.p ? <PartnerSheet id={route.p} onClose={close} />
                 : route.pf && !isAll(view) ? <Company s={view}><PaymentFileSheet key={route.pf} id={route.pf} onClose={close} /></Company>
-                  : route.new && canWrite && !isAll(view) ? <Company s={view}><NewInvoiceSheet id={route.new} onClose={close} /></Company>
+                  : route.new && canWrite && !isAll(view) ? <Company s={view}><NewInvoiceSheet key={view.co} id={route.new} onClose={close} /></Company>
                     : route.int && canIntegrate && route.tab === "setari" && !isAll(view)
                       ? <Company s={view}><IntegrationSheet id={route.int} onClose={close} /></Company> : null}
       {dialog}
