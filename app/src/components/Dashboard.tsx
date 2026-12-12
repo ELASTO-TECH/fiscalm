@@ -114,19 +114,27 @@ function CashChart({ d, all, per }: { d: Dash; all: boolean; per: Route["per"] }
   );
 }
 
+/** Scale a row of totals together. Allow 1.5rem for "lei" and half an em per character
+ * across Mona Sans's tabular digits, separators and smaller cents. */
+function totalSize(...values: Sums[]) {
+  const length = Math.max(...values.map((s) => lei(s.total).length));
+  return `clamp(0.875rem, (100cqi - 1.5rem) / ${length / 2}, 1em)`;
+}
+
 /** Încasat, cheltuit, sold net: what moved in the accounts in the period, each opening Tranzacții for the period's days and
  * money in or out (one firm); a period with a month not proven says so beside the figures. Then the months, drawn. */
 function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per: Route["per"] }) {
   const p = d.periods[periodOf(per)];
+  const fontSize = totalSize(p.in, p.out, p.left);
   const fig = (label: string, s: Sums, f: "in" | "out" | "all") => {
     const inner = <>
       <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted"><Swatch tone={f === "all" ? "ink" : f} line={f === "all"} />{label}</span>
-      <span className="min-w-0">
-        <span className="amt text-lg leading-7 font-semibold tracking-tight @min-[440px]:text-2xl [&_.dec]:text-[0.75em]"><Big a={s.total} /><span className="ml-1 text-xs font-normal tracking-normal text-muted">lei</span></span>
+      <span className="@container min-w-0 flex-1 text-lg leading-7 @min-[400px]:flex-none @min-[400px]:self-stretch @min-[440px]:text-2xl">
+        <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.75em]"><Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal text-muted">lei</span></span>
         {s.other.map((o) => <span key={o.currency} className="block text-[12.5px] text-muted">și {lei(o.total)} {o.currency}</span>)}
       </span>
     </>;
-    const cls = "flex min-w-0 items-baseline justify-between gap-x-1 text-right wrap-anywhere text-ink no-underline @min-[345px]:flex-col @min-[345px]:text-left";
+    const cls = "flex min-w-0 items-baseline justify-between gap-x-1 text-right wrap-anywhere text-ink no-underline @min-[400px]:flex-col @min-[400px]:text-left";
     return all ? <div key={label} className={cls}>{inner}</div>
       : <L key={label} className={`${cls} hover:underline`} to={{ tab: "tranzactii", f, from: p.from, to: p.to }}>{inner}</L>;
   };
@@ -136,7 +144,7 @@ function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per
   const today = ss[0]?.today ?? p.to;
   return (
     <Card title="Încasat și cheltuit" aside={<PeriodSwitch />} className="@container">
-      <div className="figs mb-4 grid gap-2 @min-[345px]:grid-cols-3">
+      <div className="figs mb-4 grid gap-2 @min-[400px]:grid-cols-3">
         {fig("Încasat", p.in, "in")}
         {fig("Cheltuit", p.out, "out")}
         {fig("Sold net", p.left, "all")}
@@ -154,20 +162,22 @@ function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per
 
 /** The shared subgrid keeps titles, amounts and details aligned across each pair,
  * including when one side has a badge or a second currency. */
-function Kpi({ title, s, to, badge, flow, children }: { title: string; s: Sums; to?: Partial<Route>; badge?: string; flow?: "in" | "out"; children: ReactNode }) {
+function Kpi({ title, s, fontSize, to, badge, flow, children }: { title: string; s: Sums; fontSize: string; to?: Partial<Route>; badge?: string; flow?: "in" | "out"; children: ReactNode }) {
   const head = <>
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-medium [&>svg]:size-3.5">
-      {flow ? <span className={`grid size-6 place-items-center rounded-full [&_svg]:size-4 ${flow === "in" ? "bg-hero-in/12 text-hero-in" : "bg-hero-out/12 text-hero-out"}`}><I n={flow === "in" ? "arrow-down-left:bold" : "arrow-up-right:bold"} /></span> : null}
+    <span className="flex flex-wrap items-center gap-1 font-medium min-[360px]:gap-x-1.5 [&>svg]:size-3.5">
+      {flow ? <span className={`grid size-5 place-items-center rounded-full min-[360px]:size-6 [&_svg]:size-4 ${flow === "in" ? "bg-hero-in/12 text-hero-in" : "bg-hero-out/12 text-hero-out"}`}><I n={flow === "in" ? "arrow-down-left:bold" : "arrow-up-right:bold"} /></span> : null}
       {title}{to ? <I n="caret-right" /> : null}{badge ? <span className={unproven}>{badge}</span> : null}
     </span>
-    <span>
-      <span className={`amt mt-1 block font-semibold tracking-tight [&_.dec]:text-[0.7em] ${flow ? "text-2xl min-[480px]:text-3xl xl:text-4xl" : "text-xl min-[480px]:text-2xl text-ink"}`}>
-        <Big a={s.total} /><span className="ml-1.5 text-sm font-normal tracking-normal">lei</span>
+    <span className="@container">
+      <span className={`mt-1 block ${flow ? "text-2xl min-[480px]:text-3xl xl:text-4xl" : "text-xl min-[480px]:text-2xl text-ink"}`}>
+        <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.7em]">
+          <Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal min-[360px]:ml-1.5 min-[360px]:text-sm">lei</span>
+        </span>
       </span>
       {s.other.map((o) => <span key={o.currency} className={flow ? "block text-hero-muted" : "block"}>și {lei(o.total)} {o.currency}</span>)}
     </span>
   </>;
-  const padding = "px-3 min-[420px]:px-5";
+  const padding = "px-2 min-[350px]:px-3 min-[420px]:px-5";
   const door = `row-span-2 grid grid-rows-subgrid ${padding} pt-4 no-underline focus-visible:-outline-offset-4 ${flow
     ? "border-hero-ink/20 bg-hero pb-4 text-hero-ink hover:bg-hero/95 focus-visible:outline-hero-ink min-[1100px]:py-5"
     : "border-line text-muted"}`;
@@ -200,23 +210,25 @@ export function Overview({ short, children }: { short: boolean; children: ReactN
   const b = d.charts.balance_total;
   const s = isAll(view) ? null : view;
   const vat = d.charts.vat.at(-1);
+  const dueSize = totalSize(view.payable, view.receivable);
+  const balanceSize = totalSize(b, vat?.net ?? b);
   return (
     <div className={`${columns} md:has-[>div:empty]:grid-cols-2`}>
       <div className={pair}>
-        <Kpi flow="out" title="De plătit" s={view.payable} to={{ tab: "cheltuieli", f: "open" }}>
+        <Kpi fontSize={dueSize} flow="out" title="De plătit" s={view.payable} to={{ tab: "cheltuieli", f: "open" }}>
           <DueLines m={view.payable} list={{ tab: "cheltuieli" }} />
           <InFiles s={s} />
         </Kpi>
-        <Kpi flow="in" title="De încasat" s={view.receivable} to={{ tab: "vanzari", f: "open" }}>
+        <Kpi fontSize={dueSize} flow="in" title="De încasat" s={view.receivable} to={{ tab: "vanzari", f: "open" }}>
           <DueLines m={view.receivable} list={{ tab: "vanzari" }} />
         </Kpi>
       </div>
       <div className={`flex min-w-0 flex-col gap-3 empty:hidden md:col-start-2 md:row-start-1 md:gap-4 ${short ? "" : "md:row-span-2"}`}>{children}</div>
       <div className={`${pair} ${short ? "md:col-span-full" : ""}`}>
-        <Kpi title="Solduri bancare" s={b} badge={b.partial ? "Incomplet" : undefined} to={s ? { tab: "tranzactii" } : undefined}>
+        <Kpi fontSize={balanceSize} title="Solduri bancare" s={b} badge={b.partial ? "Incomplet" : undefined} to={s ? { tab: "tranzactii" } : undefined}>
           <span className="py-1">{b.day ? `${b.partial ? "Un cont fără sold din extras. " : ""}La ${dm(b.day, today)}, din extras` : "Disponibil după primul extras complet"}</span>
         </Kpi>
-        {vat ? <Kpi title="TVA estimată" s={vat.net} badge={vat.partial ? "Incomplet" : undefined}>
+        {vat ? <Kpi fontSize={balanceSize} title="TVA estimată" s={vat.net} badge={vat.partial ? "Incomplet" : undefined}>
           <span className="py-1">{vatLine(vat)}</span>
         </Kpi> : null}
       </div>
