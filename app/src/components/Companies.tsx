@@ -24,6 +24,8 @@ const partHeading = "m-0 text-base font-semibold";
 /** One part of a company opened for editing, under a line. */
 const part = "border-0 border-t border-solid border-line p-5 first:border-t-0 sm:p-6";
 
+const sectionTitle = { conn: "Bănci și conturi", hist: "Facturi anterioare" };
+
 const PALETTE_NAME: Record<string, string> = {
   amber: "Portocaliu", green: "Verde", blue: "Albastru", violet: "Violet", rose: "Roz", slate: "Gri",
 };
@@ -69,7 +71,7 @@ export function Firme() {
   if (only && mine && data) return (
     <div className={settingsPageStyle}>
       <L to={{ co: view.co }} className={backLinkStyle} label="Înapoi la Acasă"><I n="arrow-left" />Acasă</L>
-      <Title>{only === "conn" ? "Bănci și conturi" : "Facturi anterioare"}</Title>
+      <Title>{sectionTitle[only]}</Title>
       {failed ? <div className={bannerStyle} role="alert">
         <b>Datele nu au putut fi actualizate. Datele afișate pot fi vechi.</b>
         <Button type="button" variant="secondary" onClick={reload}>Reîncearcă</Button>
@@ -101,7 +103,7 @@ export function Firme() {
           }} />
         </div> : null}
         <Panel padded={false}>
-          {data?.companies.map((c) => (editing === c.key
+          {data?.companies.map((c) => (manage && editing === c.key
             ? <EditCompany key={c.key} c={c} config={data} reload={reload} onDone={() => {
               setEditing("");
               backTo(c.key);
@@ -278,20 +280,33 @@ export function EditCompany({ c, config, reload, onDone, only }: {
       ...(palette !== c.palette ? { palette } : {}) });
     if (r?.ok) onDone();
   };
+  const accounts = c.accounts && c.banks ? <div className={part}><BanksAndAccounts c={c} reload={reload} titled={!!only} /></div> : null;
   const bank = <>
-    {c.accounts && c.banks ? <div className={part}><BanksAndAccounts c={c} reload={reload} titled={!!only} /></div> : null}
+    {accounts}
     {c.has_ron_account === false ? <BankAccountForm c={c} busy={busy} send={send} title="Contul din care pleacă plățile" /> : null}
   </>;
-  const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} reload={reload} /></div> : null;
+  const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} reload={reload} titled={!!only} /></div> : null;
   if (only) return <div>{only === "conn" ? bank : history}</div>;
+  // The Acasă links replace the editor. Jump within this firm's open form so drafts survive.
+  const shortcut = (section: keyof typeof sectionTitle, autoFocus: boolean) => (
+    <button type="button" className={`${linkButtonStyle} min-h-11`} autoFocus={autoFocus} onClick={() => {
+      const heading = document.getElementById(`${section}-${c.key}`);
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView();
+    }}>{sectionTitle[section]}</button>
+  );
   return (
     <div>
     <Form className="p-5 sm:p-6" onSubmit={save} aria-label={`Modifică ${c.name}`}>
       <p className={noteLeftStyle}>{c.legal_name}{c.cui ? `, CUI ${c.cui}` : ""}</p>
+      {accounts || history ? <div className="flex flex-wrap gap-x-4">
+        {accounts && shortcut("conn", true)}
+        {history && shortcut("hist", !accounts)}
+      </div> : null}
       <CompanyLogoEditor company={c.key} />
       <Label htmlFor={`co-${c.key}-name`}>Nume în aplicație</Label>
       <Input id={`co-${c.key}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={config.limits.name_max}
-        autoComplete="off" autoFocus />
+        autoComplete="off" autoFocus={!accounts && !history} />
       <PalettePicker value={palette} onChange={setPalette} palettes={config.palettes} />
       <Actions>
         <Button type="submit" disabled={busy || !changed || !name.trim()}>Salvează</Button>
@@ -428,7 +443,7 @@ export function BanksAndAccounts({ c, reload, titled = false }: { c: CompanyEntr
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`conn-${c.key}`}>
       {/* on its own page the page title already says it; the heading stays for screen readers and as the focus target */}
-      <h3 className={`${partHeading} focus:outline-none ${titled ? "sr-only" : ""}`} id={`conn-${c.key}`} tabIndex={-1}>Bănci și conturi</h3>
+      <h3 className={`${partHeading} scroll-mt-4 ${titled ? "sr-only" : ""}`} id={`conn-${c.key}`} tabIndex={-1}>{sectionTitle.conn}</h3>
       <BankAccountChoices co={c.key} company={c.legal_name || c.name} banks={banks} onChanged={reload} />
       {shown.map((b) => (
         <div key={b.bank} className="rounded-card border border-solid border-line p-4 sm:p-5">
@@ -584,7 +599,7 @@ const ddmmyyyy = (iso: string) => iso.split("-").reverse().join(".");
 /** "Importă facturi": the e-Factura invoices of the program used before fiscalm (one XML or a ZIP, also SPV's), sent
  * as they are; the engine reads them, refuses another firm's, and keeps those dated before the start date as history.
  * The start date is asked until the first import, then it is the firm's and only shown. */
-export function HistoryImport({ c, history, reload }: { c: CompanyEntry; history: CompanyHistory; reload: () => void }) {
+export function HistoryImport({ c, history, reload, titled = false }: { c: CompanyEntry; history: CompanyHistory; reload: () => void; titled?: boolean }) {
   const { busy, run, view } = useApp();
   const input = useRef<HTMLInputElement>(null);
   const today = view.today;
@@ -603,7 +618,7 @@ export function HistoryImport({ c, history, reload }: { c: CompanyEntry; history
   const kept = history.issued + history.received;
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`hist-${c.key}`}>
-      <h3 className={`${partHeading} focus:outline-none`} id={`hist-${c.key}`} tabIndex={-1}>Facturi din alt program</h3>
+      <h3 className={`${partHeading} scroll-mt-4 ${titled ? "sr-only" : ""}`} id={`hist-${c.key}`} tabIndex={-1}>{sectionTitle.hist}</h3>
       <p className={noteLeftStyle} id={`hist-${c.key}-note`}>
         O singură arhivă ZIP cu facturile emise și primite, ca PDF sau XML. Formatul se recunoaște din conținut.
         PDF-urile rămân în istoric, indiferent de dată.

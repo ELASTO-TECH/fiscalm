@@ -1,20 +1,16 @@
 "use client";
-// The desktop layout (a wide window): the navigation column on the left, the page on the right. Acasă there is the phone's
-// Acasă in columns; the other tabs keep their mobile components.
+// The desktop navigation column and the shared company switch.
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { andList, cap, dmt, nOf } from "@/lib/format";
 import { BOTH, type Tab } from "@/lib/nav";
 import { PALETTES, pal } from "@/lib/palette";
 import { Skeleton, buttonStyle, buttonTone, markerStyle, motion, useMarker } from "./Controls";
 import { Brand } from "./Brand";
-import { FirmMark } from "./CompanyLogo";
+import { FirmMark, markOf } from "./CompanyLogo";
 import { isAll, parts, type Companies, type CoView, type View } from "@/lib/types";
 import { useApp } from "./context";
-import { Dashboard } from "./Dashboard";
-import { Attention, HomeTitle, QuickActions, homeTasks } from "./Home";
 import { SearchButton } from "./Search";
 import { NewMenu } from "./Tabs";
-import { SetupCard } from "./SetupCard";
 import { I, L } from "./ui";
 
 const WIDE = "(min-width: 1100px)";
@@ -37,10 +33,6 @@ export function names(cs: Companies): string {
   if (cs.length > 3) return nOf(cs.length, "o firmă", "firme");
   return andList(cs.map((c) => c.name));
 }
-
-/** A company's mark: its first letter, and its first digits if the name has any (ACME: A, STUDIO9: S9). */
-export const markOf = (name: string): string =>
-  (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase() + (name.match(/\d+/)?.[0]?.slice(0, 2) ?? "");
 
 /** The legal forms a legal name may end with, as words (S.R.L. is the words s, r, l). */
 const FORMS = [["s", "r", "l"], ["s", "r", "l", "d"], ["s", "a"], ["srl"], ["srld"], ["sa"], ["pfa"], ["ii"], ["if"]];
@@ -227,23 +219,5 @@ export function SpineSkeleton() {
       </span>
       <span className={`${navItem} mt-auto`}><I n="gear-six" />Setări</span>
     </aside>
-  );
-}
-
-/** Acasă in a wide window: its title and the quick actions, what is left to set up, the tasks that need a person, then
- * the same numbers as on the phone (Dashboard), laid out in columns. */
-export function HomeDesk() {
-  const { view } = useApp();
-  const { total, brief, urgent } = homeTasks(view);
-  return (
-    <div className="dk-home">
-      <div className="hdr flex flex-col gap-5">
-        <HomeTitle />
-        <QuickActions />
-      </div>
-      <SetupCard />
-      <Attention brief={brief} all={total} urgent={urgent} />
-      <Dashboard />
-    </div>
   );
 }

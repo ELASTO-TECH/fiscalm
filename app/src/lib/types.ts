@@ -422,7 +422,7 @@ export type Dashboard = {
 export type PackDoc = { kind: "statement" | "invoice"; vendor: string | null; date: string | null; note: string; late: boolean };
 
 /** A debit that needs a document: how it left the account (`kind`) names it, "Plată cu cardul" or "Transfer". */
-export type CardPayment = { date: string; who: string; kind: "card" | "transfer"; amount: string; orig: string; doc: string | null; currency: string; direction: "debit" | "credit"; awaiting: boolean };
+export type CardPayment = { tx: string | null; date: string; who: string; kind: "card" | "transfer"; amount: string; orig: string; doc: string | null; currency: string; direction: "debit" | "credit"; awaiting: boolean };
 
 export type Bank = {
   statement: boolean;
@@ -704,7 +704,8 @@ export type Ambiguous = {
   description: string;
   month: string;
   can_resolve: boolean;
-  candidates: { id: string; kind: "efactura" | "payment"; number: string; amount: string; currency: string; date: string | null }[];
+  candidates: ({ id: string; supplier: string; number: string; amount: string; currency: string; date: string | null } &
+    ({ kind: "efactura"; supplier_cui: string } | { kind: "payment"; iban_last4: string }))[];
 };
 
 /** An open invoice autopay left out of the payment file (docs/openapi.json). */

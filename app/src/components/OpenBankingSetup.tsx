@@ -1,6 +1,6 @@
 "use client";
 import { Anchor, Button, Input, Label, Actions, Textarea, noteLeftStyle } from "./Controls";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { post } from "@/lib/api";
 import { parts, type ActionResult, type Done, type Integration } from "@/lib/types";
 import { useApp } from "./context";
@@ -27,7 +27,9 @@ function CopyValue({ label, value }: { label: string; value: string }) {
 
 /** The install's own provider account: five explicit steps, no network or key generation on opening the guide. */
 /** `known`: the install's own return address (FISCALM_PUBLIC_URL), proposed instead of asked. */
-export function OpenBankingSetup({ item, fresh, onClose, known = "" }: { item?: Integration; fresh: boolean; onClose: () => void; known?: string }) {
+export function OpenBankingSetup({ item, fresh, loadError, onClose, known = "" }: {
+  item?: Integration; fresh: boolean; loadError: ReactNode; onClose: () => void; known?: string;
+}) {
   const { view, run, busy } = useApp();
   const [step, setStep] = useState(item ? 3 : 0);
   const [certificate, setCertificate] = useState("");
@@ -50,6 +52,7 @@ export function OpenBankingSetup({ item, fresh, onClose, known = "" }: { item?: 
   const complete = checks.length > 0 && checks.every((c) => c.ok) && checks.at(-1)?.key === "return";
   return <Sheet onClose={onClose} label="Configurare Enable Banking" cls="wide">
     <CloseX onClose={onClose} /><SheetHead title="Conectarea la bănci" />
+    {loadError}
     {step === 0 ? <p>Enable Banking citește conturile pentru fiscalm. Parolele bancare nu ajung în fiscalm.</p> : null}
     {!admin ? <p className={noteLeftStyle}>Configurarea o poate face un administrator.</p> : null}
     <p>Pasul {step + 1} din 5</p><progress className="my-4 h-1 w-full accent-action" aria-label="Progresul configurării" max={5} value={step + 1} />

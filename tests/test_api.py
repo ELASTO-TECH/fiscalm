@@ -689,7 +689,9 @@ def test_card_payments_follow_receipts_of_any_month(ledger, home, monkeypatch):
         ),
     )
     monkeypatch.setattr(api, "_STATEMENTS", {}, raising=False)
-    assert [t["doc"] for t in api._bank(ledger, "NORD", "2026-09")["card"]] == [None]  # missing its invoice
+    [missing] = api._bank(ledger, "NORD", "2026-09")["card"]
+    assert missing["doc"] is None
+    assert missing["tx"] == statements.tx_key(charge)
     ledger.add_document(
         "r10",
         "NORD",

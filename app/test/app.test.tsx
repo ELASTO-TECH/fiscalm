@@ -25,7 +25,7 @@ const total = (t: string) => {
 const taskWith = (title: string) => screen.getByText(title).closest(".task") as HTMLElement;
 const loaded = () => screen.findByRole("region", { name: "De plătit" });
 /** A confirmed action on Sarcini: STUDIO9's debit that fits two invoices, answered by picking one. */
-const SARCINI = "?co=STUDIO9&tab=sarcini", AMBIGUOUS = "Plată de lămurit", PICKED = "Plata de pe extras devine dovada facturii CX-1009?";
+const SARCINI = "?co=STUDIO9&tab=sarcini", AMBIGUOUS = "Plată de lămurit", PICKED = "Asociezi tranzacția din extras cu factura CX-1009 de la Contabil Expert SRL, 350,00 lei, din 22 sep?";
 const pick = () => fixture("STUDIO9");
 const pickBtn = () => within(taskWith(AMBIGUOUS)).getByRole("button", { name: /^Factura CX-1009/ });
 
@@ -468,12 +468,51 @@ describe("Toate firmele", () => {
     expect(firms.queryAllByRole("button")).toEqual([]);
     expect(firms.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["?co=NORD", "?co=STUDIO9"]);
     expect(screen.queryByText("Pregătește plățile")).toBeNull();
-    expect([...document.querySelectorAll(".home .task .h p")].every((p) => /^(NORD|STUDIO9)\. /.test(p.textContent ?? ""))).toBe(true);
+    const highlights = document.querySelectorAll(".home .task .h > span");
+    expect(highlights).toHaveLength(3);
+    for (const body of highlights) expect(body).toHaveTextContent(/^(NORD|STUDIO9)\. /);
     await userEvent.click(screen.getByRole("link", { name: `Toate (${fixtureAll().task_summary.total})` }));
     expect(window.location.search).toBe("?co=ALL&tab=sarcini");
     const owners = [...document.querySelectorAll(".task p")].map((p) => p.textContent?.match(/^(NORD|STUDIO9)\. /)?.[1]).filter(Boolean);
     expect(new Set(owners)).toEqual(new Set(["NORD", "STUDIO9"])); // in the subtitle, no label above the title
     expect(screen.getAllByText("Factură din e-mail de verificat")).toHaveLength(1); // the same document for both: once
+  });
+
+  it("links a highlighted pack to the chosen firm's card for the same month", async () => {
+    at("?co=ALL");
+    const all = fixtureAll();
+    const ready = fixture().reports.find((r) => r.status === "ready")!;
+    all.parts = all.parts.map(({ co }) => taskState({ co, reminder_tasks: [], reports: [ready] }));
+    renderApp({ all: () => json(all) });
+    const pack = await screen.findByRole("link", { name: /Dosarul pe .*STUDIO9$/ });
+    expect(pack).toHaveAttribute("href", `?co=ALL&tab=sarcini#task-STUDIO9pk${ready.month}`);
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    await userEvent.click(pack);
+    await waitFor(() => expect(scroll.mock.contexts.at(-1)).toHaveTextContent("STUDIO9."));
+  });
+
+  it("shows a later firm's urgent highlight without fetching intervening task pages", async () => {
+    at("?co=ALL");
+    const all = fixtureAll();
+    const ready = fixture().reports.find((r) => r.status === "ready")!;
+    const reports = Array.from({ length: 51 }, (_, i) => ({ ...ready, month: `${2000 + i}-01` }));
+    const invoice = fixture("STUDIO9").invoices.find((r) => r.id === "201")!;
+    all.parts = [taskState({ reports, reminder_tasks: [] }),
+      taskState({ co: "STUDIO9", reminder_tasks: [], invoices: [{ ...invoice, due_date: "2026-10-01" }] })];
+    const api = renderApp({ all: () => json(all) });
+    await userEvent.click(await screen.findByRole("link", { name: /Laborator Analize SRL: plată restantă.*STUDIO9/ }));
+    const urgent = await screen.findByText("Laborator Analize SRL: plată restantă");
+    expect(urgent.closest(".task")).toHaveTextContent("STUDIO9.");
+    expect(document.querySelectorAll(".tasks .task")).toHaveLength(50);
+    expect(api.calls.filter((c) => c.url.includes("api/tasks"))).toHaveLength(1);
+    const open = screen.getByRole("link", { name: "Vezi factura" });
+    await userEvent.click(open);
+    expect(await screen.findByRole("dialog", { busy: false })).toHaveAccessibleName(/^Laborator Analize SRL/);
+    await userEvent.keyboard("{Escape}");
+    expect(open).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Pagina următoare" }));
+    await waitFor(() => expect(document.querySelector(".tasks")).toHaveTextContent("Laborator Analize SRL: plată restantă"));
+    expect(screen.getAllByText("Laborator Analize SRL: plată restantă")).toHaveLength(1);
   });
 
   it("is chosen from the company menu; from Fișiere de plăți it leads to Acasă, and the screen shows the last company chosen", async () => {
@@ -798,9 +837,10 @@ it("reads one task page at a time, retains keyboard focus and reaches a later in
 it("pages every ambiguous candidate and posts the chosen target from a later page", async () => {
   at("?co=STUDIO9&tab=sarcini");
   const s = fixture("STUDIO9"), a = s.ambiguous[0];
-  a.candidates = Array.from({ length: 101 }, (_, i) => ({ ...a.candidates[0], id: `target-${i}`, number: `SYN${String(i).padStart(3, "0")}` }));
+  a.candidates = Array.from({ length: 101 }, (_, i) => ({ ...a.candidates[0], kind: "efactura" as const, supplier_cui: "9000004",
+    id: `target-${i}`, number: `SYN${String(i).padStart(3, "0")}` }));
   const api = renderApp({ state: () => json(s) });
-  const nav = within(await screen.findByRole("navigation", { name: "Paginare facturi posibile" }));
+  const nav = within(await screen.findByRole("navigation", { name: "Paginare facturi și plăți" }));
   const next = nav.getByRole("button", { name: "Pagina următoare" });
   for (let i = 0; i < 2; i++) {
     await userEvent.click(next);
@@ -808,7 +848,7 @@ it("pages every ambiguous candidate and posts the chosen target from a later pag
   }
   expect(screen.getAllByRole("button", { name: /^Factura SYN/ })).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: /^Factura SYN100/ }));
-  expect(await answer()).toBe("Plata de pe extras devine dovada facturii SYN100?");
+  expect(await answer()).toBe("Asociezi tranzacția din extras cu factura SYN100 de la Contabil Expert SRL (CUI 9000004, nr. intern target-100), 350,00 lei, din 22 sep?");
   expect(api.posts()[0].body).toEqual({ co: "STUDIO9", tx: a.tx, target: "target-100" });
 });
 

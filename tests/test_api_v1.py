@@ -773,11 +773,14 @@ def test_public_payment_candidate_resolves_only_in_its_company(token_owner, ledg
     candidate = next(
         c for a in public["ambiguous"] for c in a["candidates"] if c["id"] == api_resources.payment_id(item.item_id)
     )
+    assert candidate["supplier"] == item.payee_name
+    assert candidate["iban_last4"] == item.payee_iban[-4:]
     body = {"tx": record["tx_key"], "target": candidate["id"]}
     secret = tokens.create(ledger, "Writer", "write", user_id=token_owner)["token"]
     # A public payment id from another company cannot resolve this debit.
     assert request(server, secret, "/companies/NORD/actions/resolve-debit", "POST", body)[0] == 409
-    assert request(server, secret, "/companies/STUDIO9/actions/resolve-debit", "POST", body)[0] == 200
+    status, result = request(server, secret, "/companies/STUDIO9/actions/resolve-debit", "POST", body)
+    assert status == 200 and result["message"] == "Extrasul de cont confirmă plata către Synthetic supplier."
     assert ledger.payment(item.item_id)["status"] == "paid"
 
 

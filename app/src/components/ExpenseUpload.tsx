@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { SESSION_CHANGED, SESSION_ENDED, postDocuments } from "@/lib/api";
 import { nOf } from "@/lib/format";
 import { href } from "@/lib/nav";
-import { MAX_FILE, accepted, batches, failure } from "@/lib/upload";
+import { batches, checkFile, failure } from "@/lib/upload";
 import { coName, isAll, parts, type Co } from "@/lib/types";
 import { Button } from "./Controls";
 import { IdentityContext, useApp, useCan } from "./context";
@@ -16,6 +16,21 @@ import { I, targetOf } from "./ui";
 export const UPLOAD_LABEL = "Încarcă bon sau factură";
 const SKIPPED = "Doar fotografii și PDF-uri de cel mult 15 MB.";
 const BUSY = "S-au încărcat multe fișiere în ultima oră. Încearcă din nou mai târziu.";
+
+async function checkFiles(chosen: File[]) {
+  const ok: File[] = [];
+  let unreadable = 0;
+  let skipped = "";
+  for (const file of chosen) {
+    const status = await checkFile(file);
+    if (status === "ready") ok.push(file);
+    else if (status === "unreadable") unreadable++;
+    else skipped = SKIPPED;
+  }
+  const warning = unreadable ? nOf(unreadable, "Un fișier nu s-a putut citi. Încarcă-l din nou.",
+    "fișiere nu s-au putut citi. Încarcă-le din nou.") : "";
+  return { ok, warning: [skipped, warning].filter(Boolean).join(" ") };
+}
 
 /** The picker and what follows it: one new document opens its sheet, several open Bonuri și chitanțe with a count. `done` runs
  * once the files are sent (the Nou menu closes then). With `tx` (a card payment's sheet) one photo is that payment's bon:
@@ -62,11 +77,10 @@ export function useExpenseUpload(done?: () => void, tx?: string): { pick: () => 
     window.addEventListener(SESSION_ENDED, stop);
     setBusy(true);
     try {
-      const ok: File[] = [];
-      for (const f of chosen) if (f.size <= MAX_FILE && await accepted(f)) ok.push(f);
+      const { ok, warning } = await checkFiles(chosen);
       const added: string[] = [];
       let known = 0, refused: number | null = null, why = "";
-      for (const batch of tx ? [ok.slice(0, 1)].filter((one) => one.length) : batches(ok)) {
+      for (const batch of batches(tx ? ok.slice(0, 1) : ok)) {
         if (over()) return;
         const r = await postDocuments(co, batch, tx);
         if (r.status !== 200) { refused = r.status; why = r.message ?? ""; break; }
@@ -77,15 +91,15 @@ export function useExpenseUpload(done?: () => void, tx?: string): { pick: () => 
       if (added.length || linked) await refresh();
       if (over()) return;
       done?.();
-      if (tx) return say(linked ? "Bonul a fost asociat cu plata." : refused === null ? SKIPPED : why || failure(refused));
+      if (tx) return say(linked ? "Bonul a fost asociat cu plata." : refused === null ? warning : why || failure(refused));
       const notes = [refused !== null ? (refused === 429 ? BUSY : failure(refused)) : "",
-        known ? nOf(known, "Un document era deja încărcat.", "documente erau deja încărcate.") : "", ok.length < chosen.length ? SKIPPED : ""];
+        known ? nOf(known, "Un document era deja încărcat.", "documente erau deja încărcate.") : "", warning];
       const note = notes.filter(Boolean).join(" ");
       const stay = href(now.current.route) !== href(start.route); // the same place, even if the page re-rendered meanwhile
       if (added.length === 1 && !note && !stay) go(own ? targetOf(start.route, { doc: added[0] }) : { co, tab: "cheltuieli", side: "bonuri", doc: added[0] }, { focus: true });
       else if (added.length && !stay) go({ co, tab: "cheltuieli", side: "bonuri" }, { focus: true });
       say(added.length === 1 && !note ? "Documentul a fost încărcat."
-        : added.length ? `${nOf(added.length, "Un document încărcat", "documente încărcate")}.${note ? ` ${note}` : ""}` : note || SKIPPED);
+        : added.length ? `${nOf(added.length, "Un document încărcat", "documente încărcate")}.${note ? ` ${note}` : ""}` : note);
     } finally {
       window.removeEventListener("storage", stop);
       window.removeEventListener(SESSION_ENDED, stop);

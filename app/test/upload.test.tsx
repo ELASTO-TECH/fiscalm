@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Upload from "@/components/Upload";
-import { accepted, batches, MAX_FILE, uploadBase } from "@/lib/upload";
+import { batches, checkFile, MAX_FILE, uploadBase } from "@/lib/upload";
 
 const LINK = `/u/0123456789abcdef.${"ab".repeat(32)}/`;
 
@@ -90,10 +90,13 @@ describe("The receipt page", () => {
     const api = link();
     render(<Upload />);
     await screen.findByRole("heading", { name: "Firma Exemplu SRL" });
+    const unavailable = file("offline.jpg");
+    vi.spyOn(unavailable, "slice").mockImplementation(() => { throw new DOMException("Unavailable", "NotReadableError"); });
     await userEvent.upload(pickInput(), [file("mare.jpg", MAX_FILE + 1), file("poza.jpg", 1000, WEBP), // WebP bytes under a JPEG name
-      file("a.jpg"), file("b.jpg")]);
+      unavailable, file("a.jpg"), file("b.jpg")]);
     expect(screen.getByText("Peste 15 MB, nu se poate trimite")).toBeInTheDocument();
     expect(await screen.findByText("Nu e fotografie sau PDF, nu se poate trimite")).toBeInTheDocument();
+    expect(await screen.findByText("Fișierul nu s-a putut citi. Alege-l din nou.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Scoate b.jpg" }));
     await userEvent.click(await ready(1));
     await waitFor(() => expect(api.sent).toHaveLength(1));
@@ -244,13 +247,13 @@ describe("batches and file types", () => {
     const avif = ftyp("avif", "mif1");
     const short = [...Buffer.from("\0\0\0\x0cftypheic")]; // 12 bytes, box too small: the engine refuses it
     const badSize = [0, 0, 0x20, 0, ...Buffer.from("ftypheic\0\0\0\0")]; // size past what was read
-    expect(await accepted(file("a.heif", 100, mif1))).toBe(true);
-    expect(await accepted(file("b.heic", 100, short))).toBe(false);
-    expect(await accepted(file("c.heic", 100, badSize))).toBe(false);
+    expect(await checkFile(file("a.heif", 100, mif1))).toBe("ready");
+    expect(await checkFile(file("b.heic", 100, short))).toBe("unsupported");
+    expect(await checkFile(file("c.heic", 100, badSize))).toBe("unsupported");
     const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
     for (const [bytes, ok] of [[JPEG, true], [png, true], [PDF, true], [heic, true], [avif, false], [WEBP, false]] as const) {
-      expect(await accepted(file("x", 100, [...bytes]))).toBe(ok);
+      expect(await checkFile(file("x", 100, [...bytes]))).toBe(ok ? "ready" : "unsupported");
     }
-    expect(await accepted(file("factura.pdf", 100, [...Buffer.from("not a pdf at all")], "application/pdf"))).toBe(false);
+    expect(await checkFile(file("factura.pdf", 100, [...Buffer.from("not a pdf at all")], "application/pdf"))).toBe("unsupported");
   });
 });

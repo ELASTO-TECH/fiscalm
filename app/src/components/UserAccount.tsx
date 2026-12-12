@@ -17,10 +17,10 @@ export const ROLE_NAMES: Record<UserRole, string> = { admin: "Administrator", me
 
 /** Cont inside the app's shell; with `back` (before the first firm, during setup) it stands alone and links back to the app. */
 export function UserAccount({ back }: { back?: string }) {
-  const session = useContext(IdentityContext)!;
+  const { identity, refreshIdentity } = useContext(IdentityContext)!;
   const [account, setAccount] = useState<Identity | null>(null), [read, setRead] = useState(0);
   const [error, setError] = useState(""), [failed, setFailed] = useState(false), [busy, setBusy] = useState(false);
-  const sending = useRef(false); const owner = session.identity.me.id; const { ask, dialog } = useConfirm();
+  const sending = useRef(false); const owner = identity.me.id; const { ask, dialog } = useConfirm();
   useEffect(() => {
     let live = true; document.title = `Cont, ${PRODUCT}`;
     getIdentity().then(value => {
@@ -30,13 +30,13 @@ export function UserAccount({ back }: { back?: string }) {
     }, error => {
       if (!live) return;
       setFailed(true);
-      if (error instanceof ApiError && error.status === 401) void session.refreshIdentity().catch(() => {});
+      if (error instanceof ApiError && error.status === 401) void refreshIdentity().catch(() => {});
     });
     return () => { live = false; };
-  }, [read, owner, session.refreshIdentity]);
+  }, [read, owner, refreshIdentity]);
   const changed = async () => {
     setRead(n => n + 1);
-    try { await session.refreshIdentity(); } catch { setFailed(true); }
+    try { await refreshIdentity(); } catch { setFailed(true); }
   };
   const close = async (id?: string) => {
     if (sending.current) return;
@@ -55,8 +55,8 @@ export function UserAccount({ back }: { back?: string }) {
   return <div className={settingsPageStyle}>
     {back ? <a className={backLinkStyle} href={back}><I n="arrow-left" />Înapoi la aplicație</a>
       : <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L>}<Title>Cont</Title>
-    <p className="mb-5 break-words text-lg font-medium">{session.identity.me.display_name}</p>
-    <Panel><p>Nume de utilizator: <b>{session.identity.me.username}</b>.</p><p>Rol: {ROLE_NAMES[session.identity.me.role]}.</p></Panel>
+    <p className="mb-5 break-words text-lg font-medium">{identity.me.display_name}</p>
+    <Panel><p>Nume de utilizator: <b>{identity.me.username}</b>.</p><p>Rol: {ROLE_NAMES[identity.me.role]}.</p></Panel>
     {error && <p role="alert">{error}</p>}
     {failed && <div className={bannerStyle} role="alert"><p>Datele contului nu au putut fi actualizate.</p><Button variant="secondary" onClick={() => setRead(n => n + 1)}>Reîncearcă</Button></div>}
     {!account && !failed && <Loading />}

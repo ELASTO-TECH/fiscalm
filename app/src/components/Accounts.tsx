@@ -132,7 +132,6 @@ export function StatementUpload({ co, accounts, reload }: { co: string; accounts
   const [csv, setCsv] = useState<{ file: File; account: string; preview: CsvPreview | null } | null>(null);
   const [said, setSaid] = useState<{ ok: boolean; message: string } | null>(null);
   const upload = async (f: File, account = "") => {
-    setSaid(null);
     const type = statementType(f);
     const r = await run<StatementResult>(co, async () => (type ? postStatement(co, "", f, type, account)
       : { ok: false, message: NOT_STATEMENT, next: null, done: null, state: null }), undefined, () => false);
@@ -145,9 +144,10 @@ export function StatementUpload({ co, accounts, reload }: { co: string; accounts
     if (input.current) input.current.value = "";
     const f = files[0];
     if (!f) return;
+    setSaid(null);
+    // Drop the previous file's column choices even when a single account skips the account picker.
+    setCsv(null);
     if (files.length > 1) { // one month's PDFs (BT's per account or per day, Wise's per balance), checked together
-      setSaid(null);
-      setCsv(null);
       const pdfs = files.every((x) => statementType(x) === "application/pdf");
       const r = await run<StatementResult>(co, async () => (pdfs ? postStatements(co, files)
         : { ok: false, message: SEVERAL_PDFS, next: null, done: null, state: null }), undefined, () => false);

@@ -11809,6 +11809,13 @@
                     "items": {
                       "type": "object",
                       "properties": {
+                        "tx": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Original transaction id when the statement row is available."
+                        },
                         "date": {
                           "type": "string"
                         },
@@ -11849,6 +11856,7 @@
                         }
                       },
                       "required": [
+                        "tx",
                         "date",
                         "who",
                         "orig",
@@ -11972,6 +11980,124 @@
           "to_check",
           "bank",
           "links"
+        ]
+      },
+      "AmbiguousDebit": {
+        "type": "object",
+        "properties": {
+          "tx": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "counterparty": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "month": {
+            "type": "string"
+          },
+          "amount": {
+            "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+            "type": "string",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+          },
+          "can_resolve": {
+            "type": "boolean"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DebitCandidate"
+            }
+          }
+        },
+        "required": [
+          "tx",
+          "date",
+          "currency",
+          "counterparty",
+          "description",
+          "month",
+          "amount",
+          "can_resolve",
+          "candidates"
+        ]
+      },
+      "DebitCandidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "supplier": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+            "type": "string",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+          }
+        },
+        "required": [
+          "id",
+          "supplier",
+          "number",
+          "currency",
+          "date",
+          "amount"
+        ],
+        "description": "Use id as the resolve-debit target. Supplier is the masked supplier or payee name. An unavailable CUI or account suffix is an empty string.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "efactura"
+              },
+              "supplier_cui": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "supplier_cui"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "payment"
+              },
+              "iban_last4": {
+                "type": "string",
+                "maxLength": 4
+              }
+            },
+            "required": [
+              "kind",
+              "iban_last4"
+            ]
+          }
         ]
       },
       "State": {
@@ -15111,6 +15237,13 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "tx": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Original transaction id when the statement row is available."
+                              },
                               "date": {
                                 "type": "string"
                               },
@@ -15151,6 +15284,7 @@
                               }
                             },
                             "required": [
+                              "tx",
                               "date",
                               "who",
                               "orig",
@@ -15313,16 +15447,16 @@
               "type": "object"
             }
           },
-          "ambiguous": {
+          "bank_connections": {
             "type": "array",
             "items": {
               "type": "object"
             }
           },
-          "bank_connections": {
+          "ambiguous": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/AmbiguousDebit"
             }
           },
           "mail_proofs": {
@@ -15483,8 +15617,8 @@
           "turnover",
           "to_check",
           "news",
-          "ambiguous",
           "bank_connections",
+          "ambiguous",
           "mail_proofs",
           "unreadable",
           "refused",
@@ -18859,6 +18993,13 @@
                         "data": {
                           "type": "object",
                           "properties": {
+                            "tx": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "Original transaction id when the statement row is available."
+                            },
                             "date": {
                               "type": "string"
                             },
@@ -18899,6 +19040,7 @@
                             }
                           },
                           "required": [
+                            "tx",
                             "date",
                             "who",
                             "orig",
@@ -18956,6 +19098,13 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "tx": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "description": "Original transaction id when the statement row is available."
+                                  },
                                   "date": {
                                     "type": "string"
                                   },
@@ -18996,6 +19145,7 @@
                                   }
                                 },
                                 "required": [
+                                  "tx",
                                   "date",
                                   "who",
                                   "orig",
@@ -19119,7 +19269,7 @@
                           "const": "ambiguous"
                         },
                         "data": {
-                          "type": "object"
+                          "$ref": "#/components/schemas/AmbiguousDebit"
                         }
                       },
                       "required": [
@@ -20596,6 +20746,13 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "tx": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Original transaction id when the statement row is available."
+                              },
                               "date": {
                                 "type": "string"
                               },
@@ -20636,6 +20793,7 @@
                               }
                             },
                             "required": [
+                              "tx",
                               "date",
                               "who",
                               "orig",
@@ -20757,11 +20915,11 @@
           "news": {
             "$ref": "#/components/schemas/State/properties/news"
           },
-          "ambiguous": {
-            "$ref": "#/components/schemas/State/properties/ambiguous"
-          },
           "bank_connections": {
             "$ref": "#/components/schemas/State/properties/bank_connections"
+          },
+          "ambiguous": {
+            "$ref": "#/components/schemas/State/properties/ambiguous"
           },
           "mail_proofs": {
             "$ref": "#/components/schemas/State/properties/mail_proofs"
@@ -20840,8 +20998,8 @@
           "turnover",
           "to_check",
           "news",
-          "ambiguous",
           "bank_connections",
+          "ambiguous",
           "mail_proofs",
           "unreadable",
           "refused",

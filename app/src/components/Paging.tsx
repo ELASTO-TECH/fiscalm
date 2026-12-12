@@ -8,15 +8,16 @@ import { I } from "./ui";
 /** Keep one response, discard stale reads, and reset cursors whenever the reader's filters or company change. `scope` keeps the
  * months across reads; `query` names the rows' question (firm, screen, filters, search; the scope by default): while the same
  * query and page are read again (the state changed after an action, the app came back to the front) its rows stay on screen,
- * `refreshing`, instead of blanking. Any other read (another firm, filter or page) shows nothing of the previous one. */
+ * `refreshing`, instead of blanking. Only lists whose cursors can be reused for the same query opt into `keepPage`. */
 export function usePage<T>(read: (cursor: string, signal?: AbortSignal) => Promise<Page<T>>, delay = 0, scope: unknown = read, first?: Page<T>,
-  query: unknown = scope) {
-  const [position, setPosition] = useState({ read, cursors: [""] });
+  query: unknown = scope, { keepPage = false } = {}) {
+  const key = keepPage ? query : read;
+  const [position, setPosition] = useState({ key, cursors: [""] });
   const [attempt, setAttempt] = useState(0);
   const [stored, setStored] = useState<{ read: typeof read; cursor: string; result: Page<T> | null; error: boolean; attempt: number; scope: unknown; query: unknown; months: string[] }>();
-  const cursors = position.read === read ? position.cursors : [""];
-  if (position.read !== read) setPosition({ read, cursors });
-  const cursor = cursors[cursors.length - 1];
+  const cursors = position.key === key ? position.cursors : [""];
+  if (position.key !== key) setPosition({ key, cursors });
+  const index = cursors.length - 1, cursor = cursors[index];
   useEffect(() => {
     if (!cursor && first) return;
     let current = true;
@@ -36,13 +37,20 @@ export function usePage<T>(read: (cursor: string, signal?: AbortSignal) => Promi
   const loading = !initial && !current;
   const kept = loading && stored && stored.query === query && stored.cursor === cursor && !stored.error ? stored.result : null;
   const result = initial ?? (current && !error ? stored.result : kept);
+  if (keepPage && cursor && current && result) {
+    // The last row may have left the filter. Step back one page then, or start over if the cursor no longer fits.
+    const start = index * 50, end = start + result.data.length;
+    if (!result.data.length || (result.next_cursor ? end >= result.total : end !== result.total)) {
+      setPosition({ key, cursors: !result.data.length && start === result.total ? cursors.slice(0, -1) : [""] });
+    }
+  }
   const total = result?.total ?? (stored?.read === read ? stored.result?.total : undefined) ?? first?.total ?? 0;
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useRetryWhenBack(error, retry);
   return {
-    data: result?.data ?? [], refreshing: !!kept, months: stored && stored.scope === scope ? stored.months : [], total, loading, error, index: cursors.length - 1,
-    previous: () => !loading && cursors.length > 1 && setPosition({ read, cursors: cursors.slice(0, -1) }),
-    next: () => !loading && result?.next_cursor && setPosition({ read, cursors: [...cursors, result.next_cursor] }),
+    data: result?.data ?? [], refreshing: !!kept, months: stored && stored.scope === scope ? stored.months : [], total, loading, error, index,
+    previous: () => !loading && cursors.length > 1 && setPosition({ key, cursors: cursors.slice(0, -1) }),
+    next: () => !loading && result?.next_cursor && setPosition({ key, cursors: [...cursors, result.next_cursor] }),
     hasNext: !!result?.next_cursor, retry,
   };
 }
@@ -93,13 +101,16 @@ export function LoadFailed({ retry, text = "Datele nu au putut fi încărcate." 
 export function PageButtons({ total, index, loading = false, hasNext, previous, next, label = "Paginare" }: {
   total: number; index: number; loading?: boolean; label?: string; hasNext: boolean; previous: () => void; next: () => void;
 }) {
-  return <>
-    {total > 50 ? <nav className="flex flex-wrap justify-between gap-2 px-0 py-3 [&_span]:text-xs [&_span]:tabular-nums" aria-label={label} aria-busy={loading}>
-      <Button type="button" className="btn g" aria-disabled={loading || index === 0} onClick={previous}>Pagina anterioară</Button>
-      <span role="status">{integer(index * 50 + 1)}–{integer(Math.min((index + 1) * 50, total))} din {integer(total)}</span>
-      <Button type="button" className="btn g" aria-disabled={loading || !hasNext} onClick={next}>Pagina următoare</Button>
-    </nav> : null}
-  </>;
+  if (total <= 50) return null;
+  return <nav className="@container flex flex-wrap items-center justify-between gap-2 p-3" aria-label={label} aria-busy={loading}>
+    <Button type="button" className="btn g" aria-disabled={loading || index === 0} onClick={previous}>
+      <I n="arrow-left" /><span className="sr-only @lg:not-sr-only">Pagina anterioară</span>
+    </Button>
+    <span role="status" className="text-xs tabular-nums">{integer(index * 50 + 1)}–{integer(Math.min((index + 1) * 50, total))} din {integer(total)}</span>
+    <Button type="button" className="btn g" aria-disabled={loading || !hasNext} onClick={next}>
+      <span className="sr-only @lg:not-sr-only">Pagina următoare</span><I n="arrow-right" />
+    </Button>
+  </nav>;
 }
 
 /** `rows`: the shapes that stand in for the page while it is read; 0 where the control it pages is already on screen (a
@@ -120,17 +131,16 @@ export function ListCount({ page, text }: { page: ReturnType<typeof usePage>; te
   return page.loading && !page.refreshing ? <p className={listCountStyle} aria-hidden="true"><Skeleton className="h-3.5 w-24" /></p> : null;
 }
 
-/** Above a list: the month (when the list has months) and a search, side by side: Contra's filter chip and search pill. The month's name is
- * its first choice ("Toate lunile") and its label. */
-export function ListTools({ month, months, onMonth, monthLabel = "Luna", query, onQuery, label }: {
-  month?: string; months?: string[]; onMonth?: (month: string) => void; monthLabel?: string;
+export function ListTools({ month, months, range, onMonth, monthLabel = "Luna", query, onQuery, label }: {
+  month?: string; months?: string[]; range?: string; onMonth?: (month: string) => void; monthLabel?: string;
   query: string; onQuery: (query: string) => void; label: string;
 }) {
   return (
     <div className="mb-4 flex min-w-0 flex-col gap-2 sm:flex-row">
       {onMonth ? (
-        <Select className="sm:w-52 sm:shrink-0" aria-label={monthLabel} value={month} onChange={(e) => onMonth(e.target.value)}>
+        <Select className={range ? "sm:w-64 sm:shrink-0" : "sm:w-52 sm:shrink-0"} aria-label={monthLabel} value={range ? "range" : month} onChange={(e) => onMonth(e.target.value)}>
           <option value="">Toate lunile</option>
+          {range ? <option value="range">{range}</option> : null}
           {months?.map((m) => <option key={m} value={m}>{cap(luna(m))}</option>)}
         </Select>
       ) : null}

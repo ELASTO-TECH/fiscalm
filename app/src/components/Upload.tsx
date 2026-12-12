@@ -4,11 +4,16 @@ import { ActionColumn, Actions, Button, Panel, bannerLateStyle, noteLeftStyle, s
 // into one company's inbox. It shows nothing of the company but its name and the link's label.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { nOf } from "@/lib/format";
-import { MAX_FILE, accepted, batches, failure, linkInfo, sendFiles, uploadBase, type LinkInfo } from "@/lib/upload";
+import { batches, checkFile, failure, linkInfo, sendFiles, uploadBase, type FileCheck, type LinkInfo } from "@/lib/upload";
 import { I } from "./ui";
 
-/** A chosen file; `ok` is null while its first bytes are being checked. */
-type Picked = { key: number; file: File; url: string; big: boolean; ok: boolean | null };
+type Picked = { key: number; file: File; url: string; status: "checking" | FileCheck };
+const warnings: Record<Picked["status"], string> = {
+  checking: "", ready: "",
+  large: "Peste 15 MB, nu se poate trimite",
+  unsupported: "Nu e fotografie sau PDF, nu se poate trimite",
+  unreadable: "Fișierul nu s-a putut citi. Alege-l din nou.",
+};
 
 /** The page is used one-handed on a phone: its few actions are large. */
 const BIG = "min-h-14 text-base [&_svg]:size-5";
@@ -92,12 +97,13 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
     const more: Picked[] = [...list].map((file) => {
       const url = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
       if (url) urls.current.add(url);
-      return { key: n.current++, file, url, big: file.size > MAX_FILE, ok: null };
+      return { key: n.current++, file, url, status: "checking" };
     });
     setPicked((p) => [...p, ...more]);
     for (const m of more) {
-      const set = (ok: boolean) => setPicked((p) => p.map((x) => (x.key === m.key ? { ...x, ok } : x)));
-      accepted(m.file).then(set, () => set(false));
+      checkFile(m.file).then((status) => {
+        setPicked((p) => p.map((x) => x.key === m.key ? { ...x, status } : x));
+      });
     }
   };
   const remove = (key: number, i: number) => {
@@ -110,8 +116,8 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
     setTimeout(() => (document.querySelectorAll<HTMLButtonElement>("[data-upload-remove]")[i] ?? choose.current)?.focus());
   };
 
-  const ready = picked.filter((p) => !p.big && p.ok === true);
-  const checking = picked.some((p) => p.ok === null);
+  const ready = picked.filter((p) => p.status === "ready");
+  const checking = picked.some((p) => p.status === "checking");
   const send = async () => {
     const groups = batches(ready.map((p) => p.file));
     const total = groups.reduce((a, g) => a + g.length, 0);
@@ -188,8 +194,8 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
                 <Thumb url={p.url} pdf={p.file.type === "application/pdf"} />
                 <span className="min-w-0 flex-1 text-sm leading-relaxed">
                   <b className="block font-medium wrap-anywhere">{p.file.name}</b>
-                  <small className={`block text-xs ${p.big || p.ok === false ? "text-danger" : "text-muted"}`}>
-                    {p.big ? "Peste 15 MB, nu se poate trimite" : p.ok === false ? "Nu e fotografie sau PDF, nu se poate trimite" : size(p.file.size)}
+                  <small className={`block text-xs ${warnings[p.status] ? "text-danger" : "text-muted"}`}>
+                    {warnings[p.status] || size(p.file.size)}
                   </small>
                 </span>
                 <Button type="button" data-upload-remove variant="quiet" className="size-11 p-0" disabled={!!busy} aria-label={`Scoate ${p.file.name}`} onClick={() => remove(p.key, i)}>

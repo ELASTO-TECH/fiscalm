@@ -217,9 +217,15 @@ export function ProductField({ id, value, linked, products, units, maxLength, on
         <ul id={list} role="listbox" aria-label="Produse" className={`${selectListStyle} absolute! top-full right-0 left-0 mt-1`}>
           {shown.map((p, i) => (
             <li key={p.id} id={option(i)} role="option" aria-selected={i === active} data-active={i === active ? "" : undefined}
-              className={selectOptionStyle} onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(i)} onClick={() => choose(i)}>
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <small className="shrink-0 text-xs text-muted tabular-nums">{priceOf({ units }, p)}</small>
+              className={`${selectOptionStyle} py-1`} onMouseDown={(e) => e.preventDefault()}
+              onMouseMove={() => setActive(i)} onClick={() => choose(i)}>
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                {p.name}
+                {p.code ? <small className="block text-xs text-muted">{p.code}</small> : null}
+              </span>
+              <small className="max-w-1/2 text-right text-xs text-muted tabular-nums wrap-anywhere">
+                {priceOf({ units }, p)}
+              </small>
             </li>
           ))}
           <li id={option(shown.length)} role="option" aria-selected={active === shown.length} data-active={active === shown.length ? "" : undefined}

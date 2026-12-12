@@ -1,11 +1,11 @@
 // Setări › Integrări against a fake engine: the list, the forms, the exact POST bodies, keys never prefilled, and
 // configuration allowed before the install goes live.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { renderSignedIn as render, answer, choose, choicesOf } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
-import { at, deferred, fixture, type Call, fixtureIdentity, fixtureIntegrations, json, server, renderApp } from "./helpers";
+import { at, becomeVisible, deferred, fixture, type Call, fixtureIdentity, fixtureIntegrations, json, server, renderApp } from "./helpers";
 
 /** The fixture's integration ids, by kind (the engine numbers them). */
 const ID = Object.fromEntries(fixtureIntegrations().items.map((i) => [i.kind, i.id])) as Record<"ai" | "anaf" | "mail" | "storage", string>;
@@ -45,6 +45,16 @@ describe("Integrări", () => {
     expect(screen.queryByRole("region", { name: "Bancă" })).toBeNull(); // a firm's bank is set in Firme › Bănci
     expect(within(screen.getByRole("region", { name: "ANAF e-Factura" })).getByRole("link", { name: /Expiră curând/ }))
       .toHaveTextContent(/Expiră curând, până pe 16 nov\. ANAF Producție\. Toate firmele$/);
+  });
+
+  it("opens an available integration directly and keeps restricted AI setup out of the list", async () => {
+    at("?co=NORD&tab=setari&sec=integrari");
+    renderApp({ integrations: () => json({ ...fixtureIntegrations(), items: [], can_manage_ai: false }) });
+    const shop = within(await screen.findByRole("region", { name: "Magazin online" }));
+    expect(screen.queryByRole("region", { name: "Serviciu AI" })).toBeNull();
+    expect(shop.queryByText("Niciun element")).toBeNull();
+    await userEvent.click(shop.getByRole("link", { name: "Adaugă: Magazin online" }));
+    expect(await screen.findByRole("dialog", { name: "Adaugă: Magazin online" })).toBeVisible();
   });
 
   it("names the default when a kind has several, and the ones switched off", async () => {
@@ -165,6 +175,30 @@ describe("Integrări", () => {
     expect(within(sheet()).queryByRole("button", { name: "Salvează" })).toBeNull();
     await userEvent.click(within(alert).getByRole("button", { name: "Reîncearcă" }));
     await waitFor(() => expect(within(sheet()).getByRole("button", { name: "Salvează" })).toBeEnabled());
+  });
+
+  it.each([
+    [ID.mail, "Setări avansate", "Alte adrese proprii (separate prin virgulă)", "contabil@example.test"],
+    ["new:openbanking", "Datele aplicației", "ID-ul aplicației", "app-example"],
+  ])("retries a failed refresh inside %s without losing the draft or saving stale data", async (id, step, field, draft) => {
+    at(`?co=NORD&tab=setari&sec=integrari&int=${id}`);
+    let failed = false;
+    const api = renderApp({ integrations: () => failed ? json({}, 500) : json(fixtureIntegrations()) });
+    await userEvent.click(await screen.findByText(step));
+    const form = within(sheet());
+    await userEvent.type(form.getByLabelText(field), draft);
+    const save = form.getByRole("button", { name: /^Salvează/ });
+    expect(save).toBeEnabled();
+    failed = true;
+    act(becomeVisible);
+    const alert = await form.findByRole("alert");
+    expect(save).toBeDisabled();
+    if (id === ID.mail) expect(form.getByRole("button", { name: "Șterge" })).toBeDisabled();
+    failed = false;
+    await userEvent.click(within(alert).getByRole("button", { name: "Reîncearcă" }));
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(form.getByLabelText(field)).toHaveValue(draft);
+    expect(api.posts()).toEqual([]);
   });
 
   it("fresh data from the server replaces what the form showed, even within the same second", async () => {
