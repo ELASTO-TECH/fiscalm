@@ -23,8 +23,11 @@ export function Contabil() {
 function AccountantForm({ s }: { s: State }) {
   const saved = s.accountant;
   const [cui, setCui] = useState(saved.cui);
-  const [senders, setSenders] = useState(saved.senders.join("\n"));
-  const [recipient, setRecipient] = useState(saved.recipient);
+  // Keep edits local to their partner, including a round trip through another choice.
+  const [contacts, setContacts] = useState(() => ({
+    [saved.cui]: { senders: saved.senders.join("\n"), recipient: saved.recipient },
+  }));
+  const { senders, recipient } = contacts[cui] ?? { senders: "", recipient: "" };
   const [original] = useState(() => saved.partner ?? s.partners.find((p) => p.cui && p.cui === saved.cui));
   const [chosen, setChosen] = useState(original);
   const [adding, setAdding] = useState(false);
@@ -33,8 +36,6 @@ function AccountantForm({ s }: { s: State }) {
   const changed = cui !== saved.cui || senders !== saved.senders.join("\n") || recipient !== saved.recipient;
   const choose = (value: string, partner?: AccountantPartner) => {
     setCui(value); setChosen(partner);
-    setSenders(value === saved.cui ? saved.senders.join("\n") : "");
-    setRecipient(value === saved.cui ? saved.recipient : "");
   };
   return <>
     <Form className={`${surfaceStyle} p-5 sm:p-6`} onSubmit={(e) => e.preventDefault()} aria-label="Datele contabilului">
@@ -44,11 +45,11 @@ function AccountantForm({ s }: { s: State }) {
       {cui ? <>
         <Label htmlFor="accountant-recipient">E-mail pentru dosarul lunar (opțional)</Label>
         <Input id="accountant-recipient" type="email" value={recipient} maxLength={254} disabled={!admin}
-          onChange={(e) => setRecipient(e.target.value)} />
+          onChange={(e) => setContacts({ ...contacts, [cui]: { senders, recipient: e.target.value } })} />
         <Label htmlFor="accountant-senders">Adresele de la care primești ordine de plată (opțional)</Label>
         <p className={noteLeftStyle} id="accountant-senders-note">Scrie câte o adresă pe rând, cel mult 10.</p>
         <Textarea id="accountant-senders" value={senders} rows={2} maxLength={2550} disabled={!admin}
-          aria-describedby="accountant-senders-note" onChange={(e) => setSenders(e.target.value)} />
+          aria-describedby="accountant-senders-note" onChange={(e) => setContacts({ ...contacts, [cui]: { senders: e.target.value, recipient } })} />
       </> : null}
       {!admin ? <p className={noteLeftStyle}>Doar administratorii pot schimba datele contabilului.</p>
         : cui || saved.cui ? <Actions><Act action="accountant-save" body={{ cui, senders, recipient }} off={!changed}
@@ -73,7 +74,7 @@ function AccountantChoice({ s, value, original, selected, disabled, onChange }: 
 }) {
   const [q, setQ] = useState("");
   const read = useCallback((cursor: string, signal?: AbortSignal) => getBrowse(s.co, "parteneri", { f: "accountant", q, cursor }, signal), [s, q]);
-  const page = usePage(read, q ? 200 : 0);
+  const page = usePage(read, q ? 200 : 0, s.co, undefined, `${s.co}|${q}`, { keepPage: true });
   // an accountant invoices the firm: its suppliers come first
   const choices = [...new Map([original, selected, ...page.data].filter((p): p is AccountantPartner => !!p).map((p) => [p.cui, p])).values()]
     .sort((a, b) => Number(!!b.roles?.includes("supplier")) - Number(!!a.roles?.includes("supplier")));

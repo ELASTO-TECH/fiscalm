@@ -398,7 +398,7 @@ describe("Partener nou", () => {
       ? json({ ok: true, client: FOUND }) : json({ ok: true, id: "c9", state: s }) });
     await userEvent.click(await screen.findByRole("button", { name: "Adaugă un partener" }));
     const d = within(await screen.findByRole("dialog", { name: "Partener nou" }));
-    await userEvent.type(d.getByLabelText("CUI"), "RO 5009{Enter}");
+    await userEvent.type(d.getByLabelText("CUI"), "ro 5009{Enter}");
     const add = await d.findByRole("button", { name: "Adaugă furnizor" });
     expect(d.queryByRole("button", { name: "Adaugă client" })).toBeNull();
     await userEvent.click(add);
@@ -406,6 +406,20 @@ describe("Partener nou", () => {
     expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "RO5009" }, { co: "NORD", client: FOUND, role: "supplier" }]);
     await userEvent.click(screen.getByRole("button", { name: "Salvează datele contabilului" }));
     await waitFor(() => expect(api.posts()[2]?.body).toEqual({ co: "NORD", cui: "5009", senders: "", recipient: "" }));
+  });
+
+  it("does not navigate to a supplier after the save sheet closed", async () => {
+    at("?co=NORD&tab=parteneri&p=nou");
+    const save = deferred<Response>();
+    const api = renderApp({ onPost: ({ url }) => url.endsWith("/client-lookup") ? json({ ok: true, client: FOUND }) : save.promise });
+    const dialog = within(await screen.findByRole("dialog", { name: "Partener nou" }));
+    await userEvent.type(dialog.getByLabelText("CUI"), "5009{Enter}");
+    await userEvent.click(await dialog.findByRole("button", { name: "Adaugă furnizor" }));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => save.resolve(json({ ok: true, id: "c9", state: saved("supplier") })));
+    expect(window.location.search).toBe("?co=NORD&tab=parteneri");
+    expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "5009" }, { co: "NORD", client: FOUND, role: "supplier" }]);
   });
 
   it.each([["the CUI changes", false], ["the sheet closes", true]])("a press waiting for ANAF saves nothing when %s", async (_, close) => {

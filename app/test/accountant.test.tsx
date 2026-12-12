@@ -1,10 +1,10 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { renderSignedIn as render, answer, choose, choicesOf } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import App from "@/components/App";
 import { allowedInShadow } from "@/lib/api";
-import { at, fixture, json, server } from "./helpers";
+import { at, becomeVisible, fixture, json, server } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -89,11 +89,17 @@ it("restores saved addresses when returning to the saved partner", async () => {
   at("?co=NORD&tab=setari&sec=contabil");
   render(<App />);
   await choosePartner(other.cui!);
-  expect(screen.getByLabelText(/E-mail pentru dosarul lunar/)).toHaveValue("");
+  const recipient = screen.getByLabelText(/E-mail pentru dosarul lunar/);
+  expect(recipient).toHaveValue("");
+  await userEvent.type(recipient, "other@example.test");
   await choosePartner(first.cui!);
   expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toHaveValue("op@accountant.example");
   expect(screen.getByLabelText(/E-mail pentru dosarul lunar/)).toHaveValue("pack@accountant.example");
-  expect(screen.getByRole("button", { name: "Salvează datele contabilului" })).toBeDisabled();
+  const save = screen.getByRole("button", { name: "Salvează datele contabilului" });
+  expect(save).toBeDisabled();
+  await choosePartner(other.cui!);
+  expect(recipient).toHaveValue("other@example.test");
+  expect(save).toBeEnabled();
 });
 
 it("keeps edits after a refused save and displays the refusal", async () => {
@@ -140,6 +146,12 @@ it("pages and searches all accountant choices while retaining an off-page saved 
     await waitFor(async () => expect((await choicesOf(select)).some((o) => o.value === String(50000000 + i * 50))).toBe(true));
   }
   expect(screen.getByRole("button", { name: "Pagina următoare" })).toHaveFocus();
+  const reads = () => api.calls.filter(c => c.url.includes("api/browse"));
+  const before = reads().at(-1)!.url;
+  const seen = reads().length;
+  act(() => becomeVisible());
+  await waitFor(() => expect(reads().length).toBeGreaterThan(seen));
+  expect(reads().at(-1)!.url).toBe(before);
   await choosePartner("50000150");
   expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toHaveValue("");
   await userEvent.type(screen.getByLabelText("Caută partenerul"), "Partener 000");
