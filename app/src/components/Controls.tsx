@@ -307,10 +307,11 @@ export const statePillStyle: Record<string, string> = {
 };
 
 /** A page's sections (Cheltuieli: Facturi, Bonuri și chitanțe): underlined tabs over the page's filters. A filter (Toate, De
- * plătit) is a quiet tab: the current one is filled grey, in ink and medium weight (Contra's), so not by colour alone. */
-export const pageTabsStyle = "mt-4 flex gap-6 border-0 border-b border-solid border-line";
-export const pageTabStyle = "-mb-px inline-flex min-h-11 min-[1100px]:min-h-[42px] items-center border-0 border-b-2 border-solid border-transparent text-[13px] font-medium text-muted no-underline hover:text-ink aria-[current=page]:border-ink aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
-export const filterLinkStyle = "inline-flex min-h-11 min-[1100px]:min-h-[42px] items-center justify-center gap-2 rounded-control px-4 py-2 text-[13px] font-normal text-muted no-underline hover:text-ink aria-[current=page]:bg-selected aria-[current=page]:font-medium aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+ * plătit) uses a filled surface and a stronger weight for the current choice. */
+export const pageTabsStyle = "mt-2 flex gap-6 border-0 border-b border-solid border-line";
+export const pageTabStyle = "-mb-px inline-flex min-h-11 min-[1100px]:min-h-[42px] items-center border-0 border-b-2 border-solid border-transparent text-sm font-medium text-muted no-underline hover:text-ink aria-[current=page]:border-ink aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+export const filterBarStyle = `${surfaceStyle} flex w-full flex-wrap gap-0.5 p-0.5 sm:w-fit sm:max-w-full [&>*]:grow`;
+export const filterLinkStyle = "inline-flex min-h-11 min-[1100px]:min-h-[38px] items-center justify-center gap-1.5 rounded-field px-1.5 min-[375px]:px-2.5 sm:px-4 py-2 text-[13px] font-normal text-muted no-underline hover:bg-inset hover:text-ink aria-[current=page]:bg-selected aria-[current=page]:font-medium aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 /** A table of figures: header in muted text, rows ruled, numbers in `numCellStyle` cells. */
 export const dataTableStyle = "m-0 w-full border-collapse text-sm leading-relaxed [&_th]:px-2 [&_td]:px-2 [&_th:first-child]:pl-0 [&_td:first-child]:pl-0 [&_th:last-child]:pr-0 [&_td:last-child]:pr-0 [&_th]:py-2.5 [&_td]:py-2.5 [&_thead_th]:pt-0 [&_thead_th]:pb-2 [&_th]:align-top [&_td]:align-top [&_th]:text-left [&_thead_th]:text-[13px] [&_thead_th]:font-medium [&_thead_th]:text-muted [&_tbody_tr]:border-0 [&_tbody_tr]:border-t [&_tbody_tr]:border-solid [&_tbody_tr]:border-line";
 export const numCellStyle = "text-right! tabular-nums whitespace-nowrap";
@@ -515,10 +516,10 @@ export function SkeletonRows({ rows = 6, icon = true, quiet = false }: { rows?: 
 }
 
 // Native row parts also work around embedded edit/revoke controls, without a wrapping link.
-/** A list row: Contra's table row, 56px with its divider, 16px from the card's edges. */
-export const rowStyle = "flex min-h-14 min-w-0 items-center gap-3 px-4 py-2 text-[13px] no-underline";
-export const rowTextStyle = "min-w-0 flex-1 [&_b]:block [&_b]:whitespace-normal [&_b]:break-words [&_b]:font-normal [&_small]:block [&_small]:text-xs [&_small]:leading-relaxed";
-export const rowIconStyle = "grid size-8 shrink-0 place-items-center rounded-control [&_svg]:size-4";
+/** A list row and its placeholder keep the same minimum height. */
+export const rowStyle = "flex min-h-14 min-w-0 items-center gap-2.5 px-3 py-2.5 text-sm no-underline sm:gap-3 sm:px-4 min-[1100px]:py-2";
+export const rowTextStyle = "min-w-0 flex-1 [&_b]:block [&_b]:whitespace-normal [&_b]:break-words [&_b]:font-medium [&_small]:block [&_small]:text-[13px] [&_small]:leading-5";
+export const rowIconStyle = "grid size-8 shrink-0 place-items-center rounded-field [&_svg]:size-[18px]";
 /** A Setări page (Firme, Integrări, Acces…): the overview's width, so moving between them keeps the column; a note
  * before a card or after one keeps its distance from it. */
 export const settingsPageStyle = `mx-auto w-full max-[1099px]:max-w-[880px] min-w-0 ${formTypography} [&_p]:mx-0 [&>p:not(:last-child)]:mb-4 [&_section>p:not(:last-child)]:mb-3 [&>div+p]:mt-3 [&>section+p]:mt-3`;

@@ -1,6 +1,6 @@
 "use client";
-import { Button, Input, Select, Skeleton, SkeletonRows } from "./Controls";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button, Input, Select, Skeleton, SkeletonRows, filterBarStyle } from "./Controls";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Page } from "@/lib/types";
 import { cap, integer, luna } from "@/lib/format";
 import { I } from "./ui";
@@ -102,7 +102,7 @@ export function PageButtons({ total, index, loading = false, hasNext, previous, 
   total: number; index: number; loading?: boolean; label?: string; hasNext: boolean; previous: () => void; next: () => void;
 }) {
   if (total <= 50) return null;
-  return <nav className="@container flex flex-wrap items-center justify-between gap-2 p-3" aria-label={label} aria-busy={loading}>
+  return <nav className="@container flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2" aria-label={label} aria-busy={loading}>
     <Button type="button" className="btn g" aria-disabled={loading || index === 0} onClick={previous}>
       <I n="arrow-left" /><span className="sr-only @lg:not-sr-only">Pagina anterioară</span>
     </Button>
@@ -124,31 +124,40 @@ export function PageNav({ page, label, rows = 6 }: { page: ReturnType<typeof use
   </div>;
 }
 
-export const listCountStyle = "m-0 flex min-h-[50px] items-center border-0 border-b border-solid border-line px-4 text-[13px] text-muted";
-/** A list's count over its rows ("15 cheltuieli"), its line held by a shape while the first page is read. */
+export const listToolsStyle = "my-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2";
+/** The fields move below the filters as one group when their column narrows. */
+export const listFieldsStyle = (month: boolean) => `@container flex min-w-0 grow flex-wrap items-center gap-2 ${month ? "basis-[620px]" : "basis-80"}`;
+export const listMonthStyle = "grow basis-40 @min-[620px]:w-52 @min-[620px]:flex-none @max-[620px]:[&_button]:px-2.5";
+export const listSearchStyle = "min-w-0 flex-1 @max-[620px]:order-last @max-[620px]:basis-full";
+export const listCountStyle = "m-0 ml-auto shrink-0 text-[13px] text-muted tabular-nums";
+/** The count stays beside the filters while the results change. */
 export function ListCount({ page, text }: { page: ReturnType<typeof usePage>; text: string }) {
   if (page.total) return <p className={listCountStyle}>{text}</p>;
   return page.loading && !page.refreshing ? <p className={listCountStyle} aria-hidden="true"><Skeleton className="h-3.5 w-24" /></p> : null;
 }
 
-export function ListTools({ month, months, range, onMonth, monthLabel = "Luna", query, onQuery, label }: {
-  month?: string; months?: string[]; range?: string; onMonth?: (month: string) => void; monthLabel?: string;
-  query: string; onQuery: (query: string) => void; label: string;
+export function ListTools({ filters, month, months, range, onMonth, monthLabel = "Luna", query, onQuery, label, count }: {
+  filters: ReactNode; month?: string; months?: string[]; range?: string; onMonth?: (month: string) => void; monthLabel?: string;
+  query: string; onQuery: (query: string) => void; label: string; count?: ReactNode;
 }) {
   return (
-    <div className="mb-4 flex min-w-0 flex-col gap-2 sm:flex-row">
-      {onMonth ? (
-        <Select className={range ? "sm:w-64 sm:shrink-0" : "sm:w-52 sm:shrink-0"} aria-label={monthLabel} value={range ? "range" : month} onChange={(e) => onMonth(e.target.value)}>
-          <option value="">Toate lunile</option>
-          {range ? <option value="range">{range}</option> : null}
-          {months?.map((m) => <option key={m} value={m}>{cap(luna(m))}</option>)}
-        </Select>
-      ) : null}
-      <label className="relative block min-w-0 flex-1 [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:top-1/2 [&>svg]:left-4 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted">
-        <I n="magnifying-glass" />
-        <Input className="rounded-full! pl-10" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={label}
-          aria-label={label} autoComplete="off" enterKeyHint="search" />
-      </label>
+    <div className={listToolsStyle}>
+      <nav className={filterBarStyle} aria-label="Filtru">{filters}</nav>
+      <div className={listFieldsStyle(!!onMonth)}>
+        {onMonth ? (
+          <Select className={range ? "grow basis-52 @min-[620px]:w-60 @min-[620px]:flex-none" : listMonthStyle} aria-label={monthLabel} value={range ? "range" : month} onChange={(e) => onMonth(e.target.value)}>
+            <option value="">Toate lunile</option>
+            {range ? <option value="range">{range}</option> : null}
+            {months?.map((m) => <option key={m} value={m}>{cap(luna(m))}</option>)}
+          </Select>
+        ) : null}
+        <label className={`${listSearchStyle} relative block [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:top-1/2 [&>svg]:left-4 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted`}>
+          <I n="magnifying-glass" />
+          <Input className="rounded-full! pl-10 max-[1100px]:placeholder:text-sm" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={label}
+            aria-label={label} autoComplete="off" enterKeyHint="search" />
+        </label>
+        {count}
+      </div>
     </div>
   );
 }

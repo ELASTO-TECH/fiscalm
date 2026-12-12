@@ -102,20 +102,20 @@ export function L({ to, at, className, children, label, onGo, current, ref }: {
 /** In a list marked `.tbl` (TableList), from 1100px a row lays its parts out as Contra's table columns: icon, name, state,
  * number, amount. The name and state spans, and the amount's, give their parts to the row's grid, each in its column. */
 /** The same columns, for the list's header row (keep both strings equal: Tailwind reads them literally). */
-export const tableColumns = "min-[1100px]:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.7fr)_minmax(0,0.8fr)_minmax(0,0.8fr)]";
-const tableRowStyle = "min-[1100px]:in-[.tbl]:grid min-[1100px]:in-[.tbl]:gap-x-4 min-[1100px]:in-[.tbl]:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.7fr)_minmax(0,0.8fr)_minmax(0,0.8fr)]";
-const tableCells = "min-[1100px]:in-[.tbl]:contents min-[1100px]:in-[.tbl]:[&>*]:self-center min-[1100px]:in-[.tbl]:[&>small]:mt-0 min-[1100px]:in-[.tbl]:[&>small]:text-[13px]";
+const tableColumns = "min-[1100px]:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.7fr)_minmax(0,0.8fr)_minmax(0,0.8fr)]";
+export const tableHeaderStyle = `hidden min-h-[42px] items-center gap-x-3 rounded-t-panel border-b border-line bg-inset/60 px-4 text-[13px] font-medium text-muted min-[1100px]:grid ${tableColumns}`;
+const tableRowStyle = "min-[1100px]:in-[.tbl]:grid min-[1100px]:in-[.tbl]:grid-cols-[32px_minmax(0,1.3fr)_minmax(0,1.7fr)_minmax(0,0.8fr)_minmax(0,0.8fr)]";
+const tableCells = "min-[1100px]:in-[.tbl]:contents min-[1100px]:in-[.tbl]:[&>*]:self-center min-[1100px]:in-[.tbl]:[&>small]:mt-0";
 
 const SIGN_CLS: Record<Sign, string> = { "=": "eq", "≈": "approx", "≠": "ne" };
 
-/** A row's tile behind its icon or sign. Only what needs a person (late, refused, soon due, approximate) is tinted in its
- * state's colour; what is fine, informative or money in and out keeps a grey tile with the colour in the glyph alone.
+/** A row's tile behind its icon or sign. Tint only what needs attention and the two directions of money.
  * test/contrast.test.ts checks each glyph against its tile in both schemes. */
 export const ROW_TINT: Record<string, string> = {
   eq: "bg-muted/12 text-ok", ok: "bg-muted/12 text-ok",
   approx: "bg-wait/16 text-wait", soon: "bg-wait/16 text-wait",
   ne: "bg-danger/16 text-danger", late: "bg-danger/16 text-danger",
-  info: "bg-muted/12 text-info", in: "bg-muted/12 text-money-in", out: "bg-muted/12 text-money-out",
+  info: "bg-muted/12 text-info", in: "bg-money-in/10 text-money-in", out: "bg-money-out/10 text-money-out",
   /** Something without a state (an invoice from history): quieter than any row that still asks for something. */
   quiet: "bg-muted/12 text-muted",
 };
@@ -151,9 +151,9 @@ export function Row({ icon, title, sub = "", subcls = "", val = "", vsub = "", t
         ) : null}
       </span>
       {val ? (
-        <span className={`v max-w-[45%] text-right font-medium tabular-nums [overflow-wrap:anywhere] ${tableCells} ${val.startsWith("+") ? "text-money-in" : ""}`}>
+        <span className={`v max-w-[45%] text-right font-semibold tabular-nums [overflow-wrap:anywhere] ${tableCells} ${val.startsWith("+") ? "text-money-in" : ""}`}>
           <span className="min-[1100px]:in-[.tbl]:col-start-5 min-[1100px]:in-[.tbl]:row-start-1">{val}</span>
-          {vsub ? <small className="mt-0.5 block text-xs font-normal text-muted min-w-0 [overflow-wrap:anywhere] min-[1100px]:in-[.tbl]:col-start-4 min-[1100px]:in-[.tbl]:row-start-1 min-[1100px]:in-[.tbl]:text-left">{vsub}</small> : null}
+          {vsub ? <small className="mt-0.5 block text-xs font-normal text-muted min-w-0 [overflow-wrap:anywhere] min-[1100px]:text-[13px] min-[1100px]:in-[.tbl]:col-start-4 min-[1100px]:in-[.tbl]:row-start-1 min-[1100px]:in-[.tbl]:text-left">{vsub}</small> : null}
         </span>
       ) : null}
       {chevron && <span className="flex shrink-0 text-muted [&_svg]:size-4"><I n="caret-right" /></span>}
@@ -228,15 +228,15 @@ export function Task({ icon, title, body, late, co, children }: {
   icon: string; title: string; body: string; late?: boolean; co?: string; children?: ReactNode;
 }) {
   return (
-    <div ref={rowRef} className="task flex min-w-0 flex-col items-stretch gap-4 border-0 border-b border-solid border-line py-4 lg:flex-row lg:items-center">
+    <div ref={rowRef} className="task flex min-w-0 flex-col items-stretch gap-2.5 py-3.5 wrap-anywhere md:flex-row md:items-center md:gap-4 md:py-4">
       <div className="h flex min-w-0 flex-1 items-start gap-3">
-        <span className={`ic grid size-8 shrink-0 place-items-center rounded-control [&_svg]:size-4 ${late ? `late ${ROW_TINT.late}` : ICON_TINT}`}><I n={icon} /></span>
+        <span className={`ic grid size-8 shrink-0 place-items-center rounded-full [&_svg]:size-[18px] ${late ? `late ${ROW_TINT.late}` : ICON_TINT}`}><I n={icon} /></span>
         <div className="min-w-0">
           <b className="block text-sm font-medium">{title}</b>
-          <p className="mt-1 mb-0 text-sm leading-relaxed text-muted">{co ? `${co}. ${body}` : body}</p>
+          <p className="mt-0.5 mb-0 text-[13px] leading-5 text-muted">{co ? `${co}. ${body}` : body}</p>
         </div>
       </div>
-      {children ? <div className="btns m-0 flex flex-wrap justify-start gap-2 lg:max-w-[48%] lg:justify-end"><Reasons className="lg:text-right">{children}</Reasons></div> : null}
+      {children ? <div className="btns m-0 flex min-w-0 flex-wrap justify-start gap-2 min-[375px]:pl-11 md:max-w-[48%] md:justify-end md:pl-0"><Reasons className="md:text-right">{children}</Reasons></div> : null}
     </div>
   );
 }

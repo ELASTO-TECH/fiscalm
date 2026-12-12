@@ -54,7 +54,7 @@ export function PartnerRow({ p, tag }: { p: Partner; tag?: string }) {
 }
 
 /** Facturi › Parteneri: everyone, those with a balance, those with overdue invoices; search by name or CUI. */
-export function PartnerList() {
+export function PartnerList({ filters }: { filters: ReactNode }) {
   const { view, route } = useApp();
   const [query, setQuery] = useState("");
   const ss = parts(view);
@@ -62,7 +62,7 @@ export function PartnerList() {
   const page = usePage(read, query ? 200 : 0, `${view.co}|${route.f}|${query}`);
   return (
     <>
-      <ListTools query={query} onQuery={setQuery} label="Caută partener sau CUI" />
+      <ListTools filters={filters} query={query} onQuery={setQuery} label="Caută partener sau CUI" />
       <Panel padded={false} aria-busy={page.loading}>
         <PageNav page={page} />
         {page.data.map((p) => {

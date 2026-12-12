@@ -155,9 +155,26 @@ function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per
       {through === null ? <p className={remark}>Niciun extras încă.</p>
         : through < p.to ? <p className={remark}>{`Tranzacții până pe ${dm(through, today)}.`}</p> : null}
       {through !== null && none.length ? <p className={remark}>{`Fără tranzacții în această perioadă: ${none.map(coName).join(", ")}.`}</p> : null}
-      {d.to_explain ? <p className={remark}><L to={{ tab: "tranzactii" }}>{cap(nOf(d.to_explain, "o tranzacție de explicat", "tranzacții de explicat"))}</L></p> : null}
+      {d.to_explain ? <Unexplained count={d.to_explain} firms={all ? ss : []} /> : null}
     </Card>
   );
+}
+
+/** Tranzacții can only open one firm. Keep the aggregate, then link each firm to its own queue. */
+function Unexplained({ count, firms }: { count: number; firms: State[] }) {
+  const label = (n: number) => nOf(n, "o tranzacție de explicat", "tranzacții de explicat");
+  if (!firms.length) return <p className={remark}><L to={{ tab: "tranzactii" }}>{cap(label(count))}</L></p>;
+  return <div className={remark}>
+    {cap(label(count))}
+    <div className="mt-1 flex flex-wrap gap-1.5">
+      {firms.filter((s) => s.dashboard.to_explain).map((s) => (
+        <L key={s.co} to={{ co: s.co, tab: "tranzactii" }} label={`${coName(s)}, ${label(s.dashboard.to_explain)}`}
+          className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-field bg-inset px-3 wrap-anywhere no-underline hover:bg-selected min-[1100px]:min-h-9">
+          {coName(s)} <span className="font-normal text-muted">{s.dashboard.to_explain}</span>
+        </L>
+      ))}
+    </div>
+  </div>;
 }
 
 /** The shared subgrid keeps titles, amounts and details aligned across each pair,

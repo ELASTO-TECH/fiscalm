@@ -2,7 +2,7 @@
 import { ExpenseUploadButton } from "./ExpenseUpload";
 import { Panel, filterLinkStyle, pageTabStyle, pageTabsStyle } from "./Controls";
 // Cheltuieli (received invoices, and receipts), Vânzări (issued invoices) and Parteneri, for one company or all of them.
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase, UNREAD } from "@/lib/format";
 import type { Route, Tab } from "@/lib/nav";
 import { isAll, parts, type BrowsePurchase, type CardInvoice, type HistoryInvoice, type Invoice, type Issued } from "@/lib/types";
@@ -16,7 +16,7 @@ import { DraftList } from "./Invoicing";
 import { spvProblem, spvTestLabel } from "./Issued";
 import { NewInvoice } from "./Tabs";
 import { Company } from "./context";
-import { Empty, I, L, Row, Title, tableColumns } from "./ui";
+import { Empty, I, L, Row, Title, tableHeaderStyle } from "./ui";
 
 type Page = Extract<Tab, "cheltuieli" | "vanzari" | "parteneri"> | "bonuri";
 const FILTERS: Record<Page, [Route["f"], string][]> = {
@@ -26,7 +26,7 @@ const FILTERS: Record<Page, [Route["f"], string][]> = {
   parteneri: [["", "Toți"], ["open", "Cu sold"], ["late", "Cu restanțe"]],
 };
 const TITLE = { cheltuieli: "Cheltuieli", vanzari: "Vânzări", parteneri: "Parteneri" };
-/** A list's count over its table (Contra's "2 invoices"), and its columns from 1100px (ui.tsx tableColumns). */
+/** What the list counts beside its month and search controls. */
 const COUNTED: Record<Exclude<Page, "parteneri">, [string, string]> = {
   vanzari: ["o factură", "facturi"], cheltuieli: ["o cheltuială", "cheltuieli"], bonuri: ["un document", "documente"],
 };
@@ -118,9 +118,12 @@ export function Facturi() {
   const { route, view } = useApp();
   const tab = route.tab as keyof typeof TITLE;
   const page: Page = tab === "cheltuieli" && route.side === "bonuri" ? "bonuri" : tab;
+  const filters = FILTERS[page].map(([f, label]) => (
+    <L key={f} to={{ tab, side: route.side, f }} className={filterLinkStyle} current={route.f === f}>{label}</L>
+  ));
   return (
     <div className="min-w-0 max-w-none">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 max-[350px]:[&>button]:max-w-1/2 max-[350px]:[&>button]:text-balance max-[380px]:[&>button]:px-2.5">
         <Title className="mb-0!">{TITLE[tab]}</Title>
         {tab === "cheltuieli" ? <ExpenseUploadButton /> : tab === "parteneri" ? <NewPartnerButton />
           : isAll(view) ? null : <NewInvoice className="btn primary"><I n="plus" />Factură nouă</NewInvoice>}
@@ -132,17 +135,12 @@ export function Facturi() {
           ))}
         </nav>
       ) : null}
-      <nav className="my-4 flex flex-wrap gap-1" aria-label="Filtru">
-        {FILTERS[page].map(([f, label]) => (
-          <L key={f} to={{ tab, side: route.side, f }} className={filterLinkStyle} current={route.f === f}>{label}</L>
-        ))}
-      </nav>
-      {page === "parteneri" ? <PartnerList /> : <InvoiceList key={`${view.co}|${page}`} screen={page} />}
+      {page === "parteneri" ? <PartnerList filters={filters} /> : <InvoiceList key={`${view.co}|${page}`} screen={page} filters={filters} />}
     </div>
   );
 }
 
-function InvoiceList({ screen }: { screen: Exclude<Page, "parteneri"> }) {
+function InvoiceList({ screen, filters }: { screen: Exclude<Page, "parteneri">; filters: ReactNode }) {
   const { view, route } = useApp();
   const [month, setMonth] = useState("");
   const [query, setQuery] = useState("");
@@ -152,14 +150,22 @@ function InvoiceList({ screen }: { screen: Exclude<Page, "parteneri"> }) {
   // De plătit and Restante of one firm: each invoice can be chosen, to mark paid or put in the payment file.
   const sel = usePicked(`${view.co}|${route.f}`, page.data.flatMap((r) => "invoice" in r && r.invoice ? [r.invoice] : []));
   const pick = screen === "cheltuieli" && !tag && (route.f === "open" || route.f === "late") ? sel : undefined;
+  const table = useRef<HTMLDivElement>(null);
+  const cancel = () => {
+    // The search or page may hide every checked box.
+    const target = table.current?.querySelector<HTMLInputElement>("input:checked:enabled") ?? table.current;
+    sel.clear();
+    target?.focus();
+  };
   return <>
     {screen === "vanzari" && !tag ? <Company s={ss[0]}><DraftList /></Company> : null}
-    <ListTools month={month} months={page.months} onMonth={setMonth} monthLabel="Luna emiterii"
-      query={query} onQuery={setQuery} label="Caută firmă sau număr" />
-    {pick ? <PickedBar key={pick.place} sel={pick} /> : null}
-    <Panel padded={false} aria-busy={page.loading} className={`card tbl rounded-panel! ${pick?.list.length ? "mb-24" : ""}`}>
-      <ListCount page={page} text={cap(nOf(page.total, ...COUNTED[screen]))} />
-      {(page.total || page.loading) && !pick ? <div className={`hidden min-h-[42px] items-center gap-x-4 border-0 border-b border-solid border-line px-4 text-[13px] text-muted min-[1100px]:grid ${tableColumns}`} aria-hidden="true">
+    <ListTools filters={filters} month={month} months={page.months} onMonth={setMonth} monthLabel="Luna emiterii"
+      query={query} onQuery={setQuery} label="Caută firmă sau număr"
+      count={<ListCount page={page} text={cap(nOf(page.total, ...COUNTED[screen]))} />} />
+    {pick ? <PickedBar key={pick.place} sel={pick} onCancel={cancel} /> : null}
+    <Panel ref={table} tabIndex={pick ? -1 : undefined} padded={false} aria-busy={page.loading}
+      className={`card tbl rounded-panel! ${pick?.list.length ? "mb-36! [&_:is(a,input,button)]:scroll-mb-36" : ""}`}>
+      {page.total || page.loading ? <div className={`${tableHeaderStyle} ${pick ? "pl-[52px]!" : ""}`} aria-hidden="true">
         <span />{columnsOf(screen, tag).map((c, i) => <span key={c} className={i === 3 ? "text-right" : ""}>{c}</span>)}
       </div> : null}
       <PageNav page={page} />

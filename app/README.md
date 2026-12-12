@@ -76,7 +76,7 @@ secondary, quiet and danger; `Input`, `Select`, `Textarea`, `Label`, `Form`, `Ac
 banners, back links, page tabs, filters, rows and detail lists) and `ui.tsx` (`Row`, `Task`, `Empty`, `Title`, the state
 tints). Use them instead of new utility strings or CSS rules.
 
-- Use 13px/20px for controls and table headers, 14px for navigation and 15px/23px in forms and Setări.
+- Use 13px/20px for controls, table headers and row details, 14px for navigation and row titles, and 15px/23px in forms and Setări.
   Page titles are 26px on phones and 30px on desktop. Use tabular figures to align amounts in lists and tables.
   The desktop navigation is 248px wide. Buttons and navigation rows are 38px tall, fields and tabs 42px.
 - One surface: `bg-surface`, a 1px `border-line`, no card shadow. Radii as tokens: `rounded-badge` 3px, `rounded-control`
@@ -88,7 +88,7 @@ tints). Use them instead of new utility strings or CSS rules.
   teal, which only the mark and the current navigation item's icon carry (never buttons, cards or the hero).
 - States (`ok` done, `wait` on its way, `danger` late or refused, `info` only informative) as text or a small glyph; only
   what needs a person (late, refused, due soon) gets a light tint, never a solid block. Money in and out have their own hues
-  (`money-in`, `money-out`) on amounts and arrows; `--co` marks only the company.
+  (`money-in`, `money-out`) on amounts and lightly tinted arrow tiles. Only the company uses `--co`.
 - Pair De plătit and De încasat on the dark `hero` surface. Keep their due dates and overdue amounts directly below.
   On phones, urgent tasks follow this pair. Wider screens place tasks beside it.
 - Motion only shows where something comes from (`motion`, `fadeOut` in `Controls.tsx`, tokens in `globals.css`): a phone's
@@ -102,8 +102,9 @@ tints). Use them instead of new utility strings or CSS rules.
 - Loading has three states: unknown, loaded, failed. Unknown shows shapes (`Skeleton`, `SkeletonRows`, `SheetSkeleton`,
   the app's `ShellSkeleton`) as tall as the content, never an empty state, a sign-in, an account action or another firm's
   data; a list read again for the same question (`usePage` `query`) keeps its rows. Under reduced motion they don't pulse.
-- Page sections are underlined tabs (`pageTabStyle`); filters are quiet tabs, the current one filled with `selected`, in ink
-  and medium weight (`filterLinkStyle`).
+- Underline page tabs (`pageTabStyle`). Group filters in `filterBarStyle` and mark the active one with a `selected`
+  background and medium weight (`filterLinkStyle`). Keep the count beside the month or search field.
+  On phones, the invoice selection bar shows the count and totals above the actions.
 - Buttons go in `Actions`, one group per set of choices (never two groups stacked). On a phone a group is one column of
   full-width buttons; from 640px a row of content-width buttons from the content's left edge. Narrow surfaces (the sign-in
   card, the upload link page, sheets up to 480px) wrap their content in `ActionColumn`: one full-width column at every
