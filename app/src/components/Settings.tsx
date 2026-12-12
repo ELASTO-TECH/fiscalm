@@ -196,6 +196,8 @@ export function Integrari() {
       {data && <div className="grid gap-x-3 gap-y-2 md:grid-cols-2">
         {groups?.map(({ kind: k, items }) => {
           const empty = !items.length;
+          const restricted = k.key === "ai" && data.can_manage_ai === false;
+          if (empty && restricted) return null;
           const warnings = k.key === "anaf" ? anafWarnings(data.coverage, data.items, view.companies) : [];
           const icon = KIND_ICON[k.key] ?? "plugs";
           return (
@@ -203,7 +205,7 @@ export function Integrari() {
               <div className={empty ? rowStyle : sectionHeadingStyle}>
                 {empty && <span className={`${rowIconStyle} ${ICON_TINT}`}><I n={icon} /></span>}
                 <h2 id={`k-${k.key}`} className={empty ? "m-0 min-w-0 flex-1 text-sm! leading-5! [overflow-wrap:anywhere]" : undefined}>{k.label}</h2>
-                {(!k.single || empty) && (k.key !== "ai" || data.can_manage_ai !== false)
+                {(!k.single || empty) && !restricted
                   ? <L to={{ int: `new:${k.key}` }} label={`Adaugă: ${k.label}`} className="btn g !text-ink">
                     {k.key === "mail" && !empty ? "Adaugă încă o adresă" : "Adaugă"}</L> : null}
               </div>
@@ -233,33 +235,40 @@ export function IntegrationSheet({ id, onClose }: { id: string; onClose: () => v
   const adding = id.startsWith("new:");
   const item = adding ? data?.items.find((i) => i.kind === "openbanking" && id === `new:${i.kind}`) : data?.items.find((i) => i.id === id);
   const kind = data?.kinds.find((k) => k.key === (adding ? id.slice(4) : item?.kind));
+  // Each sheet owns its read. The page's retry is inert while the form is open.
+  const loadError = failed ? <div className={bannerStyle} role="alert">
+    <b>{kind ? "Datele nu s-au actualizat. Reîncearcă înainte să salvezi."
+      : "Integrările nu au putut fi încărcate."}</b>
+    <Button type="button" variant="secondary" onClick={(e) => {
+      e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
+      reload();
+    }}>Reîncearcă</Button>
+  </div> : null;
   if (!kind || (!adding && !item)) return (
     <Sheet onClose={onClose} label="Integrare">
       <CloseX onClose={onClose} />
       <h2>Integrare</h2>
-      {failed ? <div className={bannerStyle} role="alert">
-        <b>Integrările nu au putut fi încărcate.</b>
-        <Button type="button" variant="secondary" onClick={(e) => { e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus(); reload(); }}>Reîncearcă</Button>
-      </div> : fresh ? <p className={noteLeftStyle} role="status">{adding ? "Acest tip de integrare nu este disponibil." : "Integrarea nu mai este disponibilă."}</p> : <Loading />}
+      {loadError ?? (fresh ? <p className={noteLeftStyle} role="status">{adding ? "Acest tip de integrare nu este disponibil." : "Integrarea nu mai este disponibilă."}</p> : <Loading />)}
     </Sheet>
   );
-  if (kind.key === "openbanking") return <OpenBankingSetup item={item} fresh={fresh} onClose={onClose} known={kind.fields.find((f) => f.key === "return_url")?.default} />;
+  // Replace drafts and verification results only when the saved settings change.
+  const key = item ? JSON.stringify([id, item.id, item.name, item.config, item.secrets, item.enabled, item.firm_scope]) : id;
+  if (kind.key === "openbanking") return <OpenBankingSetup key={key} item={item} fresh={fresh} loadError={loadError} onClose={onClose}
+    known={kind.fields.find((f) => f.key === "return_url")?.default} />;
 
   if (kind.key === "ai" && data?.can_manage_ai === false) return <Sheet onClose={onClose} label="Serviciu AI">
     <CloseX onClose={onClose} /><SheetHead title="Serviciu AI" /><p>Administratorul instalării configurează serviciul AI.</p>
     {item ? <p>{AI_CHOICES[item.config.provider]}</p> : null}
   </Sheet>;
-  // Keyed by what the server holds, not by when it changed (a timestamp has one-second steps): any change resets it.
-  const version = item ? JSON.stringify([item.name, item.config, item.secrets, item.enabled, item.firm_scope]) : "";
-  if (kind.key === "mail") return <MailSheet key={`${id}:${version}`} item={item} fresh={fresh} onClose={onClose}
-    actions={item ? <ItemActions kind={kind} item={item} /> : null} />;
+  if (kind.key === "mail") return <MailSheet key={key} item={item} fresh={fresh} loadError={loadError} onClose={onClose}
+    actions={item ? <ItemActions kind={kind} item={item} fresh={fresh} /> : null} />;
   const others = data?.items.filter((i) => i.kind === kind.key).length ?? 0;
-  return <IntegrationForm key={`${id}:${version}`} kind={kind} item={item} others={others} onClose={onClose} fresh={fresh}
-    failed={failed} reload={reload} />;
+  return <IntegrationForm key={key} kind={kind} item={item} others={others} onClose={onClose} fresh={fresh}
+    loadError={loadError} reload={reload} />;
 }
 
-function IntegrationForm({ kind, item, others, onClose, fresh, failed, reload }: {
-  kind: IntegrationKind; item?: Integration; others: number; onClose: () => void; fresh: boolean; failed: boolean; reload: () => void;
+function IntegrationForm({ kind, item, others, onClose, fresh, loadError, reload }: {
+  kind: IntegrationKind; item?: Integration; others: number; onClose: () => void; fresh: boolean; loadError: ReactNode; reload: () => void;
 }) {
   const { run, busy, view, route } = useApp();
   const company = useCompany();
@@ -318,27 +327,22 @@ function IntegrationForm({ kind, item, others, onClose, fresh, failed, reload }:
     <Sheet onClose={onClose} label={item ? item.name : `Adaugă: ${kind.label}`}>
       <CloseX onClose={onClose} />
       <SheetHead title={item ? item.name : kind.label} sub={item && item.name !== kind.label ? <span className="font-normal text-muted">{kind.label}</span> : undefined} />
-      {failed ? (
-        <div className={bannerStyle} role="alert">
-          <b>Integrarea nu a putut fi citită din nou. Salvează după ce se încarcă datele noi.</b>
-          <Button type="button" variant="secondary" onClick={reload}>Reîncearcă</Button>
-        </div>
-      ) : null}
+      {loadError}
       {kind.key !== "anaf" ? form : item ? <AnafConnect item={item}>{form}</AnafConnect> : <><AnafSetupGuide /><AnafRedirectField r={kind.connect} />{form}</>}
-      {item ? <ItemActions kind={kind} item={item} /> : null}
+      {item ? <ItemActions kind={kind} item={item} fresh={fresh} /> : null}
     </Sheet>
   );
 }
 
 /** A saved integration's own buttons: make it the default, switch it off or on, remove it. */
-function ItemActions({ kind, item }: { kind: IntegrationKind; item: Integration }) {
+function ItemActions({ kind, item, fresh }: { kind: IntegrationKind; item: Integration; fresh: boolean }) {
   return (
     <Actions>
       {!kind.single && kind.key !== "anaf" && !item.default && item.enabled
-        ? <Act action="integration-default" body={{ id: item.id }} label="Setează ca implicită" cls="btn g" /> : null}
-      <Act action="integration-enable" body={{ id: item.id, on: item.enabled ? "0" : "1" }}
+        ? <Act off={!fresh} action="integration-default" body={{ id: item.id }} label="Setează ca implicită" cls="btn g" /> : null}
+      <Act off={!fresh} action="integration-enable" body={{ id: item.id, on: item.enabled ? "0" : "1" }}
         label={item.enabled ? "Oprește" : "Pornește"} cls="btn g" />
-      <Act action="integration-remove" body={{ id: item.id }} label="Șterge" cls="btn g"
+      <Act off={!fresh} action="integration-remove" body={{ id: item.id }} label="Șterge" cls="btn g"
         confirm={{ text: `Ștergi integrarea ${item.name}? Cheile ei se șterg de pe server.`, yes: "Șterge integrarea", danger: true }} />
     </Actions>
   );

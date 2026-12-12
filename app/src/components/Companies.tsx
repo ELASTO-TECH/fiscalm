@@ -285,7 +285,7 @@ export function EditCompany({ c, config, reload, onDone, only }: {
     {accounts}
     {c.has_ron_account === false ? <BankAccountForm c={c} busy={busy} send={send} title="Contul din care pleacă plățile" /> : null}
   </>;
-  const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} reload={reload} /></div> : null;
+  const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} reload={reload} titled={!!only} /></div> : null;
   if (only) return <div>{only === "conn" ? bank : history}</div>;
   // The Acasă links replace the editor. Jump within this firm's open form so drafts survive.
   const shortcut = (section: keyof typeof sectionTitle, autoFocus: boolean) => (
@@ -599,7 +599,7 @@ const ddmmyyyy = (iso: string) => iso.split("-").reverse().join(".");
 /** "Importă facturi": the e-Factura invoices of the program used before fiscalm (one XML or a ZIP, also SPV's), sent
  * as they are; the engine reads them, refuses another firm's, and keeps those dated before the start date as history.
  * The start date is asked until the first import, then it is the firm's and only shown. */
-export function HistoryImport({ c, history, reload }: { c: CompanyEntry; history: CompanyHistory; reload: () => void }) {
+export function HistoryImport({ c, history, reload, titled = false }: { c: CompanyEntry; history: CompanyHistory; reload: () => void; titled?: boolean }) {
   const { busy, run, view } = useApp();
   const input = useRef<HTMLInputElement>(null);
   const today = view.today;
@@ -618,7 +618,7 @@ export function HistoryImport({ c, history, reload }: { c: CompanyEntry; history
   const kept = history.issued + history.received;
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`hist-${c.key}`}>
-      <h3 className={`${partHeading} scroll-mt-4`} id={`hist-${c.key}`} tabIndex={-1}>Facturi din alt program</h3>
+      <h3 className={`${partHeading} scroll-mt-4 ${titled ? "sr-only" : ""}`} id={`hist-${c.key}`} tabIndex={-1}>{sectionTitle.hist}</h3>
       <p className={noteLeftStyle} id={`hist-${c.key}-note`}>
         O singură arhivă ZIP cu facturile emise și primite, ca PDF sau XML. Formatul se recunoaște din conținut.
         PDF-urile rămân în istoric, indiferent de dată.

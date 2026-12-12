@@ -297,7 +297,7 @@ describe("Firme", () => {
     await userEvent.click(banks);
     expect(p.getByRole("heading", { name: "Bănci și conturi" })).toHaveFocus();
     await userEvent.click(p.getByRole("button", { name: "Facturi anterioare" }));
-    expect(p.getByRole("heading", { name: "Facturi din alt program" })).toHaveFocus();
+    expect(p.getByRole("heading", { name: "Facturi anterioare" })).toHaveFocus();
     expect(p.getByLabelText("Nume în aplicație")).toHaveValue("STUDIO9 edit");
     expect(window.location.search + window.location.hash).toBe("?co=NORD&tab=setari&sec=firme");
     expect(api.posts().some((c) => c.url.endsWith("company-update"))).toBe(false);
@@ -476,7 +476,7 @@ describe("Firme", () => {
     const done = "Facturile au fost importate: 21 de facturi în istoric, o factură urmărită de la data de început.";
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => json({ ok: true, message: done, next: null, done: {}, state: null }) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
-    const section = within(p.getByRole("region", { name: "Facturi din alt program" }));
+    const section = within(p.getByRole("region", { name: "Facturi anterioare" }));
     const button = section.getByRole("button", { name: "Importă facturi" });
     const date = section.getByLabelText("Data de început"); // the month of the oldest statement, else 1 January
     expect((date as HTMLInputElement).value).toBe(first ? proposed : `${fixture().today.slice(0, 4)}${proposed}`);
@@ -525,7 +525,7 @@ describe("Firme", () => {
     cfg.companies[0] = { ...cfg.companies[0], history: { start: "2026-10-01", issued: 21, received: 1 } };
     const { api, p } = await page({ companies: () => json(cfg) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
-    const section = within(p.getByRole("region", { name: "Facturi din alt program" }));
+    const section = within(p.getByRole("region", { name: "Facturi anterioare" }));
     expect(section.queryByLabelText("Data de început")).toBeNull();
     expect(section.getByText(/^Data de început/)).toHaveTextContent("Data de început: 01.10.2026. În istoric: 21 de facturi emise și o factură primită.");
     expect(section.getByRole("link", { name: "21 de facturi emise" })).toHaveAttribute("href", "?co=NORD&tab=vanzari");
