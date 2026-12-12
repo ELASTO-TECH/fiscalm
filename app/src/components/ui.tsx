@@ -25,13 +25,12 @@ const ICONS: Record<string, Icon> = {
   package: Package, wrench: Wrench,
 };
 
-/** Phosphor icon by name, in Contra's hairline: the light weight by default, "check:bold" one step heavier (regular),
- * "check-circle:fill" filled only where the fill says something (a done check, a warning). */
-const WEIGHT = { "": "light", bold: "regular", fill: "fill" } as const;
+/** Phosphor icon by name. A filled glyph marks a selection, a done check or a warning. */
+const WEIGHT = { "": "regular", bold: "bold", fill: "fill" } as const;
 export function I({ n }: { n: string }) {
   const [name, weight] = n.split(":");
   const C = ICONS[name];
-  return C ? <C weight={WEIGHT[(weight ?? "") as keyof typeof WEIGHT] ?? "light"} aria-hidden="true" /> : null;
+  return C ? <C weight={WEIGHT[(weight ?? "") as keyof typeof WEIGHT] ?? "regular"} aria-hidden="true" /> : null;
 }
 
 /** A disclosure's summary (Adaugă un cont, Detalii): one look everywhere, a caret that turns when it opens instead of the
@@ -45,8 +44,8 @@ const summaryStyle = "flex min-h-11 w-fit max-w-full cursor-pointer list-none it
 export function Title({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <h1 className={`ttl ${titleStyle} ${className}`} tabIndex={-1}>{children}</h1>;
 }
-/** A page's h1: Contra's page title, the same on every page; a count after it (Sarcini 11) is quieter. */
-export const titleStyle = "mx-0 mt-0 mb-2 text-[26px] leading-8 font-medium tracking-tight focus:outline-none [&_small]:ml-1 [&_small]:text-[21px] [&_small]:font-medium [&_small]:text-muted";
+/** A page's h1: the same on every page; a count after it (Sarcini 11) is quieter. */
+export const titleStyle = "mx-0 mt-0 mb-2 text-[26px] leading-8 font-semibold tracking-tight min-[1100px]:text-3xl focus:outline-none [&_small]:ml-1 [&_small]:text-[21px] [&_small]:font-medium [&_small]:text-muted";
 
 /** 5400.2 -> 5.400<span class=dec>,20</span> */
 export function Big({ a }: { a: string }) {

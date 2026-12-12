@@ -200,8 +200,8 @@ describe("Acasă's numbers", () => {
     expect(window.location.search).toBe(col.getAttribute("href"));
   });
 
-  it("draws no months until one has statement lines", async () => {
-    const s = withMonths(fixture(), [month("2026-09", "none", "0.00", "0.00"), month("2026-10", "none", "0.00", "0.00")]);
+  it.each([false, true])("draws no months until one has statement lines (in progress: %s)", async (now) => {
+    const s = withMonths(fixture(), [month("2026-09", "none", "0.00", "0.00"), month("2026-10", "none", "0.00", "0.00", { now })]);
     renderApp({ state: () => json(s) });
     await loaded();
     expect(flows().queryByRole("img", { name: "Încasat și cheltuit pe lună" })).toBeNull();
@@ -412,6 +412,8 @@ describe("Acasă under Toate firmele", () => {
     expect(document.querySelector(".figs")!.children[0]).toHaveTextContent("Încasat118.550,00leiși 1.680,00 EUR"); // NORD + STUDIO9
     const firms = region("Pe firme").getAllByRole("link");
     expect(firms.map((a) => a.getAttribute("href"))).toEqual(["?co=NORD&per=an", "?co=STUDIO9&per=an"]);
+    const shortcuts = within(screen.getByRole("navigation", { name: "Alege firma" })).getAllByRole("link");
+    expect(shortcuts.map((a) => a.getAttribute("href"))).toEqual(firms.map((a) => a.getAttribute("href")));
     expect(firms[0]).toHaveTextContent(`NORDÎncasat ${sums(v.parts[0].dashboard.periods.year.in)}`);
     const balances = region("Conturi bancare").getAllByRole("link").map((a) => a.textContent);
     expect(balances).toEqual([expect.stringMatching(/^NORD, cont în lei/), expect.stringMatching(/^NORD, cont în EUR/),

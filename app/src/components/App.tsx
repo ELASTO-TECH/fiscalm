@@ -36,21 +36,21 @@ const PAL_KEY = "fiscalm:pal"; // the last colour scheme, for the first paint (l
 /** Signing out while the install cannot be read: below the notice, at a readable width. */
 const signOutStyle = "mx-auto my-4 flex max-w-[420px] flex-col gap-2 px-4";
 /** The desktop page beside the column, in the app and in its skeleton (ShellSkeleton), so both start in the same place. */
-const deskMain = "ml-[var(--sp)] min-h-screen bg-canvas px-[30px] pt-[38px] pb-8";
-const pageStyle = "page mx-auto max-w-[560px] px-3.5 pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+40px)] min-[1000px]:max-w-[1040px]";
+const deskMain = "ml-[var(--sp)] min-h-screen bg-canvas px-6 pt-7 pb-10 xl:px-8 xl:pt-8";
+const pageStyle = "page mx-auto max-w-[600px] px-3.5 pt-[calc(6px+env(safe-area-inset-top))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+40px)] md:max-w-[1040px] md:px-6";
 /** The desktop column's width (Desk.tsx Spine), for the page beside it and for the toast, which centres on that page. */
-const spine = "[--sp:297px]";
+const spine = "[--sp:248px]";
 /** The phone's floating nav: three pieces over the page, which scrolls under them, fitting a 320px screen (48px rounds,
  * 44px tabs). Full circles and a capsule here only,
  * the one exception to the radius scale. */
 /** The floating nav's row, shared with its skeleton (ShellSkeleton) so the two stay in the same place. */
-const dockBar = "pointer-events-none fixed inset-x-2 bottom-[calc(8px+env(safe-area-inset-bottom))] z-[7] mx-auto flex h-14 max-w-[560px] items-center justify-between gap-1";
-const dockPiece = "pointer-events-auto border border-solid border-dock-line bg-dock/95 shadow-pop backdrop-blur-md";
+const dockBar = "pointer-events-none fixed inset-x-2 bottom-[calc(8px+env(safe-area-inset-bottom))] z-[7] mx-auto flex h-14 max-w-[440px] items-center justify-between gap-1 before:pointer-events-auto before:fixed before:inset-x-0 before:bottom-0 before:-z-10 before:h-[calc(var(--tabbar)+8px+env(safe-area-inset-bottom))] before:bg-linear-to-t before:from-canvas before:from-85% before:to-transparent";
+const dockPiece = "pointer-events-auto border border-solid border-dock-line bg-dock shadow-md";
 const dockRound = "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&_svg]:size-[22px] disabled:cursor-default disabled:opacity-40";
 const tabSlot = "relative grid size-11 place-items-center rounded-full text-muted no-underline hover:text-ink aria-[current=page]:text-brand focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus [&_svg]:size-[22px]";
 
 /** A count on a tab's icon (Sarcini, Tranzacții): in its tab's top right corner, never over the next tab, and not a tap target. */
-const badgeStyle = "pointer-events-none absolute top-0 right-0 grid h-5 min-w-5 place-items-center rounded-full bg-action px-1 text-xs font-bold leading-none text-action-ink tabular-nums ring-2 ring-dock";
+const badgeStyle = "pointer-events-none absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-action px-1 text-[11px] font-semibold leading-none text-action-ink tabular-nums ring-2 ring-dock";
 /** A top bar link on its own page (Mai mult, Setări). */
 const topCurrent = "aria-[current=page]:bg-selected aria-[current=page]:text-ink";
 
@@ -62,7 +62,7 @@ function Top() {
   const { route, view } = useApp();
   const more = MORE_TABS.includes(route.tab);
   return (
-    <header className="top mb-6 flex items-center gap-1 border-0 border-b border-solid border-line pb-3">
+    <header className="top mb-3 flex items-center gap-1 border-b border-line pb-1.5 [&>a_svg]:size-5">
       <CoMenu bar />
       <L to={{ tab: "mai-mult" }} className={`${iconButtonStyle} ${buttonTone.quiet} ${topCurrent}`} label="Mai mult" current={more}>
         <I n={more ? "list:bold" : "list"} />
@@ -93,14 +93,14 @@ function TabBar() {
   return (
     <div className={`tabs ${dockBar}`}>
       <SearchButton className={`${dockPiece} ${dockRound} text-ink`}><I n="magnifying-glass" /><span className="sr-only">Caută</span></SearchButton>
-      <nav ref={box} className={`${dockPiece} relative flex items-center gap-0.5 rounded-full p-1`} aria-label="Secțiuni">
+      <nav ref={box} className={`${dockPiece} relative flex items-center gap-0.5 rounded-full p-1 min-[370px]:gap-2`} aria-label="Secțiuni">
         <span ref={mark} className={`${markerStyle} rounded-full bg-dock-selected`} aria-hidden="true" />
         {slot("home", "house", "Acasă")}
         {slot("sarcini", "list-checks", "Sarcini", n.sarcini, nOf(n.sarcini, "una deschisă", "deschise"))}
         {slot("cheltuieli", "receipt", "Cheltuieli")}
         {slot("tranzactii", "bank", "Tranzacții", n.tranzactii, `${n.tranzactii} de explicat`)}
       </nav>
-      <NewMenu className={`plus pointer-events-auto border-0 bg-action text-action-ink shadow-pop hover:opacity-90 ${dockRound}`}><I n="plus" /></NewMenu>
+      <NewMenu className={`plus pointer-events-auto border-0 bg-action text-action-ink shadow-md hover:opacity-90 ${dockRound}`}><I n="plus" /></NewMenu>
     </div>
   );
 }
@@ -164,7 +164,7 @@ export function ShellSkeleton() {
       </div>
       <div className="min-[1100px]:hidden">
         <div className={pageStyle}>
-          <div className="mb-6 flex items-center gap-1 border-0 border-b border-solid border-line pb-3 text-muted" aria-hidden="true">
+          <div className="mb-3 flex items-center gap-1 border-b border-line pb-1.5 [&>a_svg]:size-5 text-muted" aria-hidden="true">
             <span className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2">
               <Skeleton className="size-[38px]" /><span className="flex flex-col gap-1.5"><Skeleton className="h-3.5 w-20" /><Skeleton className="h-3 w-28" /></span>
             </span>
@@ -175,7 +175,7 @@ export function ShellSkeleton() {
         </div>
         <div className={`${dockBar} text-muted`} aria-hidden="true">
           <span className={`${dockPiece} ${dockRound}`}><I n="magnifying-glass" /></span>
-          <span className={`${dockPiece} flex items-center gap-0.5 rounded-full p-1`}>
+          <span className={`${dockPiece} flex items-center gap-0.5 rounded-full p-1 min-[370px]:gap-2`}>
             {["house", "list-checks", "receipt", "bank"].map((icon) => <span key={icon} className={tabSlot}><I n={icon} /></span>)}
           </span>
           <span className={`${dockPiece} ${dockRound}`}><I n="plus" /></span>

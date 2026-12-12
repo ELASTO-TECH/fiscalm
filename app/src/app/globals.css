@@ -77,24 +77,23 @@
 [data-pal=rose]{--co:#f2646f;--co-ink:#1d0a0c}[data-pal=slate]{--co:#9fb0c4;--co-ink:#0d1116}
 /* The tokens, dark first; the engine's manifest uses the dark --bg. Surfaces, lines and text are neutral greys, hairline borders
    and no card shadows; colour carries meaning only. The primary button and focus (--acc, --focus) are the ink itself, so dark is
-   light inverted; a selection (--sel) is grey; --brand is fiscalm's teal, the app icon's (public/fiscalm/icon.svg), only on
+   light inverted; selections (--sel) have a quiet teal tint; --brand is fiscalm's teal, the app icon's (public/fiscalm/icon.svg), only on
    its mark and the current navigation item's icon; --side is the desktop navigation column. The states
    have their own hues: --ok done or proved, --wait on its way or soon due, --no late or refused, --info only informative
    (from history, a draft). Money in and out (--in, --out) have theirs too, apart from the companies' and the states'
    colours; their marks in charts (--chart-in, --chart-out: columns, legend keys, a balance line) are brighter steps that
-   pass colour-blind separation in both modes, never used for text. --hero carries a page's key numbers (Acasă's money): Contra's bordered balance card, so it takes the surface's colours. Cards rest on the page with --sh-card; sheets and menus float with --sh-pop.
+   pass colour-blind separation in both modes, never used for text. --hero pairs the amounts owed in both directions. Sheets and menus float with --sh-pop.
    The phone's floating nav (--dock) is raised off the page, with an edge (--dock-ln) and a selected tab (--dock-sel) seen over
    any content. test/contrast.test.ts checks every pair that carries text. */
-:root{color-scheme:dark light;--bg:#0f1112;--sf:#151819;--sf2:#1c2022;--side:#121415;--ink:#eceef0;--mu:#9ba2a7;--ln:#272b2e;--acc:#eceef0;--acc-ink:#0f1112;--brand:#6cc3b2;
---ok:#5bc98f;--wait:#e9b955;--no:#f7848d;--info:#8db7f0;--sel:#212528;--focus:#eceef0;--chip:var(--sf2);--in:#5ccab4;--out:#ef9e78;--chart-in:#36a892;--chart-out:#dc7424;
---hero:var(--sf);--hero-ink:var(--ink);--hero-mu:var(--mu);--hero-in:var(--in);--hero-out:var(--out);
+:root{color-scheme:dark light;--bg:#111516;--sf:#191f21;--sf2:#21292b;--side:#151a1c;--ink:#f0f4f4;--mu:#a9b5b7;--ln:#30393b;--acc:#edf4f3;--acc-ink:#111516;--brand:#6ed4c1;
+--ok:#5bc98f;--wait:#e9b955;--no:#f7848d;--info:#8db7f0;--sel:#263536;--focus:#eceef0;--chip:var(--sf2);--in:#5ccab4;--out:#ef9e78;--chart-in:#36a892;--chart-out:#dc7424;
+--hero:#193536;--hero-ink:#f6faf9;--hero-mu:#bdd0cf;--hero-in:#79dfc8;--hero-out:#ffb48e;
 --sh-card:none;--sh-pop:0 16px 40px -12px rgb(0 0 0/.7),0 0 0 1px rgb(255 255 255/.06);
---dock:#2b3034;--dock-ln:#5e6266;--dock-sel:#565d63}
-@media(prefers-color-scheme:light){:root{--bg:#fff;--sf:#fff;--sf2:#f4f5f6;--side:#f9fafa;--ink:#16191d;--mu:#5c636b;--ln:#e5e7ea;--acc:#1b1f25;--acc-ink:#fff;--brand:#0d7763;
---ok:#12774a;--wait:#895900;--no:#b01e35;--info:#2257c2;--sel:#eff1f3;--focus:#1b1f25;--chip:color-mix(in srgb,var(--ink) 6%,transparent);--in:#0a7765;--out:#b0431f;--chart-in:#11937c;--chart-out:#ea7a28;
---hero:var(--sf);--hero-ink:var(--ink);--hero-mu:var(--mu);--hero-in:var(--in);--hero-out:var(--out);
+--dock:#263031;--dock-ln:#636c6d;--dock-sel:#384e4c}
+@media(prefers-color-scheme:light){:root{--bg:#f2f4f4;--sf:#fff;--sf2:#f2f5f5;--side:#fff;--ink:#172325;--mu:#576567;--ln:#dde4e3;--acc:#192d30;--acc-ink:#fff;--brand:#087661;
+--ok:#116b45;--wait:#815300;--no:#b3263c;--info:#255ab8;--sel:#e0edea;--focus:#192d30;--chip:color-mix(in srgb,var(--ink) 6%,transparent);--in:#076d60;--out:#a4461f;--chart-in:#168876;--chart-out:#dc732d;
 --sh-card:none;--sh-pop:0 16px 40px -12px rgb(20 24 28/.22),0 0 0 1px rgb(20 24 28/.06);
---dock:#fff;--dock-ln:#8f949a;--dock-sel:#dfe2e6}}
+--dock:#fff;--dock-ln:#808d8d;--dock-sel:#d8ece6}}
 /* The phone's tab bar (App.tsx TabBar) is --tabbar tall; a focused element scrolls clear of it. */
 :root{--tabbar:64px}
 /* How long a navigation's marker takes to slide to the current item (Controls.tsx `markerStyle`). */
@@ -103,8 +102,6 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{background:var(--bg);scrollbar-gutter:stable}
 body{margin:0;min-height:100vh;color:var(--ink);font:400 13px/20px "Mona Sans",-apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased;background:var(--bg)}
-/* Its own rule: the CSS minifier puts the font shorthand last, which would reset it to normal figures. */
-:root body{font-feature-settings:"tnum"}
 /* An icon's size until its component sets one. */
 svg{width:22px;height:22px;flex:none}
 a{color:inherit}
