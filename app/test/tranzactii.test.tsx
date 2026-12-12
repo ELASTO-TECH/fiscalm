@@ -39,8 +39,8 @@ async function page(options: Parameters<typeof renderTransactions>[0] = {}) {
 
 /** Încarcă, then one of its two choices; the statement's file input sits next to its button. */
 async function openUpload(choice: "Încarcă extras" | "Încarcă raport de decontare") {
-  await userEvent.click(screen.getByRole("button", { name: "Încarcă" }));
-  const item = within(screen.getByRole("dialog", { name: "Încarcă" })).getByRole("button", { name: choice });
+  await userEvent.click(screen.getByRole("button", { name: "Încarcă extras sau raport" }));
+  const item = within(screen.getByRole("dialog", { name: "Încarcă extras sau raport" })).getByRole("button", { name: choice });
   if (choice === "Încarcă raport de decontare") {
     await userEvent.click(item);
     return void expect(screen.getByRole("heading", { name: choice })).toHaveFocus(); // focus stays in the sheet
@@ -252,7 +252,7 @@ describe("Tranzacții", () => {
     expect(accounts.getByText("Banca Transilvania: accesul expiră pe 6 nov")).toBeInTheDocument();
     expect(accounts.queryByRole("button")).toBeNull(); // no Reconectează
     expect(accounts.queryByRole("link", { name: "Bănci și conturi" })).toBeNull(); // only an administrator adds accounts
-    expect(p.queryByRole("button", { name: "Încarcă" })).toBeNull();
+    expect(p.queryByRole("button", { name: "Încarcă extras sau raport" })).toBeNull();
   });
 
   it.each([["expiring", "Banca Transilvania: accesul expiră pe 6 nov"], ["expired", "Banca Transilvania: accesul a expirat"], ["ok", null]] as const)(
@@ -328,7 +328,7 @@ describe("Tranzacții", () => {
     expect(post.url).toBe("/web/api/statement-upload?co=NORD");
     expect(post.type).toBe(sent);
     // the answer stays beside the button, in the sheet, until the next upload
-    expect(await within(p.getByRole("dialog", { name: "Încarcă" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
+    expect(await within(p.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
   });
 
   it("several PDFs picked at once go in one request, as one month's statement; other files with them are not sent", async () => {
@@ -340,7 +340,7 @@ describe("Tranzacții", () => {
     const input = (await openUpload("Încarcă extras"))!;
     const pdf = (name: string) => new File(["%PDF-1.7"], name, { type: "application/pdf" });
     await userEvent.upload(input, [pdf("ron.pdf"), new File(["<Document/>"], "eur.xml", { type: "text/xml" })]);
-    expect(await within(screen.getByRole("dialog", { name: "Încarcă" })).findByRole("alert")).toHaveTextContent("Mai multe fișiere se încarcă împreună doar ca extrase PDF");
+    expect(await within(screen.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("alert")).toHaveTextContent("Mai multe fișiere se încarcă împreună doar ca extrase PDF");
     expect(api.posts()).toHaveLength(0);
     await userEvent.upload(input, [pdf("ron.pdf"), pdf("eur.pdf")]);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
@@ -359,7 +359,7 @@ describe("Tranzacții", () => {
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => (n++ ? json({ ok: true, message: "Extrasul a fost încărcat.", next: null, done: { status: "added" }, state: null })
       : json({ ok: false, message: why, next: null, done: null, state: null }, 422)) });
     const input = (await openUpload("Încarcă extras"))!;
-    const sheet = within(p.getByRole("dialog", { name: "Încarcă" }));
+    const sheet = within(p.getByRole("dialog", { name: "Încarcă extras sau raport" }));
     await userEvent.upload(input, new File([":20:X"], "extras.sta", { type: "" }));
     expect(await sheet.findByRole("alert")).toHaveTextContent(why);
     await userEvent.upload(input, new File(["<Document/>"], "extras.xml", { type: "text/xml" }));
@@ -376,7 +376,7 @@ describe("Tranzacții", () => {
     const { api } = await page({ companies: () => json(cfg) });
     const input = (await openUpload("Încarcă extras"))!;
     await userEvent.upload(input, new File(["x"], "poza.png", { type: "image/png" }), { applyAccept: false });
-    expect(await within(screen.getByRole("dialog", { name: "Încarcă" })).findByRole("alert")).toHaveTextContent("Se acceptă extrase PDF, CAMT (XML), MT940, CSV sau arhiva ZIP de extrase Wise.");
+    expect(await within(screen.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("alert")).toHaveTextContent("Se acceptă extrase PDF, CAMT (XML), MT940, CSV sau arhiva ZIP de extrase Wise.");
     expect(api.posts()).toHaveLength(0);
   });
 
@@ -434,7 +434,7 @@ describe("Tranzacții", () => {
     expect(api.posts()[1]).toEqual({ url: "/web/api/statement-csv-format", method: "POST", body: {
       co: "NORD", account: "a-eur", date: "Data", date_format: "%d.%m.%Y", decimal: ",", amount: "Suma", description: "Detalii" } });
     expect(api.posts()[2].url).toBe("/web/api/statement-upload?co=NORD&account=a-eur");
-    expect(await within(p.getByRole("dialog", { name: "Încarcă" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
+    expect(await within(p.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
   });
 
   it("lists only the days and the direction an Acasă number counts (from, to, f)", async () => {
