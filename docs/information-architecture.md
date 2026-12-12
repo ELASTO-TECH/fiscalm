@@ -174,6 +174,10 @@ gear is current on Setări, and Tranzacții only in the tab bar. Setări is reac
 Toate firmele shows Acasă, Sarcini, Vânzări, Cheltuieli, Parteneri and Automatizări for every firm at once. The
 other sections need one firm: opened under Toate firmele, they show the last single firm chosen and put it in the URL
 (`co=<firm>`), so a link always names the firm it shows.
+In Toate firmele, Factură nouă, Partener nou and document uploads ask which firm to use. A shared partner
+opens in the chosen firm through Deschide în. Empty sales and purchases offer administrators Importă facturi
+for a single firm. In filtered lists, Șterge filtrele returns to all records in that category and firm.
+Produse adds either a product or a service to the catalog.
 
 ### URL
 

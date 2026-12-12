@@ -413,6 +413,7 @@ describe("Partener nou", () => {
     at("?co=NORD&tab=parteneri&p=nou");
     renderApp({ principal: fixtureIdentity("readonly") });
     await screen.findByRole("heading", { name: "Parteneri" });
+    await waitFor(() => expect(location.search).toBe("?co=NORD&tab=parteneri"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

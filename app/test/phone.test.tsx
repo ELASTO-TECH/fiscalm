@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
 import { parse } from "@/lib/nav";
-import { at, companiesConfig, taskState, fixture, json, server, renderApp } from "./helpers";
+import { at, companiesConfig, taskState, fixture, fixtureIdentity, json, server, renderApp } from "./helpers";
 import type { State } from "@/lib/types";
 
 beforeEach(() => {
@@ -268,6 +268,14 @@ describe("sections", () => {
     open("?co=NORD&tab=sarcini");
     expect(await screen.findByText("Sarcini", { selector: ".ttl" })).toHaveTextContent(/^Sarcini$/);
     expect(await screen.findByText("Niciun element")).toBeInTheDocument();
+  });
+
+  it.each(["member", "readonly"] as const)("keeps import off the empty sales list for %s", async role => {
+    at("?co=NORD&tab=vanzari");
+    renderApp({ principal: fixtureIdentity(role), browse: () => json({ data: [], total: 0, next_cursor: null, months: [] }) });
+    await screen.findByText("Niciun element");
+    expect(screen.queryByRole("link", { name: "Importă facturi" })).toBeNull();
+    expect(!!screen.queryByRole("link", { name: "Factură nouă" })).toBe(role === "member");
   });
 
   it("empty lists offer an import or a way to remove filters without duplicating header actions", async () => {

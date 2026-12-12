@@ -1,6 +1,6 @@
 "use client";
-// Which firms an ANAF connection or an inbox serves (`firm_scope`): every firm, those added later too, or the ones
-// chosen. The engine decides which connection reads each firm (`coverage`); the app only shows it and the choice.
+// Choosing firms for one operation or for a connection. The engine decides which connection reads each firm.
+// Disambiguate repeated display names in both selectors, including the saved choice.
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Input, Label, legendStyle, rowStyle, surfaceStyle } from "./Controls";
@@ -56,7 +56,7 @@ export function FirmChoices({ action, close }: { action: Choice; close?: () => v
 export function scopeLine(scope: FirmScope | undefined, firms: Companies): string {
   if (firms.length < 2 || scope === undefined) return "";
   if (scope === "all") return "Toate firmele";
-  const names = firms.filter((c) => scope.includes(c.key)).map((c) => c.name);
+  const names = firms.filter((c) => scope.includes(c.key)).map((c) => choiceName(c, firms));
   return names.length ? names.join(", ") : "Nicio firmă";
 }
 
@@ -94,7 +94,7 @@ export function FirmScopeField({ value, onChange, firms, disabled = false }: {
         onChange={(e) => onChange(e.target.checked ? "all" : firms.map((c) => c.key))} />Toate firmele</Label>
       {value !== "all" ? <div className="pl-7">
         {firms.map((c) => <Label key={c.key} className="cursor-pointer !mt-3"><Input type="checkbox" checked={value.includes(c.key)}
-          onChange={(e) => toggle(c.key, e.target.checked)} />{c.name}</Label>)}
+          onChange={(e) => toggle(c.key, e.target.checked)} />{choiceName(c, firms)}</Label>)}
       </div> : null}
     </fieldset>
   );

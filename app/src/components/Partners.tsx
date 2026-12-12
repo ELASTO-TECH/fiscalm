@@ -11,7 +11,7 @@ import { ClearFilters, ListTools, PageNav, usePage } from "./Paging";
 import { HistoryRow, IssuedRow, ReceivedRow } from "./Facturi";
 import { ClientForm, editable, InvoicingFailed, useInvoicing } from "./Invoicing";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
-import { NEW_PARTNER } from "@/lib/nav";
+import { NEW_PARTNER, NO_SHEET } from "@/lib/nav";
 import { NewInvoice } from "./Tabs";
 import { ChooseFirm, FirmChoices } from "./FirmScope";
 import { TxRow } from "./Tranzactii";
@@ -88,8 +88,11 @@ export function NewPartnerButton() {
 
 /** A partner's sheet, or Partener nou. */
 export function PartnerSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  const { view } = useApp();
+  const { view, route, go } = useApp();
   const member = useCan("member");
+  useEffect(() => {
+    if (!member && id === NEW_PARTNER) go({ ...route, ...NO_SHEET }, { replace: true });
+  }, [go, id, member, route]);
   if (id !== NEW_PARTNER) return <KnownPartner id={id} onClose={onClose} />;
   return member ? <NewPartner key={view.co} onClose={onClose} /> : null;
 }
