@@ -489,7 +489,7 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(screen.queryAllByRole("checkbox")).toHaveLength(query === "Telecom" ? 1 : 0);
     const bar = screen.getByRole("region", { name: "Facturi alese" });
     await userEvent.click(within(bar).getByRole("button", { name: "Renunță" }));
-    expect(query === "Telecom" ? box("Telecom Rapid SRL") : document.querySelector("main .tbl")).toHaveFocus();
+    expect(query === "Telecom" ? box("Telecom Rapid SRL") : screen.getByRole("region", { name: "Facturi" })).toHaveFocus();
     expect(bar).not.toBeInTheDocument();
     await userEvent.clear(search);
     await waitFor(() => expect(box("Software Licente SRL")).not.toBeChecked());
@@ -613,6 +613,35 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     await userEvent.click(screen.getByRole("link", { name: "Toate" }));
     await listLoaded();
     expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  });
+
+  it("reveals the search field when tabbing back from the selection bar in a short window", async () => {
+    await choose();
+    await userEvent.click(box("Telecom Rapid SRL"));
+    const bar = screen.getByRole("region", { name: "Facturi alese" }), search = screen.getByRole("searchbox", { name: "Caută firmă sau număr" });
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(8, 120, 624, 124));
+    vi.spyOn(search, "getBoundingClientRect").mockReturnValue(new DOMRect(28, 98, 584, 44));
+    const scroll = vi.fn();
+    vi.stubGlobal("scrollBy", scroll);
+    within(bar).getByRole("button", { name: "Renunță" }).focus();
+    await userEvent.tab({ shift: true });
+    expect(search).toHaveFocus();
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 30)); // 22px covered, plus the 8px gap
+  });
+
+  it("keeps scrolling totals reachable when a refresh changes the amounts on the same invoices", async () => {
+    const s = fixture(), invoice = s.invoices.find((r) => r.id === "102")!;
+    invoice.left = "20.00";
+    await choose("open", { state: () => json(s) });
+    await userEvent.click(box("Telecom Rapid SRL"));
+    const totals = screen.getByRole("group", { name: "Totaluri" });
+    expect(totals).not.toHaveAttribute("tabindex");
+    // The box stays at its height limit as the text wraps onto another line.
+    Object.defineProperties(totals, { clientHeight: { value: 80 }, scrollHeight: { value: 100 } });
+    invoice.left = "120.00";
+    act(() => becomeVisible());
+    await waitFor(() => expect(totals).toHaveTextContent("120,00 lei"));
+    expect(totals).toHaveAttribute("tabindex", "0");
   });
 
   it("drops a chosen invoice the engine put in the file meanwhile, and sends only the others", async () => {

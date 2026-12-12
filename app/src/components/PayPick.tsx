@@ -73,6 +73,25 @@ export function PickRow({ r, sel, whole = false, children }: { r: Invoice; sel: 
 export const barStyle = "[&_:focus-visible]:outline-canvas! fixed inset-x-2 bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+12px)] z-[6] flex flex-wrap items-center gap-x-2 rounded-panel bg-ink px-2 pb-2 text-canvas shadow-pop sm:flex-nowrap sm:py-2 min-[1100px]:bottom-6 min-[1100px]:left-[calc(var(--sp,0px)+24px)] min-[1100px]:right-6 min-[1100px]:mx-auto min-[1100px]:max-w-[720px]";
 const barButton = `${buttonStyle} min-w-0 flex-auto! border-transparent px-2! sm:px-4!`;
 
+/** Tabbing back to search or the filters can leave half the control behind the bar, or above the window.
+ * Check after the browser scrolls on focus. Leave the bar itself and any open sheet alone. */
+function keepFocusClear(bar: HTMLElement) {
+  const page = bar.closest("main");
+  let frame = 0;
+  const reveal = () => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || !page?.contains(field) || bar.contains(field)) return;
+    if (field.tabIndex < 0 || !field.matches(":focus-visible")) return;
+    const rect = field.getBoundingClientRect(), edge = bar.getBoundingClientRect().top - 8;
+    if (!rect.height) return;
+    if (rect.top < 8) window.scrollBy(0, rect.top - 8);
+    else if (rect.bottom > edge) window.scrollBy(0, rect.bottom - edge);
+  };
+  const focus = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(reveal); };
+  page?.addEventListener("focusin", focus);
+  return () => { page?.removeEventListener("focusin", focus); cancelAnimationFrame(frame); };
+}
+
 /** The bar over the list while something is chosen: how many and how much, Marchează ca plătită (the
  * "Cum ai plătit?" sheet, when the engine lets each of them be marked) and Pune în fișier (the file chooser, for the
  * invoices the engine lets in a file; it names the others' reasons when it answers). */
@@ -84,20 +103,29 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
   const [marking, setMarking] = useState<Invoice[] | null>(null);
   const [filing, setFiling] = useState<Invoice[] | null>(null);
   const list = sel.list;
+  const totalText = totalOf(list);
   const mark = list.length > 0 && list.every((r) => r.can_mark_paid);
   const approve = list.filter((r) => r.can_approve);
   const bar = useRef<HTMLDivElement>(null);
+  const amounts = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const el = bar.current, panel = table.current;
-    if (!el || !panel) return;
-    // Measure before the checkbox scrolls, then follow changes from zoom or wrapping.
+    const el = bar.current, panel = table.current, totals = amounts.current;
+    if (!el || !panel || !totals) return;
+    // At the height limit, a refreshed total can wrap without resizing either box.
     // Allow the desktop inset (24px) and an 8px gap. The phone nav has its own scroll padding.
-    const measure = () => panel.style.setProperty("--pick-gap", `${el.offsetHeight + 32}px`);
+    const measure = () => {
+      panel.style.setProperty("--pick-gap", `${el.offsetHeight + 32}px`);
+      // WebKit needs a tab stop to scroll the totals by keyboard. Skip it when they fit.
+      if (totals.scrollHeight > totals.clientHeight) totals.tabIndex = 0;
+      else totals.removeAttribute("tabindex");
+    };
     measure();
+    const stop = keepFocusClear(el);
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     watch?.observe(el);
-    return () => { watch?.disconnect(); panel.style.removeProperty("--pick-gap"); };
-  }, [table, list.length]);
+    watch?.observe(totals);
+    return () => { stop(); watch?.disconnect(); panel.style.removeProperty("--pick-gap"); };
+  }, [table, list.length, totalText]);
   const onCancel = () => {
     // The search or page may hide every checked box.
     const target = table.current?.querySelector<HTMLInputElement>("input:checked:enabled") ?? table.current;
@@ -108,7 +136,8 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
     {list.length ? <div ref={bar} className={barStyle} role="region" aria-label="Facturi alese">
       <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 py-1 pl-2 sm:block" aria-live="polite">
         <b className="font-medium">{cap(nOf(list.length, "o factură", "facturi"))}</b>
-        <small className="block max-h-[25dvh] overflow-auto text-[13px] font-semibold wrap-anywhere tabular-nums min-[360px]:text-sm">{totalOf(list)}</small>
+        <small ref={amounts} role="group" aria-label="Totaluri"
+          className="block max-h-[25dvh] overflow-auto text-[13px] font-semibold wrap-anywhere tabular-nums min-[360px]:text-sm">{totalText}</small>
       </p>
       <button type="button" className={`${iconButtonStyle} border-transparent hover:bg-canvas/12`} aria-label="Renunță" disabled={busy} onClick={onCancel}><I n="x" /></button>
       <div className="flex basis-full gap-2 sm:basis-auto">
