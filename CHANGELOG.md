@@ -3,6 +3,17 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.5.0 (2026-12-12)
+
+- The ledger stays at schema 52.
+- Acasă shows amounts due and receivable first, followed by tasks. From Toate firmele,
+  open the transactions that need an explanation for a single company.
+- Search and filters take less space on phones. Selected invoices show a total for each
+  currency. Renunță clears every selection, including invoices hidden by a search.
+- Resizing the window keeps the current search, selected invoices and keyboard focus.
+- Account setup accepts a six-digit code pasted with spaces. When adding a company,
+  fiscalm checks for an invalid or duplicate CUI before contacting ANAF.
+
 ## 0.4.0 (2026-12-12)
 
 - The ledger stays at schema 52.
