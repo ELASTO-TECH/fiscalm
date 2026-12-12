@@ -63,8 +63,10 @@ def test_setup_and_admin_flow(empty, server):
     assert result["ok"] and "setup" not in result["state"]
     key = result["done"]["key"]
     assert companies.get(key).ron_iban == ""
+    assert _get_json(server, f"/web/api/state?co={key}")[1]["setup"]["empty"] is True
     bank = {"key": key, "iban": "RO35TEST0000000000000000"}
     assert _api(server, "company-bank", bank)[1]["ok"]
+    assert _get_json(server, f"/web/api/state?co={key}")[1]["setup"]["empty"] is False
     # Approved copy (2026-11-02): only the CLI replaces a paying account.
     assert _api(server, "company-bank", bank)[1]["message"] == (
         "Contul în lei este deja adăugat. Administratorul îl poate schimba din linia de comandă."

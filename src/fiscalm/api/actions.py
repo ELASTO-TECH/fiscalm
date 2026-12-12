@@ -995,12 +995,12 @@ def _update_checks(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 def _setup_card_dismiss(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     api.hide_setup_card(L, co, True)
-    return _res(True, "Cardul Configurează a fost ascuns. Îl afișezi din nou din Setări › Firme.")
+    return _res(True, "Ai ascuns pașii de configurare. Îi găsești în Setări › Firme.")
 
 
 def _setup_card_show(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     api.hide_setup_card(L, co, False)
-    return _res(True, "Cardul Configurează apare din nou pe Acasă.")
+    return _res(True, "Pașii de configurare apar din nou pe Acasă.")
 
 
 def _mode_switch(L: Ledger, co: str, args: dict, ctx: Context, *, allow_live: bool = True) -> dict:
@@ -1295,8 +1295,8 @@ ACTIONS = {
     'session-close': Action(_account_action, 'id', role='manage_users', firm=False, public=False, strings=True, actor=True, errors=(ValueError,), message='Sesiunea a fost închisă.', description='Account administration; fresh administrator session required. id.'),
     'history-track': Action(history_track, 'sha', role='manage_firms', public=False, strings=True, description='Track one history invoice (dated before the start date) by digest: it opens for its full total, so statement transactions can be linked to it. The owner claims a debt, never a payment; a received invoice needs its XML. Local only.'),
     'history-review': Action(history_review, 'sha target direction number issue_date total currency party_name party_tax_id', role='manage_firms', public=False, strings=True, errors=(history_pdf.ReviewError,), description='Review one pending history PDF by digest, correcting invoice fields or excluding it. Local only; never confirms payment.'),
-    'setup-card-dismiss': Action(_setup_card_dismiss, '', role='manage_firms', public=False, strings=True, description='Close the selected firm\'s Configurează card on Acasă; the items it listed stay in Setări, and `setup-card-show` reopens it. Administrator only; repeating it changes nothing.'),
-    'setup-card-show': Action(_setup_card_show, '', role='manage_firms', public=False, strings=True, description='Show the selected firm\'s closed Configurează card on Acasă again, while something is left to set up. Administrator only; repeating it changes nothing.'),
+    'setup-card-dismiss': Action(_setup_card_dismiss, '', role='manage_firms', public=False, strings=True, description='Close the selected firm\'s setup card on Acasă; the items it listed stay in Setări, and `setup-card-show` reopens it. Administrator only; repeating it changes nothing.'),
+    'setup-card-show': Action(_setup_card_show, '', role='manage_firms', public=False, strings=True, description='Show the selected firm\'s closed setup card on Acasă again, while something is left to set up. Administrator only; repeating it changes nothing.'),
     'telemetry-settings': Action(_telemetry_settings, 'on', effect='local', role='manage_firms', firm=False, public=False, strings=True, description='on ("1" or "0"). Administrator only. Daily anonymous Live install statistics, enabled by default; FISCALM_TELEMETRY=0 overrides this local preference.'),
     'update-checks': Action(_update_checks, 'on', role='manage_firms', firm=False, public=False, strings=True, description='on ("1" or "0"). App administrator only. Enable or disable the anonymous daily GitHub Releases check, also allowed in shadow mode.'),
     'accountant-save': Action(_accountant_save, 'cui senders recipient', role='manage_firms', public=False, strings=True, description='cui (existing partner), senders (newline-separated addresses, at most ten), recipient, co. App admin configuration.'),

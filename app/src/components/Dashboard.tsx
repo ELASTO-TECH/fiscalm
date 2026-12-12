@@ -179,20 +179,20 @@ function Unexplained({ count, firms }: { count: number; firms: State[] }) {
 
 /** The shared subgrid keeps titles, amounts and details aligned across each pair,
  * including when one side has a badge or a second currency. */
-function Kpi({ title, s, fontSize, to, badge, flow, children }: { title: string; s: Sums; fontSize: string; to?: Partial<Route>; badge?: string; flow?: "in" | "out"; children: ReactNode }) {
+function Kpi({ title, s, fontSize, to, badge, flow, children }: { title: string; s: Sums | null; fontSize: string; to?: Partial<Route>; badge?: string; flow?: "in" | "out"; children: ReactNode }) {
   const head = <>
     <span className="flex flex-wrap items-center gap-1 font-medium min-[360px]:gap-x-1.5 [&>svg]:size-3.5">
       {flow ? <span className={`grid size-5 place-items-center rounded-full min-[360px]:size-6 [&_svg]:size-4 ${flow === "in" ? "bg-hero-in/12 text-hero-in" : "bg-hero-out/12 text-hero-out"}`}><I n={flow === "in" ? "arrow-down-left:bold" : "arrow-up-right:bold"} /></span> : null}
       {title}{to ? <I n="caret-right" /> : null}{badge ? <span className={unproven}>{badge}</span> : null}
     </span>
-    <span className="@container">
+    {s ? <span className="@container">
       <span className={`mt-1 block ${flow ? "text-2xl min-[480px]:text-3xl xl:text-4xl" : "text-xl min-[480px]:text-2xl text-ink"}`}>
         <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.7em]">
           <Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal min-[360px]:ml-1.5 min-[360px]:text-sm">lei</span>
         </span>
       </span>
       {s.other.map((o) => <span key={o.currency} className={flow ? "block text-hero-muted" : "block"}>și {lei(o.total)} {o.currency}</span>)}
-    </span>
+    </span> : <span className="mt-1 text-lg font-semibold text-ink">Fără date</span>}
   </>;
   const padding = "px-2 min-[350px]:px-3 min-[420px]:px-5";
   const door = `row-span-2 grid grid-rows-subgrid ${padding} pt-4 no-underline focus-visible:-outline-offset-4 ${flow
@@ -242,8 +242,8 @@ export function Overview({ short, children }: { short: boolean; children: ReactN
       </div>
       <div className={`flex min-w-0 flex-col gap-3 empty:hidden md:col-start-2 md:row-start-1 md:gap-4 ${short ? "" : "md:row-span-2"}`}>{children}</div>
       <div className={`${pair} ${short ? "md:col-span-full" : ""}`}>
-        <Kpi fontSize={balanceSize} title="Solduri bancare" s={b} badge={b.partial ? "Incomplet" : undefined} to={s ? { tab: "tranzactii" } : undefined}>
-          <span className="py-1">{b.day ? `${b.partial ? "Un cont fără sold din extras. " : ""}La ${dm(b.day, today)}, din extras` : "Disponibil după primul extras complet"}</span>
+        <Kpi fontSize={balanceSize} title="Solduri bancare" s={b.day ? b : null} badge={b.day && b.partial ? "Incomplet" : undefined} to={s ? { tab: "tranzactii" } : undefined}>
+          <span className="py-1">{b.day ? `${b.partial ? "Lipsesc unele solduri. " : ""}La ${dm(b.day, today)}, din extras` : "Ai nevoie de un extras complet."}</span>
         </Kpi>
         {vat ? <Kpi fontSize={balanceSize} title="TVA estimată" s={vat.net} badge={vat.partial ? "Incomplet" : undefined}>
           <span className="py-1">{vatLine(vat)}</span>

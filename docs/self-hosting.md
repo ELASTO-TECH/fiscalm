@@ -114,9 +114,8 @@ address. Configure the HTTPS proxy before opening the link.
 Only an Administrator adds the first firm. Other signed-in roles see that the
 administrator is still configuring the install. After the account, setup asks only for
 the first firm, by CUI, then opens Acasă. A new install runs in Sandbox (ANAF Test) until
-an administrator selects Live in **Setări › Mod** and confirms the switch. ANAF, bank, mail, earlier invoices, shops and AI are set up in Setări;
-until they are, the **Configurează** card on Acasă lists them for the chosen firm, each linking
-to its place in Setări. Mail is read-only. Further firms are added in **Setări › Firme**.
+an administrator selects Live in **Setări › Mod** and confirms the switch. **Configurarea firmei** on Acasă links to the firm's bank accounts, earlier invoices and shops.
+Shared services (ANAF, mail and AI) are in **Setări › Integrări**. Mail is read-only. Further firms are added in **Setări › Firme**.
 
 Check liveness with `curl -fsS http://127.0.0.1:8790/healthz` (use the configured
 port if changed).
@@ -976,7 +975,7 @@ provider account IDs from the request. On phones, the bank may return to a diffe
 installed web app: no callback cookie is required, and returning alone never activates access. Reconnecting
 keeps the old connection until the selected accounts and new session commit together.
 
-After adding the first firm, fiscalm opens Acasă; its Configurează card links to the firm's bank section.
+After adding the first firm, fiscalm opens Acasă; its Configurarea firmei section links to the firm's bank section.
 Choose the catalogue bank before entering an IBAN, or continue without connecting. The same section, “Băncile
 firmei”, opens with “Modifică” on the firm in Setări › Firme.
 Before leaving for bank confirmation, fiscalm keeps this firm's bank-section link in the app address;
