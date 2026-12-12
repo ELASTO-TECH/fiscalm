@@ -161,6 +161,23 @@ describe("Caută on a phone", () => {
     expect(screen.getByRole("combobox")).toHaveValue("");
   });
 
+  it("does not open a section while waiting for a remembered result that may have disappeared", async () => {
+    const next = deferred<Response>();
+    let reads = 0;
+    renderApp({ search: () => ++reads === 1 ? json(searchResult(fixture(), "ri")) : next.promise });
+    const open = await screen.findByRole("button", { name: "Caută" });
+    await userEvent.click(open);
+    await typeQuery(screen.getByRole("combobox"), "ri"); // Parteneri and Brico Nord
+    await userEvent.click(screen.getByRole("option", { name: /Brico Nord SRL, Furnizor/ }));
+    await screen.findByRole("dialog", { busy: false });
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(open);
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Caută" })).toBeVisible();
+    next.resolve(json(searchResult(fixture(), "missing-result")));
+    expect(await screen.findByRole("option", { selected: true })).toBe(screen.getAllByRole("option")[0]);
+  });
+
   it("leaves Enter and the arrows to an input method that is still composing", async () => {
     renderApp();
     await screen.findByRole("region", { name: "De plătit" });

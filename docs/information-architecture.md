@@ -111,6 +111,9 @@ downloads while actions that change money or records are hidden or disabled. Sen
 identitatea** for the same account; cancelling never performs the pending action. A session change in another tab
 rechecks identity and clears the previous owner's forms.
 
+After opening a result, **Caută** recalls the query and highlights the same record if it is still available.
+Dismissing search or changing the company, page or filters clears the selection.
+
 ### Desktop (1100px and wider): the left column
 
 ```

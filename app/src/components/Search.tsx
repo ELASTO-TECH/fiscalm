@@ -106,6 +106,7 @@ function Finder({ last, onClose }: { last?: LastHit; onClose: (selection?: LastH
   const ready = wordsOf(query).join("").length >= 2;
   const current = result?.view === view && result.query === query ? result : null;
   const loading = ready && !current;
+  const restoring = query === last?.query;
   useEffect(() => {
     if (!ready) return;
     let current = true;
@@ -113,10 +114,12 @@ function Finder({ last, onClose }: { last?: LastHit; onClose: (selection?: LastH
     const timer = setTimeout(() => getSearch(view.co, query, controller.signal).then(
       (data) => current && setResult({ view, query, data }),
       () => current && setResult({ view, query, error: true }),
-    ), 200);
+    ), restoring ? 0 : 200);
     return () => { current = false; clearTimeout(timer); controller.abort(); };
-  }, [view, query, ready, retry]);
-  const groups = useMemo(() => search(view, query, identity?.identity.me.can ?? {}, current?.data), [view, query, identity, current?.data]);
+  }, [view, query, ready, retry, restoring]);
+  // A local section must not take Enter while the selected document is still loading.
+  const groups = useMemo(() => restoring && loading ? [] : search(view, query, identity?.identity.me.can ?? {}, current?.data),
+    [restoring, loading, view, query, identity, current?.data]);
   const hits = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
   const active = hits.length ? Math.max(0, hits.findIndex((h) => h.key === selected)) : -1;
   const opt = (i: number) => `${id}-o${i}`;
