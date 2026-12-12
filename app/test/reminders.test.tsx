@@ -25,8 +25,12 @@ it("shows the engine's warning on a reminder whose statements are behind, the us
   const s = taskState();
   s.reminder_tasks = [{ ...s.reminder_tasks[0], warning: "Extrasele sunt în urmă." }, { ...s.reminder_tasks[0], id: "other", warning: null }];
   renderApp({ state: () => json(s) });
-  expect(await screen.findByText("Extrasele sunt în urmă.")).toBeInTheDocument();
-  expect(screen.getAllByText("Copiază textul și trimite-l clientului din e-mail.")).toHaveLength(1);
+  const warning = await screen.findByText("Extrasele sunt în urmă.");
+  const reminder = s.reminder_tasks[0].id;
+  const invoice = s.issued.find((r) => r.id === reminder || r.local_id === reminder)!;
+  expect(within(warning.closest(".task") as HTMLElement).getByRole("link", { name: "Vezi factura" }))
+    .toHaveAttribute("href", `?co=NORD&tab=sarcini&iss=${encodeURIComponent(invoice.id)}`);
+  expect(screen.getAllByText("Copiază mesajul și trimite-l clientului prin e-mail.")).toHaveLength(1);
 });
 
 it("prepares the company ZIP then confirms exactly the displayed snapshot", async () => {
@@ -78,9 +82,9 @@ it("asks about an invoice marked as paid with the firm's card that the statement
   const r = s.invoices.find((x) => x.status === "marked")!;
   Object.assign(r, { unproved: true, paid_method: "card", paid_at: "2026-10-17T10:00:00" });
   renderApp({ state: () => json(s) });
-  const task = (await screen.findByText(`${r.supplier}: plată negăsită în extras`)).closest(".task") as HTMLElement;
+  const task = (await screen.findByText(`Plata către ${r.supplier} nu apare în extras`)).closest(".task") as HTMLElement;
   expect(task).toHaveTextContent(`Factura ${r.number} de`);
-  expect(task).toHaveTextContent("este marcată ca plătită cu cardul pe 17 oct, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.");
+  expect(task).toHaveTextContent("este marcată ca plătită cu cardul pe 17 oct. Dacă metoda de plată e greșită, anulează marcarea.");
   expect(within(task).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&inv=${r.id}`);
 });
 

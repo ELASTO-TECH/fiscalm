@@ -83,7 +83,7 @@ function PackTask({ r, title, co }: { r: Report; title: string; co?: string }) {
 export const ambiguousBody = (a: Ambiguous, today: string) =>
   `Plată de ${lei(a.amount)} ${curOf(a.currency)} pe ${dm(a.date, today)} către ${a.counterparty || a.description}. ${(a.candidate_count ?? a.candidates.length) > 1
     ? "Alege ce ai plătit."
-    : "Verifică dacă este plata corectă."}`;
+    : "Verifică dacă suma și beneficiarul corespund."}`;
 
 /** Include invoice identifiers on paged lists since a duplicate can be on another page.
  * A payment id contains the full IBAN. Only its separately masked account suffix can be shown. */
@@ -171,8 +171,8 @@ function ReminderText({ t }: { t: ReminderTask }) {
  * (credit-pick); until then every one of them stays to pay. */
 function creditQuestionCard(s: State, r: Invoice, own: string | undefined): ReactElement {
   const amount = `${lei(r.total.replace("-", ""))} ${curOf(r.currency)}`;
-  return <Task co={own} key={`${s.co}cq${r.id}`} icon="warning-circle" title={`${r.supplier}: ce factură anulează stornarea?`}
-    body={`Factura de stornare ${r.number}, de ${amount}, nu spune ce factură anulează. Până alegi, nu anulează niciuna.`}>
+  return <Task co={own} key={`${s.co}cq${r.id}`} icon="warning-circle" title={`Verifică stornarea de la ${r.supplier}`}
+    body={`Stornarea ${r.number} de ${amount} se potrivește cu mai multe facturi. Alege factura pe care o anulează sau „Niciuna”.`}>
     <div className="grid w-full gap-2">
       {r.credit_question?.map((c) => <Act key={c.id} action="credit-pick" body={{ id: r.id, target: c.id }} cls="btn g"
         label={`Factura ${c.number}, din ${dm(c.date, s.today)}`}
@@ -186,8 +186,9 @@ function creditQuestionCard(s: State, r: Invoice, own: string | undefined): Reac
 function reminderCard(s: State, t: ReminderTask, own: string | undefined): ReactElement {
   const r = findIssued(s, t.id)?.[0];
   return <Task co={own} key={`${s.co}rem${t.id}`} icon="envelope-simple"
-    title={r ? `${r.client}: încasare restantă` : "Încasare restantă"} late
-    body={t.warning ?? "Copiază textul și trimite-l clientului din e-mail."}>
+    title={r ? `Încasare restantă de la ${r.client}` : "Încasare restantă"} late
+    body={t.warning ?? (r ? `Factura ${r.number}, ${lei(r.owed)} ${curOf(r.currency)} de încasat.` : "Copiază mesajul și trimite-l clientului prin e-mail.")}>
+    {r ? <L to={{ co: s.co, iss: r.id }} className="btn g">Vezi factura</L> : null}
     <ReminderText t={t} />
   </Task>;
 }
@@ -199,7 +200,7 @@ function partnerCard(s: State, t: PartnerTask, own?: string): ReactElement {
   const p = s.partners.find((x) => x.id === t.id);
   return (
     <Task co={own} key={`${s.co}${t.kind}${t.id}`} icon="warning-circle" title={t.label}
-      body={(p ? `${p.name}, v` : "V") + `erificat la ANAF pe ${dm(t.checked_at, s.today)}. ${t.detail}`}>
+      body={`${p ? `${p.name}, verificat` : "Verificat"} la ANAF pe ${dm(t.checked_at, s.today)}. ${t.detail}`}>
       {p ? <L to={{ p: t.id }} className="btn g">Vezi partenerul</L> : null}
     </Task>
   );
@@ -252,24 +253,25 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   for (const r of openInvoices(s).filter((r) => r.due_date && r.due_date < today)) {
     const n = -(daysTo(r.due_date, today) ?? 0);
     add(
-      <Task co={own} key={`${co}late${r.id}`} icon="warning-circle" title={`${r.supplier}: plată restantă`} late
-        body={`${r.number}, restantă de ${nOf(n, "o zi", "zile")}`}>
+      <Task co={own} key={`${co}late${r.id}`} icon="warning-circle" title={`Plată restantă către ${r.supplier}`} late
+        body={`Factura ${r.number}, ${lei(r.left)} ${curOf(r.currency)} de plată. Scadența a trecut de ${nOf(n, "o zi", "zile")}.`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );
   }
   for (const r of s.invoices.filter((r) => r.unproved)) {
-    const how = r.paid_method ? PAID_HOW[r.paid_method] : "";
+    const how = r.paid_method ? ` ${PAID_HOW[r.paid_method]}` : "";
+    const when = r.paid_at ? ` pe ${dm(r.paid_at, today)}` : "";
     add(
-      <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`${r.supplier}: plată negăsită în extras`}
-        body={`Factura ${r.number} de ${lei(r.total)} ${curOf(r.currency)} este marcată ca plătită ${how} pe ${dm(r.paid_at?.slice(0, 10), today)}, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.`}>
+      <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`Plata către ${r.supplier} nu apare în extras`}
+        body={`Factura ${r.number} de ${lei(r.total)} ${curOf(r.currency)} este marcată ca plătită${how}${when}. Dacă metoda de plată e greșită, anulează marcarea.`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );
   }
   for (const a of s.ambiguous) {
     add(
-      <Task co={own} key={`${co}amb${a.tx}`} icon="warning-circle" title="Plată de lămurit" body={ambiguousBody(a, today)}>
+      <Task co={own} key={`${co}amb${a.tx}`} icon="warning-circle" title="Verifică plata din extras" body={ambiguousBody(a, today)}>
         {a.can_resolve ? <ResolveBtns a={a} today={today} /> : null}
       </Task>,
     );
@@ -290,9 +292,9 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   }
   for (const r of s.invoices.filter((r) => r.credit_question?.length)) add(creditQuestionCard(s, r, own));
   for (const r of s.invoices.filter((r) => r.amount_changed)) {
-    add(<Task co={own} key={`${co}credit${r.id}`} icon="warning-circle" title="Plată în fișier, cu factură de stornare" late
-      body={r.payment_state === "imported" ? "Suma importată în bancă nu mai este restul de plată. Verifică plata în bancă."
-        : "Verifică plata în bancă. Fișierul nu se mai descarcă până lămurești situația."}>
+    add(<Task co={own} key={`${co}credit${r.id}`} icon="warning-circle" title="Stornarea a schimbat suma de plată" late
+      body={r.payment_state === "imported" ? "Suma importată în bancă diferă de restul de plată. Verifică plata la bancă."
+        : "Verifică plata la bancă. Suma din fișier nu mai corespunde facturii, iar descărcarea e blocată."}>
       <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
     </Task>);
   }
@@ -313,7 +315,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const { month, count } = s.statement_hold;
     add(
       <Task co={own} key={`${co}stm`} icon="bank" title={`Lipsește extrasul din ${luna(month)}`}
-        body={`${cap(nOf(count, "o plată automată așteaptă", "plăți automate așteaptă"))} extrasul, pentru a evita plățile duble. Apoi intră în fișierul de plăți.`}>
+        body={`${cap(nOf(count, "o plată rămâne", "plăți rămân"))} în afara fișierului până la verificarea extrasului, ca să eviți plata dublă.`}>
         <FirmStatementUpload co={co} />
       </Task>,
     );
@@ -327,8 +329,8 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   }
   for (const m of s.to_check) {
     add(
-      <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : m.reason === "op-sender" ? "Ordin de plată din e-mail de verificat" : "Factură din e-mail de verificat"}
-        body={m.reason === "upload-firm" ? "Document încărcat" : `${m.supplier || m.subject}. ${questionLine(m)}`}>
+      <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Alege firma pentru document" : m.reason === "op-sender" ? "Verifică ordinul de plată primit prin e-mail" : "Verifică factura primită prin e-mail"}
+        body={m.reason === "upload-firm" ? "Documentul încărcat nu este încă atribuit unei firme." : [m.supplier || m.subject, questionLine(m)].filter(Boolean).join(". ")}>
         <L to={{ mail: m.key }} className="btn g">Vezi documentul</L>
       </Task>,
     );
@@ -336,7 +338,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   for (const d of s.documents) {
     if (!d.held || (d.unread !== "unreadable" && d.unread !== "no_ai") || !d.files.length) continue;
     add(
-      <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Document de completat" body="Adaugă data și suma.">
+      <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Completează datele documentului" body="Adaugă data și suma.">
         <L to={{ co, doc: d.id }} className="btn g">Vezi documentul</L>
       </Task>,
     );
@@ -354,8 +356,8 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   }
   for (const task of s.order_tasks ?? []) {
     if (task.kind !== "order_vat_review" || !task.draft_id) continue;
-    add(<Task co={own} key={`${co}ordvat${task.order_id}`} icon="warning-circle" title="Comandă cu TVA 0% de verificat"
-      body="Confirmă sau schimbă tratamentul TVA al liniilor cu 0% din ciornă, apoi emite factura.">
+    add(<Task co={own} key={`${co}ordvat${task.order_id}`} icon="warning-circle" title="Verifică TVA pentru această comandă"
+      body="Verifică pozițiile cu TVA 0% din ciornă înainte să emiți factura.">
       <DraftLink co={co} id={task.draft_id} />
     </Task>);
   }
@@ -368,10 +370,9 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     </Task>);
   }
   if (a.status === "error") {
-    add(<Task co={own} key={`anaf-err-${co}`} icon="link-simple" title="Eroare la citirea facturilor din ANAF" late={a.reconnect}
+    add(<Task co={own} key={`anaf-err-${co}`} icon="link-simple" title="Nu s-au putut citi facturile din SPV" late={a.reconnect}
       body={a.reconnect ? "Pot lipsi facturi noi. Reconectează ANAF cu certificatul digital."
-        : (a.last_sync ? `Ultima citire a facturilor: ${dmt(a.last_sync, today)}. ` : "")
-        + "Pot lipsi facturi noi. Citirea se reia la următoarea verificare."}>
+        : "Pot lipsi facturi noi. Citirea se reia la următoarea verificare."}>
       <IntegrationLink kind="anaf">{a.reconnect ? "Reconectează ANAF" : "Vezi conexiunea ANAF"}</IntegrationLink>
     </Task>);
   }
@@ -384,12 +385,12 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   if (s.system.mail.stale) {
     add(<Task key="mail" icon="envelope-simple" title="Sincronizare e-mail întârziată" late={s.system.mail.reconnect}
       body={`Ultima citire a mesajelor: ${dmt(s.system.mail.last_ok, today)}. Pot lipsi documente.`}>
-      <IntegrationLink kind="mail">Vezi integrarea</IntegrationLink>
+      <IntegrationLink kind="mail">Verifică adresa de e-mail</IntegrationLink>
     </Task>);
   }
   for (const r of s.unreadable) {
-    add(<Task co={own} key={`${co}u${r.id}`} icon="warning-circle" title="Factură e-Factura ilizibilă" late
-      body={`${r.listed ? `Primită pe ${dm(r.listed, today)}. ` : ""}Consult-o direct în SPV.`}>
+    add(<Task co={own} key={`${co}u${r.id}`} icon="warning-circle" title="Factura din e-Factura nu a putut fi citită" late
+      body={`${r.listed ? `Primită pe ${dm(r.listed, today)}. ` : ""}Verifică factura în SPV.`}>
       <a className={`${buttonStyle} ${buttonTone.secondary}`} href={ANAF_PORTAL} target="_blank" rel="noopener noreferrer">Deschide SPV</a>
     </Task>);
   }

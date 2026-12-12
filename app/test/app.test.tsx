@@ -25,7 +25,7 @@ const total = (t: string) => {
 const taskWith = (title: string) => screen.getByText(title).closest(".task") as HTMLElement;
 const loaded = () => screen.findByRole("region", { name: "De plătit" });
 /** A confirmed action on Sarcini: STUDIO9's debit that fits two invoices, answered by picking one. */
-const SARCINI = "?co=STUDIO9&tab=sarcini", AMBIGUOUS = "Plată de lămurit", PICKED = "Asociezi tranzacția din extras cu factura CX-1009 de la Contabil Expert SRL, 350,00 lei, din 22 sep?";
+const SARCINI = "?co=STUDIO9&tab=sarcini", AMBIGUOUS = "Verifică plata din extras", PICKED = "Asociezi tranzacția din extras cu factura CX-1009 de la Contabil Expert SRL, 350,00 lei, din 22 sep?";
 const pick = () => fixture("STUDIO9");
 const pickBtn = () => within(taskWith(AMBIGUOUS)).getByRole("button", { name: /^Factura CX-1009/ });
 
@@ -83,12 +83,12 @@ describe("POST actions", () => {
     await screen.findByText("Conexiunea ANAF a expirat");
     const link = (task: string, name: string) => within(taskWith(task)).getByRole("link", { name });
     expect(link("Conexiunea ANAF a expirat", "Reconectează ANAF")).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-anaf");
-    expect(link("Sincronizare e-mail întârziată", "Vezi integrarea")).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-mail");
-    expect(link("Factură e-Factura ilizibilă", "Deschide SPV")).toHaveAttribute("href", "https://pfinternet.anaf.ro");
-    expect(taskWith("Factură e-Factura ilizibilă")).toHaveTextContent(/Primită pe .*Consult-o direct în SPV/);
-    expect(taskWith("Factură e-Factura ilizibilă")).not.toHaveTextContent("8000000001");
+    expect(link("Sincronizare e-mail întârziată", "Verifică adresa de e-mail")).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-mail");
+    expect(link("Factura din e-Factura nu a putut fi citită", "Deschide SPV")).toHaveAttribute("href", "https://pfinternet.anaf.ro");
+    expect(taskWith("Factura din e-Factura nu a putut fi citită")).toHaveTextContent(/Primită pe .*Verifică factura în SPV/);
+    expect(taskWith("Factura din e-Factura nu a putut fi citită")).not.toHaveTextContent("8000000001");
     // No dead end: the overdue invoice opens, and the file question says where it is answered.
-    expect(link("Energie Furnizare SA: plată restantă", "Vezi factura")).toHaveAttribute("href", expect.stringContaining("inv="));
+    expect(link("Plată restantă către Energie Furnizare SA", "Vezi factura")).toHaveAttribute("href", expect.stringContaining("inv="));
     expect(link("NORD plăți 27 oct 2026 a fost importat în BT Go?", "Vezi fișierul")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=7");
     expect(taskWith("NORD plăți 27 oct 2026 a fost importat în BT Go?")).toHaveTextContent("Răspunzi în Live.");
   });
@@ -441,7 +441,7 @@ describe("Acasă", () => {
     s.statement_hold = { month: "2026-10", count: 2 };
     renderApp({ state: () => json(s), companies: () => json(companiesConfig()) });
     expect(await screen.findByText("Lipsește extrasul din octombrie 2026")).toBeVisible();
-    expect(screen.getByText(/2 plăți automate așteaptă extrasul/)).toBeVisible();
+    expect(screen.getByText(/2 plăți rămân în afara fișierului până la verificarea extrasului/)).toBeVisible();
     expect(await screen.findByRole("button", { name: "Încarcă extras" })).toBeVisible();
   });
 
@@ -450,7 +450,7 @@ describe("Acasă", () => {
     Object.assign(s.invoices[0], { supplier: "<img src=x onerror=alert(1)>", status: "open", due_date: "2026-10-01", currency: "RON" });
     renderApp({ state: () => json(s) });
     await loaded();
-    expect(screen.getByText("<img src=x onerror=alert(1)>: plată restantă")).toBeInTheDocument();
+    expect(screen.getByText("Plată restantă către <img src=x onerror=alert(1)>")).toBeInTheDocument();
     expect(document.querySelector("img")).toBeNull();
   });
 });
@@ -475,7 +475,7 @@ describe("Toate firmele", () => {
     expect(window.location.search).toBe("?co=ALL&tab=sarcini");
     const owners = [...document.querySelectorAll(".task p")].map((p) => p.textContent?.match(/^(NORD|STUDIO9)\. /)?.[1]).filter(Boolean);
     expect(new Set(owners)).toEqual(new Set(["NORD", "STUDIO9"])); // in the subtitle, no label above the title
-    expect(screen.getAllByText("Factură din e-mail de verificat")).toHaveLength(1); // the same document for both: once
+    expect(screen.getAllByText("Verifică factura primită prin e-mail")).toHaveLength(1); // the same document for both: once
   });
 
   it("links a highlighted pack to the chosen firm's card for the same month", async () => {
@@ -500,8 +500,8 @@ describe("Toate firmele", () => {
     all.parts = [taskState({ reports, reminder_tasks: [] }),
       taskState({ co: "STUDIO9", reminder_tasks: [], invoices: [{ ...invoice, due_date: "2026-10-01" }] })];
     const api = renderApp({ all: () => json(all) });
-    await userEvent.click(await screen.findByRole("link", { name: /Laborator Analize SRL: plată restantă.*STUDIO9/ }));
-    const urgent = await screen.findByText("Laborator Analize SRL: plată restantă");
+    await userEvent.click(await screen.findByRole("link", { name: /Plată restantă către Laborator Analize SRL.*STUDIO9/ }));
+    const urgent = await screen.findByText("Plată restantă către Laborator Analize SRL");
     expect(urgent.closest(".task")).toHaveTextContent("STUDIO9.");
     expect(document.querySelectorAll(".tasks .task")).toHaveLength(50);
     expect(api.calls.filter((c) => c.url.includes("api/tasks"))).toHaveLength(1);
@@ -511,8 +511,8 @@ describe("Toate firmele", () => {
     await userEvent.keyboard("{Escape}");
     expect(open).toHaveFocus();
     await userEvent.click(screen.getByRole("button", { name: "Pagina următoare" }));
-    await waitFor(() => expect(document.querySelector(".tasks")).toHaveTextContent("Laborator Analize SRL: plată restantă"));
-    expect(screen.getAllByText("Laborator Analize SRL: plată restantă")).toHaveLength(1);
+    await waitFor(() => expect(document.querySelector(".tasks")).toHaveTextContent("Plată restantă către Laborator Analize SRL"));
+    expect(screen.getAllByText("Plată restantă către Laborator Analize SRL")).toHaveLength(1);
     const filters = within(screen.getByRole("navigation", { name: "Filtre pentru sarcini" }));
     await userEvent.click(filters.getByRole("link", { name: "Urgente" }));
     expect(window.location.search).toBe("?co=ALL&tab=sarcini&f=urgent");
@@ -835,7 +835,7 @@ it("reads one task page at a time, retains keyboard focus and reaches a later in
   }
   expect(next).toHaveFocus();
   expect(document.querySelectorAll("main .task")).toHaveLength(9);
-  const card = taskWith("Furnizor Sintetic 150: plată restantă");
+  const card = taskWith("Plată restantă către Furnizor Sintetic 150");
   expect(within(card).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining("inv=scale-150"));
   expect(api.calls.filter((c) => c.url.includes("api/tasks")).map((c) => new URL(c.url, "http://local").searchParams.get("cursor")))
     .toEqual(["", "50", "100", "150"]);

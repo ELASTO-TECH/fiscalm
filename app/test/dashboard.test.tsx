@@ -534,12 +534,12 @@ describe("Pending amounts and urgent tasks", () => {
     expect(within(pay).getByRole("link", { name: /^În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");
     expect(within(pay).getByRole("link", { name: /Scadente în 7 zile/ })).toHaveTextContent("2");
     // the overdue part: what the engine counts in `late`, with its amount (`late_total`)
-    expect(within(pay).getByRole("link", { name: /restante/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=late");
-    expect(within(pay).getByRole("link", { name: /restante/ })).toHaveTextContent("6 restante4.701,30 lei");
-    expect(within(collect).getByRole("link", { name: /restante/ })).toHaveTextContent("6 restante7.355,00 lei");
+    expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=late");
+    expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveTextContent("Restante (6)4.701,30 lei");
+    expect(within(collect).getByRole("link", { name: /^Restante/ })).toHaveTextContent("Restante (6)7.355,00 lei");
     expect(within(collect).getByRole("link", { name: /^De încasat/ })).toHaveTextContent("De încasat9.300,00leiși 900,00 EUR");
     expect(within(collect).queryByRole("link", { name: /^În curs de confirmare/ })).toBeNull();
-    await userEvent.click(within(collect).getByRole("link", { name: /restante/ }));
+    await userEvent.click(within(collect).getByRole("link", { name: /^Restante/ }));
     expect(window.location.search).toBe("?co=NORD&tab=vanzari&f=late");
     expect(await screen.findByRole("link", { name: /Client Alfa SRL.*nr\. NRD 0042/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Client Beta SRL.*nr\./ })).not.toBeInTheDocument();
@@ -552,7 +552,7 @@ describe("Pending amounts and urgent tasks", () => {
     expect(screen.getByRole("heading", { name: "Necesită atenție" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Urgente (7)" })).toHaveAttribute("href", "?co=NORD&tab=sarcini&f=urgent");
     expect([...document.querySelectorAll(".home .task .h b")].map((b) => b.textContent)).toEqual(
-      ["Energie Furnizare SA: plată restantă", "Furnizor Grafic 1: plată restantă", "Furnizor Grafic 2: plată restantă"]);
+      ["Plată restantă către Energie Furnizare SA", "Plată restantă către Furnizor Grafic 1", "Plată restantă către Furnizor Grafic 2"]);
     expect(document.querySelectorAll(".home .task .ic.late")).toHaveLength(3);
     await userEvent.click(screen.getByRole("link", { name: `Toate (${fixture().task_summary.total})` }));
     expect(window.location.search).toBe("?co=NORD&tab=sarcini");

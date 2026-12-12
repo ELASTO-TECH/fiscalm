@@ -205,7 +205,7 @@ function ReportQuestion({ row, s, r }: { row: Extract<ReportSectionRow, { kind: 
       <div className="px-5 pb-4"><MailAnswer m={m} /></div></div>;
   }
   const a = row.data;
-  return <div><Row icon="bank" title="Plată de lămurit" sub={ambiguousBody(a, today)} subcls="soon" val={`${lei(a.amount)} ${curOf(a.currency)}`}
+  return <div><Row icon="bank" title="Verifică plata din extras" sub={ambiguousBody(a, today)} subcls="soon" val={`${lei(a.amount)} ${curOf(a.currency)}`}
     to={a.can_resolve ? undefined : { tx: a.tx }} />
     {a.can_resolve ? <div className="px-5 pb-4"><ResolveBtns a={a} today={today} /></div> : null}</div>;
 }

@@ -6,7 +6,7 @@ import { filterLinkStyle, sectionHeadingStyle, surfaceStyle } from "./Controls";
 import { useCallback, useId, type ReactNode } from "react";
 import { getDashboardPage } from "@/lib/api";
 import { PageNav, usePage } from "./Paging";
-import { cap, cents, curOf, fromCents, dm, dueText, lei, luna, lunaName, nOf, sums } from "@/lib/format";
+import { cap, cents, curOf, fromCents, dm, dueText, lei, luna, lunaName, nOf, overdueLabel, sums } from "@/lib/format";
 import type { Route } from "@/lib/nav";
 import { coName, isAll, parts, type AgingKey, type Aging as AgingData, type ChartMonth, type Dashboard as Dash, type DashboardCollection, type DashboardRows, type Money, type Page, type Period, type State, type Sums, type TopPartner, type Upcoming, type VatMonth } from "@/lib/types";
 import { useApp } from "./context";
@@ -212,7 +212,7 @@ const detailLink = "-mx-1.5 flex min-h-11 flex-wrap items-center gap-x-1 rounded
 function DueLines({ m, list }: { m: Money; list: Partial<Route> }) {
   return <>
     <L className={detailLink} to={{ ...list, f: "open" }}><span>Scadente în 7 zile</span><b className="text-ink">{m.due_soon}</b></L>
-    <L className={detailLink} to={{ ...list, f: "late" }}><span>{m.late ? cap(nOf(m.late, "una restantă", "restante")) : "Restante"}</span>
+    <L className={detailLink} to={{ ...list, f: "late" }}><span>{overdueLabel(m.late)}</span>
       <b className={m.late ? "late text-danger" : "text-ink"}>{sums({ total: m.late_total, other: m.late_other })}</b></L>
   </>;
 }

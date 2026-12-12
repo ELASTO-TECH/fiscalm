@@ -154,7 +154,7 @@ describe("desktop", () => {
     // Counts follow the engine, including the chart fixtures' overdue invoices.
     expect(groups).toEqual([
       [null, ["Acasă", `Sarcini${fixture().task_summary.total}`]],
-      ["Bani", ["Vânzări", `Cheltuieli${fixture().payable.late} restante`, "Fișiere de plăți", `Tranzacții${fixture().transactions.to_explain}`]], // De explicat counted
+      ["Bani", ["Vânzări", `CheltuieliRestante (${fixture().payable.late})`, "Fișiere de plăți", `Tranzacții${fixture().transactions.to_explain}`]], // De explicat counted
       ["Firma", ["Parteneri", "Produse", "Rapoarte", "Automatizări"]],
     ]);
     expect(nav.getByRole("link", { name: /Cheltuieli/ })).toHaveAttribute("aria-current", "page");
