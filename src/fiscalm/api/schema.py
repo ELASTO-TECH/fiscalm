@@ -16,6 +16,7 @@ from fiscalm.api import (
     search as searching,
     sessions,
     state as api,
+    tasks,
     transaction_choices,
 )
 from fiscalm.api.v1 import ROUTES
@@ -1094,7 +1095,7 @@ def schemas() -> dict:
         {
             "total": INTEGER,
             "urgent": INTEGER,
-            "group": {"const": ""},
+            "group": {"type": "string", "enum": list(tasks.GROUPS)},
             "data": array(ref("TaskEntry")),
             "highlights": array(ref("TaskEntry")),
             "next_cursor": NULL_STRING,
@@ -1103,7 +1104,8 @@ def schemas() -> dict:
     out["TaskPage"]["properties"]["data"]["maxItems"] = 200
     out["TaskPage"]["properties"]["highlights"]["maxItems"] = 3
     out["TaskPage"]["description"] = (
-        "Complete deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). "
+        "Deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). "
+        "Set group=urgent to limit counts, highlights and paging to urgent tasks. The default group includes all tasks. "
         "The cursor is a nonnegative offset; reads are current, so refresh after writes. File questions are per-file Home tasks linking to their detail."
     )
     counts = {"type": "object", "additionalProperties": INTEGER}
@@ -1514,7 +1516,11 @@ def openapi() -> dict:
                 *({"name": n, "in": "query", "schema": {"type": "string", "format": "date"}} for n in ("from", "to")),
             ],
         }.get(route.resource, [])
-        params += [{"name": "group", "in": "query", "schema": {"const": ""}}] if route.resource == "state_tasks" else []
+        params += (
+            [{"name": "group", "in": "query", "schema": {"type": "string", "enum": list(tasks.GROUPS)}}]
+            if route.resource == "state_tasks"
+            else []
+        )
         response = {
             "description": "Success",
             "content": {

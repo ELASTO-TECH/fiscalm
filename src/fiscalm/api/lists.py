@@ -281,7 +281,7 @@ def task_page(
         offset, limit = int(query.get("cursor") or "0"), int(query.get("limit", "50"))
     except ValueError:
         fail(400, "invalid_cursor", "Use a nonnegative integer task cursor.")
-    if not 0 <= offset <= 10_000_000 or query.get("group", "") != "":
+    if not 0 <= offset <= 10_000_000 or query.get("group", "") not in tasks.GROUPS:
         fail(400, "invalid_cursor", "Use a valid task cursor and group.")
     registry = companies.all(L)
     if co not in (*registry, api.ALL):

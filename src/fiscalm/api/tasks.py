@@ -6,6 +6,8 @@ from collections.abc import Iterator
 
 from fiscalm.api.responses import bounded
 
+GROUPS = ("", "urgent")
+
 
 def references(s: dict) -> Iterator[tuple[str, bool, dict]]:
     """Preserve Home.taskCards' source order, keys and urgency; state owns the money decisions. Urgent (red) is only money
@@ -129,11 +131,11 @@ def _other_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
         and anaf["days_left"] is not None
         and anaf["days_left"] <= 30
     ):
-        yield "anaf-exp", False, {"system": s["system"]}
+        yield "anaf-exp-" + co, False, {"system": s["system"]}
     if anaf["status"] == "error":
-        yield "anaf-err", anaf["reconnect"], {"system": s["system"]}
+        yield "anaf-err-" + co, anaf["reconnect"], {"system": s["system"]}
     if anaf["status"] == "expired":
-        yield "anaf-off", True, {"system": s["system"]}
+        yield "anaf-off-" + co, True, {"system": s["system"]}
     if s["system"]["mail"]["stale"]:
         yield "mail", s["system"]["mail"]["reconnect"], {"system": s["system"]}
     for r in s["unreadable"]:
@@ -154,7 +156,7 @@ class Collector:
     def add(self, state: dict) -> None:
         rows = references(state)
         for key, urgent, patch in rows:
-            if key in self.seen:
+            if key in self.seen or (self.group == "urgent" and not urgent):
                 continue
             position = len(self.seen)
             self.seen.add(key)

@@ -513,6 +513,15 @@ describe("Toate firmele", () => {
     await userEvent.click(screen.getByRole("button", { name: "Pagina următoare" }));
     await waitFor(() => expect(document.querySelector(".tasks")).toHaveTextContent("Laborator Analize SRL: plată restantă"));
     expect(screen.getAllByText("Laborator Analize SRL: plată restantă")).toHaveLength(1);
+    const filters = within(screen.getByRole("navigation", { name: "Filtre pentru sarcini" }));
+    await userEvent.click(filters.getByRole("link", { name: "Urgente" }));
+    expect(window.location.search).toBe("?co=ALL&tab=sarcini&f=urgent");
+    await waitFor(() => expect(document.querySelectorAll(".tasks .task")).toHaveLength(1));
+    expect(document.querySelector(".tasks")).toHaveTextContent("STUDIO9.");
+    expect(api.calls.filter((c) => c.url.includes("api/tasks")).at(-1)?.url).toContain("cursor=&limit=50&group=urgent");
+    expect(screen.queryByRole("button", { name: "Pagina următoare" })).toBeNull();
+    await userEvent.click(filters.getByRole("link", { name: "Toate" }));
+    await waitFor(() => expect(document.querySelectorAll(".tasks .task")).toHaveLength(50));
   });
 
   it("is chosen from the company menu; from Fișiere de plăți it leads to Acasă, and the screen shows the last company chosen", async () => {
