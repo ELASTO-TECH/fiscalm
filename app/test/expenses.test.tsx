@@ -480,15 +480,16 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(box("Telecom Rapid SRL")).toBeEnabled();
   });
 
-  it("clears the whole selection including hidden invoices, returning focus without a request", async () => {
+  it.each(["Telecom", "absent"])("clears hidden choices and restores focus without a request after searching for %s", async (query) => {
     const api = await choose();
     for (const name of ["Telecom Rapid SRL", "Software Licente SRL"]) await userEvent.click(box(name));
     const search = screen.getByRole("searchbox", { name: "Caută firmă sau număr" });
-    await userEvent.type(search, "Telecom");
-    await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(1));
+    await userEvent.type(search, query);
+    await listLoaded();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(query === "Telecom" ? 1 : 0);
     const bar = screen.getByRole("region", { name: "Facturi alese" });
     await userEvent.click(within(bar).getByRole("button", { name: "Renunță" }));
-    expect(box("Telecom Rapid SRL")).toHaveFocus();
+    expect(query === "Telecom" ? box("Telecom Rapid SRL") : document.querySelector("main .tbl")).toHaveFocus();
     expect(bar).not.toBeInTheDocument();
     await userEvent.clear(search);
     await waitFor(() => expect(box("Software Licente SRL")).not.toBeChecked());

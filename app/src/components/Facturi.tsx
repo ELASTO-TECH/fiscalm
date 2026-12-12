@@ -151,20 +151,14 @@ function InvoiceList({ screen, filters }: { screen: Exclude<Page, "parteneri">; 
   const sel = usePicked(`${view.co}|${route.f}`, page.data.flatMap((r) => "invoice" in r && r.invoice ? [r.invoice] : []));
   const pick = screen === "cheltuieli" && !tag && (route.f === "open" || route.f === "late") ? sel : undefined;
   const table = useRef<HTMLDivElement>(null);
-  const cancel = () => {
-    // The search or page may hide every checked box.
-    const target = table.current?.querySelector<HTMLInputElement>("input:checked:enabled") ?? table.current;
-    sel.clear();
-    target?.focus();
-  };
   return <>
     {screen === "vanzari" && !tag ? <Company s={ss[0]}><DraftList /></Company> : null}
     <ListTools filters={filters} month={month} months={page.months} onMonth={setMonth} monthLabel="Luna emiterii"
       query={query} onQuery={setQuery} label="Caută firmă sau număr"
       count={<ListCount page={page} text={cap(nOf(page.total, ...COUNTED[screen]))} />} />
-    {pick ? <PickedBar key={pick.place} sel={pick} onCancel={cancel} /> : null}
+    {pick ? <PickedBar key={pick.place} sel={pick} table={table} /> : null}
     <Panel ref={table} tabIndex={pick ? -1 : undefined} padded={false} aria-busy={page.loading}
-      className={`card tbl rounded-panel! ${pick?.list.length ? "mb-36! [&_:is(a,input,button)]:scroll-mb-36" : ""}`}>
+      className={`card tbl rounded-panel! ${pick?.list.length ? "mb-(--pick-gap)! [&_:is(a,input,button)]:scroll-mb-(--pick-gap)" : ""}`}>
       {page.total || page.loading ? <div className={`${tableHeaderStyle} ${pick ? "pl-[52px]!" : ""}`} aria-hidden="true">
         <span />{columnsOf(screen, tag).map((c, i) => <span key={c} className={i === 3 ? "text-right" : ""}>{c}</span>)}
       </div> : null}

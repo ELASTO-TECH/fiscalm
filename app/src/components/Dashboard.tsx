@@ -162,13 +162,13 @@ function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per
 
 /** Tranzacții can only open one firm. Keep the aggregate, then link each firm to its own queue. */
 function Unexplained({ count, firms }: { count: number; firms: State[] }) {
-  const label = (n: number) => nOf(n, "o tranzacție de explicat", "tranzacții de explicat");
+  const label = (n: number, one = "o") => nOf(n, `${one} tranzacție de explicat`, "tranzacții de explicat");
   if (!firms.length) return <p className={remark}><L to={{ tab: "tranzactii" }}>{cap(label(count))}</L></p>;
   return <div className={remark}>
     {cap(label(count))}
     <div className="mt-1 flex flex-wrap gap-1.5">
       {firms.filter((s) => s.dashboard.to_explain).map((s) => (
-        <L key={s.co} to={{ co: s.co, tab: "tranzactii" }} label={`${coName(s)}, ${label(s.dashboard.to_explain)}`}
+        <L key={s.co} to={{ co: s.co, tab: "tranzactii" }} label={`${coName(s)} ${label(s.dashboard.to_explain, "1")}`}
           className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-field bg-inset px-3 wrap-anywhere no-underline hover:bg-selected min-[1100px]:min-h-9">
           {coName(s)} <span className="font-normal text-muted">{s.dashboard.to_explain}</span>
         </L>

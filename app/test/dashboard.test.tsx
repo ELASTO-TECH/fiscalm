@@ -425,8 +425,8 @@ describe("Acasă under Toate firmele", () => {
     const explain = flows().getAllByRole("link", { name: /de explicat/ });
     expect(explain.map((a) => a.getAttribute("href"))).toEqual(["?co=NORD&tab=tranzactii", "?co=STUDIO9&tab=tranzactii"]);
     explain.forEach((a, i) => {
-      expect(a).toHaveTextContent(coName(v.parts[i]));
-      expect(a).toHaveTextContent(String(v.parts[i].dashboard.to_explain));
+      expect(a).toHaveTextContent(`${coName(v.parts[i])} ${v.parts[i].dashboard.to_explain}`);
+      expect(a.getAttribute("aria-label")?.startsWith(a.textContent!)).toBe(true);
     });
     expect(flows().queryAllByRole("link").filter((a) => a.closest(".relative"))).toEqual([]); // so do the months; the table carries the numbers
     expect(document.querySelector(".figs")!.children[0]).toHaveTextContent("Încasat118.550,00leiși 1.680,00 EUR"); // NORD + STUDIO9
