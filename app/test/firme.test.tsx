@@ -18,7 +18,7 @@ async function page(options: Parameters<typeof renderApp>[0] = {}) {
 }
 
 describe("Firme", () => {
-  it("is the first thing in Setări › Configurare", async () => {
+  it("is available under Setări › Administrare with the configured firms count", async () => {
     at("?co=NORD&tab=setari");
     renderApp({ companies: () => json(config()) });
     expect(await screen.findByText(`fiscalm ${fixture().system.version}`)).toBeInTheDocument();

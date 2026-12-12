@@ -298,7 +298,7 @@ describe("Integrări", () => {
   it("a section that isn't a Setări page falls back to Setări", async () => {
     at("?co=NORD&tab=setari&sec=nope");
     renderApp();
-    expect(await screen.findByRole("heading", { name: "Configurare" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Setări" })).toBeInTheDocument();
   });
 });
 
