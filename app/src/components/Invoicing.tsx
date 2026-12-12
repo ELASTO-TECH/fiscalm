@@ -12,11 +12,11 @@ import { curOf, dayMonth, daysAfter, dm, fromCents, lei, lookupCui } from "@/lib
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import { useConfirm, type Ask } from "./Confirm";
-import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton } from "./Sheets";
+import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton, useSheetButton } from "./Sheets";
 import { RepeatMonthly } from "./Recurring";
 import { ProductField, ProductSheet, lineFrom, productFrom } from "./ProductForm";
 import { PageNav, usePage } from "./Paging";
-import { Row, Summary } from "./ui";
+import { I, Row, Summary } from "./ui";
 
 /** The invoice form's series choice that opens the new series' fields instead of choosing one. */
 const NEW_SERIES = "+new";
@@ -599,7 +599,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const [notIssued, setNotIssued] = useState(false);
   // Repetă lunar's fields, open under the saved draft (as the engine holds it now).
   const [repeat, setRepeat] = useState<Draft | null>(null);
-  const repeatButton = useRef<HTMLButtonElement>(null);
+  const repeatButton = useSheetButton(!!repeat);
   const [focusLine, setFocusLine] = useState<number | null>(null);
   // Produs nou, over the invoice, for this line: the form stays as it is under it and the line takes the saved product.
   const [newProduct, setNewProduct] = useState<number | null>(null);
@@ -617,6 +617,10 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const [version, setVersion] = useState(saved?.version);
   // The engine refused a save, issue or delete because the draft changed elsewhere: its message, until the draft is reloaded.
   const [staleMessage, setStale] = useState("");
+  useLayoutEffect(() => {
+    // A refusal can remove the focused control. Wait until its replacement is in the DOM.
+    if (staleMessage && document.activeElement === document.body) document.getElementById("inv-stale")?.focus();
+  }, [staleMessage]);
   // After a reload that replaced what the user had typed: their version, so nothing they wrote is lost without them seeing it.
   const [reloaded, setReloaded] = useState<{ mine: FormValues; theirs: [string, string][]; changed: string[]; typed: boolean; untouched: boolean } | null>(null);
   const [reloadProblem, setReloadProblem] = useState("");
@@ -815,7 +819,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
         <div className="min-w-0">
           <ClientPicker inv={inv} set={set} value={clientId} onChange={pickClient} onSaved={change(setClientId)} lacking={lacking} adding={adding}
             onEdit={() => { unsavedRef.current = true; }}
-            setAdding={setAdding} bind={(f) => { saveClient.current = f; }} prefill={partner && !forClient ? asClient(partner) : undefined} notice={gone === null ? undefined
+            setAdding={(on) => { setRepeat(null); setAdding(on); }} bind={(f) => { saveClient.current = f; }} prefill={partner && !forClient ? asClient(partner) : undefined} notice={gone === null ? undefined
             : `Clientul ciornei${gone ? `, ${gone},` : ""} nu mai este în lista de clienți. Alege-l din nou sau adaugă-l. Restul ciornei rămâne neschimbat.`} />
           <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
             <div>
@@ -989,7 +993,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       ) : null}
       {stale ? (
         <div className={noteLeftStyle} role="alert">
-          <p id="inv-stale">{stale}</p>
+          <p id="inv-stale" tabIndex={-1}>{stale}</p>
           <Button type="button" className="btn g" disabled={busy || reloading} aria-busy={reloading} onClick={reload}>Reîncarcă ciorna</Button>
           {reloadProblem ? <p>{reloadProblem}</p> : null}
         </div>
@@ -1014,7 +1018,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
         <p className={noteLeftStyle} role="alert">Factura nu a fost emisă: s-a modificat în timp ce se salva. Verifică totalurile, apoi emite din nou factura.</p>
       ) : null}
 
-      {id && !dirty && !stale ? (
+      {id && !dirty && !adding && !stale ? (
         <Actions>
           <a className={`${buttonStyle} ${buttonTone.secondary}`} href={draftPreview(s.co, id)} target="_blank" rel="noopener noreferrer">Previzualizare PDF</a>
           <Button type="button" className="btn g" disabled={busy}
@@ -1022,20 +1026,19 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
               () => ({ co: s.co, tab: "vanzari" })))}>
             Șterge ciorna
           </Button>
-          <Button ref={repeatButton} type="button" variant="secondary" disabled={busy || !!stale} aria-expanded={!!repeat} aria-controls="repeat"
+          <Button id="repeat-h" ref={repeatButton} type="button" variant="secondary" disabled={busy} aria-expanded={!!repeat} aria-controls={repeat ? "repeat" : undefined}
             onClick={() => {
               if (repeat) return setRepeat(null);
               if (!draft || draft.version !== version) return setStale("Reîncarcă ciorna înainte să activezi emiterea lunară.");
               setRepeat(draft);
             }}>
-            Repetă lunar
+            Repetă lunar <I n={repeat ? "caret-down:bold" : "caret-right:bold"} />
           </Button>
         </Actions>
       ) : null}
-      {repeat && !dirty && !stale ? <RepeatMonthly draft={repeat} onDone={(result) => {
+      {repeat && !dirty && !adding && !stale ? <RepeatMonthly draft={repeat} onDone={(result) => {
         setRepeat(null);
         refused(result);
-        repeatButton.current?.focus();
       }} /> : null}
       {!inv.seller ? null : <Button type="button" id="inv-edit-seller" variant="quiet" disabled={busy} onClick={onEditSeller}>Modifică datele firmei de pe factură</Button>}
     </Form>

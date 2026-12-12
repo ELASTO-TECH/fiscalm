@@ -268,7 +268,7 @@ def test_first_period_starts_after_elapsed_schedule(setup_invoice, today, day, f
 @pytest.mark.parametrize("first_period", ["2026-09", "2026-1", 202610])
 def test_explicit_first_period_refuses_past_or_invalid(setup_invoice, first_period):
     L, _ = setup_invoice
-    with pytest.raises(i.InvoiceError, match="Prima perioadă"):
+    with pytest.raises(i.InvoiceError, match="luna de început"):
         r.create(L, "NORD", draft(setup_invoice), 1, 15, "2026-10-15", first_period)
     assert r.list_rules(L, "NORD", "2026-10-27") == []
 

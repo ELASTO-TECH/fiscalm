@@ -6,7 +6,7 @@ import { Button, Input, Label, Actions, Panel, noteLeftStyle, rowStyle, rowTextS
 import { useState, type KeyboardEvent } from "react";
 import { postInvoicing } from "@/lib/api";
 import { cap, curOf, daysAfter, daysTo, dm, lei, luna, nOf, type Tone } from "@/lib/format";
-import type { Draft, InvoicingResult, Recurrence } from "@/lib/types";
+import { coName, type Draft, type InvoicingResult, type Recurrence } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
 import type { Ask } from "./Confirm";
 import { I, ROW_TINT, TONE_TEXT, ICON_TINT } from "./ui";
@@ -84,30 +84,31 @@ export function RepeatMonthly({ draft, onDone }: { draft: Draft; onDone: (r: Inv
   const create = async () => {
     if (busy || problem) return;
     const body = { co: s.co, draft_id: draft.id, version: draft.version, day: when, due_days: due, first_period: first };
-    const text = `Activezi emiterea automată pentru ${draft.client.name}? Din ${luna(first)}, se emite câte o factură pe lună în seria ${draft.series}, în ziua ${when}.`;
+    const total = `${lei(draft.totals.total)} ${curOf(draft.currency)}`;
+    const text = `Activezi emiterea automată pentru ${draft.client.name}? Din ${luna(first)}, ${coName(s)} emite lunar o factură în seria ${draft.series}, în ziua ${when}. Totalul ciornei este de ${total}.`;
     const r = await run(s.co, () => postInvoicing("recurrence-create", body), { text, yes: "Activează emiterea lunară" }, () => false);
     if (r?.ok || r?.code === "stale_draft") onDone(r);
   };
   const enter = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter") return;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault();
     void create();
   };
   return (
     <Panel id="repeat" className="my-5" role="group" aria-labelledby="repeat-h">
-      <p id="repeat-h" className="mt-0 mb-2 text-base font-semibold">Repetă lunar</p>
-      <p className={noteLeftStyle}>Facturile se emit automat după această ciornă. Dacă o modifici mai târziu, regula rămâne neschimbată.</p>
-      <fieldset disabled={busy} className="m-0 grid grid-cols-2 gap-x-4">
+      <p className="mt-0 mb-2 text-base font-semibold" aria-live="polite">Facturi lunare{!problem && ` din ${luna(first)}`}</p>
+      <p className={noteLeftStyle}>Dacă modifici ciorna mai târziu, regula rămâne neschimbată.</p>
+      <fieldset disabled={busy} className="my-4 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3">
         <div><Label htmlFor="repeat-day">Ziua din lună</Label>
         <Input autoFocus id="repeat-day" value={day} onChange={(e) => setDay(e.target.value)} inputMode="numeric" autoComplete="off" onKeyDown={enter} /></div>
         <div><Label htmlFor="repeat-due">Scadență, în zile</Label>
         <Input id="repeat-due" value={dueDays} onChange={(e) => setDueDays(e.target.value)} inputMode="numeric" autoComplete="off" onKeyDown={enter} /></div>
         <div className="col-span-2"><Label htmlFor="repeat-first">Luna de început</Label>
-        <Input id="repeat-first" type="month" min={month} required value={first} onChange={(e) => setFirst(e.target.value)} onKeyDown={enter} /></div>
+        <Input id="repeat-first" type="month" placeholder="AAAA-LL" min={month} required value={first} onChange={(e) => setFirst(e.target.value)} onKeyDown={enter} /></div>
       </fieldset>
       {problem ? <p role="alert" className="mt-2 text-sm text-danger">{problem}</p> : <>
         {when && when > 28 ? <p className={noteLeftStyle}>În lunile mai scurte, factura se emite în ultima zi.</p> : null}
-        {first === month && <p className={noteLeftStyle}>Dacă ziua aleasă a trecut, factura se poate emite la următoarea verificare.</p>}
+        {first === month && <p className={noteLeftStyle}>Dacă ziua aleasă a trecut, factura se poate emite la următoarea sincronizare.</p>}
       </>}
       <Actions>
         <Button type="button" disabled={busy || !!problem} onClick={create}>Activează emiterea lunară</Button>
