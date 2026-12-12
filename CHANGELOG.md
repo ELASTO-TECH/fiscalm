@@ -3,6 +3,22 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.4.0 (2026-12-12)
+
+- The ledger stays at schema 52.
+- Acasă shows tasks above setup. A task opens the selected card, even on a later page.
+  Each company has its own monthly accountant’s pack in Sarcini.
+- Tranzacții keeps the selected dates across filters and the current page on refresh.
+  The options take less room on a phone. A replacement CSV starts with fresh column choices.
+- Pregătește plățile opens De plătit. Switching between invoices and receipts clears the filters.
+  When a file header cannot be read, the other documents can still upload.
+- When a debit fits several items, the choice and confirmation identify the supplier or payee.
+- A monthly report links to its statement transactions and the accountant’s pack.
+- Search recalls the selected document on the same page. Partner details appear above invoices.
+  Invoice lines show product codes in the picker.
+- Setări groups account and access controls together. The company editor links to bank accounts
+  and invoice history. Integration forms can retry a failed refresh without closing.
+
 ## 0.3.0 (2026-12-10)
 
 - Ledger schema 52, upgraded automatically at startup. Back up first.
