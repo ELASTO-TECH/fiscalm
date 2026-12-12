@@ -193,6 +193,7 @@ describe("Integrări", () => {
     act(becomeVisible);
     const alert = await form.findByRole("alert");
     expect(save).toBeDisabled();
+    if (id === ID.mail) expect(form.getByRole("button", { name: "Șterge" })).toBeDisabled();
     failed = false;
     await userEvent.click(within(alert).getByRole("button", { name: "Reîncearcă" }));
     await waitFor(() => expect(save).toBeEnabled());

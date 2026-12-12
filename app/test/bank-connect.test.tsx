@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { leave, safePage } from "@/components/BankConnect";
 import type { BankStatus, CompaniesConfig, State } from "@/lib/types";
-import { at, fixture, fixtureAll, fixtureIntegrations, json, server, renderApp, answer, choose } from "./helpers";
+import { at, becomeVisible, fixture, fixtureAll, fixtureIntegrations, json, server, renderApp, answer, choose } from "./helpers";
 
 const BT: BankStatus = { bank: "bt", name: "Banca Transilvania", connect: "ready",
   connection: { state: "ok", valid_until: "2027-01-20", last_read: "2026-10-26", accounts: ["0001"], error: null } };
@@ -173,7 +173,13 @@ describe("the install's Enable Banking guide", () => {
     expect(dialog.queryByRole("link", { name: "Deschide firmele" })).not.toBeInTheDocument();
     okay = true;
     await userEvent.click(dialog.getByRole("button", { name: "Verifică configurarea" }));
-    expect(await dialog.findByRole("link", { name: "Deschide firmele" })).toBeInTheDocument();
+    const verified = await dialog.findByRole("link", { name: "Deschide firmele" });
+    // Another administrator replaced the app. Neither the old check nor its saved ID can be reused.
+    data.items.at(-1)!.config.application_id = "app-replaced";
+    act(becomeVisible);
+    await waitFor(() => expect(verified).not.toBeInTheDocument());
+    await userEvent.click(screen.getByText("Datele aplicației"));
+    expect(screen.getByLabelText("ID-ul aplicației")).toHaveValue("app-replaced");
     expect(api.posts().map((p) => p.body)).toEqual([{ co: "NORD", operation: "check" }, { co: "NORD", operation: "check" }]);
   });
 });

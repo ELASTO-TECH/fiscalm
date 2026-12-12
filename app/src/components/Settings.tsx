@@ -251,19 +251,19 @@ export function IntegrationSheet({ id, onClose }: { id: string; onClose: () => v
       {loadError ?? (fresh ? <p className={noteLeftStyle} role="status">{adding ? "Acest tip de integrare nu este disponibil." : "Integrarea nu mai este disponibilă."}</p> : <Loading />)}
     </Sheet>
   );
-  if (kind.key === "openbanking") return <OpenBankingSetup item={item} fresh={fresh} loadError={loadError} onClose={onClose}
+  // Replace drafts and verification results only when the saved settings change.
+  const key = item ? JSON.stringify([id, item.id, item.name, item.config, item.secrets, item.enabled, item.firm_scope]) : id;
+  if (kind.key === "openbanking") return <OpenBankingSetup key={key} item={item} fresh={fresh} loadError={loadError} onClose={onClose}
     known={kind.fields.find((f) => f.key === "return_url")?.default} />;
 
   if (kind.key === "ai" && data?.can_manage_ai === false) return <Sheet onClose={onClose} label="Serviciu AI">
     <CloseX onClose={onClose} /><SheetHead title="Serviciu AI" /><p>Administratorul instalării configurează serviciul AI.</p>
     {item ? <p>{AI_CHOICES[item.config.provider]}</p> : null}
   </Sheet>;
-  // Keyed by what the server holds, not by when it changed (a timestamp has one-second steps): any change resets it.
-  const version = item ? JSON.stringify([item.name, item.config, item.secrets, item.enabled, item.firm_scope]) : "";
-  if (kind.key === "mail") return <MailSheet key={`${id}:${version}`} item={item} fresh={fresh} loadError={loadError} onClose={onClose}
-    actions={item ? <ItemActions kind={kind} item={item} /> : null} />;
+  if (kind.key === "mail") return <MailSheet key={key} item={item} fresh={fresh} loadError={loadError} onClose={onClose}
+    actions={item ? <ItemActions kind={kind} item={item} fresh={fresh} /> : null} />;
   const others = data?.items.filter((i) => i.kind === kind.key).length ?? 0;
-  return <IntegrationForm key={`${id}:${version}`} kind={kind} item={item} others={others} onClose={onClose} fresh={fresh}
+  return <IntegrationForm key={key} kind={kind} item={item} others={others} onClose={onClose} fresh={fresh}
     loadError={loadError} reload={reload} />;
 }
 
@@ -329,20 +329,20 @@ function IntegrationForm({ kind, item, others, onClose, fresh, loadError, reload
       <SheetHead title={item ? item.name : kind.label} sub={item && item.name !== kind.label ? <span className="font-normal text-muted">{kind.label}</span> : undefined} />
       {loadError}
       {kind.key !== "anaf" ? form : item ? <AnafConnect item={item}>{form}</AnafConnect> : <><AnafSetupGuide /><AnafRedirectField r={kind.connect} />{form}</>}
-      {item ? <ItemActions kind={kind} item={item} /> : null}
+      {item ? <ItemActions kind={kind} item={item} fresh={fresh} /> : null}
     </Sheet>
   );
 }
 
 /** A saved integration's own buttons: make it the default, switch it off or on, remove it. */
-function ItemActions({ kind, item }: { kind: IntegrationKind; item: Integration }) {
+function ItemActions({ kind, item, fresh }: { kind: IntegrationKind; item: Integration; fresh: boolean }) {
   return (
     <Actions>
       {!kind.single && kind.key !== "anaf" && !item.default && item.enabled
-        ? <Act action="integration-default" body={{ id: item.id }} label="Setează ca implicită" cls="btn g" /> : null}
-      <Act action="integration-enable" body={{ id: item.id, on: item.enabled ? "0" : "1" }}
+        ? <Act off={!fresh} action="integration-default" body={{ id: item.id }} label="Setează ca implicită" cls="btn g" /> : null}
+      <Act off={!fresh} action="integration-enable" body={{ id: item.id, on: item.enabled ? "0" : "1" }}
         label={item.enabled ? "Oprește" : "Pornește"} cls="btn g" />
-      <Act action="integration-remove" body={{ id: item.id }} label="Șterge" cls="btn g"
+      <Act off={!fresh} action="integration-remove" body={{ id: item.id }} label="Șterge" cls="btn g"
         confirm={{ text: `Ștergi integrarea ${item.name}? Cheile ei se șterg de pe server.`, yes: "Șterge integrarea", danger: true }} />
     </Actions>
   );
