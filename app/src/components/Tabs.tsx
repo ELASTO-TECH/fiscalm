@@ -9,6 +9,7 @@ import { curOf, dm, lei } from "@/lib/format";
 import { NEW_PARTNER, NEW_PRODUCT, type Route, type Tab } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { FirmMark, markOf } from "./CompanyLogo";
+import { ChooseFirm, choiceName } from "./FirmScope";
 import { getBrowse } from "@/lib/api";
 import { isAll, type Co, type Issued, type MailQuestion } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
@@ -24,16 +25,15 @@ import { PageNav, usePage } from "./Paging";
 import { Act, I, L, Row, Spinner, Title } from "./ui";
 import { UPLOAD_LABEL, useExpenseUpload } from "./ExpenseUpload";
 
-/** Opens Factură nouă over the current page, for a partner when given; disabled under Toate firmele, where it isn't clear
- * which company issues it. */
-export function NewInvoice({ className, onGo, partner = "", children }: {
-  className: string; onGo?: () => void; partner?: string; children: ReactNode;
+/** A partner-specific invoice starts in that partner's company. */
+export function NewInvoice({ className, partner = "", children }: {
+  className: string; partner?: string; children: ReactNode;
 }) {
   const { view } = useApp();
   const allowed = useCan("member");
   if (!allowed) return null;
-  return isAll(view) ? <Button type="button" className={className} variant="secondary" disabled>{children}</Button>
-    : <L to={{ new: "1", for: partner }} className={className} onGo={onGo}>{children}</L>;
+  if (isAll(view)) return partner ? null : <ChooseFirm action={{ to: { new: "1" } }}>{children}</ChooseFirm>;
+  return <L to={{ new: "1", for: partner }} className={className}>{children}</L>;
 }
 
 /** Choose the company here when working across firms. Opening or dismissing the menu never changes the page. */
@@ -75,7 +75,7 @@ function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<
     {all && <Select aria-label="Firmă" value={co ?? ""} onChange={e => setPicked(e.target.value)} disabled={upload.busy}>
       <option value="" disabled>Alege firma</option>
       {view.companies.map(c => <option key={c.key} value={c.key}>
-        {view.companies.some(other => other.key !== c.key && other.name === c.name) ? `${c.name} (${c.key})` : c.name}
+        {choiceName(c, view.companies)}
       </option>)}
     </Select>}
     <div className="mt-4 grid min-w-0 gap-3">

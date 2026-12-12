@@ -2,7 +2,7 @@
 import { Button, Panel, Skeleton, bannerStyle, filterLinkStyle, sectionHeadingStyle } from "./Controls";
 import { useCallback, useState } from "react";
 import { getBrowse } from "@/lib/api";
-import { ListCount, ListTools, PageNav, usePage } from "./Paging";
+import { ClearFilters, ListCount, ListTools, PageNav, usePage } from "./Paging";
 import { cap, curOf, dm, lei, luna, nOf, phrase, type Tone } from "@/lib/format";
 import { openSheet, type Route } from "@/lib/nav";
 import type { CompanyEntry, State, Transaction, TransactionSaid } from "@/lib/types";
@@ -50,8 +50,9 @@ export function Tranzactii() {
   const companies = useCompanies();
   const c = companies.data?.companies.find((x) => x.key === s.co);
   const manage = useCan("manage_firms") && view.can_manage_companies === true;
-  const unfiltered = route.f === "" && !q && !month && !route.from && !route.to;
   const upload = hash === "#incarca-extras" && !openSheet(route);
+  const filtered = q || month || from || to || route.f === "in" || route.f === "out";
+  const caughtUp = !filtered && !route.f && !!page.months.length;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-x-6 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="col-span-full flex flex-wrap items-center justify-between gap-3">
@@ -73,8 +74,10 @@ export function Tranzactii() {
           <div className="divide-x-0 divide-y divide-solid divide-line/60">
             {page.data.map((row) => <TxRow key={row.id} t={row.transaction} s={s} description={row.said} />)}
           </div>
-          {!page.loading && !page.error && !page.total ? <Empty ok={!!page.months.length && unfiltered}
-            action={!page.months.length && unfiltered && manage && c ? <UploadMenu key={c.key} c={c} accounts={c.accounts ?? []} reload={companies.reload} label="Încarcă extrasul" /> : null} /> : null}
+          {!page.loading && !page.error && !page.total ? <Empty ok={caughtUp} action={filtered
+            ? <ClearFilters clear={() => setQuery("")} />
+            : caughtUp ? <L to={{ tab: "tranzactii", f: "all" }} className="btn">Vezi toate tranzacțiile</L>
+              : manage && c ? <L to={{ tab: "tranzactii" }} at="incarca-extras" className="btn">Încarcă extrasul</L> : null} /> : null}
         </Panel>
       </div>
       <aside className="min-w-0" aria-label="Conturi și extrase">
