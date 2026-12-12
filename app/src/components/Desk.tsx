@@ -62,11 +62,11 @@ function look(cs: Companies, co: CoView) {
 }
 
 /** One line of the company switch: its button and each choice in its menu. */
-const choice = "flex min-h-11 items-center gap-2 rounded-field px-3 py-2 text-ink hover:bg-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+const choice = "flex min-h-11 items-center gap-2.5 rounded-field px-2.5 py-2 text-ink hover:bg-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 /** A company's mark (FirmMark): its logo, or its letters on its colour (`--co`), the one place the company's palette shows. */
 const markStyle = "size-[38px] text-xs";
 /** A name on one line, cut with an ellipsis (the whole name in its title), and its subtitle as one muted line. */
-const nameStyle = "flex min-w-0 flex-col leading-tight [&_b]:truncate [&_b]:text-[13px] [&_b]:leading-5 [&_b]:font-normal [&_small]:truncate [&_small]:text-[13px] [&_small]:leading-5 [&_small]:text-muted";
+const nameStyle = "flex min-w-0 flex-col leading-tight [&_b]:truncate [&_b]:text-sm [&_b]:leading-5 [&_b]:font-semibold [&_small]:truncate [&_small]:text-xs [&_small]:leading-5 [&_small]:text-muted";
 
 /** The company switch: the current company, a menu with the others. A dot on it when another company has late
  * payments, so they show without opening it. Toate firmele from a tab that shows one company leads to Acasă. */
@@ -111,7 +111,7 @@ export function CoMenu({ bar = false }: { bar?: boolean }) {
   return (
     <details className={`comenu relative ${bar ? "min-w-0 flex-1" : ""}`} ref={ref}>
       {/* The name starts with what the button shows (its name and subtitle), so a voice command that says them finds it. */}
-      <summary className={`${choice} list-none cursor-pointer [&::-webkit-details-marker]:hidden [[open]>&]:bg-inset ${bar ? "w-max max-w-full pr-3" : "min-h-[67px] border border-solid border-line bg-surface"} [&>svg]:size-4 [&>svg]:text-muted ${bar ? "" : "[&>svg]:ml-auto"}`} title={me.name} aria-label={`${[me.name, me.sub].filter(Boolean).join(", ")}, alege firma${lateElsewhere.length ? `, plăți restante la ${across}` : ""}`}>
+      <summary className={`${choice} list-none cursor-pointer [&::-webkit-details-marker]:hidden [[open]>&]:bg-inset ${bar ? "w-max max-w-full pl-0! pr-2" : "min-h-[60px] border border-line bg-surface"} [&>svg]:size-4 [&>svg]:text-muted ${bar ? "" : "[&>svg]:ml-auto"}`} title={me.name} aria-label={`${[me.name, me.sub].filter(Boolean).join(", ")}, alege firma${lateElsewhere.length ? `, plăți restante la ${across}` : ""}`}>
         <FirmMark co={route.co} logo={me.logo} letters={me.mark} pal={me.pal} style={me.style} className={`${markStyle}${route.co === "ALL" ? " text-[11px]" : ""}`}>{lateElsewhere.length ? <i className="absolute -top-[3px] -right-[3px] size-2.5 rounded-full bg-danger ring-2 ring-canvas" /> : null}</FirmMark>
         <span className={`nm ${nameStyle}`}><b>{me.name}</b>{me.sub ? <small>{me.sub}</small> : null}</span>
         <I n="caret-down" />
@@ -141,10 +141,11 @@ const GROUPS: [string, [Tab, string, string][]][] = [
   ["Firma", [["parteneri", "user", "Parteneri"], ["produse", "package", "Produse"], ["rapoarte", "clipboard-text", "Rapoarte"], ["automatizari", "sparkle", "Automatizări"]]],
 ];
 
-/** A row of the column (Contra's: 38px, 14px text, 16px icon, 12px to the text): flat, a small muted icon, a grey fill on hover and a firmer one on the current page. */
-const navItem = "relative flex min-h-[38px] w-full items-center gap-3 rounded-control border-0 bg-transparent px-2.5 py-1.5 font-[inherit] text-sm leading-5 text-ink no-underline cursor-pointer hover:bg-inset aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&>svg]:size-4 [&>svg]:text-muted aria-[current=page]:[&>svg]:text-brand";
-const spineStyle = "spine fixed inset-y-0 left-0 z-[2] flex w-[var(--sp)] flex-col gap-3 overflow-y-auto border-0 border-r border-solid border-line bg-side px-3 py-5 text-ink";
-const groupStyle = "mt-4 mb-1 ml-2.5 flex items-center gap-3 text-[9px] leading-4 font-medium uppercase tracking-[0.12em] text-muted after:h-px after:flex-1 after:bg-line";
+/** The current row sits above the sliding marker. */
+const navItem = "relative flex min-h-[38px] w-full items-center gap-2.5 rounded-field border-0 bg-transparent px-3 py-2 font-[inherit] text-sm leading-5 text-ink no-underline cursor-pointer hover:bg-inset aria-[current=page]:font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus [&>svg]:size-[18px] [&>svg]:text-muted aria-[current=page]:[&>svg]:text-brand";
+const spineStyle = "spine fixed inset-y-0 left-0 z-[2] flex w-[var(--sp)] flex-col gap-3 overflow-y-auto border-0 border-r border-solid border-line bg-side px-3.5 py-5 text-ink [&_.wm]:mb-1 [&_.wm]:ml-2";
+const groupStyle = "mt-4 mb-1 ml-3 text-xs leading-4 font-medium text-muted";
+const searchStyle = `${navItem} bg-inset! text-muted hover:text-ink [&_kbd]:ml-auto [&_kbd]:rounded-control [&_kbd]:border [&_kbd]:border-line [&_kbd]:bg-surface [&_kbd]:px-1.5 [&_kbd]:font-[inherit] [&_kbd]:text-xs [&_kbd]:text-muted`;
 /** A new release: a dot beside Setări (here and in the phone's top bar). */
 export const updateDot = "inline-block size-[7px] shrink-0 rounded-full bg-current";
 
@@ -169,11 +170,11 @@ export function Spine() {
   const { box, mark } = useMarker<HTMLElement>("nav [aria-current=page], .sys[aria-current=page]", route.tab);
   return (
     <aside className={spineStyle} ref={box}>
-      <span ref={mark} className={`${markerStyle} rounded-control bg-selected`} aria-hidden="true" />
+      <span ref={mark} className={`${markerStyle} rounded-field bg-selected`} aria-hidden="true" />
       <Brand />
       <CoMenu />
-      <NewMenu className={`nou ${buttonStyle} ${buttonTone.primary} w-full`}><I n="plus" />Nou</NewMenu>
-      <SearchButton className={`find ${navItem} -mb-2 [&_kbd]:ml-auto [&_kbd]:font-[inherit] [&_kbd]:text-xs [&_kbd]:text-muted`} keys><I n="magnifying-glass" />Caută</SearchButton>
+      <NewMenu className={`nou ${buttonStyle} ${buttonTone.primary} w-full`}><I n="plus:bold" />Nou</NewMenu>
+      <SearchButton className={`find ${searchStyle}`} keys><I n="magnifying-glass" />Caută</SearchButton>
       <nav className="flex flex-col gap-0.5" aria-label="Secțiuni">
         {GROUPS.map(([group, items]) => (
           <div key={group} role="group" aria-label={group || undefined} className="flex flex-col gap-0.5">
@@ -182,13 +183,13 @@ export function Spine() {
               <L key={k} to={{ tab: k }} className={navItem} current={k === route.tab}>
                 <I n={icon} />
                 {label}
-                {counts[k] ? <span className="n ml-auto text-xs font-normal text-muted tabular-nums">{counts[k]}</span> : null}
+                {counts[k] ? <span className={`n ml-auto rounded-full px-2 text-xs font-medium leading-5 ${k === "cheltuieli" ? "bg-danger/8 text-danger" : "bg-ink/6 text-muted"}`}>{counts[k]}</span> : null}
               </L>
             ))}
           </div>
         ))}
       </nav>
-      <L className={`sys ${navItem} mt-auto flex-wrap`} to={{ tab: "setari" }} current={on}>
+      <L className={`sys ${navItem} mt-auto flex-wrap gap-y-0.5`} to={{ tab: "setari" }} current={on}>
         <I n="gear-six" />
         Setări
         {ss.some((s) => s.system.updates?.release) && <span className={`update-dot ${updateDot}`} role="img" aria-label="Versiune nouă disponibilă" />}
@@ -204,11 +205,11 @@ export function SpineSkeleton() {
   return (
     <aside className={`${spineStyle} pointer-events-none`} aria-hidden="true">
       <Brand />
-      <span className={`${choice} min-h-[67px] border border-solid border-line bg-surface`}>
+      <span className={`${choice} min-h-[60px] border border-line bg-surface`}>
         <Skeleton className="size-[38px]" /><span className="flex flex-col gap-1.5"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-3 w-32" /></span>
       </span>
       <Skeleton className="h-[38px] w-full rounded-full" />
-      <span className={`${navItem} -mb-2`}><I n="magnifying-glass" />Caută</span>
+      <span className={searchStyle}><I n="magnifying-glass" />Caută</span>
       <span className="flex flex-col gap-0.5">
         {GROUPS.map(([group, items]) => (
           <span key={group} className="flex flex-col gap-0.5">

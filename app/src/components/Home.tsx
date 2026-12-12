@@ -11,7 +11,7 @@ import { Company, useApp, useCan, useCompany } from "./context";
 import { anafExpiringSoon, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
-import { Dashboard } from "./Dashboard";
+import { Dashboard, Overview } from "./Dashboard";
 import { bankTasks } from "./BankConnect";
 import { PageNav, usePage } from "./Paging";
 import { FirmMark, markOf } from "./CompanyLogo";
@@ -395,18 +395,18 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   return out;
 }
 
-const quickActionStyle = `${buttonStyle} ${buttonTone.secondary} min-w-0 max-w-full max-[1099px]:justify-start max-[1099px]:rounded-field max-[1099px]:px-3 max-[1099px]:text-left wrap-anywhere`;
+const quickActionStyle = `${buttonStyle} ${buttonTone.secondary} min-w-0 max-w-full justify-start rounded-field! px-3! text-left! max-[899px]:py-1! wrap-anywhere [&_svg]:text-muted`;
 // The upload input is hidden. An odd last action takes the whole row on phones.
-const quickActionsStyle = "grid grid-cols-2 gap-2 sm:flex sm:flex-wrap [&>:nth-child(odd_of_:not(input)):last-child]:col-span-2";
+const quickActionsStyle = "grid grid-cols-2 gap-2 min-[900px]:flex min-[900px]:flex-wrap [&>:nth-child(odd_of_:not(input)):last-child]:col-span-2";
 
 function QuickActions() {
-  const { view } = useApp();
+  const { view, route } = useApp();
   const allowed = useCan("member");
   if (!allowed) return null;
   if (!isAll(view)) return <CompanyActions />;
   return (
     <nav aria-label="Alege firma" className={quickActionsStyle}>
-      {view.companies.map((c) => <L key={c.key} className={quickActionStyle} to={{ co: c.key, tab: "home" }}>
+      {view.companies.map((c) => <L key={c.key} className={quickActionStyle} to={{ co: c.key, tab: "home", per: route.per }}>
         <FirmMark co={c.key} logo={c.logo} pal={pal(c.palette)} letters={markOf(c.name)} className="size-6 text-[11px]" />
         {c.name}
       </L>)}
@@ -481,19 +481,19 @@ export function homeTasks(view: View): { total: number; brief: TaskLine[]; urgen
 function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urgent: number }) {
   if (!all) return null;
   return (
-    <section className={`${surfaceStyle} mt-6 py-1`} aria-labelledby="atentie">
-      <div className="flex items-center justify-between gap-3 px-4 pt-2.5 pb-1.5">
-        <h2 id="atentie" className="m-0 flex items-center gap-2 text-sm font-semibold">Necesită atenție
-          {urgent ? <span className="rounded-full bg-danger/12 px-2 py-px text-[11.5px] font-semibold text-danger">{nOf(urgent, "una urgentă", "urgente")}</span> : null}</h2>
-        <L to={{ tab: "sarcini" }} className="text-[13px] text-muted no-underline hover:text-ink">{`Toate (${all})`}</L>
+    <section className={`${surfaceStyle} @container flex flex-1 flex-col overflow-hidden`} aria-labelledby="atentie">
+      <div className="flex items-center justify-between gap-1 px-3 py-1 @min-[340px]:px-4 min-[1100px]:py-2">
+        <h2 id="atentie" className="m-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-semibold @min-[340px]:text-base">Necesită atenție
+          {urgent ? <span className="rounded-full bg-danger/8 px-2 text-xs font-medium leading-5 text-danger">{nOf(urgent, "una urgentă", "urgente")}</span> : null}</h2>
+        <L to={{ tab: "sarcini" }} className="flex min-h-11 shrink-0 items-center gap-1 font-medium text-muted no-underline hover:text-ink min-[1100px]:min-h-9 [&_svg]:hidden @min-[340px]:[&_svg]:block [&_svg]:size-4">{`Toate (${all})`}<I n="arrow-right" /></L>
       </div>
-      <ul className="asks m-0 list-none p-0">
+      <ul className="asks m-0 grid flex-1 list-none p-0">
         {brief.map((t) => <li key={t.key} className="task border-0 border-t border-solid border-line">
-          <L to={{ tab: "sarcini" }} at={taskAnchor(t.key)} className="flex min-h-12 items-center gap-3 px-4 py-2.5 text-ink no-underline hover:bg-inset">
-            <i aria-hidden="true" className={`ic size-2 shrink-0 rounded-full ${t.late ? "late bg-danger" : "bg-wait"}`} />
+          <L to={{ tab: "sarcini" }} at={taskAnchor(t.key)} className="flex h-full min-h-12 items-center gap-2 px-3 py-2.5 @min-[340px]:gap-3 @min-[340px]:px-4 min-[1100px]:py-3 text-ink no-underline hover:bg-inset focus-visible:-outline-offset-2">
+            <span aria-hidden="true" className={`ic grid size-6 shrink-0 place-items-center rounded-full @min-[340px]:size-8 [&_svg]:size-[18px] ${t.late ? "late bg-danger/8 text-danger" : "bg-wait/10 text-wait"}`}><I n={t.late ? "warning-circle" : "clock"} /></span>
             <span className="h min-w-0 flex-1 wrap-anywhere">
-              <b className="line-clamp-2 text-sm font-medium">{t.title}</b>
-              {t.body ? <span className="line-clamp-2 text-[13px] leading-5 text-muted">{t.body}</span> : null}
+              <b className="block font-medium @min-[340px]:text-sm">{t.title}</b>
+              {t.body ? <span className="mt-0.5 block text-[13px] leading-5 text-muted">{t.body}</span> : null}
             </span>
             <span className="flex text-muted [&_svg]:size-4"><I n="caret-right" /></span>
           </L>
@@ -506,17 +506,22 @@ function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urg
 export function Home() {
   const { view } = useApp();
   const { total, brief, urgent } = homeTasks(view);
+  const admin = useCan("manage_firms");
+  const setup = admin && view.co !== "ALL" && "setup" in view && !view.setup?.hidden ? view.setup : null;
+  const short = setup ? !total : total > 0 && brief.length < 3;
   return (
     <div className="home pb-4">
-      <div className="hdr flex flex-col gap-4 min-[1100px]:flex-row min-[1100px]:flex-wrap min-[1100px]:items-center min-[1100px]:justify-between">
-        <div>
+      <div className="hdr mb-3 flex flex-col gap-2 min-[900px]:gap-3 min-[900px]:mb-4 min-[900px]:flex-row min-[900px]:flex-wrap min-[900px]:items-center min-[900px]:justify-between min-[1100px]:mb-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 min-[900px]:block">
           <Title className="mb-0!">Acasă</Title>
           <p className={`${leadStyle} mb-0!`}>{weekday(view.today)}</p>
         </div>
         <QuickActions />
       </div>
-      <Attention brief={brief} all={total} urgent={urgent} />
-      <SetupCard />
+      <Overview short={short}>
+        <Attention brief={brief} all={total} urgent={urgent} />
+        {setup ? <SetupCard card={setup} co={view.co} /> : null}
+      </Overview>
       <Dashboard />
     </div>
   );

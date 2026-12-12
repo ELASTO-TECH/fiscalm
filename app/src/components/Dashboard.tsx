@@ -11,7 +11,7 @@ import type { Route } from "@/lib/nav";
 import { coName, isAll, parts, type AgingKey, type Aging as AgingData, type ChartMonth, type Dashboard as Dash, type DashboardCollection, type DashboardRows, type Money, type Page, type Period, type State, type Sums, type TopPartner, type Upcoming, type VatMonth } from "@/lib/types";
 import { useApp } from "./context";
 import { ProductSales } from "./ProductSales";
-import { AreaChart, BarList, ColumnChart, Legend, SegmentBar, type Column, type Tone } from "./Charts";
+import { AreaChart, BarList, ColumnChart, SegmentBar, Swatch, type Column, type Tone } from "./Charts";
 import { Big, Empty, I, L, Row, Sums as SumsText } from "./ui";
 
 /** The period in the URL (`per`), the engine's name for it, its label, and how many months the chart draws (the year:
@@ -24,9 +24,9 @@ const periodRow = (per: Route["per"]) => PERIODS.find(([p]) => p === per) ?? PER
 export const periodOf = (per: Route["per"]): Period => periodRow(per)[1];
 
 /** Children of the dashboard that span its columns in a wide window. */
-const span = "min-[1100px]:col-span-full";
+const span = "col-span-full";
 const card = `${surfaceStyle} p-4 min-[1100px]:p-5`;
-const cardHead = "mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 [&_h2]:m-0 [&_h2]:text-sm [&_h2]:font-semibold";
+const cardHead = "mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 [&_h2]:m-0 [&_h2]:text-base [&_h2]:font-semibold";
 const remark = "mt-3 mb-0 text-[12.5px] leading-snug text-muted [&_a]:font-semibold [&_a]:text-ink";
 /** A number the engine does not prove: beside its figure, never in place of it. */
 const unproven = "rounded-full bg-inset px-2 py-px text-[11.5px] font-medium text-muted";
@@ -56,9 +56,9 @@ function Card({ title, aside, children, className = "" }: { title: string; aside
 function PeriodSwitch() {
   const { route } = useApp();
   return (
-    <nav className="-mx-1 flex max-w-full gap-0.5 overflow-x-auto px-1 [scrollbar-width:none]" aria-label="Perioada">
+    <nav className="flex max-w-full grow items-center overflow-x-auto rounded-field bg-inset p-0.5 [scrollbar-width:none] min-[1100px]:grow-0" aria-label="Perioada">
       {PERIODS.map(([per, , label]) => (
-        <L key={per} to={{ tab: "home", per }} className={`${filterLinkStyle} shrink-0 whitespace-nowrap px-2.5! min-[1100px]:min-h-8! min-[1100px]:px-3!`} current={route.per === per}>{label}</L>
+        <L key={per} to={{ tab: "home", per }} className={`${filterLinkStyle} grow shrink-0 px-1! text-xs! whitespace-nowrap aria-[current=page]:bg-surface! aria-[current=page]:shadow-sm focus-visible:-outline-offset-2! min-[390px]:px-2! min-[1100px]:min-h-8!`} current={route.per === per}>{label}</L>
       ))}
     </nav>
   );
@@ -88,6 +88,7 @@ function chartMonths(d: Dash, per: Route["per"]): ChartMonth[] {
  * and says why. A month opens Tranzacții for it (one firm). The table under it has every currency. */
 function CashChart({ d, all, per }: { d: Dash; all: boolean; per: Route["per"] }) {
   const ms = chartMonths(d, per);
+  if (!ms.some((m) => m.cash_status !== "none")) return null;
   const columns: Column[] = ms.map((m) => {
     const s = shown(m), none = m.cash_status === "none" && !m.in_progress;
     return {
@@ -103,47 +104,54 @@ function CashChart({ d, all, per }: { d: Dash; all: boolean; per: Route["per"] }
   const other = ms.some((m) => { const s = shown(m); return s.in.other.length || s.out.other.length; });
   return (
     <>
-      <div className="mb-3"><Legend items={[{ label: "Încasat", tone: "in" }, { label: "Cheltuit", tone: "out" }, { label: "Sold net", tone: "ink", line: true },
-        ...(columns.some((c) => c.faded) ? [{ label: "Fără extrase complete", tone: "muted" as const, striped: true }] : [])]} /></div>
       <ColumnChart title="Încasat și cheltuit pe lună" desc="Coloane pentru încasat și cheltuit în lei, linie pentru soldul net al lunilor dovedite de extrase."
         series={[{ label: "Încasat", tone: "in" }, { label: "Cheltuit", tone: "out" }]} line={{ label: "Sold net" }} columns={columns}
         height={220} table={{ caption: "Încasat, cheltuit și sold net pe lună", head: ["Luna", "Încasat", "Cheltuit", "Sold net", "Stare"],
           rows: ms.map((m) => { const s = shown(m); return { key: m.month, cells: [cap(luna(m.month)), sums(s.in), sums(s.out), sums(s.net), monthNote(m) || "Dovedită de extrase"] }; }) }} />
+      {columns.some((c) => c.faded) ? <p className={`${remark} flex items-center gap-1.5`}><Swatch tone="muted" striped />Fără extrase complete</p> : null}
       {other ? <p className={remark}>Graficul arată doar sumele în lei.</p> : null}
     </>
   );
+}
+
+/** Scale a row of totals together. Allow 1.5rem for "lei" and half an em per character
+ * across Mona Sans's tabular digits, separators and smaller cents. */
+function totalSize(...values: Sums[]) {
+  const length = Math.max(...values.map((s) => lei(s.total).length));
+  return `clamp(0.875rem, (100cqi - 1.5rem) / ${length / 2}, 1em)`;
 }
 
 /** Încasat, cheltuit, sold net: what moved in the accounts in the period, each opening Tranzacții for the period's days and
  * money in or out (one firm); a period with a month not proven says so beside the figures. Then the months, drawn. */
 function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per: Route["per"] }) {
   const p = d.periods[periodOf(per)];
+  const fontSize = totalSize(p.in, p.out, p.left);
   const fig = (label: string, s: Sums, f: "in" | "out" | "all") => {
-    const icon = { in: "arrow-down-left:bold", out: "arrow-up-right:bold", all: "" }[f];
-    const tone = { in: "text-chart-in", out: "text-chart-out", all: "text-ink" }[f];
     const inner = <>
-      <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted [&_svg]:size-3.5">{icon ? <span className={`flex ${tone}`}><I n={icon} /></span> : null}{label}</span>
-      <span className="amt text-xl leading-7 font-semibold tracking-tight [font-stretch:110%] tabular-nums min-[1100px]:text-2xl [&_.dec]:text-sm [&_.cur]:ml-1 [&_.cur]:text-xs [&_.cur]:font-normal [&_.cur]:text-muted"><Big a={s.total} /><span className="cur">lei</span></span>
-      {s.other.map((o) => <span key={o.currency} className="text-[12.5px] text-muted">și {lei(o.total)} {o.currency}</span>)}
+      <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted"><Swatch tone={f === "all" ? "ink" : f} line={f === "all"} />{label}</span>
+      <span className="@container min-w-0 flex-1 text-lg leading-7 @min-[400px]:flex-none @min-[400px]:self-stretch @min-[440px]:text-2xl">
+        <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.75em]"><Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal text-muted">lei</span></span>
+        {s.other.map((o) => <span key={o.currency} className="block text-[12.5px] text-muted">și {lei(o.total)} {o.currency}</span>)}
+      </span>
     </>;
-    const cls = "flex min-w-0 flex-col text-ink no-underline";
+    const cls = "flex min-w-0 items-baseline justify-between gap-x-1 text-right wrap-anywhere text-ink no-underline @min-[400px]:flex-col @min-[400px]:text-left";
     return all ? <div key={label} className={cls}>{inner}</div>
-      : <L key={label} className={cls} to={{ tab: "tranzactii", f, from: p.from, to: p.to }}>{inner}</L>;
+      : <L key={label} className={`${cls} hover:underline`} to={{ tab: "tranzactii", f, from: p.from, to: p.to }}>{inner}</L>;
   };
   const read = all ? ss.flatMap((s) => s.dashboard.through ?? []).sort() : d.through ? [d.through] : [];
   const none = all ? ss.filter((s) => s.dashboard.through === null) : [];
   const through = read[0] ?? null;
   const today = ss[0]?.today ?? p.to;
   return (
-    <Card title="Încasat și cheltuit" aside={<PeriodSwitch />} className="min-[1100px]:col-span-2">
-      <div className="figs mb-5 flex flex-wrap gap-x-6 gap-y-3 min-[1100px]:gap-x-10">
+    <Card title="Încasat și cheltuit" aside={<PeriodSwitch />} className="@container">
+      <div className="figs mb-4 grid gap-2 @min-[400px]:grid-cols-3">
         {fig("Încasat", p.in, "in")}
         {fig("Cheltuit", p.out, "out")}
         {fig("Sold net", p.left, "all")}
       </div>
       {p.cash_status !== "complete" && through !== null
         ? <p className="mt-0 mb-4 flex items-center gap-2 text-[12.5px] text-muted"><span className={unproven}>{p.cash_status === "partial" ? "Incomplet" : "Fără extrase"}</span>Sumele arată doar tranzacțiile citite până acum.</p> : null}
-      {d.charts.months.some((m) => m.cash_status !== "none" || m.in_progress) ? <CashChart d={d} all={all} per={per} /> : null}
+      <CashChart d={d} all={all} per={per} />
       {through === null ? <p className={remark}>Niciun extras încă.</p>
         : through < p.to ? <p className={remark}>{`Tranzacții până pe ${dm(through, today)}.`}</p> : null}
       {through !== null && none.length ? <p className={remark}>{`Fără tranzacții în această perioadă: ${none.map(coName).join(", ")}.`}</p> : null}
@@ -152,53 +160,78 @@ function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per
   );
 }
 
-/** One of the key numbers: its name and amount (lei, other currencies under it) opening its list, then its lines, each
- * opening the list it counts. */
-function Kpi({ title, s, to, badge, money = false, children }: { title: string; s: Sums; to?: Partial<Route>; badge?: string; money?: boolean; children: ReactNode }) {
+/** The shared subgrid keeps titles, amounts and details aligned across each pair,
+ * including when one side has a badge or a second currency. */
+function Kpi({ title, s, fontSize, to, badge, flow, children }: { title: string; s: Sums; fontSize: string; to?: Partial<Route>; badge?: string; flow?: "in" | "out"; children: ReactNode }) {
   const head = <>
-    <span className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[13px] font-medium text-muted [&_svg]:size-3.5">{title}{to ? <I n="caret-right" /> : null}{badge ? <span className={`ml-auto ${unproven}`}>{badge}</span> : null}</span>
-    <span className="amt mt-1 text-xl leading-7 font-semibold tracking-tight [font-stretch:110%] tabular-nums min-[1100px]:text-[26px] min-[1100px]:leading-8 [&_.dec]:text-sm [&_.cur]:ml-1 [&_.cur]:text-xs [&_.cur]:font-normal [&_.cur]:text-muted"><Big a={s.total} /><span className="cur">lei</span></span>
-    {s.other.map((o) => <span key={o.currency} className="text-[12.5px] text-muted">și {lei(o.total)} {o.currency}</span>)}
+    <span className="flex flex-wrap items-center gap-1 font-medium min-[360px]:gap-x-1.5 [&>svg]:size-3.5">
+      {flow ? <span className={`grid size-5 place-items-center rounded-full min-[360px]:size-6 [&_svg]:size-4 ${flow === "in" ? "bg-hero-in/12 text-hero-in" : "bg-hero-out/12 text-hero-out"}`}><I n={flow === "in" ? "arrow-down-left:bold" : "arrow-up-right:bold"} /></span> : null}
+      {title}{to ? <I n="caret-right" /> : null}{badge ? <span className={unproven}>{badge}</span> : null}
+    </span>
+    <span className="@container">
+      <span className={`mt-1 block ${flow ? "text-2xl min-[480px]:text-3xl xl:text-4xl" : "text-xl min-[480px]:text-2xl text-ink"}`}>
+        <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.7em]">
+          <Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal min-[360px]:ml-1.5 min-[360px]:text-sm">lei</span>
+        </span>
+      </span>
+      {s.other.map((o) => <span key={o.currency} className={flow ? "block text-hero-muted" : "block"}>și {lei(o.total)} {o.currency}</span>)}
+    </span>
   </>;
-  const door = "flex min-w-0 flex-col text-ink no-underline";
+  const padding = "px-2 min-[350px]:px-3 min-[420px]:px-5";
+  const door = `row-span-2 grid grid-rows-subgrid ${padding} pt-4 no-underline focus-visible:-outline-offset-4 ${flow
+    ? "border-hero-ink/20 bg-hero pb-4 text-hero-ink hover:bg-hero/95 focus-visible:outline-hero-ink min-[1100px]:py-5"
+    : "border-line text-muted"}`;
   return (
-    <section aria-label={title} className={`${money ? "money " : ""}${card} flex min-w-0 flex-col`}>
-      {to ? <L className={door} to={to}>{head}</L> : <div className={door}>{head}</div>}
-      <div className="mt-2 grid gap-0.5 text-[12.5px] leading-snug text-muted [&_a]:-mx-1.5 [&_a]:flex [&_a]:flex-wrap [&_a]:justify-between [&_a]:gap-x-2 [&_a]:rounded-control [&_a]:px-1.5 [&_a]:py-1 [&_a]:text-muted [&_a]:no-underline [&_a:hover]:bg-inset [&_a:hover]:text-ink [&_b]:ml-auto [&_b]:font-semibold [&_b]:text-ink [&_b.late]:text-danger">{children}</div>
+    <section aria-label={title} className={`${flow ? "money " : ""}row-span-3 grid min-w-0 grid-rows-subgrid wrap-anywhere only:col-span-full`}>
+      {to ? <L className={flow ? door : `${door} hover:text-ink`} to={to}>{head}</L> : <div className={door}>{head}</div>}
+      <div className={`${padding} grid content-start border-line pt-1.5 pb-2 text-xs leading-5 text-muted min-[420px]:text-[13px]`}>{children}</div>
     </section>
   );
 }
 
+const detailLink = "-mx-1.5 flex min-h-11 flex-wrap items-center gap-x-1 rounded-control px-1.5 hover:bg-inset min-[1100px]:min-h-8 [&>b]:ml-auto [&>b]:text-right [&>b]:font-semibold";
+
 /** De încasat / De plătit's lines: due in 7 days, and the overdue part with its count (`late_total`, `late`). */
 function DueLines({ m, list }: { m: Money; list: Partial<Route> }) {
   return <>
-    <L to={{ ...list, f: "open" }}><span>Scadente în 7 zile</span><b>{m.due_soon}</b></L>
-    <L to={{ ...list, f: "late" }}><span>{m.late ? cap(nOf(m.late, "una restantă", "restante")) : "Restante"}</span>
-      <b className={m.late ? "late" : ""}>{sums({ total: m.late_total, other: m.late_other })}</b></L>
+    <L className={detailLink} to={{ ...list, f: "open" }}><span>Scadente în 7 zile</span><b className="text-ink">{m.due_soon}</b></L>
+    <L className={detailLink} to={{ ...list, f: "late" }}><span>{m.late ? cap(nOf(m.late, "una restantă", "restante")) : "Restante"}</span>
+      <b className={m.late ? "late text-danger" : "text-ink"}>{sums({ total: m.late_total, other: m.late_other })}</b></L>
   </>;
 }
 
-/** De plătit, De încasat, Solduri bancare and this month's VAT estimate. What the payment files hold needs one firm. */
-function Kpis({ d, all, today }: { d: Dash; all: boolean; today: string }) {
-  const { view, route } = useApp();
+const pair = `${surfaceStyle} grid grid-cols-2 overflow-hidden rounded-panel! [&>section+section>*]:border-l`;
+const columns = "grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:gap-4";
+
+/** A short task list fits beside the obligations alone. A longer one spans both pairs. */
+export function Overview({ short, children }: { short: boolean; children: ReactNode }) {
+  const { view } = useApp();
+  const { dashboard: d, today } = view;
   const b = d.charts.balance_total;
   const s = isAll(view) ? null : view;
   const vat = d.charts.vat.at(-1);
+  const dueSize = totalSize(view.payable, view.receivable);
+  const balanceSize = totalSize(b, vat?.net ?? b);
   return (
-    <div className={`grid grid-cols-2 gap-2 min-[560px]:gap-3 min-[1100px]:order-first min-[1100px]:grid-cols-4 min-[1100px]:gap-4 ${span}`}>
-      <Kpi money title="De plătit" s={view.payable} to={{ co: route.co, tab: "cheltuieli", f: "open" }}>
-        <DueLines m={view.payable} list={{ co: route.co, tab: "cheltuieli" }} />
-        <InFiles s={s} />
-      </Kpi>
-      <Kpi money title="De încasat" s={view.receivable} to={{ co: route.co, tab: "vanzari", f: "open" }}>
-        <DueLines m={view.receivable} list={{ co: route.co, tab: "vanzari" }} />
-      </Kpi>
-      <Kpi title="Solduri bancare" s={b} badge={b.partial ? "Incomplet" : undefined} to={all ? undefined : { tab: "tranzactii" }}>
-        <span className="py-1">{b.day ? `${b.partial ? "Un cont fără sold din extras. " : ""}La ${dm(b.day, today)}, din extras` : "Disponibil după primul extras complet"}</span>
-      </Kpi>
-      {vat ? <Kpi title="TVA estimată" s={vat.net} badge={vat.partial ? "Incomplet" : undefined}>
-        <span className="py-1">{vatLine(vat)}</span>
-      </Kpi> : null}
+    <div className={`${columns} md:has-[>div:empty]:grid-cols-2`}>
+      <div className={pair}>
+        <Kpi fontSize={dueSize} flow="out" title="De plătit" s={view.payable} to={{ tab: "cheltuieli", f: "open" }}>
+          <DueLines m={view.payable} list={{ tab: "cheltuieli" }} />
+          <InFiles s={s} />
+        </Kpi>
+        <Kpi fontSize={dueSize} flow="in" title="De încasat" s={view.receivable} to={{ tab: "vanzari", f: "open" }}>
+          <DueLines m={view.receivable} list={{ tab: "vanzari" }} />
+        </Kpi>
+      </div>
+      <div className={`flex min-w-0 flex-col gap-3 empty:hidden md:col-start-2 md:row-start-1 md:gap-4 ${short ? "" : "md:row-span-2"}`}>{children}</div>
+      <div className={`${pair} ${short ? "md:col-span-full" : ""}`}>
+        <Kpi fontSize={balanceSize} title="Solduri bancare" s={b} badge={b.partial ? "Incomplet" : undefined} to={s ? { tab: "tranzactii" } : undefined}>
+          <span className="py-1">{b.day ? `${b.partial ? "Un cont fără sold din extras. " : ""}La ${dm(b.day, today)}, din extras` : "Disponibil după primul extras complet"}</span>
+        </Kpi>
+        {vat ? <Kpi fontSize={balanceSize} title="TVA estimată" s={vat.net} badge={vat.partial ? "Incomplet" : undefined}>
+          <span className="py-1">{vatLine(vat)}</span>
+        </Kpi> : null}
+      </div>
     </div>
   );
 }
@@ -211,15 +244,15 @@ const vatLine = (v: VatMonth) => [cap(lunaName(v.month)) + (v.in_progress ? ", l
  * per currency. An estimate, never the declaration. */
 function Vat({ vat }: { vat: VatMonth[] }) {
   return (
-    <Card title="TVA colectată și deductibilă" aside={<span className="flex gap-1.5">{vat.some((v) => v.partial) ? <span className={unproven}>Incomplet</span> : null}<span className={unproven}>Estimare</span></span>}>
-      <table className="m-0 w-full border-collapse text-[13px] [&_td]:py-1.5 [&_td]:pl-2 [&_td]:text-right [&_td]:align-top [&_td]:tabular-nums [&_th]:py-1.5 [&_th]:text-left [&_th]:align-top [&_th]:font-normal [&_thead_th]:font-medium [&_thead_th]:text-muted [&_thead_th:not(:first-child)]:text-right">
+    <Card title="TVA colectată și deductibilă" className="md:col-span-2 min-[1270px]:col-span-1" aside={<span className="flex gap-1.5">{vat.some((v) => v.partial) ? <span className={unproven}>Incomplet</span> : null}<span className={unproven}>Estimare</span></span>}>
+      <div className="overflow-x-auto"><table className="m-0 w-full border-collapse text-[13px] [&_td]:py-1.5 [&_td]:pl-2 [&_td]:text-right [&_td]:align-top [&_td]:tabular-nums [&_th]:py-1.5 [&_th]:text-left [&_th]:align-top [&_th]:font-normal [&_thead_th]:font-medium [&_thead_th]:text-muted [&_thead_th:not(:first-child)]:text-right">
         <thead><tr><th scope="col"><span className="sr-only">TVA</span></th>{vat.map((v) => <th key={v.month} scope="col">{cap(lunaName(v.month))}</th>)}</tr></thead>
         <tbody>
           <tr><th scope="row" className="text-muted">Colectată</th>{vat.map((v) => <td key={v.month}><SumsText s={v.collected} /></td>)}</tr>
           <tr><th scope="row" className="text-muted">Deductibilă</th>{vat.map((v) => <td key={v.month}><SumsText s={v.deductible} /></td>)}</tr>
           <tr className="border-0 border-t border-solid border-line"><th scope="row" className="font-semibold!">De plată</th>{vat.map((v) => <td key={v.month} className="font-semibold"><SumsText s={v.net} /></td>)}</tr>
         </tbody>
-      </table>
+      </table></div>
       <p className={remark}>{["Din facturile înregistrate, nu din declarație.",
         ...vat.filter((v) => v.partial).map((v) => `${cap(lunaName(v.month))}: lipsesc datele de TVA din ${nOf(v.missing_count, "o factură", "facturi")}.`)].join(" ")}</p>
     </Card>
@@ -233,7 +266,7 @@ function InFiles({ s }: { s: State | null }) {
   const by = new Map<string, bigint>();
   for (const f of open) by.set(curOf(f.currency), (by.get(curOf(f.currency)) ?? 0n) + cents(f.total));
   const text = [...by].map(([c, n]) => `${lei(fromCents(n))} ${c}`).join(" și ");
-  return <L to={{ tab: "plati" }}><span>În fișiere de plăți</span><b>{text}</b></L>;
+  return <L className={detailLink} to={{ tab: "plati" }}><span>În fișiere de plăți</span><b className="text-ink">{text}</b></L>;
 }
 
 /** Each current account: its balance as the newest statement proves it, and its proven closings over time (one small chart
@@ -372,9 +405,7 @@ function Ahead({ all, today }: { all: boolean; today: string }) {
   );
 }
 
-/** Acasă's numbers, the same on the phone and in a wide window (the layout differs in CSS only): money in and out over the
- * months (first on a phone), the key numbers (first in a wide window), the accounts, what is open by days late, who the
- * firm traded with most and what it sold. */
+/** Cash flow, accounts, aging, partners and sales below the current balances and tasks. */
 export function Dashboard() {
   const { view, route } = useApp();
   const ss = parts(view);
@@ -384,20 +415,19 @@ export function Dashboard() {
   const p = d.periods[period];
   const label = periodRow(route.per)[2];
   return (
-    <div className="dash mt-6 grid grid-cols-1 gap-3 min-[1100px]:mt-8 min-[1100px]:grid-cols-3 min-[1100px]:items-start min-[1100px]:gap-4">
+    <div className={`dash mt-3 items-start md:mt-4 ${columns}`}>
       <CashFlow d={d} ss={ss} all={all} per={route.per} />
-      <Kpis d={d} all={all} today={view.today} />
       <Balances d={d} all={all} today={view.today} />
-      <div className={`grid gap-3 min-[1100px]:gap-4 ${d.charts.vat.length ? "min-[1100px]:grid-cols-3" : "min-[1100px]:grid-cols-2"} ${span}`}>
+      <div className={`grid gap-3 md:grid-cols-2 md:gap-4 ${d.charts.vat.length ? "min-[1270px]:grid-cols-3" : ""} ${span}`}>
         <AgingCard title="Facturi emise, după scadență" a={d.charts.aging.receivables} side="vanzari" />
         <AgingCard title="Facturi primite, după scadență" a={d.charts.aging.payables} side="cheltuieli" />
         {d.charts.vat.length ? <Vat vat={d.charts.vat} /> : null}
       </div>
       {all ? <Firms ss={ss} period={period} /> : null}
-      <div className={`grid gap-3 min-[1100px]:grid-cols-2 min-[1100px]:gap-4 min-[1400px]:grid-cols-3 ${span}`}>
+      <div className={`grid gap-3 md:grid-cols-2 md:gap-4 min-[1400px]:grid-cols-3 ${span}`}>
         <Top title="Clienți principali" rows={p.clients} all={all} label={label} tone="in" />
         <Top title="Furnizori principali" rows={p.suppliers} all={all} label={label} tone="out" />
-        <ProductSales sales={p.product_sales} label={label} names={all ? Object.fromEntries(ss.map((x) => [x.co, coName(x)])) : undefined} className="min-[1100px]:col-span-2 min-[1400px]:col-span-1" />
+        <ProductSales sales={p.product_sales} label={label} names={all ? Object.fromEntries(ss.map((x) => [x.co, coName(x)])) : undefined} className="col-span-full min-[1400px]:col-span-1" />
       </div>
       <HeldMoney />
       <Ahead all={all} today={view.today} />

@@ -74,12 +74,14 @@ function useTip() {
 /** A tooltip's content: its heading, one line per value with the mark's swatch, and a remark (a month not proven yet). */
 export type TipLine = { label: string; value: string; tone?: Tone; line?: boolean };
 function Tip({ title, lines, note, left, width, gap = 12 }: { title: string; lines: TipLine[]; note?: string; left: number; width: number; gap?: number }) {
-  // beside its mark, on the side with more room, so the mark it describes stays visible
-  const pos = left < width / 2 ? { left: left + gap } : { right: width - left + gap };
+  // Keep the active band clear for a second tap. If neither side fits, use the space above the plot.
+  const room = Math.max(left, width - left) - gap;
+  const pos = room < 240 ? { bottom: "100%", left: 0, right: 0 }
+    : { top: 0, maxWidth: room, [left < width / 2 ? "left" : "right"]: width - room };
   return (
-    <div aria-hidden="true" data-tip="" style={pos} className={`absolute top-0 z-[2] flex flex-col gap-1 whitespace-nowrap rounded-control border border-solid border-line bg-surface px-2.5 py-2 text-[12.5px] text-ink shadow-pop ${motion.fade}`}>
+    <div aria-hidden="true" data-tip="" style={pos} className={`absolute z-[2] mx-auto flex w-max max-w-full flex-col gap-1 rounded-field border border-solid border-line bg-surface px-2.5 py-2 text-[12.5px] text-ink shadow-pop ${motion.fade}`}>
       <b className="font-semibold">{title}</b>
-      {lines.map((l) => <span key={l.label} className="flex items-center gap-1.5">{l.tone ? <Swatch tone={l.tone} line={l.line} /> : null}{l.label}<em className="ml-auto pl-4 font-semibold not-italic tabular-nums">{l.value}</em></span>)}
+      {lines.map((l) => <span key={l.label} className="flex items-center gap-1.5">{l.tone ? <Swatch tone={l.tone} line={l.line} /> : null}{l.label}<em className="ml-auto pl-1.5 text-right font-semibold wrap-anywhere not-italic tabular-nums">{l.value}</em></span>)}
       {note ? <span className="text-muted">{note}</span> : null}
     </div>
   );
@@ -95,13 +97,6 @@ function SrTable({ t }: { t: ChartTable }) {
       <tbody>{t.rows.map((r) => <tr key={r.key}>{r.cells.map((c, i) => (i ? <td key={i}>{c}</td> : <th key={i} scope="row">{c}</th>))}</tr>)}</tbody>
     </table></div>
   );
-}
-
-/** The legend: every series named beside its mark, so colour is never the only way to tell them apart. */
-export function Legend({ items }: { items: { label: string; tone: Tone; line?: boolean; striped?: boolean }[] }) {
-  return <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[12.5px] text-muted" aria-hidden="true">
-    {items.map((i) => <li key={i.label} className="flex items-center gap-1.5"><Swatch tone={i.tone} line={i.line} striped={i.striped} />{i.label}</li>)}
-  </ul>;
 }
 
 /** One column group: its values per series (null: not drawn), the line's point, what it says in the tooltip, `faded` when
@@ -128,7 +123,7 @@ export function ColumnChart({ title, desc, series, line, columns, height = 200, 
   const s = niceScale(Math.min(0, ...all), Math.max(0, ...all));
   const axis = Math.max(...s.ticks.map((t) => axisLabel(t).length)) * 6.6 + 8;
   const iw = w - axis - PAD.r, ih = height - PAD.t - PAD.b, band = iw / Math.max(1, columns.length);
-  const bar = Math.max(3, Math.min(24, (band * 0.6) / series.length - 2));
+  const bar = Math.max(3, Math.min(32, (band * 0.6) / series.length - 2));
   const y = (v: number) => PAD.t + ih - ((v - s.lo) / (s.hi - s.lo)) * ih;
   const cx = (i: number) => axis + band * i + band / 2;
   const pts = columns.map((c, i) => (c.line === null || c.line === undefined ? null : `${cx(i)},${y(c.line)}`));
@@ -153,7 +148,7 @@ export function ColumnChart({ title, desc, series, line, columns, height = 200, 
           {line ? runs.map((r) => <polyline key={r[0]} points={r.join(" ")} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className="stroke-ink" />) : null}
           {line ? columns.map((c, i) => (c.line === null || c.line === undefined ? null : <circle key={c.key} cx={cx(i)} cy={y(c.line)} r={tip.at === i ? 5 : 3.5} strokeWidth={2} className="fill-ink stroke-surface" />)) : null}
         </g>
-        {columns.map((c, i) => <text key={c.key} x={cx(i)} y={height - 8} textAnchor="middle"
+        {columns.map((c, i) => band < 26 && (columns.length - 1 - i) % 2 ? null : <text key={c.key} x={cx(i)} y={height - 8} textAnchor="middle"
           className={`text-[11.5px] ${c.current ? "fill-ink font-semibold" : "fill-muted"}`}>{c.tick}</text>)}
       </svg>
       <div className="absolute top-0 bottom-0 grid" style={{ left: axis, right: PAD.r, gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
@@ -251,7 +246,7 @@ export function BarList({ rows, tone = "ink" }: { rows: { key: string; name: Rea
     <ol className="m-0 grid list-none gap-1 p-0">
       {rows.map((r) => {
         const inner = <>
-          <span className="min-w-0 truncate">{r.name}</span><b className="font-semibold whitespace-nowrap tabular-nums">{r.value}</b>
+          <span className="min-w-0 wrap-anywhere">{r.name}</span><b className="font-semibold whitespace-nowrap tabular-nums">{r.value}</b>
           {r.size > 0 ? <i aria-hidden="true" className={`col-span-full h-1 rounded-badge ${BG[tone]} ${motion.fade}`} style={{ width: `${Math.max(2, (r.size / top) * 100)}%` }} /> : null}
         </>;
         const cls = "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 rounded-control px-2 py-2 -mx-2 text-[13px] text-ink no-underline";

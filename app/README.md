@@ -76,21 +76,21 @@ secondary, quiet and danger; `Input`, `Select`, `Textarea`, `Label`, `Form`, `Ac
 banners, back links, page tabs, filters, rows and detail lists) and `ui.tsx` (`Row`, `Task`, `Empty`, `Title`, the state
 tints). Use them instead of new utility strings or CSS rules.
 
-- Contra's metrics, measured at 1440px (the table is in PR #672): text 13px/20px (lists, buttons, fields, table headers),
-  14px nav rows, 15px/23px in forms and Setări, titles 26px (page), 21px (section), 18px (dialog), 9px uppercase labels and
-  badges. In the desktop layout buttons and chips are 38px, fields and tabs 42px, nav rows 38px, list rows 56px, the
-  column 297px; a phone keeps 44px targets with the same type, radii and padding.
+- Use 13px/20px for controls and table headers, 14px for navigation and 15px/23px in forms and Setări.
+  Page titles are 26px on phones and 30px on desktop. Use tabular figures to align amounts in lists and tables.
+  The desktop navigation is 248px wide. Buttons and navigation rows are 38px tall, fields and tabs 42px.
 - One surface: `bg-surface`, a 1px `border-line`, no card shadow. Radii as tokens: `rounded-badge` 3px, `rounded-control`
   6px (tabs, menu and nav rows), `rounded-field` 8px (inputs, selects, the firm switch), `rounded-card` 12px (panels,
-  menus), `rounded-panel` 16px (list tables, sheets, dialogs); buttons, chips and search fields are pills
-  (`rounded-full`), as are dots and the phone's floating nav (test/contrast.test.ts keeps every component on the scale).
+  menus), `rounded-panel` 16px (list tables, sheets, dialogs). Buttons, chips and search fields use `rounded-full`.
+  The quick actions on Acasă use `rounded-field` so their labels can wrap on phones.
 - The primary button and focus are the ink itself (`action`: near-black in light, near-white in dark, the same system
   inverted); at most one primary action per group. Colour belongs to states and money only, plus `brand`, the app icon's
   teal, which only the mark and the current navigation item's icon carry (never buttons, cards or the hero).
 - States (`ok` done, `wait` on its way, `danger` late or refused, `info` only informative) as text or a small glyph; only
   what needs a person (late, refused, due soon) gets a light tint, never a solid block. Money in and out have their own hues
   (`money-in`, `money-out`) on amounts and arrows; `--co` marks only the company.
-- One key-numbers card per page at most (`hero`): Contra's bordered balance card, on the surface's colours.
+- Pair De plătit and De încasat on the dark `hero` surface. Keep their due dates and overdue amounts directly below.
+  On phones, urgent tasks follow this pair. Wider screens place tasks beside it.
 - Motion only shows where something comes from (`motion`, `fadeOut` in `Controls.tsx`, tokens in `globals.css`): a phone's
   sheet rises from the bottom edge, a desktop panel or dialog rises a few pixels as it fades in, a menu grows from its
   trigger, a page fades in; a closed sheet is gone at once while an unreachable copy fades. The navigation's marker
@@ -102,7 +102,7 @@ tints). Use them instead of new utility strings or CSS rules.
 - Loading has three states: unknown, loaded, failed. Unknown shows shapes (`Skeleton`, `SkeletonRows`, `SheetSkeleton`,
   the app's `ShellSkeleton`) as tall as the content, never an empty state, a sign-in, an account action or another firm's
   data; a list read again for the same question (`usePage` `query`) keeps its rows. Under reduced motion they don't pulse.
-- Page sections are underlined tabs (`pageTabStyle`); filters are quiet tabs, the current one filled grey, in ink
+- Page sections are underlined tabs (`pageTabStyle`); filters are quiet tabs, the current one filled with `selected`, in ink
   and medium weight (`filterLinkStyle`).
 - Buttons go in `Actions`, one group per set of choices (never two groups stacked). On a phone a group is one column of
   full-width buttons; from 640px a row of content-width buttons from the content's left edge. Narrow surfaces (the sign-in

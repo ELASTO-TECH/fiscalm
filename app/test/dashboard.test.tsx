@@ -163,6 +163,20 @@ describe("Acasă's numbers", () => {
       expect(flows().queryByText("Sumele arată doar tranzacțiile citite până acum.") !== null).toBe(said);
     });
 
+  it("keeps all 12 months reachable when a narrow plot skips labels and moves the tooltip above the columns", async () => {
+    at("?co=NORD&per=12luni");
+    renderApp();
+    await loaded();
+    const plot = flows().getByRole("img").parentElement!;
+    Object.defineProperty(plot, "clientWidth", { value: 250 });
+    fireEvent.resize(window);
+    const months = within(plot).getAllByRole("link");
+    expect(months).toHaveLength(12);
+    expect(plot.querySelectorAll('text[text-anchor="middle"]')).toHaveLength(6);
+    act(() => months[5].focus());
+    expect(plot.querySelector("[data-tip]")).toHaveStyle({ bottom: "100%" });
+  });
+
   it("shows a month's tooltip on focus and hides it with Escape until the focus leaves", async () => {
     renderApp();
     await loaded();
@@ -200,8 +214,8 @@ describe("Acasă's numbers", () => {
     expect(window.location.search).toBe(col.getAttribute("href"));
   });
 
-  it("draws no months until one has statement lines", async () => {
-    const s = withMonths(fixture(), [month("2026-09", "none", "0.00", "0.00"), month("2026-10", "none", "0.00", "0.00")]);
+  it.each([false, true])("draws no months until one has statement lines (in progress: %s)", async (now) => {
+    const s = withMonths(fixture(), [month("2026-09", "none", "0.00", "0.00"), month("2026-10", "none", "0.00", "0.00", { now })]);
     renderApp({ state: () => json(s) });
     await loaded();
     expect(flows().queryByRole("img", { name: "Încasat și cheltuit pe lună" })).toBeNull();
@@ -412,6 +426,8 @@ describe("Acasă under Toate firmele", () => {
     expect(document.querySelector(".figs")!.children[0]).toHaveTextContent("Încasat118.550,00leiși 1.680,00 EUR"); // NORD + STUDIO9
     const firms = region("Pe firme").getAllByRole("link");
     expect(firms.map((a) => a.getAttribute("href"))).toEqual(["?co=NORD&per=an", "?co=STUDIO9&per=an"]);
+    const shortcuts = within(screen.getByRole("navigation", { name: "Alege firma" })).getAllByRole("link");
+    expect(shortcuts.map((a) => a.getAttribute("href"))).toEqual(firms.map((a) => a.getAttribute("href")));
     expect(firms[0]).toHaveTextContent(`NORDÎncasat ${sums(v.parts[0].dashboard.periods.year.in)}`);
     const balances = region("Conturi bancare").getAllByRole("link").map((a) => a.textContent);
     expect(balances).toEqual([expect.stringMatching(/^NORD, cont în lei/), expect.stringMatching(/^NORD, cont în EUR/),
@@ -465,6 +481,17 @@ describe("the period and the money filters in the URL", () => {
 });
 
 describe("Pending amounts and urgent tasks", () => {
+  it.each([[true, true], [false, true], [false, false]])("keeps obligations before attention and balances in reading order (tasks %s, setup %s)", async (tasks, setup) => {
+    const s = fixture();
+    if (!tasks) s.task_summary = { ...s.task_summary, total: 0, urgent: 0, data: [], highlights: [] };
+    if (!setup) s.setup = null;
+    renderApp({ state: () => json({ ...s, bounded: true }) });
+    const order = [await loaded(), screen.getByRole("region", { name: "De încasat" }),
+      ...screen.queryAllByRole("region", { name: /^(Necesită atenție|Configurează)/ }), screen.getByRole("region", { name: "Solduri bancare" })];
+    expect(order).toHaveLength(3 + Number(tasks) + Number(setup));
+    order.slice(1).forEach((el, i) => expect(order[i]).toAppearBefore(el));
+  });
+
   it.each([
     ["1934.00", "În curs de confirmare21.934,00 lei și 20,00 EUR"],
     ["0.00", "În curs de confirmare220,00 EUR"],
