@@ -387,7 +387,10 @@ export default function App() {
     // Until the page's company is read, its h1 isn't on screen: the page counts as shown once it is.
     if (!h1 || pageNow === was) return;
     shownPage.current = pageNow;
-    if (takeFocus(pageNow) && was && !sheetOpen && !typing(document.activeElement)) h1.focus({ preventScroll: true });
+    if (!takeFocus(pageNow) || !was || sheetOpen || typing(document.activeElement)) return;
+    // A linked section may already have focused its heading or the link around it.
+    if (hash && document.getElementById(hash.slice(1))?.closest(":focus")) return;
+    h1.focus({ preventScroll: true });
   });
   // Another page fades in where the last one was; the first one fades in over the shapes it replaces.
   const faded = useRef("");
