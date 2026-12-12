@@ -6,12 +6,13 @@
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { allowedInShadow, postFile, type FileAction } from "@/lib/api";
-import { cap, cents, curOf, fromCents, lei, nOf } from "@/lib/format";
+import { cap, curOf, lei, nOf } from "@/lib/format";
 import type { Co, Invoice, PaymentFile, State } from "@/lib/types";
-import { Actions, Button, Input, Label } from "./Controls";
+import { Actions, Button, Input, Label, useReason } from "./Controls";
 import { useApp, useCan } from "./context";
 import { maskedIban, notInFile } from "./derive";
-import { CloseX, Sheet, SheetHead } from "./Sheets";
+import { PaymentSelection, SELECTION_CHANGED } from "./PaymentSelection";
+import { CloseX, Sheet } from "./Sheets";
 
 /** The longest name the engine keeps (its CHECK on payment_files.name). */
 const NAME_MAX = 200;
@@ -34,11 +35,14 @@ export function useCanFile(s: State | undefined): boolean {
 const fileLine = (f: PaymentFile) => `Deschis, ${nOf(f.payment_count, "o plată", "plăți")}, ${lei(f.total)} ${curOf(f.currency)}`;
 
 /** The chooser over the list. `onDone(true)` once the engine took the request (the list then clears its choice). */
-export function AddToFile({ s, invoices, left = [], onDone }: { s: State; invoices: Invoice[]; left?: Invoice[]; onDone: (sent: boolean) => void }) {
+export function AddToFile({ s, invoices, left = [], stale, onDone }: {
+  s: State; invoices: Invoice[]; left?: Invoice[]; stale?: boolean; onDone: (sent: boolean) => void;
+}) {
   const { run, busy } = useApp();
   const ids = useId();
   const files = openFiles(s);
-  const [choice, setChoice] = useState<number | "new">(files[0]?.id ?? "new");
+  // null opens directly on the name field. An explicit "new" keeps its radio mounted and focused.
+  const [choice, setChoice] = useState<number | "new" | null>(files[0]?.id ?? null);
   const [name, setName] = useState(s.payment_file_defaults.find((d) => d.co === s.co)?.name ?? "");
   const [sending, setSending] = useState(false);
   // An invoice listing several IBANs that no evidence decides: the person picks the account; fiscalm remembers it once paid.
@@ -48,22 +52,25 @@ export function AddToFile({ s, invoices, left = [], onDone }: { s: State; invoic
   const unpicked = asked.some((r) => !r.accounts.some((a) => a.index === picks[r.id]));
   // A file chosen and then imported or deleted elsewhere is no longer offered: nothing is chosen until the person picks again.
   const chosen = files.find((f) => f.id === choice);
-  const fresh = choice === "new" || !files.length;
+  const fresh = choice === null || choice === "new";
+  const choosing = choice !== null || files.length > 0;
   const lost = !fresh && !chosen;
-  const title = files.length ? "Pune în fișier" : "Fișier nou";
-  const sum = invoices.length === 1 ? `${invoices[0].supplier}, ${lei(invoices[0].left)} ${curOf(invoices[0].currency)}`
-    : `${cap(nOf(invoices.length, "o factură", "facturi"))}, ${totalOf(invoices)}`;
+  const title = choosing ? "Pune în fișier" : "Creează un fișier de plăți";
+  const why = stale ? SELECTION_CHANGED
+    : lost ? (files.length ? "Fișierul ales nu mai este disponibil. Alege altul." : "Fișierul ales nu mai este disponibil. Alege „Fișier nou”.")
+    : unpicked ? "Alege contul pentru fiecare factură." : fresh && !name.trim() ? "Scrie numele fișierului." : "";
+  const reason = useReason(why);
   const send = async () => {
     const invoice_ids = invoices.map((r) => r.id);
-    if (lost || unpicked) return;
+    if (why || sending || busy) return;
     // Every pick the person made is sent, also for an invoice a refresh no longer asks about: what they chose is paid,
     // never a default that arrived while the sheet was open (the engine still pays only an account the invoice lists).
     const chosenAccounts = invoices.filter((r) => picks[r.id] !== undefined).map((r) => [r.id, picks[r.id]]);
     const accounts = chosenAccounts.length ? { accounts: Object.fromEntries(chosenAccounts) } : {};
     // The amount shown for each invoice goes along: a credit note arriving meanwhile changes it, and the engine refuses.
     const shown = { amounts: Object.fromEntries(invoices.map((r) => [r.id, r.left])) };
-    const body: FileAction = fresh || !chosen ? { action: "payment_file_create", co: s.co as Co, name: name.trim(), invoice_ids, ...accounts, ...shown }
-      : { action: "payment_file_add", file_id: chosen.id, invoice_ids, ...accounts, ...shown };
+    const body: FileAction = chosen ? { action: "payment_file_add", file_id: chosen.id, invoice_ids, ...accounts, ...shown }
+      : { action: "payment_file_create", co: s.co as Co, name: name.trim(), invoice_ids, ...accounts, ...shown };
     setSending(true);
     const r = await run(s.co as Co, () => postFile(body), undefined, () => false);
     setSending(false);
@@ -71,16 +78,16 @@ export function AddToFile({ s, invoices, left = [], onDone }: { s: State; invoic
   };
   const close = sending ? () => undefined : () => onDone(false);
   const nameField = <>
-    <Label htmlFor={`${ids}-name`}>Nume</Label>
+    <Label htmlFor={`${ids}-name`}>Numele fișierului</Label>
     <Input id={`${ids}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} autoComplete="off"
       data-autofocus={files.length ? undefined : true} />
   </>;
   return createPortal(
-    <Sheet onClose={close} label={title} cls={asked.length ? "ask tall" : "ask"} busy={sending}>
+    <Sheet onClose={close} label={title} cls={asked.length || invoices.length > 1 ? "ask tall" : "ask"} busy={sending}>
       <CloseX onClose={close} />
-      <SheetHead title={title} sub={sum} />
-      <fieldset className="m-0 border-0 p-0" disabled={sending}>
-        {files.length ? <>
+      <PaymentSelection title={title} invoices={invoices} />
+      <fieldset className="m-0 border-0 p-0" disabled={sending || stale}>
+        {choosing ? <>
           <legend className="sr-only">Fișierul de plăți</legend>
           <div className="overflow-hidden rounded-card border border-solid border-line">
             {files.map((f, i) => <label key={f.id} className={optionStyle}>
@@ -90,15 +97,15 @@ export function AddToFile({ s, invoices, left = [], onDone }: { s: State; invoic
                 <span className="block text-sm text-muted">{fileLine(f)}</span></span>
             </label>)}
             <label className={optionStyle}>
-              <Input type="radio" name={`${ids}-file`} className="mt-1" checked={choice === "new"} onChange={() => setChoice("new")} />
+              <Input type="radio" name={`${ids}-file`} className="mt-1" checked={fresh} onChange={() => setChoice("new")} />
               <span className="min-w-0 flex-1"><span className="block font-semibold">Fișier nou</span>
-                {choice === "new" ? null : <span className="block text-sm text-muted wrap-anywhere">{name}</span>}</span>
+                {fresh ? null : <span className="block text-sm text-muted wrap-anywhere">{name}</span>}</span>
             </label>
           </div>
-          {choice === "new" ? nameField : null}
+          {fresh ? nameField : null}
         </> : nameField}
       </fieldset>
-      {asked.map((r) => <fieldset key={r.id} className="m-0 mt-4 border-0 p-0" disabled={sending}>
+      {asked.map((r) => <fieldset key={r.id} className="m-0 mt-4 border-0 p-0" disabled={sending || stale}>
         <legend className="mb-2 text-sm font-semibold">Contul în care plătești {r.supplier}, nr. {r.number}</legend>
         <div className="overflow-hidden rounded-card border border-solid border-line">
           {r.accounts.map((a) => <label key={a.index} className={optionStyle}>
@@ -114,8 +121,9 @@ export function AddToFile({ s, invoices, left = [], onDone }: { s: State; invoic
       </div> : null}
       {chosen?.downloaded_at ? <p className="mt-3 mb-0 text-sm text-muted">Fișierul a fost descărcat. După ce adaugi facturile, descarcă-l din nou.</p> : null}
       <Actions>
-        <Button type="button" className="btn w-full!" disabled={sending || busy || lost || unpicked || (fresh && !name.trim())} aria-busy={sending || undefined}
-          onClick={() => void send()}>Pune în fișier</Button>
+        <Button type="button" className="btn w-full!" disabled={sending || busy || !!why} aria-busy={sending || undefined}
+          aria-describedby={reason.id} onClick={() => void send()}>{fresh ? "Creează fișierul" : "Pune în fișier"}</Button>
+        {reason.line}
       </Actions>
     </Sheet>,
     document.body,
@@ -123,10 +131,3 @@ export function AddToFile({ s, invoices, left = [], onDone }: { s: State; invoic
 }
 
 const optionStyle = "flex cursor-pointer items-start gap-3 border-0 border-t border-solid border-line px-4 py-3 first:border-t-0 has-[:checked]:bg-selected";
-
-/** "1.626,50 lei", "120,00 lei + 20,00 EUR": what the chosen invoices still have to be paid, by currency. */
-export function totalOf(list: Invoice[]): string {
-  const by = new Map<string, bigint>();
-  for (const r of list) by.set(curOf(r.currency), (by.get(curOf(r.currency)) ?? 0n) + cents(r.left));
-  return [...by].map(([cur, c]) => `${lei(fromCents(c))}\u00a0${cur}`).join(" + ");
-}

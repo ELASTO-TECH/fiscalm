@@ -8,8 +8,9 @@ import { allowedInShadow } from "@/lib/api";
 import { buttonStyle, iconButtonStyle, Input, rowRef } from "./Controls";
 import { I } from "./ui";
 import { useApp, useCan } from "./context";
-import { AddToFile, totalOf, useCanFile } from "./AddToFile";
-import { MarkPaid } from "./MarkPaid";
+import { AddToFile, useCanFile } from "./AddToFile";
+import { MarkPaid, markPaidLabel } from "./MarkPaid";
+import { totalOf } from "./PaymentSelection";
 
 const key = (r: Invoice) => `${r.company}:${r.id}`;
 
@@ -43,8 +44,10 @@ export function usePicked(place: string, rows: Invoice[]) {
   const stateOf = useStateOf(), write = useCan("member");
   const fresh = new Map(rows.map((r) => [key(r), r]));
   const list = [...picked.keys()].map((k) => fresh.get(k) ?? picked.get(k)!).filter((r) => write && pickable(r, stateOf(r)));
-  const has = (r: Invoice) => list.some((x) => key(x) === key(r));
-  return { has, toggle, clear, place, list };
+  // Keep the latest row even when a search or a page turn hides it. A dropped choice must not return.
+  const selected = new Map(list.map(r => [key(r), r]));
+  if (picked.size !== selected.size || list.some(r => picked.get(key(r)) !== r)) setState({ place, picked: selected });
+  return { has: (r: Invoice) => selected.has(key(r)), selected, toggle, clear, place, list };
 }
 export type Picked = ReturnType<typeof usePicked>;
 
@@ -92,16 +95,30 @@ function keepFocusClear(bar: HTMLElement) {
   return () => { page?.removeEventListener("focusin", focus); cancelAnimationFrame(frame); };
 }
 
+type Review = { action: "file" | "mark"; invoices: Invoice[]; left?: Invoice[] };
+
+/** Recheck the amounts and choices a person saw. The engine still checks the write, including invoices off this page. */
+function changed(review: Review, sel: Picked): boolean {
+  return review.invoices.some(r => {
+    const now = sel.selected.get(key(r));
+    if (!now || now.left !== r.left || now.currency !== r.currency) return true;
+    if (review.action === "mark") return !now.can_mark_paid;
+    return !now.can_approve || now.accounts.length !== r.accounts.length || now.accounts.some((a, i) =>
+      a.index !== r.accounts[i].index || a.bank !== r.accounts[i].bank || a.ending !== r.accounts[i].ending);
+  });
+}
+
 /** The bar over the list while something is chosen: how many and how much, Marchează ca plătită (the
  * "Cum ai plătit?" sheet, when the engine lets each of them be marked) and Pune în fișier (the file chooser, for the
  * invoices the engine lets in a file; it names the others' reasons when it answers). */
 export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDivElement | null> }) {
   const { busy } = useApp();
   const stateOf = useStateOf();
-  const s = sel.list[0] ? stateOf(sel.list[0]) : undefined;
+  const [review, setReview] = useState<Review | null>(null);
+  const first = review?.invoices[0] ?? sel.list[0];
+  const s = first ? stateOf(first) : undefined;
   const files = useCanFile(s);
-  const [marking, setMarking] = useState<Invoice[] | null>(null);
-  const [filing, setFiling] = useState<Invoice[] | null>(null);
+  const done = (sent: boolean) => { setReview(null); if (sent) sel.clear(); };
   const list = sel.list;
   const totalText = totalOf(list);
   const mark = list.length > 0 && list.every((r) => r.can_mark_paid);
@@ -142,12 +159,12 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
       <button type="button" className={`${iconButtonStyle} border-transparent hover:bg-canvas/12`} aria-label="Renunță" disabled={busy} onClick={onCancel}><I n="x" /></button>
       <div className="flex basis-full gap-2 sm:basis-auto">
         <button type="button" className={`${barButton} bg-canvas/12 text-canvas hover:bg-canvas/20`} aria-haspopup="dialog"
-          disabled={busy || !mark} onClick={() => setMarking(list)}>Marchează ca plătită</button>
+          disabled={busy || !mark} onClick={() => setReview({ action: "mark", invoices: list })}>{markPaidLabel(list.length)}</button>
         {files ? <button type="button" className={`${barButton} bg-canvas text-ink hover:bg-canvas/90`} aria-haspopup="dialog" disabled={busy || !approve.length}
-          onClick={() => setFiling(approve)}>Pune în fișier</button> : null}
+          onClick={() => setReview({ action: "file", invoices: approve, left: list.filter((r) => !r.can_approve) })}>Pune în fișier</button> : null}
       </div>
     </div> : null}
-    {marking ? <MarkPaid invoices={marking} onDone={(r) => { setMarking(null); if (r) sel.clear(); }} /> : null}
-    {filing && s ? <AddToFile s={s} invoices={filing} left={list.filter((r) => !filing.includes(r))} onDone={(sent) => { setFiling(null); if (sent) sel.clear(); }} /> : null}
+    {review?.action === "mark" ? <MarkPaid invoices={review.invoices} stale={changed(review, sel)} onDone={r => done(!!r)} /> : null}
+    {review?.action === "file" && s ? <AddToFile s={s} invoices={review.invoices} left={review.left} stale={changed(review, sel)} onDone={done} /> : null}
   </>;
 }

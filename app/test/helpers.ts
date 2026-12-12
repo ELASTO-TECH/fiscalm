@@ -68,7 +68,7 @@ export async function answer(yes = true): Promise<string> {
 export async function markPaidAs(how: string): Promise<HTMLElement> {
   const dialog = await screen.findByRole("dialog", { name: "Cum ai plătit?" });
   await userEvent.click(within(dialog).getByRole("radio", { name: new RegExp(`^${how}`) }));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Marchează ca plătită" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Marchează ca plătit[ăe]$/ }));
   return dialog;
 }
 
