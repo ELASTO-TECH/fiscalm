@@ -211,7 +211,7 @@ export function SpineSkeleton() {
       <span className={`${choice} min-h-[60px] border border-line bg-surface`}>
         <Skeleton className="size-[38px]" /><span className="flex flex-col gap-1.5"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-3 w-32" /></span>
       </span>
-      <Skeleton className="h-[38px] w-full rounded-full" />
+      <Skeleton className="h-[38px] w-full rounded-control" />
       <span className={searchStyle}><I n="magnifying-glass" />Caută</span>
       <span className="flex flex-col gap-0.5">
         {GROUPS.map(([group, items]) => (

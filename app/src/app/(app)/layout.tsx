@@ -26,8 +26,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="ro" data-pal="amber" suppressHydrationWarning>
       <head>
         {/* The status bar is the page's background (globals.css --bg). */}
-        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111516" />
-        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f4f4" />
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#061e23" />
+        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6ec" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

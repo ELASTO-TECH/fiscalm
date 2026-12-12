@@ -164,7 +164,7 @@ export function ListTools({ filters, month, months, range, onMonth, monthLabel =
         ) : null}
         <label className={`${listSearchStyle} relative block [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:top-1/2 [&>svg]:left-4 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted`}>
           <I n="magnifying-glass" />
-          <Input className="rounded-full! pl-10 max-[1100px]:placeholder:text-sm" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={label}
+          <Input className="pl-10 max-[1100px]:placeholder:text-sm" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={label}
             aria-label={label} autoComplete="off" enterKeyHint="search" />
         </label>
         {count}
