@@ -190,14 +190,20 @@ export function href(r: To, at = ""): string {
 /** `focus`: the user pressed a link to this place; if it is another page, its h1 takes focus (App.tsx). */
 export type GoOpts = { at?: string; replace?: boolean; focus?: boolean };
 
+/** Keep the same page mounted while a sheet opens and closes, including its focus target. */
+export function sheetAnchor(was: Route, to: To, hash: string): string {
+  if (!hash || was.co !== to.co || was.tab !== to.tab || !SHEETS.some((k) => was[k] || to[k])) return "";
+  if (was.tab === "sarcini" && hash.startsWith("#task-")) return hash.slice(1);
+  if (was.tab !== "setari" || was.sec !== to.sec) return "";
+  if (was.sec === "firme" && (hash === `#conn-${was.co}` || hash === `#hist-${was.co}`)) return hash.slice(1);
+  return was.sec === "integrari" && /^#k-[a-z_]+$/.test(hash) ? hash.slice(1) : "";
+}
+
 export function useRoute(): [Route | null, (to: To, opts?: GoOpts) => void] {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => null);
   const go = useCallback((to: To, opts: GoOpts = {}) => {
     const was = parse(window.location.search);
-    // A task beyond page one stays mounted while its sheet opens and closes, so focus can return to it.
-    const task = was.tab === "sarcini" && to.tab === was.tab && to.co === was.co
-      && window.location.hash.startsWith("#task-") && SHEETS.some((k) => was[k] || to[k]);
-    const url = window.location.pathname + href(to, opts.at ?? (task ? window.location.hash.slice(1) : ""));
+    const url = window.location.pathname + href(to, opts.at ?? sheetAnchor(was, to, window.location.hash));
     if (opts.replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
     // A correction on the same page (the company filled in) keeps what the user asked for; another page replaces it.

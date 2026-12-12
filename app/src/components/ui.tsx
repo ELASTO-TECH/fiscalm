@@ -12,7 +12,7 @@ import type { Sign } from "./derive";
 import type { Ask } from "./Confirm";
 import { lei, sumParts, type Sums as Amounts, type Tone } from "@/lib/format";
 import { actionRole, allowedInShadow, type Action } from "@/lib/api";
-import { NO_SHEET, href, type Route, type To } from "@/lib/nav";
+import { NO_SHEET, SHEETS, href, sheetAnchor, type Route, type To } from "@/lib/nav";
 
 const ICONS: Record<string, Icon> = {
   "arrow-counter-clockwise": ArrowCounterClockwise, "arrow-down-left": ArrowDownLeft, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, bank: Bank, calculator: Calculator, "caret-down": CaretDown, "caret-right": CaretRight, check: Check,
@@ -60,7 +60,7 @@ export function Big({ a }: { a: string }) {
 
 /** Where an in-app link goes from `route`: a sheet without a tab opens over the current page; anything else keeps the company. */
 export function targetOf(route: Route, to: Partial<Route>): To {
-  const sheet = to.tab === undefined && (to.set || to.ord || to.tx || to.inv || to.iss || to.mail || to.doc || to.int || to.usr || to.p || to.prod || to.new);
+  const sheet = to.tab === undefined && SHEETS.some((k) => to[k]);
   return sheet ? { ...route, ...NO_SHEET, ...to } : { co: route.co, ...to };
 }
 
@@ -84,8 +84,9 @@ export function typing(el: EventTarget | null): boolean {
 export function L({ to, at, className, children, label, onGo, current, ref }: {
   to: Partial<Route>; at?: string; className?: string; children: ReactNode; label?: string; onGo?: () => void; current?: boolean; ref?: Ref<HTMLAnchorElement>;
 }) {
-  const { route, go } = useApp();
+  const { route, hash, go } = useApp();
   const target = targetOf(route, to);
+  const url = href(target, at ?? sheetAnchor(route, target, hash));
   const click = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -93,7 +94,7 @@ export function L({ to, at, className, children, label, onGo, current, ref }: {
     go(target, { at, focus: true });
   };
   return (
-    <a className={className?.split(" ").includes("btn") ? `${className} ${buttonStyle} ${buttonTone[className.split(" ").includes("primary") ? "primary" : "secondary"]}` : className} href={href(target, at)} onClick={click} ref={ref} aria-label={label} aria-current={current ? "page" : undefined}>
+    <a className={className?.split(" ").includes("btn") ? `${className} ${buttonStyle} ${buttonTone[className.split(" ").includes("primary") ? "primary" : "secondary"]}` : className} href={url} onClick={click} ref={ref} aria-label={label} aria-current={current ? "page" : undefined}>
       {children}
     </a>
   );

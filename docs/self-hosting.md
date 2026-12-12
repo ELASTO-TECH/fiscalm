@@ -598,7 +598,7 @@ password is read for it). `fiscalm ingest` refuses a CSV on its own: it is uploa
 (after a parser fix) is its own document: `duplicate`, its lines recorded and matched again, nothing new stored. A BT account's
 month may start after the 1st, as older statements print it, only when no day with movements is left out: the days
 before are no banking day (weekends and Romanian legal holidays, Orthodox Easter included, `bank.banking_days`), or
-the account opened on that day (set in Setări › Firme › Bănci și conturi, Date cont, or `fiscalm company dates --opened YYYY-MM-DD`; a month alone is not enough) at a zero
+the account opened on that day (set in Setări › Firme › Bănci și conturi, Deschiderea și închiderea contului, or `fiscalm company dates --opened YYYY-MM-DD`; a month alone is not enough) at a zero
 balance. The month's accounts are those held from its 1st. A BT statement of several months (quarterly) is split by
 its pages into one statement per month, each stored and checked as that month's, with the accounts owed that month; a
 file whose pages can't be split that way, or whose parts don't read back to exactly its sections, is refused (and the
@@ -638,10 +638,10 @@ each line: a statement is imported only when every line follows from the one bef
 column's, the newest equals the closing balance and every page is there, for one whole calendar month, and when the
 holder's name is the firm's (Wise prints no tax id). The balance with an IBAN (normally EUR) is that account, which
 must be one of the firm's: add it in Setări › Firme › Bănci și conturi first. A balance without account details of its
-own (USD, RON, a jar) is kept under the one Wise IBAN the firm held that month (Date cont) followed by its currency
+own (USD, RON, a jar) is kept under the one Wise IBAN the firm held that month (Deschiderea și închiderea contului) followed by its currency
 (and, for a jar, `J` and twelve characters of its name's digest), and joins the firm's accounts with its first
 statement, from that month on: every later month owes its statement, with or without movement, until it is closed in
-Date cont. Only card payments and transfers with someone pay or collect; cashback, conversions and jar moves never do.
+Deschiderea și închiderea contului. Only card payments and transfers with someone pay or collect; cashback, conversions and jar moves never do.
 A month is complete for the accountant's pack only with a
 statement of every account the firm held that month, at every bank.
 
@@ -987,7 +987,7 @@ reference count once, including copies held while sources overlap across month b
 amount, currency or direction holds the evidence; rereading a stable key never replaces its original
 monetary proof or settles another item. Historical statement uploads remain available as fallback.
 
-An administrator can use “Oprește citirea directă” on the firm's bank card. This removes the local session
+An administrator can use “Deconectează banca” on the firm's bank card. This removes the local session
 and cancels pending connections and account choices for that firm and bank. Imported history, firm accounts,
 other banks, and mail/upload statement intake remain. A read already started can finish. This makes no provider
 request and does not revoke bank-side consent; revoke that separately in the bank or Enable Banking if needed.

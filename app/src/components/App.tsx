@@ -5,7 +5,7 @@ import { SettlementSheet } from "./Settlements";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, CANCEL_REAUTHENTICATION, NO_ANSWER, getBootstrap, identityKey, post, type Action } from "@/lib/api";
-import { BOTH, NO_SHEET, coKey, parse, openSheet, forgetCo, pageKey, pageTitle, rememberCo, takeFocus, useRoute, type Tab } from "@/lib/nav";
+import { BOTH, NO_SHEET, coKey, parse, openSheet, forgetCo, pageKey, pageTitle, rememberCo, takeFocus, useHash, useRoute, type Tab } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { isAll, isSetup, parts, type ActionResult, type Co, type CoView, type SetupState, type View } from "@/lib/types";
 import { nOf } from "@/lib/format";
@@ -233,6 +233,7 @@ export default function App() {
   const canManageCompanies = useCan("manage_firms");
   const canWrite = useCan("member"), canIntegrate = useCan("manage_integrations");
   const [route, go] = useRoute();
+  const hash = useHash();
   const [views, setViews] = useState<Partial<Record<CoView, View | SetupState>>>(() => initial?.state ? { [isSetup(initial.state) ? parse(window.location.search).co || "ALL" : initial.state.co]: initial.state } : {});
   // Why the last read failed, per view: "" when it did not.
   const [errors, setErrors] = useState<Partial<Record<CoView, string>>>({});
@@ -469,8 +470,8 @@ export default function App() {
     return c ? load(c).then((v) => (isSetup(v) ? null : v)) : Promise.resolve(null);
   }, [load]);
   // Non-null whenever route and view are, the only case that renders the provider.
-  const ctx = useMemo<Ctx | null>(() => (route && view ? { view, route, go, act, run, busy, refresh, say } : null),
-    [route, view, go, act, run, busy, refresh, say]);
+  const ctx = useMemo<Ctx | null>(() => (route && view ? { view, route, hash, go, act, run, busy, refresh, say } : null),
+    [route, hash, view, go, act, run, busy, refresh, say]);
 
   const close = useCallback(() => route && go({ ...route, ...NO_SHEET }), [go, route]);
 

@@ -6,7 +6,7 @@ import { Button, Input, Select, Label, Form, Textarea, Actions, Panel, formTypog
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, LOGO_MAX, draftPreview, getInvoicing, getPartnerPages, logoUrl, postCompany, postInvoicing, postLogo, type InvoicingOp } from "@/lib/api";
-import { BankAccountForm, useSend } from "./Companies";
+import { BankAccountForm, PAYMENT_ACCOUNT_NOTE, useSend } from "./Companies";
 import { imageKind } from "@/lib/logo";
 import { curOf, dayMonth, daysAfter, dm, fromCents, lei } from "@/lib/format";
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
@@ -130,7 +130,7 @@ type Lacking = Map<string, string>;
 /** The control of a field: its element by id, else the first control of the group standing for it (`data-field`). */
 function controlOf(id: string): HTMLElement | null {
   const el = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[data-field="${id}"]`);
-  const field = "input, select, textarea, [role=combobox]";
+  const field = "input, select, textarea, [role=combobox], [role=note][tabindex]";
   return el?.matches(field) ? el : el?.querySelector<HTMLElement>(`${field}, a[href]`) ?? null;
 }
 
@@ -381,7 +381,7 @@ function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d:
     .filter((id) => id !== "seller-bank" || (inv.accounts.length && !bankOf));
   const { tried, unshown, complete } = useRefusal(missing);
   const lacking: Lacking = new Map(tried ? missing.map((id) => [id, id === "seller-vat" ? "Lipsește alegerea: firma este sau nu plătitoare de TVA."
-    : id === "seller-iban" && !inv.accounts.length ? NO_ACCOUNT : id === "seller-iban" ? "Lipsește contul." : FILL]) : []);
+    : id === "seller-iban" ? "Alege contul pentru factură." : FILL]) : []);
   const field = (k: keyof typeof seller, label: string, opt = false, auto = "off") => (
     (showAll || requested.has(k)) && <Field id={`seller-${k}`} label={label} opt={opt} req={need.has(k)} value={String(seller[k] ?? "")}
       onChange={(v) => setSeller({ ...seller, [k]: v })} auto={auto} lacking={lacking} />
@@ -429,7 +429,7 @@ function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d:
                 address={seller.address} onChange={(address) => setSeller({ ...seller, address })} /> : null}
             {addr("postal_code", "Cod poștal", true, "postal-code")}
             {showAll || requested.has("iban") ? <div className="col-span-full">
-            <AccountPick inv={inv} co={s.co} iban={seller.iban} lacking={lacking} need={need.has("iban")}
+            <AccountPick inv={inv} iban={seller.iban} lacking={lacking} need={need.has("iban")}
               onPick={(a) => setSeller({ ...seller, iban: a?.iban ?? "", bank: a ? a.bank_name || (seller.iban === a.iban ? seller.bank : "") : "" })} />
             </div> : null}
             {inv.accounts.length && !bankOf ? field("bank", "Banca") : null}
@@ -841,8 +841,9 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
             {needsAccount ? (
               <div className="col-span-full">
                 <Label htmlFor="inv-iban">IBAN-ul firmei</Label>
-                <Input id="inv-iban" {...req("inv-iban")} value={iban} maxLength={42} autoComplete="off" spellCheck={false}
+                <Input id="inv-iban" {...req("inv-iban", "inv-iban-note")} value={iban} maxLength={42} autoComplete="off" spellCheck={false}
                   data-1p-ignore data-lpignore="true" data-bwignore="true" onChange={(e) => change(setIban)(e.target.value)} />
+                <p id="inv-iban-note" className={noteLeftStyle}>{PAYMENT_ACCOUNT_NOTE}</p>
                 <Err lacking={lacking} id="inv-iban" />
               </div>
             ) : null}
@@ -1333,7 +1334,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
 /** A text field. `req`: the engine requires it (the party forms pass what its lists say; otherwise required unless `opt`,
  * which its label says). `auto` is its autofill token, for
  * the company's own details only ("off" for another party's, which the browser would fill with the user's). */
-const NO_ACCOUNT = "Adaugă întâi contul firmei în Tranzacții.";
+const NO_ACCOUNT = "Cere unui administrator să adauge contul în Setări › Firme › Bănci și conturi.";
 
 /** The company's account a saved IBAN names, whatever its spacing or case (older profiles were saved as typed). */
 const accountOf = (inv: Invoicing, iban: string) => {
@@ -1346,19 +1347,11 @@ const accountLabel = (a: { currency: string; bank_name: string; iban: string }) 
   [a.currency, a.bank_name || "Altă bancă", `cont ${a.iban.slice(-4)}`].join(", ");
 
 /** The account the invoice asks to be paid into: one of the company's accounts (the engine refuses any other IBAN). */
-function AccountPick({ inv, co, iban, need, lacking, onPick }: {
-  inv: Invoicing; co: string; iban: string; need: boolean; lacking: Lacking; onPick: (a: InvoiceAccount | null) => void;
+function AccountPick({ inv, iban, need, lacking, onPick }: {
+  inv: Invoicing; iban: string; need: boolean; lacking: Lacking; onPick: (a: InvoiceAccount | null) => void;
 }) {
   if (!inv.accounts.length) {
-    return (
-      <div data-field="seller-iban">
-        <p className={noteLeftStyle} role="note">
-          Firma nu are încă un cont bancar. Contul se adaugă în <a href={`?co=${co}&tab=tranzactii`}
-            {...marked(lacking, "seller-iban")}>Tranzacții</a>, apoi se alege aici pentru facturi.
-        </p>
-        <Err lacking={lacking} id="seller-iban" />
-      </div>
-    );
+    return <p id="seller-iban" className={noteLeftStyle} role="note" tabIndex={-1}>{NO_ACCOUNT}</p>;
   }
   const mark = marked(lacking, "seller-iban");
   const known = inv.accounts.some((a) => a.iban === iban);

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
 import { fixtureBrowseData } from "@/lib/fixtures";
 import type { State } from "@/lib/types";
-import { companiesConfig as config, at, becomeVisible, browseResult, deferred, fixture as scenario, json, server as fake, type Call } from "./helpers";
+import { companiesConfig as config, fixtureIdentity, renderApp, at, becomeVisible, browseResult, deferred, fixture as scenario, json, server as fake, type Call } from "./helpers";
 
 /** The scenario's state without Acasă's six months of account history (tests/synthetic_world.py HISTORY, all De explicat):
  * the lines these tests name, counted as the engine counts them. */
@@ -284,6 +284,33 @@ describe("Tranzacții", () => {
       "EUR, cont 0002Banca Transilvania, niciun extras", "Lei, cont 0009Înlocuit pe 30.09.2026", "EUR, cont 0007Altă bancă, niciun extras"]);
     expect(within(accounts).getByRole("link", { name: "Bănci și conturi" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#conn-NORD");
     expect(p.queryByRole("form", { name: "Adaugă un cont pentru NORD" })).toBeNull(); // added in Bănci și conturi
+    expect(api.posts()).toEqual([]);
+  });
+
+  it("keeps the statement picker closed for members even with a direct link", async () => {
+    at("?co=NORD&tab=tranzactii#incarca-extras");
+    const cfg = config();
+    cfg.companies[0].accounts = [];
+    renderApp({ principal: fixtureIdentity("member"), companies: () => json(cfg) });
+    await screen.findByRole("region", { name: "Conturi" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Încarcă/ })).toBeNull();
+  });
+
+  it("opens just the statement picker once the bank data arrives and returns focus on close", async () => {
+    at("?co=NORD&tab=tranzactii#incarca-extras");
+    const companies = deferred<Response>();
+    const api = renderTransactions({ companies: () => companies.promise });
+    await screen.findByRole("heading", { name: "Tranzacții", level: 1 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => companies.resolve(json(config())));
+    const dialog = within(await screen.findByRole("dialog", { name: "Încarcă extrasul" }));
+    expect(dialog.getByRole("button", { name: "Alege fișierele" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: /raport de decontare/ })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(location.hash).toBe("");
+    expect(screen.getByRole("button", { name: /^Încarcă/ })).toHaveFocus();
     expect(api.posts()).toEqual([]);
   });
 

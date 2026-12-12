@@ -32,7 +32,7 @@ afterEach(() => vi.restoreAllMocks());
 
 it("stops direct reads only after confirmation, posting exactly the firm and bank", async () => {
   const { api, region } = await bankCard([BT]);
-  const button = region.getByRole("button", { name: "Oprește citirea directă" });
+  const button = region.getByRole("button", { name: "Deconectează banca" });
   await userEvent.click(button);
   await answer(false);
   expect(api.posts().filter((p) => p.url.endsWith("/bank-disconnect"))).toHaveLength(0);
@@ -49,10 +49,12 @@ describe("a bank's connection on its card", () => {
   it("says how a connected bank reads, offers to connect another and nothing for one the provider can't reach", async () => {
     const { region } = await bankCard([BT, ING, OTP]);
     const direct = within(region.getAllByRole("listitem").find((li) => li.textContent?.startsWith("Conexiune directă") && li.textContent.includes("Conectată"))!);
-    expect(direct.getByText("Citită pe 26 oct. Accesul expiră pe 20 ian 2027.")).toBeInTheDocument();
+    expect(direct.getByText("Tranzacții actualizate pe 26 oct. Accesul expiră pe 20 ian 2027.")).toBeInTheDocument();
     expect(region.getByRole("button", { name: "Reconectează banca" })).toBeInTheDocument(); // a quiet link for a working one
     expect(region.getByRole("button", { name: "Conectează banca" })).toBeInTheDocument();
-    expect(region.getAllByRole("button", { name: /banca$/ })).toHaveLength(2); // none for OTP: its statements are the way
+    const otp = within(region.getByRole("list", { name: "Surse de extrase de la OTP Bank" }));
+    expect(otp.queryByRole("button", { name: /banca$/ })).toBeNull();
+    expect(otp.getByRole("link", { name: "Încarcă extrasul" })).toBeVisible();
   });
 
   it("connecting posts the company and bank, then leaves for the provider's page", async () => {
@@ -95,7 +97,7 @@ describe("Sarcini before access ends", () => {
     at("?co=NORD&tab=sarcini");
     renderApp({ state: () => json(s) });
     expect(await screen.findByText("Accesul la Banca Transilvania expiră pe 6 nov")).toBeInTheDocument();
-    expect(screen.getByText("Conectează din nou banca pentru a continua citirea tranzacțiilor. Confirmă în aplicația băncii.")).toBeInTheDocument();
+    expect(screen.getByText("Confirmă din nou accesul în aplicația băncii.")).toBeInTheDocument();
   });
 
   it("an ended access is urgent; a failed read says why, with the last read that worked", async () => {
@@ -107,7 +109,7 @@ describe("Sarcini before access ends", () => {
     renderApp({ state: () => json(s) });
     expect(await screen.findByText("Accesul la Banca Transilvania a expirat")).toBeInTheDocument();
     expect(screen.getByText("Tranzacțiile de la ING Bank nu au putut fi citite")).toBeInTheDocument();
-    expect(screen.getByText("Banca permite doar câteva citiri pe zi. Preluarea se reia peste câteva ore. Ultima citire reușită: 20 oct."))
+    expect(screen.getByText("Banca permite doar câteva citiri pe zi. Preluarea se reia peste câteva ore. Ultima actualizare pe 20 oct."))
       .toBeInTheDocument();
   });
 });
@@ -193,36 +195,39 @@ const rows = (region: ReturnType<typeof within>) => region.getAllByRole("listite
   `${li.querySelector("h5")?.textContent}: ${[...li.querySelectorAll("h5 ~ span")].map((b) => b.textContent).join(", ")}`);
 
 it.each([
-  ["a statement-only bank", { ...OTP, sources: SOURCES(null) }, ["Conexiune directă: Indisponibilă", "Extrase prin e-mail: Indisponibilă", "Încărcare manuală: Principală, Activă"]],
-  ["a bank with no inbox for the firm", { ...ING, sources: SOURCES([]) }, ["Conexiune directă: Neconectată", "Extrase prin e-mail: Neconfigurată", "Încărcare manuală: Principală, Activă"]],
-  ["a bank read by the firm's inbox", { ...BT, connection: null, sources: SOURCES(["mail-1"]) }, ["Conexiune directă: Neconectată", "Extrase prin e-mail: Principală, Activă", "Încărcare manuală: Activă"]],
+  ["a statement-only bank", { ...OTP, sources: SOURCES(null) }, ["Încărcare manuală: Principală, Activă", "Conexiune directă: Indisponibilă", "Extrase prin e-mail: Indisponibilă"]],
+  ["a bank with no inbox for the firm", { ...ING, sources: SOURCES([]) }, ["Încărcare manuală: Principală, Activă", "Conexiune directă: Neconectată", "Extrase prin e-mail: Neconfigurată"]],
+  ["a bank read by the firm's inbox", { ...BT, connection: null, sources: SOURCES(["mail-1"]) }, ["Extrase prin e-mail: Principală, Activă", "Conexiune directă: Neconectată", "Încărcare manuală: Activă"]],
 ])("shows every source of %s with the engine's state and default", async (_, bank, expected) => {
   const { region } = await bankCard([bank as BankStatus]);
   expect(rows(region)).toEqual(expected);
-  expect(region.getByRole("link", { name: "Încarcă extrasul" })).toHaveAttribute("href", "?co=NORD&tab=tranzactii");
+  expect(region.getByRole("link", { name: "Încarcă extrasul" })).toHaveAttribute("href", "?co=NORD&tab=tranzactii#incarca-extras");
 });
 
 it("names the inbox that reads a bank's statements, opening its sheet", async () => {
   const inbox = fixtureIntegrations().items.find((i) => i.kind === "mail")!;
   const { region } = await bankCard([{ ...BT, connection: null, sources: SOURCES([inbox.id]) }]);
   expect(await region.findByRole("link", { name: inbox.name })).toHaveAttribute("href", expect.stringContaining(`int=${inbox.id}`));
-  expect(region.queryByRole("link", { name: "Alege un cont de e-mail" })).toBeNull();
+  expect(region.queryByRole("link", { name: "Conturi de e-mail" })).toBeNull();
 });
 
 it("offers to choose an inbox when none reads the firm's statements", async () => {
   const { region } = await bankCard([{ ...ING, sources: SOURCES([]) }]);
-  expect(await region.findByRole("link", { name: "Alege un cont de e-mail" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari");
+  expect(await region.findByRole("link", { name: "Conturi de e-mail" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-mail");
 });
 
 it("offers a catalogue bank before an IBAN is registered", async () => {
-  const data = config([ING]);
+  const data = config([{ ...ING, sources: SOURCES([]) }]);
   data.companies[0].accounts = [];
+  data.companies[0].has_ron_account = false;
   at("?co=NORD&tab=setari&sec=firme");
   renderApp({ companies: () => json(data) });
   await userEvent.click(await screen.findByRole("button", { name: "Modifică NORD" }));
-  expect(screen.getByText("Firma nu are încă un cont bancar.")).toBeInTheDocument();
+  const region = within(screen.getByRole("region", { name: "Bănci și conturi" }));
+  expect(region.getByRole("form", { name: "Contul pentru plăți al firmei NORD" })).toBeVisible();
   await choose(screen.getByRole("combobox", { name: "Conectează o bancă" }), "ing");
-  expect(screen.getByText("Niciun cont încă.")).toBeInTheDocument(); // its card waits for the accounts chosen at the bank
+  expect(rows(region)[0]).toMatch(/^Conexiune directă/);
+  expect(screen.getByText("Alege conturile după ce conectezi banca.")).toBeInTheDocument(); // its card waits for the accounts chosen at the bank
   expect(screen.getByRole("button", { name: "Conectează banca" })).toBeInTheDocument();
 });
 
@@ -288,6 +293,18 @@ it.each([["conn", "Bănci și conturi"], ["hist", "Facturi anterioare"]])("the C
   expect(screen.queryByRole("link", { name: "Continuă" })).toBeNull();
   act(() => { window.history.pushState(null, "", "?co=NORD&tab=setari&sec=firme"); window.dispatchEvent(new PopStateEvent("popstate")); });
   expect(await screen.findByRole("button", { name: "Modifică NORD" })).toBeInTheDocument(); // Firme without the hash: the whole list
+});
+
+it("keeps the bank page under the integration sheet and returns to the same bank", async () => {
+  at("?co=NORD&tab=setari&sec=firme#conn-NORD");
+  renderApp({ companies: () => json(config([{ ...ING, connect: "not_set_up" }])) });
+  const setup = await screen.findByRole("link", { name: "Configurează Enable Banking" });
+  expect(setup).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme&int=new%3Aopenbanking#conn-NORD");
+  await userEvent.click(setup);
+  await screen.findByRole("dialog", { name: "Configurare Enable Banking" });
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(setup).toHaveFocus());
+  expect(location.hash).toBe("#conn-NORD");
 });
 
 it("a member cannot open the firm editor or read private offers through a bank anchor", async () => {
