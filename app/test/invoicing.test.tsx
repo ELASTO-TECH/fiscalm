@@ -1679,14 +1679,19 @@ describe("Factură nouă: produse pe linie", () => {
   const draftLines = (api: { posts: () => Call[] }) => api.posts().find((p) => p.url.endsWith("/draft-save"))?.body?.lines;
 
   it("a product picked from the line's list fills the line, which stays editable and sends its product", async () => {
-    const { api, f } = await openInvoice("1", { ...withProducts([product(), product({ id: "8", name: "Carte tipărită", currency: "EUR", unit: "H87" })]),
+    const { api, f } = await openInvoice("1", { ...withProducts([product({ id: "9", code: "CONS-02" }), product(),
+      product({ id: "8", name: "Carte tipărită", code: "", currency: "EUR", unit: "H87" })]),
       onPost: () => answer(invoicingData(), "Ciorna a fost salvată.", "d9") });
     await choose(f.getByLabelText("Client"), "c1");
     const field = f.getByLabelText("Produs sau serviciu");
     await userEvent.click(field); // the whole list, Produs nou last
-    expect(within(screen.getByRole("listbox", { name: "Produse" })).getAllByRole("option").map((o) => o.textContent))
-      .toEqual(["Consultanță fiscală350,00 lei / oră", "Carte tipărită350,00 EUR / buc", "Produs nou"]);
-    await userEvent.keyboard("{ArrowDown}{Enter}");
+    const options = within(screen.getByRole("listbox", { name: "Produse" })).getAllByRole("option");
+    expect(options).toHaveLength(4);
+    expect(options[0]).toHaveAccessibleName(/Consultanță fiscală.*CONS-02.*350,00 lei \/ oră/);
+    expect(options[1]).toHaveAccessibleName(/Consultanță fiscală.*CONS-01.*350,00 lei \/ oră/);
+    expect(options[2]).toHaveAccessibleName(/Carte tipărită.*350,00 EUR \/ buc/);
+    expect(options[3]).toHaveAccessibleName("Produs nou");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     expect(field).toHaveValue("Consultanță fiscală");
     expect([f.getByLabelText("UM"), f.getByLabelText("Preț unitar"), f.getByLabelText("TVA")].map((x) => (x as HTMLInputElement).value)).toEqual(["HUR", "350.00", "S11"]);
     await userEvent.clear(f.getByLabelText("Preț unitar"));

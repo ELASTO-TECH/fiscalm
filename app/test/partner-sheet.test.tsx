@@ -416,13 +416,13 @@ describe("Partener nou", () => {
   });
 });
 
-it("the sheet shows what is owed and the invoices before the details, which stay closed", async () => {
+it("keeps details collapsed between the balance and issued invoices", async () => {
   at("?co=NORD&tab=parteneri&p=NORD.99999992");
   renderApp();
   const d = await screen.findByRole("dialog", { name: "Client Exemplu SRL" });
-  const text = d.textContent ?? "";
-  expect(text.indexOf("De încasat")).toBeLessThan(text.indexOf("Facturi emise"));
-  expect(text.indexOf("Facturi emise")).toBeLessThan(text.indexOf("Detalii"));
+  const details = within(d).getByText("Detalii");
+  expect(within(d).getByText("De încasat")).toAppearBefore(details);
+  expect(details).toAppearBefore(within(d).getByRole("heading", { name: "Facturi emise" }));
   expect(d.querySelector("details")).not.toHaveAttribute("open");
 });
 

@@ -146,10 +146,36 @@ describe("Caută on a phone", () => {
     expect(window.location.search).toBe("?co=NORD&iss=5001");
     expect(screen.queryByRole("dialog", { name: "Caută" })).toBeNull();
     expect(await screen.findByRole("dialog", { busy: false })).toHaveAccessibleName("Client Alfa SRL, 4.800,00 lei");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
     await userEvent.click(open);
+    const again = screen.getByRole("combobox");
+    expect(again).toHaveValue("client alfa");
+    expect(await screen.findByRole("option", { selected: true })).toHaveAttribute("href", "?co=NORD&iss=5001");
+    await userEvent.keyboard("brico");
+    expect(again).toHaveValue("brico");
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Caută" })).toBeNull();
     expect(open).toHaveFocus();
+    await userEvent.click(open);
+    expect(screen.getByRole("combobox")).toHaveValue("");
+  });
+
+  it("does not open a section while waiting for a remembered result that may have disappeared", async () => {
+    const next = deferred<Response>();
+    let reads = 0;
+    renderApp({ search: () => ++reads === 1 ? json(searchResult(fixture(), "ri")) : next.promise });
+    const open = await screen.findByRole("button", { name: "Caută" });
+    await userEvent.click(open);
+    await typeQuery(screen.getByRole("combobox"), "ri"); // Parteneri and Brico Nord
+    await userEvent.click(screen.getByRole("option", { name: /Brico Nord SRL, Furnizor/ }));
+    await screen.findByRole("dialog", { busy: false });
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(open);
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Caută" })).toBeVisible();
+    next.resolve(json(searchResult(fixture(), "missing-result")));
+    expect(await screen.findByRole("option", { selected: true })).toBe(screen.getAllByRole("option")[0]);
   });
 
   it("leaves Enter and the arrows to an input method that is still composing", async () => {
@@ -209,7 +235,7 @@ describe("Caută on a phone", () => {
     expect(window.location.search).toBe("?co=NORD&tab=vanzari&p=NORD.1012&f=open");
   });
 
-  it("under Toate firmele, opens another company's result over the page, in Toate firmele", async () => {
+  it.each(["Cheltuieli", "NORD"])("opens a result in Toate firmele and clears the query on moving to %s", async (destination) => {
     at("?co=ALL");
     renderApp();
     await screen.findByRole("region", { name: "De plătit" });
@@ -220,6 +246,10 @@ describe("Caută on a phone", () => {
     await userEvent.keyboard("{Enter}");
     expect(window.location.search).toBe("?co=ALL&inv=201");
     expect(await screen.findByRole("dialog", { busy: false })).toHaveAccessibleName(/^Laborator Analize SRL/);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("link", { name: destination }));
+    await userEvent.click(await screen.findByRole("button", { name: "Caută" }));
+    expect(screen.getByRole("combobox", { name: "Caută" })).toHaveValue("");
   });
 
   it("under Toate firmele, opens a section that needs one company in the last company chosen", async () => {

@@ -297,6 +297,17 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
             {allowed && p.client_id ? <Button ref={edit} type="button" className="btn g" disabled={isAll(view)} onClick={() => setEditing(true)}>Modifică</Button> : null}
           </Actions>
         ) : null}
+        {facts.some(([, v]) => v) || p.anaf_eligible ? (
+          <details className="my-4" open={!received && !issued}>
+            <Summary>Detalii</Summary>
+            <Panel className="card my-3">
+              <dl className={detailListStyle}>
+                {[...facts, ...anaf].filter(([, v]) => v).map(([k, v]) => <div key={k} className="contents"><dt>{k}</dt><dd className={k === "Inactiv" && inactive ? "late text-danger" : ""}>{v}</dd></div>)}
+              </dl>
+              <AnafLine p={p} today={s.today} />
+            </Panel>
+          </details>
+        ) : null}
         {pages.held!.total ? <section><div className={sectionHeadingStyle}><h2>La curieri și procesatori</h2></div>
           <PartnerHistory s={s} partner={p.id} collection="held" first={pages.held!}>{(h) => <Row key={h.invoice} icon="receipt"
             title={h.number || "Factură emisă"} val={`${lei(h.amount)} ${curOf(h.currency)}`} to={{ co: s.co, iss: h.invoice }} />}</PartnerHistory></section> : null}
@@ -316,17 +327,6 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
         ) : null}
         {pages.settlements!.total ? <PartnerHistory s={s} partner={p.id} collection="settlements" first={pages.settlements!} cls="">
           {(r) => <Row key={r.id} icon="bank" title={r.reference ? `Decontare ${r.reference}` : `Decontare din ${dm(r.date, s.today)}`} val={`${lei(r.net)} ${curOf(r.currency)}`} to={{ co: s.co, set: r.id }} />}</PartnerHistory> : null}
-        {facts.some(([, v]) => v) || p.anaf_eligible ? (
-          <details className="my-4" open={!received && !issued}>
-            <Summary>Detalii</Summary>
-            <Panel className="card my-3">
-              <dl className={detailListStyle}>
-                {[...facts, ...anaf].filter(([, v]) => v).map(([k, v]) => <div key={k} className="contents"><dt>{k}</dt><dd className={k === "Inactiv" && inactive ? "late text-danger" : ""}>{v}</dd></div>)}
-              </dl>
-              <AnafLine p={p} today={s.today} />
-            </Panel>
-          </details>
-        ) : null}
         {p.autopay !== null && p.autopay !== undefined ? <Tick co={s.co} id={`autopay-${p.id}`} label="Pune automat în fișierul de plăți" on={p.autopay}
           shown="Se pune automat în fișierul de plăți."
           can={!!p.can_set_autopay} action="rule-supplier-autopay" body={{ cui: p.cui ?? "" }}
