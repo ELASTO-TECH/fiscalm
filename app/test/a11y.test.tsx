@@ -189,12 +189,12 @@ describe("Factură nouă: focus follows what replaces the pressed control", () =
     return within(d);
   }
 
-  it("Adaugă un client nou focuses the new client's first field; Renunță goes back to the button", async () => {
+  it("Adaugă un client focuses the new client's first field; Renunță goes back to the button", async () => {
     const f = await form();
-    await userEvent.click(f.getByRole("button", { name: "Adaugă un client nou" }));
+    await userEvent.click(f.getByRole("button", { name: "Adaugă un client" }));
     expect(document.activeElement).toBe(f.getByLabelText("Persoană fizică"));
     await userEvent.click(f.getByRole("button", { name: "Renunță" }));
-    expect(document.activeElement).toBe(f.getByRole("button", { name: "Adaugă un client nou" }));
+    expect(document.activeElement).toBe(f.getByRole("button", { name: "Adaugă un client" }));
   });
 
   it("Modifică datele firmei focuses the company's first field; Renunță goes back to the button", async () => {

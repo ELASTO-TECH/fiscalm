@@ -2,6 +2,12 @@
 
 import type { Partner } from "./types";
 
+/** Accept the RO prefix and spaces in pasted CUIs. The registry checks the number. */
+export function lookupCui(text: string): string {
+  const cui = text.replace(/\s/g, "").toUpperCase();
+  return /^(RO)?\d{2,10}$/.test(cui) ? cui : "";
+}
+
 /** "Strada Exemplu 10, 400001 Cluj-Napoca, CJ", and the country when it isn't Romania. */
 export function partnerAddress(a: NonNullable<Partner["address"]>): string {
   return [a.street, [a.postal_code, a.city].filter(Boolean).join(" "), a.county.replace(/^RO-/, ""), a.country !== "RO" ? a.country : ""]

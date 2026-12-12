@@ -136,6 +136,8 @@ describe("Partenerul", () => {
     const f = within(await screen.findByRole("dialog", { name: "Factură nouă" }));
     expect(await f.findByLabelText("CUI")).toHaveValue("5002");
     expect(f.getByLabelText("Nume")).toHaveValue("Client Beta SRL");
+    expect(f.queryByRole("combobox", { name: "Client" })).toBeNull();
+    await userEvent.click(f.getByRole("button", { name: "Renunță" }));
     expect(f.getByRole("combobox", { name: "Client" })).toHaveValue("");
   });
 
