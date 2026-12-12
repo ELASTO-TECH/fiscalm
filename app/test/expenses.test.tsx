@@ -615,6 +615,21 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(screen.queryAllByRole("checkbox")).toEqual([]);
   });
 
+  it("keeps scrolling totals reachable when a refresh changes the amounts on the same invoices", async () => {
+    const s = fixture(), invoice = s.invoices.find((r) => r.id === "102")!;
+    invoice.left = "20.00";
+    await choose("open", { state: () => json(s) });
+    await userEvent.click(box("Telecom Rapid SRL"));
+    const totals = screen.getByRole("group", { name: "Totaluri" });
+    expect(totals).not.toHaveAttribute("tabindex");
+    // The box stays at its height limit as the text wraps onto another line.
+    Object.defineProperties(totals, { clientHeight: { value: 80 }, scrollHeight: { value: 100 } });
+    invoice.left = "120.00";
+    act(() => becomeVisible());
+    await waitFor(() => expect(totals).toHaveTextContent("120,00 lei"));
+    expect(totals).toHaveAttribute("tabindex", "0");
+  });
+
   it("drops a chosen invoice the engine put in the file meanwhile, and sends only the others", async () => {
     const s = withFiles();
     const api = await choose("open", { state: () => json(s), onPost: ok(s) });

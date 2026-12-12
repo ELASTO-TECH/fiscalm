@@ -84,6 +84,7 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
   const [marking, setMarking] = useState<Invoice[] | null>(null);
   const [filing, setFiling] = useState<Invoice[] | null>(null);
   const list = sel.list;
+  const totalText = totalOf(list);
   const mark = list.length > 0 && list.every((r) => r.can_mark_paid);
   const approve = list.filter((r) => r.can_approve);
   const bar = useRef<HTMLDivElement>(null);
@@ -91,7 +92,7 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
   useLayoutEffect(() => {
     const el = bar.current, panel = table.current, totals = amounts.current;
     if (!el || !panel || !totals) return;
-    // Measure before the checkbox scrolls, then follow changes from zoom or wrapping.
+    // At the height limit, a refreshed total can wrap without resizing either box.
     // Allow the desktop inset (24px) and an 8px gap. The phone nav has its own scroll padding.
     const measure = () => {
       panel.style.setProperty("--pick-gap", `${el.offsetHeight + 32}px`);
@@ -104,7 +105,7 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
     watch?.observe(el);
     watch?.observe(totals);
     return () => { watch?.disconnect(); panel.style.removeProperty("--pick-gap"); };
-  }, [table, list.length]);
+  }, [table, list.length, totalText]);
   const onCancel = () => {
     // The search or page may hide every checked box.
     const target = table.current?.querySelector<HTMLInputElement>("input:checked:enabled") ?? table.current;
@@ -116,7 +117,7 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
       <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 py-1 pl-2 sm:block" aria-live="polite">
         <b className="font-medium">{cap(nOf(list.length, "o factură", "facturi"))}</b>
         <small ref={amounts} role="group" aria-label="Totaluri"
-          className="block max-h-[25dvh] overflow-auto text-[13px] font-semibold wrap-anywhere tabular-nums min-[360px]:text-sm">{totalOf(list)}</small>
+          className="block max-h-[25dvh] overflow-auto text-[13px] font-semibold wrap-anywhere tabular-nums min-[360px]:text-sm">{totalText}</small>
       </p>
       <button type="button" className={`${iconButtonStyle} border-transparent hover:bg-canvas/12`} aria-label="Renunță" disabled={busy} onClick={onCancel}><I n="x" /></button>
       <div className="flex basis-full gap-2 sm:basis-auto">
