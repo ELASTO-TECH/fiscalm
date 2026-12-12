@@ -58,8 +58,9 @@ describe("desktop", () => {
     renderApp({ state: () => json(state) });
     await waitFor(() => expect(screen.getByRole("heading", { name: "Cont", level: 1 }).closest("#main-content")).not.toBeNull());
     expect(screen.getByRole("navigation", { name: "Secțiuni" })).toBeInTheDocument();
-    expect(screen.getByText("Sandbox:", { selector: "strong" }).parentElement?.parentElement)
-      .toBe(document.querySelector("#main-content")?.parentElement);
+    const banner = screen.getByText("Sandbox", { selector: "strong" }).closest("p");
+    expect(banner?.parentElement).toBe(document.querySelector("#main-content")?.parentElement);
+    expect(banner).toHaveTextContent("Facturile se trimit doar la ANAF Test.");
   });
 
   it("keeps account access available before the first firm on desktop", async () => {
