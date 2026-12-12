@@ -1504,29 +1504,43 @@ def _to_check(L: Ledger, co: str) -> list[dict]:
     return out
 
 
-SETUP_DISMISSED = "setup_card_dismissed"  # meta: the firms whose Configurează card an administrator closed
+SETUP_DISMISSED = "setup_card_dismissed"  # meta: the firms whose setup card an administrator closed
 SETUP_ITEMS = ("bank", "history", "shops")
 
 
-def setup_card(L: Ledger, co: str, connected_banks: list) -> dict | None:
+def setup_card(L: Ledger, part: dict) -> dict | None:
     """Missing firm-owned setup. Shared services are configured once in Setări › Integrări.
 
     Banks and history belong to `co`; a shop's config names exactly one company.
     Dismissal is per firm and never hides installation settings.
     """
+    co = part["co"]
     done = {
-        "bank": bool(connected_banks)
+        "bank": bool(part["bank_connections"])
         or L.db.execute("SELECT 1 FROM statement_txs WHERE company=? LIMIT 1", (co,)).fetchone() is not None,
         "history": history.start_date(L, co) is not None,
         "shops": any(i.config.get("company") == co for i in integrations.enabled(L, "shop")),
     }
     left = [{"key": key, "int": "new:shop" if key == "shops" else None} for key in SETUP_ITEMS if not done[key]]
+    if not left:
+        return None
     hidden = co in json.loads(L.get_meta(SETUP_DISMISSED) or "[]")
-    return {"left": left, "hidden": hidden} if left else None
+    # Decide from complete records, before the app summary replaces long lists with empty arrays.
+    records = ("invoices", "issued", "history", "documents", "expenses", "files", "settlements")
+    home = part["dashboard"]
+    empty = not (
+        done["bank"]
+        or home["balances"]
+        or home["through"]
+        or home["upcoming"]
+        or any(part[k] for k in records)
+        or any(r["docs"] or r["status"] in ("prepared", "sent") for r in part["reports"])
+    )
+    return {"left": left, "hidden": hidden, "empty": empty}
 
 
 def hide_setup_card(L: Ledger, co: str, hidden: bool) -> None:
-    """Close or reopen the Configurează card for one firm; the items stay in Setări. Repeating it changes nothing."""
+    """Close or reopen the firm setup card for one firm; the items stay in Setări. Repeating it changes nothing."""
     with L.tx():
         closed = set(json.loads(L.get_meta(SETUP_DISMISSED) or "[]"))
         closed = closed | {co} if hidden else closed - {co}
@@ -1544,7 +1558,7 @@ def _system(L: Ledger, now: datetime, co: str) -> dict:
         error = a.get("error")
     if not ac:
         status = "not_set_up"
-    elif a["status"] != "connected":  # error, or not_connected: setup (the Configurează card), not an expiry
+    elif a["status"] != "connected":  # error, or not_connected: initial setup, not an expiry
         status = a["status"]
     elif a["refresh_days_left"] < 0:
         status = "expired"
@@ -1903,7 +1917,7 @@ def state(
             p["can_set_not_mailed"] = may and p.get("not_mailed") is not None
     collector = tasks.Collector()
     for part in result.get("parts", [result]):
-        part["setup"] = setup_card(L, part["co"], part["bank_connections"]) if can_manage_companies else None
+        part["setup"] = setup_card(L, part) if can_manage_companies else None
         part["dashboard_pages"] = dashboard_rows.initial(part)
         own = tasks.Collector()
         own.add(part)

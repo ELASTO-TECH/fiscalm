@@ -507,7 +507,7 @@ export type SpvSettings = { upload_after_days: number };
 
 /** Acasă's Configurează card: what is not yet set up for this firm (administrators; null once done, hidden when dismissed). `int`: the
  * Setări › Integrări sheet for shops; null for bank and history. */
-export type SetupCard = { left: { key: "bank" | "history" | "shops"; int: string | null }[]; hidden: boolean };
+export type SetupCard = { left: { key: "bank" | "history" | "shops"; int: string | null }[]; hidden: boolean; empty: boolean };
 
 export type State = {
   bounded?: boolean;

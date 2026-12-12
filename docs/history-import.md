@@ -20,7 +20,7 @@ many invoices is not split: it waits in review.
 
 ## Import scope
 
-In the app (each firm in Setări › Firme, also linked from the Configurează card on Acasă) or from the command line:
+In the app (each firm in Setări › Firme, also linked from the Configurarea firmei section on Acasă) or from the command line:
 
 ```sh
 fiscalm history import COMPANY FILE --from YYYY-MM-DD [--json]
