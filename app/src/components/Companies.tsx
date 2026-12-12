@@ -6,7 +6,7 @@ import { Button, Input, Select, Label, Form, Actions, Panel, statePillStyle, row
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLoaded } from "./Paging";
 import { getCompanies, historyType, postLogo, postCompany, postHistory, type CompanyResult } from "@/lib/api";
-import { cap, nOf } from "@/lib/format";
+import { cap, dayMonth, nOf } from "@/lib/format";
 import { PALETTES, pal } from "@/lib/palette";
 import type { CompaniesConfig, CompanyAccount, CompanyEntry, CompanyHistory, CompanyLookup } from "@/lib/types";
 import { BankAccountChoices, BankSources } from "./BankConnect";
@@ -477,7 +477,7 @@ function BanksAndAccounts({ c, reload, titled, children }: { c: CompanyEntry; re
             {!active.has(b.bank) ? <li className="py-2 text-sm text-muted">Alege conturile după ce conectezi banca.</li> : null}
           </ul>
           <p className={groupStyle}>Importul tranzacțiilor</p>
-          <BankSources b={b} co={c.key} inboxes={inboxes}
+          <BankSources b={b} co={c.key} inboxes={inboxes} connecting={!active.has(b.bank)}
             password={b.statement_password !== undefined ? <StatementPassword co={c.key} bank={b.bank} name={b.name} set={b.statement_password} reload={reload} /> : undefined} />
         </div>
       ))}
@@ -648,7 +648,10 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
           <Label htmlFor={`hist-${c.key}-start`}>Data de început</Label>
           <Input id={`hist-${c.key}-start`} type="date" value={start} max={today} onChange={(e) => setStart(e.target.value)}
             aria-describedby={`hist-${c.key}-start-note`} />
-          <p className={noteLeftStyle} id={`hist-${c.key}-start-note`}>De la această dată, fiscalm urmărește plățile și încasările. Facturile mai vechi rămân în istoric. După primul import, data nu se mai poate schimba.</p>
+          <p className={noteLeftStyle} id={`hist-${c.key}-start-note`}>
+            {day ? `Plățile și încasările se urmăresc din ${dayMonth(day)} ${day.slice(0, 4)}. ` : ""}
+            Facturile mai vechi rămân în istoric. După primul import, data nu se mai poate schimba.
+          </p>
         </>
       )}
       <Actions>

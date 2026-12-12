@@ -129,12 +129,15 @@ function MailSource({ s, password, inboxes }: { s?: Source; password: ReactNode;
 /** A firm's statement sources at one bank, as the engine reports them (fiscalm.bank.connections.bank_sources): every
  * available source works at the same time; the first that works is the default. `password` (a bank whose PDF statements
  * are protected) goes with the statements that arrive by mail, else with the uploaded ones. */
-export function BankSources({ b, co, password, inboxes }: { b: BankStatus; co: string; password?: ReactNode; inboxes: Integration[] | null }) {
+export function BankSources({ b, co, password, inboxes, connecting }: {
+  b: BankStatus; co: string; password?: ReactNode; inboxes: Integration[] | null; connecting: boolean;
+}) {
   const { view } = useApp();
   const admin = view.can_manage_companies !== false;
   const source = (key: Source["source"]) => b.sources?.find((s) => s.source === key);
   const byMail = !!source("mail")?.supported;
-  const first = b.sources?.find((s) => s.default)?.source;
+  // A new bank was picked explicitly to connect it. Existing banks lead with the actual default.
+  const first = connecting ? "open_banking" : b.sources?.find((s) => s.default)?.source;
   const rows = {
     open_banking: <DirectSource key="direct" b={b} co={co} admin={admin} s={source("open_banking")} />,
     mail: <MailSource key="mail" s={source("mail")} password={password} inboxes={inboxes} />,

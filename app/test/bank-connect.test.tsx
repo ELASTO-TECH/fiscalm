@@ -52,7 +52,9 @@ describe("a bank's connection on its card", () => {
     expect(direct.getByText("Tranzacții actualizate pe 26 oct. Accesul expiră pe 20 ian 2027.")).toBeInTheDocument();
     expect(region.getByRole("button", { name: "Reconectează banca" })).toBeInTheDocument(); // a quiet link for a working one
     expect(region.getByRole("button", { name: "Conectează banca" })).toBeInTheDocument();
-    expect(region.getAllByRole("button", { name: /banca$/ })).toHaveLength(2); // none for OTP: its statements are the way
+    const otp = within(region.getByRole("list", { name: "Surse de extrase de la OTP Bank" }));
+    expect(otp.queryByRole("button", { name: /banca$/ })).toBeNull();
+    expect(otp.getByRole("link", { name: "Încarcă extrasul" })).toBeVisible();
   });
 
   it("connecting posts the company and bank, then leaves for the provider's page", async () => {

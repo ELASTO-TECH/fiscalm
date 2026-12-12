@@ -499,6 +499,7 @@ describe("Firme", () => {
     expect(button).toHaveAccessibleDescription(/în viitor/);
     await userEvent.clear(date);
     await userEvent.type(date, "2026-10-01");
+    expect(date).toHaveAccessibleDescription(/din 1 octombrie 2026.*data nu se mai poate schimba/);
     expect(button).toBeEnabled();
     const input = section.getByRole("button", { name: "Importă facturi" }).closest("section")!
       .querySelector("input[type=file]") as HTMLInputElement;
