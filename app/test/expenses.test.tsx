@@ -818,15 +818,53 @@ describe("Încarcă bon sau factură", () => {
     return api;
   };
 
-  it("sends one file from Nou and opens its document", async () => {
+  it("sends one file from Adaugă and opens its document", async () => {
     const id = fixture().documents.find((d) => /^[0-9a-f]{64}$/.test(d.id))!.id;
     const api = renderApp(engine([() => json({ ok: true, files: [{ sha: id, duplicate: false }] })]));
-    await userEvent.click(await screen.findByRole("button", { name: "Nou" }));
-    await pick([photo("bon.jpg")], screen.getByRole("dialog", { name: "Nou" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă" }));
+    await pick([photo("bon.jpg")], screen.getByRole("dialog", { name: "Adaugă" }));
     await screen.findByRole("dialog", { busy: false, name: /Example Cloud/ });
     expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=NORD", files: ["bon.jpg"] }]);
     expect(new URLSearchParams(window.location.search).get("doc")).toBe(id);
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
+  });
+
+  it("under Toate firmele sends from Adaugă to the chosen firm only", async () => {
+    at("?co=ALL");
+    const api = renderApp(engine());
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă" }));
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    await choose(within(sheet).getByRole("combobox"), "STUDIO9");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Încarcă bon sau factură" }));
+    await pick([photo("bon.jpg")], sheet);
+    await waitFor(() => expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=STUDIO9", files: ["bon.jpg"] }]));
+    await waitFor(() => expect(window.location.search).toBe(`?co=STUDIO9&tab=cheltuieli&side=bonuri&doc=${sha(1)}`));
+  });
+
+  it("continues an upload to the chosen firm when Adaugă closes between batches", async () => {
+    at("?co=ALL");
+    const first = deferred<Response>();
+    const api = renderApp(engine([() => first.promise]));
+    const open = await screen.findByRole("button", { name: "Adaugă" });
+    await userEvent.click(open);
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    const chooseFiles = within(sheet).getByRole("button", { name: "Încarcă bon sau factură" });
+    await choose(within(sheet).getByRole("combobox"), "NORD");
+    await userEvent.click(chooseFiles); // close the picker without choosing a file, then choose another company
+    sheet.querySelector("input[type=file]")!.dispatchEvent(new Event("cancel"));
+    await choose(within(sheet).getByRole("combobox"), "STUDIO9");
+    await userEvent.click(chooseFiles);
+    const files = Array.from({ length: 11 }, (_, i) => photo(`p${i}.jpg`));
+    await pick(files, sheet);
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
+    first.resolve(json({ ok: true, files: files.slice(0, 10).map((_, i) => ({ sha: sha(i + 2), duplicate: false })) }));
+    await waitFor(() => expect(toast()).toBe("11 documente încărcate."));
+    expect(sent(api)).toEqual([files.slice(0, 10), files.slice(10)].map(group => ({
+      url: "/web/api/document-upload?co=STUDIO9", files: group.map(f => f.name),
+    })));
+    expect(location.search).toBe("?co=STUDIO9&tab=cheltuieli&side=bonuri");
   });
 
   it("reports an unreadable file and uploads the remaining receipts", async () => {

@@ -278,7 +278,7 @@ describe("Caută on the desktop", () => {
     await screen.findByRole("searchbox", { name: "Caută partener sau CUI" });
     const button = within(container.querySelector(".spine") as HTMLElement).getByRole("button", { name: /^Caută/ });
     expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
-    expect(button.previousElementSibling).toHaveAccessibleName("Nou");
+    expect(button.previousElementSibling).toHaveAccessibleName("Adaugă");
     await userEvent.keyboard("{Meta>}k{/Meta}");
     expect(screen.getByRole("dialog", { name: "Caută" })).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toHaveFocus();

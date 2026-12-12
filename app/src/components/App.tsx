@@ -76,7 +76,7 @@ function Top() {
 }
 
 /** The phone's floating nav: Caută on the left; in a capsule the daily work, icons only (Acasă, Sarcini, Cheltuieli,
- * Tranzacții), Sarcini and Tranzacții with their counts (Desk.tsx navCounts); Nou on the right. It floats --tabbar above
+ * Tranzacții), Sarcini and Tranzacții with their counts (Desk.tsx navCounts); Adaugă on the right. It floats --tabbar above
  * the safe area's edge, as wide as the page's column at most (globals.css scrolls a focused element clear of it; the page's padding
  * keeps its last row clear). */
 function TabBar() {
@@ -156,7 +156,7 @@ function PageSkeleton() {
 
 /** The app before it knows who is signed in or what the firm's state is (the first paint, a firm being read): the phone's top
  * bar and floating nav, or the desktop column, in their places, with shapes where the data goes. Nothing in it can be
- * pressed and nothing in it is an account's: no sign-in, no Ieși din cont, no firm, no counts, no Nou. Wide or narrow by
+ * pressed and nothing in it is an account's: no sign-in, no Ieși din cont, no firm, no counts, no Adaugă. Wide or narrow by
  * CSS, so the prerendered page is right before any script runs. */
 export function ShellSkeleton() {
   return (

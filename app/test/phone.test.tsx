@@ -1,7 +1,7 @@
-// Navigation v2 on a phone (docs/information-architecture.md, section 3): the tab bar's five slots, the Nou menu, Mai mult,
+// Navigation v2 on a phone (docs/information-architecture.md, section 3): the tab bar's five slots, the Adaugă menu, Mai mult,
 // and the sections that came with it (Sarcini; Automatizări has its own tests).
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { renderSignedIn as render, answer } from "./helpers";
+import { renderSignedIn as render, answer, choose } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
@@ -17,8 +17,7 @@ beforeEach(() => {
 const bar = () => within(screen.getByRole("navigation", { name: "Secțiuni" }));
 const dock = () => within(document.querySelector(".tabs") as HTMLElement);
 const loaded = () => screen.findByRole("region", { name: "De plătit" });
-/** The Nou entry for Bondrop: its name, then what it is. */
-const BONDROP = "Bondrop Bonuri și chitanțe de pe telefon";
+const BONDROP = "Linkuri pentru bonuri (Bondrop)";
 
 /** NORD with four mails to place instead of one: its other 9 open tasks (the payment file's import question, the unknown
  * file, the late invoice, the refused one, two client reminders, the pack to send, ANAF expiring, the unreadable
@@ -40,8 +39,8 @@ describe("tab bar", () => {
   it("has five slots for the daily work, with counts, and keeps Mai mult current on the sections it lists", async () => {
     renderApp();
     await loaded();
-    // Caută, the capsule of icon-only tabs (each named, its count read in the name), Nou.
-    expect([...document.querySelectorAll(".tabs > *")].map((a) => a.getAttribute("aria-label") ?? a.textContent)).toEqual(["Caută", "Secțiuni", "Nou"]);
+    // Caută, the capsule of icon-only tabs (each named, its count read in the name), Adaugă.
+    expect([...document.querySelectorAll(".tabs > *")].map((a) => a.getAttribute("aria-label") ?? a.textContent)).toEqual(["Caută", "Secțiuni", "Adaugă"]);
     expect(bar().getAllByRole("link").map((a) => a.getAttribute("aria-label")))
       .toEqual(["Acasă", `Sarcini, ${fixture().task_summary.total} deschise`, "Cheltuieli", "Tranzacții, 59 de explicat"]);
     expect(bar().getByRole("link", { name: `Sarcini, ${fixture().task_summary.total} deschise` }).querySelector("span[aria-hidden]")).toHaveTextContent(String(fixture().task_summary.total)); // the visible count
@@ -107,22 +106,22 @@ describe("tab bar", () => {
     expect(rows.some((t) => t.includes("STUDIO9"))).toBe(true);
   });
 
-  it("Nou is a button that opens a sheet with Factură nouă, and gives focus back when closed", async () => {
+  it("Adaugă is a button that opens a sheet with Factură nouă, and gives focus back when closed", async () => {
     renderApp();
     await loaded();
-    const nou = dock().getByRole("button", { name: "Nou" });
+    const nou = dock().getByRole("button", { name: "Adaugă" });
     expect(nou).toHaveAttribute("aria-expanded", "false");
     expect(nou).not.toHaveAttribute("aria-current");
     await userEvent.click(nou);
-    const menu = screen.getByRole("dialog", { name: "Nou" });
+    const menu = screen.getByRole("dialog", { name: "Adaugă" });
     expect(nou).toHaveAttribute("aria-expanded", "true");
     expect(menu).toHaveFocus();
     await userEvent.click(within(menu).getByRole("button", { name: "Închide" }));
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     expect(nou).toHaveFocus();
     expect(nou).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(nou);
-    const sheet = within(screen.getByRole("dialog", { name: "Nou" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Adaugă" }));
     await userEvent.tab();
     expect(sheet.getByRole("button", { name: "Închide" })).toHaveFocus();
     await userEvent.tab();
@@ -133,33 +132,52 @@ describe("tab bar", () => {
     expect(sheet.getByRole("button", { name: "Factură de stornare" })).toHaveFocus();
     await userEvent.tab();
     expect(sheet.getByRole("link", { name: BONDROP })).toHaveFocus();
+    await userEvent.tab();
+    expect(sheet.getByRole("link", { name: "Partener nou" })).toHaveFocus();
+    await userEvent.tab();
+    expect(sheet.getByRole("link", { name: "Produs sau serviciu" })).toHaveFocus();
     await userEvent.tab(); // focus stays in the sheet
     expect(sheet.getByRole("button", { name: "Închide" })).toHaveFocus();
     await userEvent.tab({ shift: true });
-    expect(sheet.getByRole("link", { name: BONDROP })).toHaveFocus();
+    expect(sheet.getByRole("link", { name: "Produs sau serviciu" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(nou).toHaveFocus();
     await userEvent.click(nou);
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Nou" })).getByRole("link", { name: "Factură nouă" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("link", { name: "Factură nouă" }));
     expect(window.location.search).toBe("?co=NORD&new=1");
   });
 
-  it("offers nothing to create under Toate firmele, where it isn't clear which company it is for", async () => {
+  it("requires a fresh company choice in Adaugă under Toate firmele and scopes every destination to it", async () => {
     at("?co=ALL");
     renderApp();
     await loaded();
-    await userEvent.click(dock().getByRole("button", { name: "Nou" }));
-    const sheet = within(screen.getByRole("dialog", { name: "Nou" }));
-    for (const name of ["Încarcă bon sau factură", "Factură nouă", "Factură de stornare", BONDROP]) expect(sheet.getByRole("button", { name })).toBeDisabled();
-    expect(sheet.getByText("Alege mai întâi o firmă.")).toBeInTheDocument();
+    await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Adaugă" }));
+    for (const name of ["Încarcă bon sau factură", "Factură nouă", "Factură de stornare", BONDROP, "Partener nou", "Produs sau serviciu"]) {
+      expect(sheet.getByRole("button", { name })).toBeDisabled();
+    }
+    const company = sheet.getByRole("combobox", { name: "Firmă" });
+    await choose(company, "NORD");
+    await userEvent.click(sheet.getByRole("button", { name: "Factură de stornare" }));
+    const invoices = await sheet.findByRole("group", { name: "Alege factura de stornat" });
+    expect(await within(invoices).findByRole("link", { name: /DEMO-1/ })).toHaveAttribute("href", expect.stringContaining("?co=NORD&iss="));
+    await choose(company, "STUDIO9");
+    expect(sheet.queryByRole("group", { name: "Alege factura de stornat" })).toBeNull();
+    expect(sheet.getAllByRole("link").map(a => a.getAttribute("href"))).toEqual([
+      "?co=STUDIO9&new=1", "?co=STUDIO9&tab=setari&sec=acces#h-links", "?co=STUDIO9&p=nou", "?co=STUDIO9&tab=produse&prod=nou",
+    ]);
+    await userEvent.keyboard("{Escape}");
+    expect(window.location.search).toBe("?co=ALL");
+    await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
   });
 
-  it("Storno lists the invoices the engine would reverse, and one opens its sheet with the storno, closing Nou", async () => {
+  it("Storno lists the invoices the engine would reverse, and one opens its sheet with the storno, closing Adaugă", async () => {
     renderApp();
     await loaded();
-    const nou = dock().getByRole("button", { name: "Nou" });
+    const nou = dock().getByRole("button", { name: "Adaugă" });
     await userEvent.click(nou);
-    const sheet = within(screen.getByRole("dialog", { name: "Nou" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Adaugă" }));
     const storno = sheet.getByRole("button", { name: "Factură de stornare" });
     expect(storno).toHaveAttribute("aria-expanded", "false");
     expect(sheet.queryByRole("group", { name: "Alege factura de stornat" })).toBeNull(); // hidden until opened
@@ -173,7 +191,7 @@ describe("tab bar", () => {
     expect(links[0].textContent).toBe("Client Exemplu SRLnr. DEMO-1, 27 oct121,00 lei");
     await userEvent.click(links[0]);
     expect(window.location.search).toBe(`?co=NORD&iss=${own}`);
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     expect(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Stornează factura" })).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(nou).toHaveFocus();
@@ -186,8 +204,8 @@ describe("tab bar", () => {
       issue_date: i >= 144 ? `2026-10-${days[i - 144]}` : base.issue_date }));
     const api = renderApp({ state: () => json(full) });
     await loaded();
-    await userEvent.click(dock().getByRole("button", { name: "Nou" }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Nou" })).getByRole("button", { name: "Factură de stornare" }));
+    await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("button", { name: "Factură de stornare" }));
     await screen.findByRole("link", { name: /ST149/ });
     const list = within(screen.getByRole("group", { name: "Alege factura de stornat" }));
     expect(list.getAllByRole("link")).toHaveLength(7);
@@ -205,8 +223,8 @@ describe("tab bar", () => {
     s.issued = s.issued.map((r) => ({ ...r, can_storno: false }));
     renderApp({ state: () => json(s) });
     await loaded();
-    await userEvent.click(dock().getByRole("button", { name: "Nou" }));
-    const sheet = within(screen.getByRole("dialog", { name: "Nou" }));
+    await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Adaugă" }));
     await waitFor(() => expect(sheet.getByRole("button", { name: "Factură de stornare" })).toHaveAttribute("aria-disabled", "true"));
     expect(sheet.getByRole("button", { name: "Factură de stornare" })).toHaveAccessibleDescription("Nicio factură de stornat.");
   });
@@ -214,12 +232,12 @@ describe("tab bar", () => {
   it("Bondrop opens the receipt links in Setări › Linkuri și chei API", async () => {
     renderApp();
     await loaded();
-    await userEvent.click(dock().getByRole("button", { name: "Nou" }));
-    const link = within(screen.getByRole("dialog", { name: "Nou" })).getByRole("link", { name: BONDROP });
+    await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
+    const link = within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("link", { name: BONDROP });
     expect(link).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces#h-links");
     await userEvent.click(link);
     expect(window.location.search).toBe("?co=NORD&tab=setari&sec=acces");
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     expect(await screen.findByRole("heading", { name: "Bondrop" })).toBeInTheDocument();
   });
 });

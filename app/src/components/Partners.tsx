@@ -11,6 +11,7 @@ import { ListTools, PageNav, usePage } from "./Paging";
 import { HistoryRow, IssuedRow, ReceivedRow } from "./Facturi";
 import { ClientForm, editable, InvoicingFailed, useInvoicing } from "./Invoicing";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
+import { NEW_PARTNER } from "@/lib/nav";
 import { NewInvoice } from "./Tabs";
 import { TxRow } from "./Tranzactii";
 import { RememberedList } from "./RememberedList";
@@ -75,19 +76,16 @@ export function PartnerList({ filters }: { filters: ReactNode }) {
   );
 }
 
-/** The route of Parteneri › Partener nou (`p=nou`); no partner id is a bare word. */
-export const NEW = "nou";
-
 /** Parteneri's header button: a firm added by its CUI, for one company at a time. */
 export function NewPartnerButton() {
   const { view } = useApp();
   if (!useCan("member")) return null;
-  return isAll(view) ? <Off cls="btn" why="Alege mai întâi o firmă.">Partener nou</Off> : <L to={{ p: NEW }} className="btn">Partener nou</L>;
+  return isAll(view) ? <Off cls="btn" why="Alege mai întâi o firmă.">Partener nou</Off> : <L to={{ p: NEW_PARTNER }} className="btn">Partener nou</L>;
 }
 
 /** A partner's sheet, or Partener nou. */
 export function PartnerSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  return id === NEW ? <NewPartner onClose={onClose} /> : <KnownPartner id={id} onClose={onClose} />;
+  return id === NEW_PARTNER ? <NewPartner onClose={onClose} /> : <KnownPartner id={id} onClose={onClose} />;
 }
 
 const CUI_FORMAT = /^(RO)?\s*\d{2,10}$/i;

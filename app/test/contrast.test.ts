@@ -202,9 +202,9 @@ const px = (v: string) => {
   return Number(m[1]);
 };
 describe("the phone's tab bar", () => {
-  it("keeps a focused element above it: scroll padding at least its height (--tabbar), which holds the Nou button", () => {
+  it("keeps a focused element above it: scroll padding at least its height (--tabbar), which holds the Adaugă button", () => {
     expect(css).toMatch(/@media\(max-width:1099\.98px\)\{html\{scroll-padding-bottom:calc\(var\(--tabbar\) \+ \d+px \+ env\(safe-area-inset-bottom\)\)\}\}/);
-    // test/phone.test.tsx checks the bar is --tabbar tall at the bottom edge; its tallest item is Nou, 48px.
+    // test/phone.test.tsx checks the bar is --tabbar tall at the bottom edge; its tallest item is Adaugă, 48px.
     expect(px(decl(":root", "--tabbar"))).toBeGreaterThanOrEqual(48 + 2 * 8);
   });
 

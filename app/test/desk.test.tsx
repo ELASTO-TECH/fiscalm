@@ -133,19 +133,19 @@ describe("desktop", () => {
     expect(wm.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(wm.querySelector("path")).toHaveAttribute("d", "M3 10.95C5.6 5.75 9.6 5.75 12 10.95H21M3 16.95H21");
     expect(spine.getByRole("link", { name: /^Setări/ })).toHaveTextContent("SetăriVerificat 27 oct, 09:10");
-    const nou = spine.getByRole("button", { name: "Nou" });
+    const nou = spine.getByRole("button", { name: "Adaugă" });
     expect(nou).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(nou);
     expect(nou).toHaveAttribute("aria-expanded", "true");
-    const menu = screen.getByRole("dialog", { name: "Nou" });
+    const menu = screen.getByRole("dialog", { name: "Adaugă" });
     expect(menu).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     expect(nou).toHaveFocus();
     await userEvent.click(nou);
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Nou" })).getByRole("link", { name: "Factură nouă" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("link", { name: "Factură nouă" }));
     expect(window.location.search).toBe("?co=NORD&tab=cheltuieli&new=1");
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     // Navigation only: no amounts, no payment button.
     expect(container.querySelector(".spine")!.textContent).not.toMatch(/lei|De plătit|Pregătește plățile/);
   });
@@ -192,8 +192,8 @@ describe("desktop", () => {
     server({});
     const { container } = render(<App />);
     await screen.findByRole("region", { name: "De plătit" });
-    await userEvent.click(within(container.querySelector(".spine") as HTMLElement).getByRole("button", { name: "Nou" }));
-    expect(within(screen.getByRole("dialog", { name: "Nou" })).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
+    await userEvent.click(within(container.querySelector(".spine") as HTMLElement).getByRole("button", { name: "Adaugă" }));
+    expect(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
   });
 
   it("switches the company from the dropdown", async () => {

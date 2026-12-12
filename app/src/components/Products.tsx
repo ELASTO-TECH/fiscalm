@@ -5,13 +5,13 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, getProduct, getProducts } from "@/lib/api";
 import { curOf, lei } from "@/lib/format";
-import { NO_SHEET } from "@/lib/nav";
+import { NEW_PRODUCT, NO_SHEET } from "@/lib/nav";
 import { isAll, type Co, type Invoicing, type Product } from "@/lib/types";
 import { Button, Panel, filterLinkStyle, noteLeftStyle } from "./Controls";
 import { useApp, useCan } from "./context";
 import { InvoicingFailed, useInvoicing } from "./Invoicing";
 import { ListTools, PageNav, usePage } from "./Paging";
-import { KIND, NEW_PRODUCT, ProductSheet, unitOf, vatLabel } from "./ProductForm";
+import { KIND, ProductSheet, unitOf, vatLabel } from "./ProductForm";
 import { CloseX, SHEET_SHAPES, Sheet, SheetSkeleton } from "./Sheets";
 import { Empty, I, L, Off, Row, Title, tableHeaderStyle } from "./ui";
 

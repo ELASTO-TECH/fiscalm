@@ -1,12 +1,14 @@
 "use client";
-import { Button, surfaceStyle, Input, Label, Actions, settingsPageStyle, noteLeftStyle, legendStyle } from "./Controls";
+import { Button, Select, buttonStyle, buttonTone, rowStyle, surfaceStyle, Input, Label, Actions, settingsPageStyle, noteLeftStyle, legendStyle } from "./Controls";
 import { Mod } from "./Mode";
 // The quieter tabs: Sarcini, Setări and the phone's Mai mult (its link is in the top bar); the answers to a mailed document in doubt;
-// the Nou menu.
+// the Adaugă menu.
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { curOf, dm, lei } from "@/lib/format";
-import type { Tab } from "@/lib/nav";
+import { NEW_PARTNER, NEW_PRODUCT, type Route, type Tab } from "@/lib/nav";
+import { pal } from "@/lib/palette";
+import { FirmMark, markOf } from "./CompanyLogo";
 import { getBrowse } from "@/lib/api";
 import { isAll, type Co, type Issued, type MailQuestion } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
@@ -17,9 +19,9 @@ import { Facturare } from "./InvoiceSeries";
 export { Tasks as Sarcini } from "./Tasks";
 import { Contabil } from "./Accountant";
 import { ConfigCard, Integrari, SystemCard } from "./Settings";
-import { CloseX, Sheet } from "./Sheets";
+import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { PageNav, usePage } from "./Paging";
-import { Act, I, L, Row, Title } from "./ui";
+import { Act, I, L, Row, Spinner, Title } from "./ui";
 import { UPLOAD_LABEL, useExpenseUpload } from "./ExpenseUpload";
 
 /** Opens Factură nouă over the current page, for a partner when given; disabled under Toate firmele, where it isn't clear
@@ -34,45 +36,67 @@ export function NewInvoice({ className, onGo, partner = "", children }: {
     : <L to={{ new: "1", for: partner }} className={className} onGo={onGo}>{children}</L>;
 }
 
-/** "Nou": a button that opens, in a sheet, what can be created, each in the flow that already makes it: Încarcă bon sau
- * factură, from this device (ExpenseUpload.tsx); Factură nouă; Storno,
- * from the issued invoice it reverses (its sheet has the storno); Bondrop, a bon or chitanță sent from the phone through a receipt link (Setări › Acces).
- * Under Toate firmele every entry waits for a company to be chosen. Never a page of its own. */
+/** Choose the company here when working across firms. Opening or dismissing the menu never changes the page. */
 export function NewMenu({ className, children }: { className: string; children: ReactNode }) {
   const { view } = useApp();
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
-  const all = isAll(view);
-  const allowed = useCan("member");
+  // The chosen files belong to the menu, so closing the sheet cannot cancel the remaining batches.
   const upload = useExpenseUpload(close);
-  if (!allowed || !upload) return null;
-  return (
-    <>
-      <button type="button" className={className} aria-label="Nou" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-        {children}
-      </button>
-      {open ? createPortal(
-        <Sheet label="Nou" onClose={close}>
-          <CloseX onClose={close} />
-          <div className="grid gap-2 [&_.btn]:w-full [&_.btn]:justify-start [&_.btn]:text-left">
-            {upload.input}
-            <Button type="button" className="btn" disabled={all || upload.busy} aria-busy={upload.busy} onClick={upload.pick}>
-              <I n="camera" />{upload.busy ? "Se încarcă…" : UPLOAD_LABEL}
-            </Button>
-            <NewInvoice className="btn g" onGo={close}><I n="plus" />Factură nouă</NewInvoice>
-            {all ? <Button type="button" className="btn g" disabled><I n="arrow-counter-clockwise" />Factură de stornare</Button>
-              : <StornoPick co={view.co} today={view.today} onGo={close} />}
-            {all ? <Button type="button" className="btn g" disabled><I n="receipt" /><span className={newChoiceText}><b>Bondrop</b> <small>Bonuri și chitanțe de pe telefon</small></span></Button>
-              : <L to={{ tab: "setari", sec: "acces" }} at="h-links" className="btn g" onGo={close}><I n="receipt" /><span className={newChoiceText}><b>Bondrop</b> <small>Bonuri și chitanțe de pe telefon</small></span></L>}
-          </div>
-          {all ? <p className={`${noteLeftStyle} mt-4!`}>Alege mai întâi o firmă.</p> : null}
-        </Sheet>, document.body) : null}
-    </>
-  );
+  if (!upload) return null;
+  return <>
+    <button type="button" className={className} aria-label={upload.busy ? "Se încarcă documentele…" : "Adaugă"}
+      aria-haspopup="dialog" aria-expanded={open} aria-disabled={upload.busy} aria-busy={upload.busy} onClick={() => !upload.busy && setOpen(true)}>
+      {upload.busy ? <Spinner /> : children}
+    </button>
+    {open && createPortal(<NewChoices key={view.co} close={close} upload={upload} />, document.body)}
+  </>;
 }
 
-/** A choice's name and, under it, what it is. */
-const newChoiceText = "grid min-w-0 leading-tight [&_small]:mt-0.5 [&_small]:text-xs [&_small]:font-normal [&_small]:text-muted";
+const choice = `${rowStyle} w-full cursor-pointer rounded-field border-0 bg-transparent text-left font-medium text-ink hover:bg-inset focus-visible:-outline-offset-2 disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-muted [&>svg]:size-5 [&>svg]:shrink-0`;
+
+function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useExpenseUpload>> }) {
+  const { view } = useApp();
+  const [picked, setPicked] = useState("");
+  const all = isAll(view);
+  const firm = view.companies.find(c => c.key === (all ? picked : view.co));
+  const co = firm?.key;
+  const link = (to: Partial<Route>, icon: string, label: string, at?: string) => {
+    const content = <><I n={icon} />{label}</>;
+    return co ? <L to={{ ...to, co }} at={at} className={choice} onGo={close}>{content}</L>
+      : <button type="button" disabled className={choice}>{content}</button>;
+  };
+  return <Sheet label="Adaugă" onClose={close}>
+    <CloseX onClose={close} />
+    <SheetHead title="Adaugă" sub={!all && firm ? <span className="flex items-center gap-2 font-normal text-muted">
+      <FirmMark co={firm.key} logo={firm.logo} letters={markOf(firm.name)} pal={pal(firm.palette)} className="size-6 text-xs" />
+      {firm.name}
+    </span> : null} />
+    {all && <Select aria-label="Firmă" value={co ?? ""} onChange={e => setPicked(e.target.value)} disabled={upload.busy}>
+      <option value="" disabled>Alege firma</option>
+      {view.companies.map(c => <option key={c.key} value={c.key}>
+        {view.companies.some(other => other.key !== c.key && other.name === c.name) ? `${c.name} (${c.key})` : c.name}
+      </option>)}
+    </Select>}
+    <div className="mt-4 grid min-w-0 gap-3">
+      {upload.input}
+      <button type="button" className={`${buttonStyle} ${buttonTone.primary} w-full`} disabled={!co || upload.busy}
+        aria-busy={upload.busy} onClick={() => co && (all ? upload.pickFor(co) : upload.pick())}>
+        <I n="camera" />{upload.busy ? "Se încarcă…" : UPLOAD_LABEL}
+      </button>
+      <div className={`${surfaceStyle} divide-y divide-line`}>
+        {link({ new: "1" }, "invoice", "Factură nouă")}
+        {co ? <StornoPick key={co} co={co} today={view.today} onGo={close} />
+          : <button type="button" className={choice} disabled><I n="arrow-counter-clockwise" />Factură de stornare</button>}
+        {link({ tab: "setari", sec: "acces" }, "link-simple", "Linkuri pentru bonuri (Bondrop)", "h-links")}
+      </div>
+      <div className={`${surfaceStyle} divide-y divide-line`}>
+        {link({ p: NEW_PARTNER }, "user", "Partener nou")}
+        {link({ tab: "produse", prod: NEW_PRODUCT }, "package", "Produs sau serviciu")}
+      </div>
+    </div>
+  </Sheet>;
+}
 
 /** Storno: the issued invoices the engine would reverse (`can_storno`), newest first; each opens its sheet, where the storno is. */
 function StornoPick({ co, today, onGo }: { co: Co; today: string; onGo: () => void }) {
@@ -82,18 +106,22 @@ function StornoPick({ co, today, onGo }: { co: Co; today: string; onGo: () => vo
   const empty = !page.loading && !page.error && !page.total;
   return (
     <>
-      <Button type="button" className="btn g" aria-disabled={empty} aria-expanded={open && !empty} aria-controls="nou-storno"
+      <button type="button" className={`${choice} aria-disabled:hover:bg-transparent`} aria-disabled={empty} aria-expanded={open && !empty} aria-controls="nou-storno"
+        aria-label="Factură de stornare"
         aria-describedby={empty ? "nou-storno-none" : undefined} onClick={() => { if (!empty) setOpen(!open); }}>
-        <I n="arrow-counter-clockwise" />Factură de stornare
-      </Button>
-      {empty ? <p id="nou-storno-none" className={noteLeftStyle}>Nicio factură de stornat.</p> : null}
+        <I n="arrow-counter-clockwise" />
+        <span>Factură de stornare
+          {empty && <small id="nou-storno-none" className="block text-[13px] font-normal">Nicio factură de stornat.</small>}
+        </span>
+        {!empty && <span className="ml-auto text-muted"><I n={open ? "caret-down" : "caret-right"} /></span>}
+      </button>
       <div id="nou-storno" className={`${surfaceStyle} overflow-hidden`} role="group" aria-label="Alege factura de stornat" hidden={!open || empty}>
         {page.loading || page.error ? <PageNav page={page} /> : null}
         {page.data.filter((r): r is Issued => !("kind" in r)).slice(0, 6).map((r) => (
           <Row key={r.id} icon="invoice" title={r.client} sub={`nr. ${r.number}, ${dm(r.issue_date, today)}`}
-            val={`${lei(r.total)} ${curOf(r.currency)}`} to={{ iss: r.id }} onGo={onGo} />
+            val={`${lei(r.total)} ${curOf(r.currency)}`} to={{ co, iss: r.id }} onGo={onGo} />
         ))}
-        {page.total > 6 ? <Row icon="invoice" title="Toate facturile emise" to={{ tab: "vanzari" }} onGo={onGo} /> : null}
+        {page.total > 6 ? <Row icon="invoice" title="Toate facturile emise" to={{ co, tab: "vanzari" }} onGo={onGo} /> : null}
       </div>
     </>
   );
@@ -183,9 +211,9 @@ export function Setari() {
   if (route.sec === "utilizatori" && usersAllowed) return <Users />;
   if (route.sec === "contabil") return <Contabil />;
   if (route.sec === "facturare") return <Facturare />;
-  if (route.sec === "firme" && firms) return <Firme />;
+  if (route.sec === "firme" && firms) return <Firme key={route.co} />;
   if (route.sec === "integrari" && integrations) return <Integrari />;
-  if (route.sec === "acces") return <Acces />;
+  if (route.sec === "acces") return <Acces key={route.co} />;
   return (
     <div className={settingsPageStyle}>
       <Title>Setări</Title>

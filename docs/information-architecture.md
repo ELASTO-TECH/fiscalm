@@ -119,7 +119,7 @@ Dismissing search or changing the company, page or filters clears the selection.
 ```
 [Firma ˅]                      company switcher; Toate firmele is one of its entries
 [Caută            ⌘K]          searches partners, invoices (number, amount), receipts, sections
-[+ Nou]                        Încarcă bon sau factură, Factură nouă, Factură de stornare, Bondrop
+[+ Adaugă]                     Upload, new invoice, storno, Bondrop links, partner, product or service
 Acasă
 Sarcini              9         every open task
 Bani
@@ -144,9 +144,10 @@ The column is navigation only: no amounts. Amounts live on Acasă and on each se
 A floating nav over the page, above the safe area: a round **Caută** on the left, a capsule with the daily work as
 icons (**Acasă**, **Sarcini**, **Cheltuieli**, **Tranzacții**, each named for screen readers), and a round **+** on the
 right. Sarcini and Tranzacții carry their counts as on the desktop column (every open task; De explicat, one firm only),
-read in their names. The four destinations are links with `aria-current`; **+** is a button named "Nou" that opens the
-same menu as "+ Nou" in a sheet (`aria-expanded`, focus moves into it, Escape and closing return focus to the button);
-it is never the current page. The page scrolls under the nav and keeps its last row clear of it.
+read in their names. The four destinations are links with `aria-current`; **+** is a button named "Adaugă" that opens the
+same menu as "+ Adaugă" in a sheet (`aria-expanded`, focus moves into it, Escape and closing return focus to the button);
+it is never the current page. Under Toate firmele, choose a firm in the sheet before starting. Closing it clears that choice.
+The page scrolls under the nav and keeps its last row clear of it.
 
 Under Toate firmele, Tranzacții shows no count and opens the last single firm chosen, as the sections below do.
 

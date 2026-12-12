@@ -749,11 +749,11 @@ it.each(["admin", "member", "readonly"] as const)("gates new-invoice controls an
   renderSignedIn(<App />, { identity: fixtureIdentity(role) });
   await screen.findByRole("navigation", { name: "Secțiuni" });
   if (role === "readonly") {
-    expect(screen.queryByRole("button", { name: "Nou" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Adaugă" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api.calls.some(c => c.url.includes("api/invoicing"))).toBe(false);
   } else {
-    expect(screen.getByRole("button", { name: "Nou" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Adaugă" })).toBeInTheDocument();
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   }
 });
@@ -1282,7 +1282,7 @@ it.each(["role", "session"])("rejects firm data after a %s change before refresh
   const next = fixtureIdentity(change === "role" ? "readonly" : "admin");
   if (change === "session") next.sessions = [{ ...sessionMetadata(true), id: "c".repeat(64) }];
   const api = server({ identity: () => ++reads === 1 ? json(fixtureIdentity()) : reads === 2 ? json(next) : confirmed.promise });
-  render(page); await screen.findByRole("button", { name: "Nou" });
+  render(page); await screen.findByRole("button", { name: "Adaugă" });
   at("?co=STUDIO9"); fireEvent(window, new PopStateEvent("popstate"));
   await waitFor(() => expect(api.gets("STUDIO9")).toHaveLength(2));
   // The mismatched firm's data is absent even from the kept, hidden screen.
