@@ -2,7 +2,7 @@
 // and "Conectează ANAF", which opens ANAF's certificate login. The engine decides every state (anaf.connection) and every
 // refusal, the last attempt's included; the app only shows them and follows the start link the engine gives, on the
 // install's own address.
-import { Actions, Anchor, Button, Input, Label, bannerStyle, noteLeftStyle } from "./Controls";
+import { Actions, Anchor, Button, CopyButton, Input, Label, bannerStyle, noteLeftStyle } from "./Controls";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { post, type BankConnectResult } from "@/lib/api";
 import { dm, type Tone } from "@/lib/format";
@@ -20,7 +20,7 @@ export function connectionLine(c: AnafConnection, today: string): [Tone | "", st
   if (c.state === "connected") return ["ok", "Conectat", `Conexiunea expiră pe ${dm(c.expires, today)}.`];
   if (c.state === "expiring") return ["soon", "Expiră curând", `Conexiunea expiră pe ${dm(c.expires, today)}.`];
   if (c.state === "expired") return ["late", "Conexiunea a expirat", "Facturile noi din e-Factura nu se mai citesc până la reconectare."];
-  if (c.state === "error") return ["late", "Conexiunea nu poate fi citită", "Facturile din e-Factura se citesc după reconectare."];
+  if (c.state === "error") return ["late", "Eroare de conectare la ANAF", "Reconectează ANAF pentru a primi facturile din SPV."];
   return ["", "Neconectat", "Facturile din e-Factura se citesc după conectare."];
 }
 
@@ -47,10 +47,10 @@ export function AnafRedirectField({ r }: { r: AnafRedirect | undefined }) {
     return <div className={bannerStyle} role="status"><b>{r.redirect_error}</b></div>;
   }
   return (
-    <div className="mt-2">
+    <div className="mt-2 space-y-2">
       <Label htmlFor={id}>Adresa de redirecționare (Callback URL)</Label>
       <Input id={id} value={r.redirect_uri} readOnly spellCheck={false} onFocus={(e) => e.currentTarget.select()} />
-      <p className={noteLeftStyle}>Copiaz-o exact așa la Callback URL, în aplicația OAuth de pe anaf.ro.</p>
+      <CopyButton key={r.redirect_uri} value={r.redirect_uri} label="Copiază adresa" />
     </div>
   );
 }
@@ -58,9 +58,9 @@ export function AnafRedirectField({ r }: { r: AnafRedirect | undefined }) {
 /** Prepare the ANAF application's credentials before authorizing this install with the certificate. */
 export function AnafSetupGuide() {
   return <section className="my-5 flex flex-col gap-3 text-sm leading-relaxed" aria-labelledby="anaf-setup-title">
-    <h3 id="anaf-setup-title" className="m-0 text-base font-semibold">Pregătește conectarea la ANAF</h3>
-    <p>Ai nevoie de Client ID și Client Secret din portalul ANAF. În acest pas intri cu utilizator și parolă. Certificatul și PIN-ul se cer după salvarea integrării.</p>
-    <Anchor className="btn g self-start" href={ANAF_PORTAL} target="_blank" rel="noopener noreferrer">Deschide portalul ANAF într-un tab nou</Anchor>
+    <h3 id="anaf-setup-title" className="m-0 text-base font-semibold">Datele aplicației din portalul ANAF</h3>
+    <p>Intră în portal cu utilizatorul și parola ca să obții Client ID și Client Secret. Ai nevoie de certificat și PIN la pasul următor.</p>
+    <Anchor className="btn g self-start" href={ANAF_PORTAL} target="_blank" rel="noopener noreferrer">Deschide portalul ANAF</Anchor>
     <details className="rounded-control bg-inset p-3"><Summary>Pașii din portalul ANAF</Summary><ol className="mt-3 mb-0 space-y-3 pl-5">
       <li>Autentifică-te cu utilizatorul și parola contului ANAF pentru API-uri, apoi deschide <b>Editare profil OAuth → Gestionare aplicații</b>. Dacă ai doar certificat SPV, creează și contul pentru API-uri:{" "}
         <a href="https://www.anaf.ro/InregOauth" target="_blank" rel="noopener noreferrer">înregistrează-te pentru API-uri</a>.</li>

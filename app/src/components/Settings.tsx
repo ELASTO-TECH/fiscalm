@@ -20,8 +20,13 @@ import { useApp, useCan, useCompany } from "./context";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { Act, I, ICON_TINT, L, Loading, Row, Title, Summary } from "./ui";
 
-const KIND_ICON: Record<string, string> = {
-  openbanking: "bank", anaf: "link-simple", ai: "sparkle", mail: "envelope-simple", storage: "hard-drives",
+const SETUP: Record<string, { icon: string; action: string; detail: string; save?: string }> = {
+  anaf: { icon: "link-simple", action: "Configurează ANAF e-Factura", detail: "Facturi emise și primite prin SPV", save: "Salvează și continuă" },
+  mail: { icon: "envelope-simple", action: "Adaugă o adresă de e-mail", detail: "Facturi și extrase din e-mail" },
+  shop: { icon: "package", action: "Conectează un magazin", detail: "Comenzi și facturi", save: "Adaugă magazinul" },
+  storage: { icon: "hard-drives", action: "Adaugă o arhivă Google Drive", detail: "Documente organizate pe luni sau trimestre", save: "Adaugă arhiva" },
+  openbanking: { icon: "bank", action: "Configurează Enable Banking", detail: "Tranzacții bancare, cu acces doar pentru citire" },
+  ai: { icon: "sparkle", action: "Alege un serviciu AI", detail: "Citirea facturilor și a bonurilor", save: "Adaugă serviciul" },
 };
 
 /** How a choice reads in the app (the value stays what the engine stores). */
@@ -189,14 +194,15 @@ export function SystemCard() {
 
 export function Integrari() {
   const { data, failed, reload } = useIntegrations();
-  const { view, hash } = useApp();
+  const { hash } = useApp();
   // The anchors don't exist when navigation starts, until the integration catalogue has arrived.
   const target = data && hash.startsWith("#k-") ? hash.slice(1) : "";
   useEffect(() => {
     if (!target || document.querySelector("[role=dialog]")) return;
     const heading = document.getElementById(target);
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView?.({ block: "center" });
+    const control = heading?.closest("a") ?? heading;
+    control?.focus({ preventScroll: true });
+    control?.scrollIntoView?.({ block: "center" });
   }, [target]);
   const groups = data?.kinds.map((kind) => ({ kind, items: data.items.filter((i) => i.kind === kind.key) }))
     .sort((a, b) => Number(!a.items.length) - Number(!b.items.length));
@@ -213,37 +219,52 @@ export function Integrari() {
       ) : null}
       {data?.items.some((i) => i.kind === "ai" && i.enabled && i.default && i.config.provider?.endsWith("-cli")) ? <div className={`${bannerStyle} [&_p]:m-0`}><SubscriptionNote /></div> : null}
       {data && <div className="grid gap-x-3 gap-y-2 md:grid-cols-2">
-        {groups?.map(({ kind: k, items }) => {
-          const empty = !items.length;
-          const restricted = k.key === "ai" && data.can_manage_ai === false;
-          if (empty && restricted) return null;
-          const warnings = k.key === "anaf" ? anafWarnings(data.coverage, data.items, view.companies) : [];
-          const icon = KIND_ICON[k.key] ?? "plugs";
-          return (
-            <section key={k.key} aria-labelledby={`k-${k.key}`} className={empty ? surfaceStyle : "col-span-full min-w-0"}>
-              <div className={empty ? rowStyle : sectionHeadingStyle}>
-                {empty && <span className={`${rowIconStyle} ${ICON_TINT}`}><I n={icon} /></span>}
-                <h2 id={`k-${k.key}`} tabIndex={-1} className={empty ? "m-0 min-w-0 flex-1 text-sm! leading-5! [overflow-wrap:anywhere]" : undefined}>{k.label}</h2>
-                {(!k.single || empty) && !restricted
-                  ? <L to={{ int: `new:${k.key}` }} label={`Adaugă: ${k.label}`} className="btn g !text-ink">
-                    {k.key === "mail" && !empty ? "Adaugă încă o adresă" : "Adaugă"}</L> : null}
-              </div>
-              {warnings.length ? <div className={bannerStyle} role="status">
-                <ul className="m-0 flex list-none flex-col gap-2 p-0">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-              </div> : null}
-              {!empty && <Panel padded={false}>
-                {items.map((it) => {
-                  const [line, c] = summary(k, it, items.length > 1, view.today, data.live, view.companies);
-                  const sub = [line, scopeLine(it.firm_scope, view.companies)].filter(Boolean).join(". ");
-                  return <Row key={it.id} icon={icon} title={it.name} sub={sub} subcls={c}
-                    badge={c === "late" || c === "soon" ? c : ""} to={{ int: it.id }} />;
-                })}
-              </Panel>}
-            </section>
-          );
-        })}
+        {groups?.map(({ kind, items }) => <IntegrationGroup key={kind.key} kind={kind} items={items} data={data} />)}
       </div>}
     </div>
+  );
+}
+
+function IntegrationGroup({ kind: k, items, data }: { kind: IntegrationKind; items: Integration[]; data: Integrations }) {
+  const { view } = useApp();
+  const empty = !items.length;
+  const restricted = k.key === "ai" && data.can_manage_ai === false;
+  if (empty && restricted) return null;
+  const warnings = k.key === "anaf" ? anafWarnings(data.coverage, data.items, view.companies) : [];
+  const setup = SETUP[k.key];
+  const icon = setup?.icon ?? "plugs";
+  const start = { int: `new:${k.key}` };
+  if (empty) return (
+    <section aria-label={k.label} className={`${surfaceStyle} min-w-0`}>
+      <L to={start} className={`${rowStyle} h-full rounded-card text-ink no-underline hover:bg-inset`}>
+        <span className={`${rowIconStyle} ${ICON_TINT}`}><I n={icon} /></span>
+        <div className="min-w-0 flex-1 wrap-anywhere">
+          <h2 id={`k-${k.key}`} className="m-0 text-sm! leading-5!">{setup?.action ?? k.label}</h2>
+          {setup && <p className="mt-1 mb-0 text-[13px] leading-5 text-muted">{setup.detail}</p>}
+        </div>
+        <I n="caret-right" />
+      </L>
+    </section>
+  );
+  return (
+    <section aria-labelledby={`k-${k.key}`} className="col-span-full min-w-0">
+      <div className={`${sectionHeadingStyle} flex-wrap gap-y-2`}>
+        <h2 id={`k-${k.key}`} tabIndex={-1}>{k.label}</h2>
+        {!k.single && !restricted
+          ? <L to={start} className="btn g !text-ink">{k.key === "mail" ? "Adaugă încă o adresă" : setup?.action ?? "Adaugă"}</L> : null}
+      </div>
+      {warnings.length ? <div className={bannerStyle} role="status">
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+      </div> : null}
+      <Panel padded={false}>
+        {items.map((it) => {
+          const [line, c] = summary(k, it, items.length > 1, view.today, data.live, view.companies);
+          const sub = [line, scopeLine(it.firm_scope, view.companies)].filter(Boolean).join(". ");
+          return <Row key={it.id} icon={icon} title={it.name} sub={sub} subcls={c}
+            badge={c === "late" || c === "soon" ? c : ""} to={{ int: it.id }} />;
+        })}
+      </Panel>
+    </section>
   );
 }
 
@@ -291,6 +312,8 @@ function IntegrationForm({ kind, item, others, onClose, fresh, loadError, reload
 }) {
   const { run, busy, view, route } = useApp();
   const company = useCompany();
+  const setup = SETUP[kind.key];
+  const title = item?.name ?? setup?.action ?? kind.label;
   const permitted = useCan("manage_integrations");
   // A second ANAF connection is named on adding, so the two can be told apart in Integrări and Firme.
   const naming = !!item || (kind.key === "anaf" && others > 0);
@@ -324,13 +347,14 @@ function IntegrationForm({ kind, item, others, onClose, fresh, loadError, reload
   const actions = (
     <Actions>
       {permitted ? <Button type="submit" disabled={!ready || busy} aria-describedby={reason.id}>
-        {item ? "Salvează" : kind.key === "anaf" ? "Salvează și continuă" : "Adaugă integrarea"}
+        {item ? "Salvează" : setup?.save ?? "Adaugă integrarea"}
       </Button> : null}
       {reason.line}
     </Actions>
   );
   const form = (
     <Form onSubmit={(e) => { e.preventDefault(); void save(); }} autoComplete="off">
+      {kind.key === "ai" && <p className={noteLeftStyle}>Serviciul ales poate prelucra documentele firmei și în Sandbox.</p>}
       {naming ? <><Label htmlFor="int-name">Nume</Label>
         <Input id="int-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} /></> : null}
       {asked.map((f) => <FieldInput key={f.key} f={f} value={values[f.key]} saved={!!item?.secrets[f.key]} required={needed(f, values)}
@@ -343,9 +367,11 @@ function IntegrationForm({ kind, item, others, onClose, fresh, loadError, reload
     </Form>
   );
   return (
-    <Sheet onClose={onClose} label={item ? item.name : `Adaugă: ${kind.label}`}>
+    <Sheet onClose={onClose} label={title}>
       <CloseX onClose={onClose} />
-      <SheetHead title={item ? item.name : kind.label} sub={item && item.name !== kind.label ? <span className="font-normal text-muted">{kind.label}</span> : undefined} />
+      <SheetHead title={title} sub={item
+        ? item.name !== kind.label && <span className="font-normal text-muted">{kind.label}</span>
+        : fields.some(f => f.type === "company") && <span className="font-normal text-muted">{coName(company)}</span>} />
       {loadError}
       {kind.key !== "anaf" ? form : item ? <AnafConnect item={item}>{form}</AnafConnect> : <><AnafSetupGuide /><AnafRedirectField r={kind.connect} />{form}</>}
       {item ? <ItemActions kind={kind} item={item} fresh={fresh} /> : null}
@@ -389,7 +415,8 @@ function FieldInput({ f, value, saved, required, onChange }: {
         type={f.secret ? "password" : f.type === "url" ? "url" : f.type === "email" ? "email" : "text"}
         inputMode={f.type === "int" ? "numeric" : undefined} autoComplete={f.secret ? "new-password" : "off"}
         spellCheck={false} maxLength={f.secret ? 4096 : 500}
-        placeholder={f.secret ? (saved ? "Salvată. Lasă gol pentru a o păstra." : "Nesalvată") : f.default || undefined} />
+        placeholder={!f.secret ? f.default || undefined : undefined} aria-describedby={f.secret && saved ? `${id}-saved` : undefined} />
+      {f.secret && saved && <p id={`${id}-saved`} className={noteLeftStyle}>Lasă câmpul gol ca să păstrezi valoarea salvată.</p>}
     </>
   );
 }

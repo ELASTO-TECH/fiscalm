@@ -152,8 +152,11 @@ describe("the install's Enable Banking guide", () => {
     const api = renderApp({ onPost: () => json({ ok: true, message: "", state: null,
       done: { certificate: "PUBLIC CERTIFICATE EXAMPLE", return_urls: ["https://fiscalm.example.com/bank/return"] } }) });
     const dialog = within(await screen.findByRole("dialog", { name: "Configurare Enable Banking" }));
+    await userEvent.click(dialog.getByRole("button", { name: /^5\./ }));
+    await userEvent.click(dialog.getByRole("button", { name: "Completează datele aplicației" }));
+    expect(dialog.getByLabelText("ID-ul aplicației")).toBeVisible();
     expect(api.posts()).toHaveLength(0);
-    await userEvent.click(dialog.getByRole("button", { name: "Continuă" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Înapoi" }));
     await userEvent.click(dialog.getByRole("button", { name: "Pregătește certificatul" }));
     expect(await dialog.findByDisplayValue("PUBLIC CERTIFICATE EXAMPLE")).toHaveAttribute("readonly");
     expect(dialog.getByDisplayValue("https://fiscalm.example.com/bank/return")).toBeInTheDocument();
@@ -172,10 +175,11 @@ describe("the install's Enable Banking guide", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Continuă" }));
     await userEvent.click(dialog.getByRole("button", { name: "Verifică configurarea" }));
     await dialog.findByText("Synthetic check");
-    expect(dialog.queryByRole("link", { name: "Deschide firmele" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("link", { name: "Conectează banca" })).not.toBeInTheDocument();
     okay = true;
     await userEvent.click(dialog.getByRole("button", { name: "Verifică configurarea" }));
-    const verified = await dialog.findByRole("link", { name: "Deschide firmele" });
+    const verified = await dialog.findByRole("link", { name: "Conectează banca" });
+    expect(verified).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#conn-NORD");
     // Another administrator replaced the app. Neither the old check nor its saved ID can be reused.
     data.items.at(-1)!.config.application_id = "app-replaced";
     act(becomeVisible);
