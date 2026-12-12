@@ -26,7 +26,7 @@ import { IntegrationSheet } from "./Settings";
 import { SearchButton, SearchScope } from "./Search";
 import { Setup } from "./Setup";
 import { Automatizari } from "./Automatizari";
-import { MORE_TABS, MaiMult, NewMenu, Sarcini, Setari } from "./Tabs";
+import { MORE_TABS, MaiMult, NewMenu, Sarcini, Setari, useNewMenu, type MenuProps } from "./Tabs";
 import { Tranzactii } from "./Tranzactii";
 import { I, L, Spinner, titleStyle, typing } from "./ui";
 
@@ -79,7 +79,7 @@ function Top() {
  * Tranzacții), Sarcini and Tranzacții with their counts (Desk.tsx navCounts); Adaugă on the right. It floats --tabbar above
  * the safe area's edge, as wide as the page's column at most (globals.css scrolls a focused element clear of it; the page's padding
  * keeps its last row clear). */
-function TabBar() {
+function TabBar({ menu }: MenuProps) {
   const { route, view } = useApp();
   const t = route.tab;
   const n = navCounts(view);
@@ -100,7 +100,7 @@ function TabBar() {
         {slot("cheltuieli", "receipt", "Cheltuieli")}
         {slot("tranzactii", "bank", "Tranzacții", n.tranzactii, `${n.tranzactii} de explicat`)}
       </nav>
-      <NewMenu className={`plus pointer-events-auto border-0 bg-action text-action-ink shadow-md hover:opacity-90 ${dockRound}`}><I n="plus" /></NewMenu>
+      <NewMenu menu={menu} className={`plus pointer-events-auto border-0 bg-action text-action-ink shadow-md hover:opacity-90 ${dockRound}`}><I n="plus" /></NewMenu>
     </div>
   );
 }
@@ -473,6 +473,7 @@ export default function App() {
   const ctx = useMemo<Ctx | null>(() => (route && view ? { view, route, hash, go, act, run, busy, refresh, say } : null),
     [route, hash, view, go, act, run, busy, refresh, say]);
 
+  const menu = useNewMenu(ctx);
   const close = useCallback(() => route && go({ ...route, ...NO_SHEET }), [go, route]);
 
   if (!route || !co) return <ShellSkeleton />;
@@ -539,12 +540,12 @@ export default function App() {
       {lost ? <NoAnswer reload={() => load(lost).then((v) => { if (v) setLost(null); })} /> : null}
       {/* Only the navigation changes at the breakpoint. Keep the page in place so filters, selections and focus survive. */}
       <div className={wide ? `dk ${spine}` : pageStyle}>
-        {wide ? <Spine /> : <Top />}
+        {wide ? <Spine menu={menu} /> : <Top />}
         <div className={wide ? `dk-main ${deskMain}` : "contents"}>
           <div className={wide ? "mx-auto w-full max-w-[1440px] min-w-0" : "contents"}>{notes}</div>
         </div>
       </div>
-      {!wide && <TabBar />}
+      {!wide && <TabBar menu={menu} />}
       {route.ord ? <OrderSheet id={route.ord} onClose={close} />
         : route.set ? <SettlementSheet id={route.set} onClose={close} />
         : route.tx ? <TxSheet key={route.tx} id={route.tx} onClose={close} />

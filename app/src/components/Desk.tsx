@@ -10,7 +10,7 @@ import { FirmMark, markOf } from "./CompanyLogo";
 import { isAll, parts, type Companies, type CoView, type View } from "@/lib/types";
 import { useApp } from "./context";
 import { SearchButton } from "./Search";
-import { NewMenu } from "./Tabs";
+import { NewMenu, type MenuProps } from "./Tabs";
 import { I, L } from "./ui";
 
 const WIDE = "(min-width: 1100px)";
@@ -160,7 +160,7 @@ export function navCounts(view: View): { sarcini: number; tranzactii: number } {
 
 /** The left column, navigation only (the amounts are on Acasă): company, Caută, Adaugă, the sections with their counts, and
  * Setări with the last check. */
-export function Spine() {
+export function Spine({ menu }: MenuProps) {
   const { route, view } = useApp();
   const ss = parts(view);
   const n = navCounts(view);
@@ -176,7 +176,7 @@ export function Spine() {
       <span ref={mark} className={`${markerStyle} rounded-field bg-selected`} aria-hidden="true" />
       <Brand />
       <CoMenu />
-      <NewMenu className={`nou ${buttonStyle} ${buttonTone.primary} w-full`}><I n="plus:bold" />Adaugă</NewMenu>
+      <NewMenu menu={menu} className={`nou ${buttonStyle} ${buttonTone.primary} w-full`}><I n="plus:bold" />Adaugă</NewMenu>
       <SearchButton className={`find ${searchStyle}`} keys><I n="magnifying-glass" />Caută</SearchButton>
       <nav className="flex flex-col gap-0.5" aria-label="Secțiuni">
         {GROUPS.map(([group, items]) => (

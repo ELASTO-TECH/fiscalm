@@ -12,7 +12,7 @@ import { FirmMark, markOf } from "./CompanyLogo";
 import { ChooseFirm, choiceName } from "./FirmScope";
 import { getBrowse } from "@/lib/api";
 import { isAll, type Co, type Issued, type MailQuestion } from "@/lib/types";
-import { useApp, useCan, useCompany } from "./context";
+import { useApp, useCan, useCompany, type Ctx } from "./context";
 import { Acces } from "./Access";
 import { Users } from "./Users";
 import { Firme } from "./Companies";
@@ -23,7 +23,7 @@ import { ConfigCard, Integrari, SystemCard } from "./Settings";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { PageNav, usePage } from "./Paging";
 import { Act, I, L, Row, Spinner, Title } from "./ui";
-import { UPLOAD_LABEL, useExpenseUpload } from "./ExpenseUpload";
+import { UPLOAD_LABEL, useDocumentUpload } from "./ExpenseUpload";
 
 /** A partner-specific invoice starts in that partner's company. */
 export function NewInvoice({ className, partner = "", children }: {
@@ -36,14 +36,20 @@ export function NewInvoice({ className, partner = "", children }: {
   return <L to={{ new: "1", for: partner }} className={className}>{children}</L>;
 }
 
-/** Choose the company here when working across firms. Opening or dismissing the menu never changes the page. */
-export function NewMenu({ className, children }: { className: string; children: ReactNode }) {
-  const { view } = useApp();
+/** The app owns the transfer. Switching company or changing between phone and desktop replaces the navigation. */
+export function useNewMenu(ctx: Ctx | null) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
-  // The chosen files belong to the menu, so closing the sheet cannot cancel the remaining batches.
-  const upload = useExpenseUpload(close);
-  if (!upload) return null;
+  const upload = useDocumentUpload(ctx, close);
+  return upload ? { open, setOpen, close, upload } : null;
+}
+
+export type MenuProps = { menu: ReturnType<typeof useNewMenu> };
+
+export function NewMenu({ menu, className, children }: MenuProps & { className: string; children: ReactNode }) {
+  const { view } = useApp();
+  if (!menu) return null;
+  const { open, setOpen, close, upload } = menu;
   return <>
     <button type="button" className={className} aria-label={upload.busy ? "Se încarcă documentele…" : "Adaugă"}
       aria-haspopup="dialog" aria-expanded={open} aria-disabled={upload.busy} aria-busy={upload.busy} onClick={() => !upload.busy && setOpen(true)}>
@@ -55,7 +61,7 @@ export function NewMenu({ className, children }: { className: string; children: 
 
 const choice = `${rowStyle} w-full cursor-pointer rounded-field border-0 bg-transparent text-left font-medium text-ink hover:bg-inset focus-visible:-outline-offset-2 disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-muted [&>svg]:size-5 [&>svg]:shrink-0`;
 
-function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useExpenseUpload>> }) {
+function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useDocumentUpload>> }) {
   const { view } = useApp();
   const [picked, setPicked] = useState("");
   const all = isAll(view);
