@@ -841,6 +841,32 @@ describe("Încarcă bon sau factură", () => {
     await waitFor(() => expect(window.location.search).toBe(`?co=STUDIO9&tab=cheltuieli&side=bonuri&doc=${sha(1)}`));
   });
 
+  it("continues an upload to the chosen firm when Adaugă closes between batches", async () => {
+    at("?co=ALL");
+    const first = deferred<Response>();
+    const api = renderApp(engine([() => first.promise]));
+    const open = await screen.findByRole("button", { name: "Adaugă" });
+    await userEvent.click(open);
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    const chooseFiles = within(sheet).getByRole("button", { name: "Încarcă bon sau factură" });
+    await choose(within(sheet).getByRole("combobox"), "NORD");
+    await userEvent.click(chooseFiles); // close the picker without choosing a file, then choose another company
+    sheet.querySelector("input[type=file]")!.dispatchEvent(new Event("cancel"));
+    await choose(within(sheet).getByRole("combobox"), "STUDIO9");
+    await userEvent.click(chooseFiles);
+    const files = Array.from({ length: 11 }, (_, i) => photo(`p${i}.jpg`));
+    await pick(files, sheet);
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
+    first.resolve(json({ ok: true, files: files.slice(0, 10).map((_, i) => ({ sha: sha(i + 2), duplicate: false })) }));
+    await waitFor(() => expect(toast()).toBe("11 documente încărcate."));
+    expect(sent(api)).toEqual([files.slice(0, 10), files.slice(10)].map(group => ({
+      url: "/web/api/document-upload?co=STUDIO9", files: group.map(f => f.name),
+    })));
+    expect(location.search).toBe("?co=STUDIO9&tab=cheltuieli&side=bonuri");
+  });
+
   it("reports an unreadable file and uploads the remaining receipts", async () => {
     const api = await cheltuieli();
     const bad = photo("bad.jpg");

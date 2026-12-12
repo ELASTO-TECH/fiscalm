@@ -11,8 +11,6 @@ import { useApp, useCan, useCompany } from "./context";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { I } from "./ui";
 
-/** The route of Adaugă produs (`prod=nou`). */
-export const NEW_PRODUCT = "nou";
 export const KIND = { produs: "Produs", serviciu: "Serviciu" } as const;
 export const unitOf = (inv: Pick<Invoicing, "units">, code: string) => inv.units.find((u) => u.code === code)?.label ?? code;
 export const vatOf = (inv: Pick<Invoicing, "vat">, p: Pick<Product, "vat_category" | "vat_rate" | "exemption">) =>

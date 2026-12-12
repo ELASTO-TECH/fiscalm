@@ -6,10 +6,9 @@ import { Mod } from "./Mode";
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { curOf, dm, lei } from "@/lib/format";
-import { NEW_PARTNER, type Route, type Tab } from "@/lib/nav";
+import { NEW_PARTNER, NEW_PRODUCT, type Route, type Tab } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { FirmMark, markOf } from "./CompanyLogo";
-import { NEW_PRODUCT } from "./ProductForm";
 import { getBrowse } from "@/lib/api";
 import { isAll, type Co, type Issued, type MailQuestion } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
@@ -22,7 +21,7 @@ import { Contabil } from "./Accountant";
 import { ConfigCard, Integrari, SystemCard } from "./Settings";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { PageNav, usePage } from "./Paging";
-import { Act, I, L, Row, Title } from "./ui";
+import { Act, I, L, Row, Spinner, Title } from "./ui";
 import { UPLOAD_LABEL, useExpenseUpload } from "./ExpenseUpload";
 
 /** Opens Factură nouă over the current page, for a partner when given; disabled under Toate firmele, where it isn't clear
@@ -41,25 +40,27 @@ export function NewInvoice({ className, onGo, partner = "", children }: {
 export function NewMenu({ className, children }: { className: string; children: ReactNode }) {
   const { view } = useApp();
   const [open, setOpen] = useState(false);
-  if (!useCan("member")) return null;
+  const close = () => setOpen(false);
+  // The chosen files belong to the menu, so closing the sheet cannot cancel the remaining batches.
+  const upload = useExpenseUpload(close);
+  if (!upload) return null;
   return <>
-    <button type="button" className={className} aria-label="Adaugă" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      {children}
+    <button type="button" className={className} aria-label={upload.busy ? "Se încarcă documentele…" : "Adaugă"}
+      aria-haspopup="dialog" aria-expanded={open} aria-disabled={upload.busy} aria-busy={upload.busy} onClick={() => !upload.busy && setOpen(true)}>
+      {upload.busy ? <Spinner /> : children}
     </button>
-    {open && createPortal(<NewChoices key={view.co} close={() => setOpen(false)} />, document.body)}
+    {open && createPortal(<NewChoices key={view.co} close={close} upload={upload} />, document.body)}
   </>;
 }
 
 const choice = `${rowStyle} w-full cursor-pointer rounded-field border-0 bg-transparent text-left font-medium text-ink hover:bg-inset focus-visible:-outline-offset-2 disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-muted [&>svg]:size-5 [&>svg]:shrink-0`;
 
-function NewChoices({ close }: { close: () => void }) {
+function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useExpenseUpload>> }) {
   const { view } = useApp();
   const [picked, setPicked] = useState("");
-  const upload = useExpenseUpload(close);
   const all = isAll(view);
   const firm = view.companies.find(c => c.key === (all ? picked : view.co));
   const co = firm?.key;
-  if (!upload) return null;
   const link = (to: Partial<Route>, icon: string, label: string, at?: string) => {
     const content = <><I n={icon} />{label}</>;
     return co ? <L to={{ ...to, co }} at={at} className={choice} onGo={close}>{content}</L>

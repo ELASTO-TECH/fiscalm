@@ -73,6 +73,7 @@ export type Route = {
   to: string;
 };
 export const NEW_PARTNER = "nou";
+export const NEW_PRODUCT = "nou";
 export type To = Partial<Route> & { co: CoView };
 
 /** The route fields that open a sheet over the page: the one list every "is a sheet open" check reads. */
