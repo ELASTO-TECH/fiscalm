@@ -516,10 +516,11 @@ export default function App() {
   const page = <main id="main-content" tabIndex={-1} className={`min-w-0 scroll-mt-4 ${motion.fade}`}>{route.tab === "setari" && route.sec === "cont" ? <UserAccount /> : <Body />}</main>;
   const notes = (
     <>
-      {!view.live ? (
-        <p className={bannerStyle}>
-          <strong>Sandbox:</strong> facturile se trimit doar la ANAF Test.
-          {canManageCompanies ? <> <L to={{ tab: "setari", sec: "mod" }} className="whitespace-nowrap font-semibold text-ink">Treci în Live</L></> : null}
+      {!view.live && !(canManageCompanies && route.tab === "setari" && route.sec === "mod") ? (
+        <p className={`${bannerStyle} flex items-center justify-between gap-3 py-1.5!`}>
+          <span><strong className="block">Sandbox</strong>Facturile se trimit doar la ANAF Test.</span>
+          {canManageCompanies && <L to={{ tab: "setari", sec: "mod" }} label="Mod, Live sau Sandbox"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 font-semibold text-action underline underline-offset-2">Mod<I n="caret-right" /></L>}
         </p>
       ) : null}
       {error ? (

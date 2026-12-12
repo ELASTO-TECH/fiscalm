@@ -2,7 +2,7 @@
 // The building blocks: icons, rows, action buttons, task cards, amounts.
 import { Button, Reasons, buttonStyle, buttonTone, rowStyle, rowTextStyle, rowIconStyle, rowRef, SkeletonRows, useReason } from "./Controls";
 import {
-  ArrowCounterClockwise, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bank, Calculator, Camera, CaretDown, CaretRight, Check, CheckCircle, ClipboardText, Clock, Copy, CreditCard, CurrencyCircleDollar,
+  ArrowCounterClockwise, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bank, Buildings, Calculator, Camera, CaretDown, CaretRight, Check, CheckCircle, ClipboardText, Clock, Copy, CreditCard, CurrencyCircleDollar,
   DownloadSimple, EnvelopeSimple, FileText, Fingerprint, GearSix, HardDrives, House, Image, Invoice, LinkSimple, List, ListChecks, MagnifyingGlass,
   Package, PaperPlaneTilt, PencilSimple, Plugs, Plus, Receipt, SlidersHorizontal, Sparkle, TrayArrowDown, User, WarningCircle, Wrench, X, type Icon,
 } from "@phosphor-icons/react";
@@ -15,7 +15,7 @@ import { actionRole, allowedInShadow, type Action } from "@/lib/api";
 import { NO_SHEET, SHEETS, href, sheetAnchor, type Route, type To } from "@/lib/nav";
 
 const ICONS: Record<string, Icon> = {
-  "arrow-counter-clockwise": ArrowCounterClockwise, "arrow-down-left": ArrowDownLeft, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, bank: Bank, calculator: Calculator, "caret-down": CaretDown, "caret-right": CaretRight, check: Check,
+  "arrow-counter-clockwise": ArrowCounterClockwise, "arrow-down-left": ArrowDownLeft, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, bank: Bank, buildings: Buildings, calculator: Calculator, "caret-down": CaretDown, "caret-right": CaretRight, check: Check,
   "check-circle": CheckCircle, "clipboard-text": ClipboardText, clock: Clock, copy: Copy, "credit-card": CreditCard,
   "currency-circle-dollar": CurrencyCircleDollar, "download-simple": DownloadSimple, "envelope-simple": EnvelopeSimple,
   "file-text": FileText, fingerprint: Fingerprint, "gear-six": GearSix, house: House, invoice: Invoice, "link-simple": LinkSimple,

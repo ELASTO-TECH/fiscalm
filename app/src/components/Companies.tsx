@@ -68,7 +68,7 @@ export function Firme() {
   const logos = Object.fromEntries(view.companies.map((c) => [c.key, c.logo]));
   if (only && mine && data) return (
     <div className={settingsPageStyle}>
-      <L to={{ co: view.co }} className={backLinkStyle} label="Înapoi la Acasă"><I n="arrow-left" />Acasă</L>
+      <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L>
       <Title>{sectionTitle[only]}</Title>
       {failed ? <div className={bannerStyle} role="alert">
         <b>Datele nu au putut fi actualizate. Datele afișate pot fi vechi.</b>
