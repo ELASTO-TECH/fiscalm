@@ -7,6 +7,7 @@ export const openInvoices = (s: State) => s.invoices.filter((r) => r.status === 
 /** Paid by the user ("Marchează ca plătită"), not yet confirmed by a statement or a mail. */
 export const marked = (s: State) => s.invoices.filter((r) => r.status === "marked");
 export const PAID_AWAITING = "În curs de confirmare";
+export const FILE_LIVE_ONLY = "Confirmi importul sau refaci fișierul doar în Live.";
 
 /** The engine's current reason for an automation refusal. */
 export const REFUSED_WHY: Record<Refused["why"], [string, string]> = {

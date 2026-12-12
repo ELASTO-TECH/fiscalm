@@ -67,10 +67,10 @@ describe("POST actions", () => {
     ];
     renderApp({ state: () => json(s) });
     const link = (task: string) => within(taskWith(task)).getByRole("link", { name: "Vezi fișierul" });
-    expect(link(await screen.findByText("NORD plăți 27 oct 2026 a fost importat în BT Go?").then((e) => e.textContent!))).toHaveAttribute("href", "?co=NORD&tab=plati&pf=9");
-    expect(taskWith("NORD plăți 27 oct 2026 a fost importat în BT Go?")).toHaveTextContent("Descărcat pe 26 oct, 15:20.");
-    expect(link("Furnizori octombrie: de descărcat")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=8");
-    expect(taskWith("Un fișier necunoscut lângă Chirii").querySelector(".ic.late")).not.toBeNull();
+    expect(link(await screen.findByText("Ai importat „NORD plăți 27 oct 2026” în BT Go?").then((e) => e.textContent!))).toHaveAttribute("href", "?co=NORD&tab=plati&pf=9");
+    expect(taskWith("Ai importat „NORD plăți 27 oct 2026” în BT Go?")).toHaveTextContent("Descărcat pe 26 oct, 15:20.");
+    expect(link("Descarcă din nou „Furnizori octombrie”")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=8");
+    expect(taskWith("Verifică fișierul „Chirii”").querySelector(".ic.late")).not.toBeNull();
     expect(screen.queryAllByRole("button", { name: /importat|Descarcă/ })).toEqual([]);
   });
 
@@ -89,8 +89,8 @@ describe("POST actions", () => {
     expect(taskWith("Factura din e-Factura nu a putut fi citită")).not.toHaveTextContent("8000000001");
     // No dead end: the overdue invoice opens, and the file question says where it is answered.
     expect(link("Plată restantă către Energie Furnizare SA", "Vezi factura")).toHaveAttribute("href", expect.stringContaining("inv="));
-    expect(link("NORD plăți 27 oct 2026 a fost importat în BT Go?", "Vezi fișierul")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=7");
-    expect(taskWith("NORD plăți 27 oct 2026 a fost importat în BT Go?")).toHaveTextContent("Răspunzi în Live.");
+    expect(link("Lipsește fișierul „NORD plăți 27 oct 2026”", "Vezi fișierul")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=7");
+    expect(taskWith("Lipsește fișierul „NORD plăți 27 oct 2026”")).toHaveTextContent("Confirmi importul sau refaci fișierul doar în Live.");
   });
 
   it("opens the payment file of the task's own firm under Toate firmele", async () => {
@@ -98,7 +98,7 @@ describe("POST actions", () => {
     const s = fixture("STUDIO9");
     s.files = [paymentFile({ id: 4, co: "STUDIO9", name: "STUDIO9 plăți 27 oct 2026", payment_count: 0, question: "orphan" })];
     renderApp({ all: () => json(allWith(s)) });
-    const task = (await screen.findByText("Un fișier necunoscut lângă STUDIO9 plăți 27 oct 2026")).closest(".task") as HTMLElement;
+    const task = (await screen.findByText("Verifică fișierul „STUDIO9 plăți 27 oct 2026”")).closest(".task") as HTMLElement;
     expect(within(task).getByRole("link", { name: "Vezi fișierul" })).toHaveAttribute("href", "?co=STUDIO9&tab=plati&pf=4");
   });
 
@@ -633,7 +633,17 @@ describe("Fișiere de plăți", () => {
     ]);
     expect(rows[0]).toHaveAttribute("href", "?co=NORD&tab=plati&pf=9");
     expect(screen.queryByText("Telecom Rapid SRL")).toBeNull(); // no invoices at this level
+    expect(screen.getByRole("link", { name: "Alege facturi de plătit" })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
     expect(screen.queryByRole("button", { name: /Adaugă facturi|Descarcă/ })).toBeNull();
+  });
+
+  it("requires opening the owning firm before editing a file from a mismatched link", async () => {
+    at("?co=STUDIO9&tab=plati&pf=9");
+    const api = renderApp({ state: () => json(pick()), paymentFile: () => json(paymentFileDetail({ id: 9 })) });
+    const target = await screen.findByRole("link", { name: "Deschide în NORD" });
+    expect(target).toHaveAttribute("href", "?co=NORD&tab=plati&pf=9");
+    expect(screen.queryByRole("button", { name: "Redenumește" })).toBeNull();
+    expect(filePosts(api)).toEqual([]);
   });
 
   it("leads an empty list to the invoices to pay", async () => {
@@ -648,11 +658,13 @@ describe("Fișiere de plăți", () => {
       downloads: [{ id: 31, version: "v31", at: DL }] });
     detail.payments[1].added_after_download = true;
     const { api, sheet } = await sheetOf(detail);
-    expect(sheet).toHaveTextContent("Modificat după descărcarea din 26 oct, 15:20. Descarcă versiunea nouă înainte de import.");
+    expect(sheet).toHaveTextContent("Fișierul s-a schimbat după descărcarea din 26 oct, 15:20. Descarcă versiunea nouă înainte de import.");
     expect(within(within(sheet).getByRole("group", { name: "Fișier de plăți" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Descarcă din nou"]);
     expect(row(within(sheet).getByText("Energie Furnizare SA"))).toHaveTextContent("Nouă");
     expect(row(within(sheet).getByText("Telecom Rapid SRL"))).not.toHaveTextContent("Nouă");
     await userEvent.click(within(sheet).getByRole("button", { name: "Scoate din fișier Energie Furnizare SA, Nr. EF-12" }));
+    expect(filePosts(api)).toEqual([]);
+    expect(await answer()).toMatch(/180,00 lei către Energie Furnizare SA.*Fișierul deja descărcat rămâne neschimbat\./);
     await waitFor(() => expect(filePosts(api)).toEqual([["/web/api/payment-files", { action: "payment_file_remove", file_id: 9, payment_id: "pay-b" }]]));
   });
 
@@ -662,26 +674,41 @@ describe("Fișiere de plăți", () => {
     expect(within(within(sheet).getByRole("group", { name: "Fișier de plăți" })).getAllByRole("button").map((b) => b.textContent))
       .toEqual(["Am importat în bancă", "Descarcă din nou"]);
     await userEvent.click(within(sheet).getByRole("button", { name: "Redenumește" }));
-    const name = within(sheet).getByRole("textbox", { name: "Nume" });
+    const name = within(sheet).getByRole("textbox", { name: "Numele fișierului" });
     await userEvent.clear(name);
     await userEvent.type(name, "Furnizori noiembrie");
-    await userEvent.click(within(sheet).getByRole("button", { name: "Salvează" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Salvează numele" }));
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     await userEvent.click(await within(sheet).findByRole("button", { name: "Am importat în bancă" }));
+    expect(await answer(false)).toContain("descărcată pe 26 oct, 15:20");
+    expect(filePosts(api)).toHaveLength(1);
+    await userEvent.click(within(sheet).getByRole("button", { name: "Am importat în bancă" }));
+    await answer();
     await waitFor(() => expect(filePosts(api)).toEqual([
       ["/web/api/payment-files", { action: "payment_file_rename", file_id: 8, name: "Furnizori noiembrie" }],
       ["/web/api/payment-files", { action: "payment_file_import", file_id: 8, download_id: 31 }],
     ]));
   });
 
+  it("requires explicit confirmation to delete an empty payment file", async () => {
+    const { api, sheet } = await sheetOf(paymentFileDetail({ id: 8, name: "Furnizori", payments: [], payment_count: 0, can_delete: true, can_download: false }));
+    const remove = within(sheet).getByRole("button", { name: "Șterge fișierul" });
+    await userEvent.click(remove);
+    expect(await answer(false)).toBe("Ștergi fișierul „Furnizori” din fiscalm?");
+    expect(filePosts(api)).toEqual([]);
+    await userEvent.click(remove);
+    await answer();
+    await waitFor(() => expect(filePosts(api)).toEqual([["/web/api/payment-files", { action: "payment_file_delete", file_id: 8 }]]));
+  });
+
   it("keeps the name from being typed while it is saved, so no edit is lost when the field closes", async () => {
     const late = deferred<Response>();
     const { sheet } = await sheetOf(paymentFileDetail({ id: 8, name: "Furnizori octombrie" }), withFiles(), () => late.promise as unknown as Response);
     await userEvent.click(within(sheet).getByRole("button", { name: "Redenumește" }));
-    const name = within(sheet).getByRole("textbox", { name: "Nume" });
+    const name = within(sheet).getByRole("textbox", { name: "Numele fișierului" });
     await userEvent.clear(name);
     await userEvent.type(name, "A");
-    await userEvent.click(within(sheet).getByRole("button", { name: "Salvează" }));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Salvează numele" }));
     await waitFor(() => expect(name).toBeDisabled());
     await act(async () => late.resolve(json({ ok: true, message: "", state: null })));
   });
@@ -738,11 +765,13 @@ describe("Fișiere de plăți", () => {
     const done = { id: "", held: "", file_id: 9, download_id: 33, name: "plati-NORD.csv", content_type: "text/csv", content_base64: btoa("x") };
     const { api, sheet } = await sheetOf(detail, s, () => json({ ok: true, message: "", state: s, done }));
     if (!live) {
-      expect(sheet).toHaveTextContent("Răspunzi în Live.");
+      expect(sheet).toHaveTextContent("Confirmi importul sau refaci fișierul doar în Live.");
       expect(within(sheet).queryByRole("button", { name: /l-am importat|refă/ })).toBeNull();
       return;
     }
     await userEvent.click(within(sheet).getByRole("button", { name: "Da, l-am importat" }));
+    expect(filePosts(api)).toEqual([]);
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     const created = vi.fn(() => "blob:file");
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() }));
@@ -764,12 +793,13 @@ describe("Fișiere de plăți", () => {
     expect(api.posts()).toEqual([]);
   });
 
-  it("shows every download of a file downloaded twice and imports the latest, with no question", async () => {
+  it("shows every download of a file downloaded twice and confirms the latest by its time", async () => {
     const downloads = [{ id: 32, version: "v32", at: "2026-10-27T09:30:00" }, { id: 31, version: "v31", at: DL }];
     const detail = paymentFileDetail({ id: 9, name: "NORD plăți 27 oct 2026", downloaded_at: downloads[0].at, downloads, can_import: true });
     const { api, sheet } = await sheetOf(detail);
     expect(within(sheet).getByText(/Descărcat de 2 ori/)).toBeVisible();
     await userEvent.click(within(sheet).getByRole("button", { name: "Am importat în bancă" }));
+    expect(await answer()).toContain("descărcată pe 27 oct, 09:30");
     await waitFor(() => expect(filePosts(api)).toEqual([
       ["/web/api/payment-files", { action: "payment_file_import", file_id: 9, download_id: 32 }],
     ]));

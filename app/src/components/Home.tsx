@@ -8,7 +8,7 @@ import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, phrase, weekday 
 import { FirmStatementUpload } from "./Accounts";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type MailProof, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { anafExpiringSoon, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
+import { anafExpiringSoon, FILE_LIVE_ONLY, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard, Overview } from "./Dashboard";
@@ -223,10 +223,10 @@ export type TaskOpts = { tag?: boolean };
  * its current download was imported, or that it waits to be downloaded (again, after a change). */
 function fileCard(s: State, f: PaymentFile, own?: string): ReactElement {
   const where = f.import_in ?? "aplicația băncii";
-  const [title, body, late] = f.question === "orphan" ? [`Un fișier necunoscut lângă ${f.name}`, `Verifică-l înainte să-l imporți în ${where}.`, true]
-    : f.question === "missing" ? [`${f.name} a fost importat în ${where}?`, `Fișierul nu mai este în fiscalm.${s.live ? "" : " Răspunzi în Live."}`, false]
-    : f.downloaded_at && !f.changed_since_download ? [`${f.name} a fost importat în ${where}?`, `Descărcat pe ${dmt(f.downloaded_at, s.today)}.`, false]
-    : [`${f.name}: de descărcat`, `${cap(nOf(f.payment_count, "o plată", "plăți"))}, ${lei(f.total)} ${curOf(f.currency)}. Se importă în ${where}.`, false];
+  const [title, body, late] = f.question === "orphan" ? [`Verifică fișierul „${f.name}”`, `Fișierul există pe disc, dar nu are plăți înregistrate în fiscalm. Verifică-l înainte de importul în ${where}.`, true]
+    : f.question === "missing" ? [`Lipsește fișierul „${f.name}”`, s.live ? `Verifică dacă l-ai importat în ${where}.` : FILE_LIVE_ONLY, false]
+    : f.downloaded_at && !f.changed_since_download ? [`Ai importat „${f.name}” în ${where}?`, `Descărcat pe ${dmt(f.downloaded_at, s.today)}.`, false]
+    : [f.changed_since_download ? `Descarcă din nou „${f.name}”` : `Descarcă „${f.name}”`, `${cap(nOf(f.payment_count, "o plată", "plăți"))}, ${lei(f.total)} ${curOf(f.currency)}. Importă fișierul în ${where}.`, false];
   return <Task co={own} key={`${s.co}pf${f.id}`} icon={late ? "warning-circle" : "tray-arrow-down"} title={title} body={body} late={late}>
     <L to={{ co: s.co, tab: "plati", pf: String(f.id) }} className="btn g">Vezi fișierul</L>
   </Task>;
