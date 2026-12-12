@@ -6,13 +6,16 @@ version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.
 ## 0.5.0 (2026-12-12)
 
 - The ledger stays at schema 52.
-- Acasă shows amounts due and receivable first, followed by tasks. From Toate firmele,
-  open the transactions that need an explanation for a single company.
-- Search and filters take less space on phones. Selected invoices show a total for each
-  currency. Renunță clears every selection, including invoices hidden by a search.
+- Acasă shows amounts to pay and collect before tasks. From Toate firmele, open the
+  transactions that need an explanation for each company.
+- Administrators see setup first for a new company with no activity or tasks.
+  The dashboard distinguishes missing bank balances from a confirmed zero.
+- Search, dates and filters sit together. Selected invoices show a total for each
+  currency. Closing the selection bar clears invoices hidden by search or paging too.
 - Resizing the window keeps the current search, selected invoices and keyboard focus.
-- Account setup accepts a six-digit code pasted with spaces. When adding a company,
-  fiscalm checks for an invalid or duplicate CUI before contacting ANAF.
+- Account setup shows progress through sign-in and recovery and accepts a six-digit
+  code pasted with spaces. When adding a company, fiscalm checks for an invalid or
+  duplicate CUI before contacting ANAF.
 
 ## 0.4.0 (2026-12-12)
 
