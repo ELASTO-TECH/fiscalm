@@ -1,6 +1,6 @@
 "use client";
 import { Button, Input, Label, Form, Actions, noteLeftStyle } from "./Controls";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { clearSetupContinuation } from "@/lib/setup-continuation";
 import { AuthError, postAuth } from "@/lib/api";
 import { createPasskey, passkeysSupported, rememberMethod, type CreationOptions, type PasskeyChallenge } from "@/lib/passkeys";
@@ -13,11 +13,34 @@ import { I, Loading, Summary } from "./ui";
 export type Factor = { ticket: string; secret: string; uri: string };
 const UNAVAILABLE = "Cererea nu a fost confirmată. Încearcă din nou.";
 
+function SetupSteps({ method, step }: { method: "password" | "passkey"; step: number }) {
+  const steps = method === "password" ? ["Parolă", "Cod", "Recuperare"] : ["Cheie de acces", "Recuperare"];
+  return <ol role="list" className="mb-5 flex list-none gap-2 p-0 text-[13px] leading-5 text-muted">
+    {steps.map((label, i) => <li key={label} aria-current={i === step ? "step" : undefined}
+      className={`flex min-w-0 flex-1 items-center gap-1 border-t-[3px] pt-1.5 wrap-anywhere aria-[current=step]:font-semibold aria-[current=step]:text-ink [&_svg]:size-4 ${i <= step ? "border-action" : "border-line"}`}>
+      {i < step && <I n="check" />}{label}
+    </li>)}
+  </ol>;
+}
+
+/** Some authenticators copy two groups of three digits. Pasting never submits a code. */
+export function CodeInput({ ref, value, setValue }: { ref: Ref<HTMLInputElement>; value: string; setValue: (code: string) => void }) {
+  const id = useId();
+  return <>
+    <Label htmlFor={id}>Cod din aplicația de autentificare</Label>
+    <Input ref={ref} id={id} value={value} onChange={e => setValue(e.target.value)} inputMode="numeric"
+      className="text-center! text-xl! font-medium tracking-[0.3em]" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required
+      onPaste={e => {
+        const code = e.clipboardData.getData("text").replace(/\s/g, "");
+        if (/^[0-9]{6}$/.test(code)) { e.preventDefault(); setValue(code); }
+      }} />
+  </>;
+}
 
 /** Encoded entirely in this browser. The seed is never sent to a QR service. */
-export function FactorCode({ factor, finish, onDone, onRestart, onCancel, unconfirmed }: { factor: Factor; finish: (code: string) => Promise<string[]>; onDone: () => Promise<void>; onRestart: () => void; onCancel?: () => void; unconfirmed?: string }) {
+export function FactorCode({ factor, finish, onDone, onRestart, onCancel, unconfirmed, setup }: { factor: Factor; finish: (code: string) => Promise<string[]>; onDone: () => Promise<void>; onRestart: () => void; onCancel?: () => void; unconfirmed?: string; setup?: boolean }) {
   const [code, setCode] = useState(""); const [codes, setCodes] = useState<string[] | null>(null);
-  const request = useRequest(unconfirmed); const id = useId(); const input = useRef<HTMLInputElement>(null);
+  const request = useRequest(unconfirmed); const input = useRef<HTMLInputElement>(null);
   const qr = useMemo(() => {
     const symbol = qrcodegen.QrCode.encodeText(factor.uri, qrcodegen.QrCode.Ecc.MEDIUM);
     const path: string[] = [];
@@ -25,13 +48,20 @@ export function FactorCode({ factor, finish, onDone, onRestart, onCancel, unconf
     return { size: symbol.size + 8, path: path.join("") };
   }, [factor.uri]);
   useEffect(() => { input.current?.focus(); }, []);
-  const submit = async (event: FormEvent) => { event.preventDefault(); const result = await request.run(() => finish(code)); setCode(""); if (result) setCodes(result); };
-  if (codes) return <Codes codes={codes} onDone={onDone} />;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const result = await request.run(() => finish(code));
+    setCode("");
+    if (result) setCodes(result);
+    else input.current?.focus();
+  };
+  if (codes) return <Codes codes={codes} onDone={onDone} setup={setup ? "password" : undefined} />;
   return <Form onSubmit={submit} aria-busy={request.busy}>
-    <p className={noteLeftStyle}>Scanează codul QR cu o aplicație de autentificare. Apoi confirmă cu un cod de șase cifre din aplicație.</p>
+    {setup && <SetupSteps method="password" step={1} />}
+    <p className={noteLeftStyle}>Scanează codul QR cu aplicația de autentificare. Introdu codul de șase cifre.</p>
     <svg className="mx-auto my-5 block h-auto w-[232px] max-w-full rounded-control" role="img" aria-label="Cod QR pentru aplicația de autentificare" viewBox={`0 0 ${qr.size} ${qr.size}`} shapeRendering="crispEdges"><rect width={qr.size} height={qr.size} fill="white" /><path d={qr.path} fill="black" /></svg>
     <details className="my-5 text-sm"><Summary>Introdu cheia manual</Summary><p className="mt-2 rounded-control bg-inset p-3 font-mono wrap-anywhere select-all">{factor.secret}</p></details>
-    <Label htmlFor={id}>Cod din aplicația de autentificare</Label><Input ref={input} id={id} value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
+    <CodeInput ref={input} value={code} setValue={setCode} />
     {request.feedback}<Actions><Button disabled={request.busy}>Confirmă codul</Button>
     <Button variant="secondary" type="button" disabled={request.busy} onClick={onRestart}>Reîncepe configurarea</Button>
     {onCancel && <Button variant="secondary" type="button" disabled={request.busy} onClick={onCancel}>Renunță</Button>}</Actions>
@@ -39,7 +69,9 @@ export function FactorCode({ factor, finish, onDone, onRestart, onCancel, unconf
 }
 
 // Codes are held only in component state and disappear when this flow closes.
-export function Codes({ codes, onDone }: { codes: string[]; onDone: () => Promise<void> }) {
+export function Codes({ codes, onDone, setup }: { codes: string[]; onDone: () => Promise<void>; setup?: "passkey" | "password" }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { title.current?.focus(); }, []);
   const [saved, setSaved] = useState(false), [message, setMessage] = useState(""); const request = useRequest();
   const text = codes.join("\n");
   const copy = async () => {
@@ -49,21 +81,23 @@ export function Codes({ codes, onDone }: { codes: string[]; onDone: () => Promis
   const download = () => {
     const url = URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain;charset=utf-8" }));
     const a = document.createElement("a"); a.href = url; a.download = "fiscalm-coduri-recuperare.txt"; a.click(); URL.revokeObjectURL(url);
-    setMessage("Fișierul cu coduri a fost pregătit pentru salvare.");
+    setMessage("Fișierul cu coduri este pregătit.");
   };
-  return <div><h2 className="mt-6 mb-2">Coduri de recuperare</h2>
-    <p className={noteLeftStyle}>Codurile se afișează o singură dată și fiecare funcționează o singură dată. Păstrează-le separat de parolă și de dispozitiv.</p>
-    <ul className="mx-0 my-5 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] gap-3 rounded-control bg-inset p-4 text-sm">{codes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
-    <Actions><Button variant="secondary" onClick={copy}>Copiază codurile</Button><Button variant="secondary" onClick={download}>Salvează fișierul</Button></Actions>
-    <p role="status">{message}</p><Label><Input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} />Codurile au fost salvate într-un loc sigur.</Label>
+  return <div>
+    {setup && <SetupSteps method={setup} step={setup === "passkey" ? 1 : 2} />}
+    <h2 tabIndex={-1} ref={title} className="mt-6 mb-2 outline-none">Coduri de recuperare</h2>
+    <p className={noteLeftStyle}>Salvează codurile acum, separat de parolă și de dispozitiv. Nu le vei mai vedea. Fiecare cod funcționează o singură dată.</p>
+    <ul className="mx-0 my-4 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,20ch),1fr))] gap-2 rounded-field bg-inset p-3 text-center font-mono text-[13px] wrap-anywhere">{codes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
+    <Actions><Button variant="secondary" onClick={copy}><I n="copy" />Copiază codurile</Button><Button variant="secondary" onClick={download}><I n="download-simple" />Descarcă fișierul</Button></Actions>
+    <p role="status">{message}</p><Label><Input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} />Am salvat codurile într-un loc sigur.</Label>
     {request.feedback}<Actions><Button disabled={!saved || request.busy} onClick={() => request.run(onDone)}>Continuă</Button></Actions>
   </div>;
 }
 
-export function PasskeyEnrollment({ begin, finish, onDone, onCancel, cancelLabel = "Renunță" }: {
+export function PasskeyEnrollment({ begin, finish, onDone, onCancel, cancelLabel = "Renunță", setup }: {
   begin: (name: string, signal: AbortSignal) => Promise<PasskeyChallenge<CreationOptions>>;
   finish: (ticket: string, proof: Record<string, string>, signal: AbortSignal) => Promise<string[]>;
-  onDone: () => Promise<void>; onCancel?: () => void; cancelLabel?: string;
+  onDone: () => Promise<void>; onCancel?: () => void; cancelLabel?: string; setup?: boolean;
 }) {
   const [name, setName] = usePasskeyName(), [attempted, setAttempted] = useState(false), [codes, setCodes] = useState<string[] | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -84,14 +118,15 @@ export function PasskeyEnrollment({ begin, finish, onDone, onCancel, cancelLabel
       setCodes(codes);
     });
   };
-  if (codes) return <Codes codes={codes} onDone={onDone} />;
+  if (codes) return <Codes codes={codes} onDone={onDone} setup={setup ? "passkey" : undefined} />;
   return <Form onSubmit={submit} aria-busy={request.busy}>
+    {setup && <SetupSteps method="passkey" step={0} />}
     <Label htmlFor={id}>Numele cheii de acces</Label><Input id={id} value={name} onChange={e => setName(e.target.value)} maxLength={80} autoComplete="off" required />
-    {request.feedback}<Actions><Button disabled={request.busy}><I n="fingerprint" /><span>{attempted ? "Reîncepe configurarea" : "Configurează cheia de acces"}</span></Button>
+    {request.feedback}<Actions><Button disabled={request.busy}><I n="fingerprint" /><span>{attempted ? "Reîncepe configurarea" : "Creează cheia de acces"}</span></Button>
       {onCancel && <Button type="button" variant="secondary" disabled={request.busy} onClick={onCancel}>{cancelLabel}</Button>}</Actions>
     {/* A full navigation discards the setup flow and rechecks the actual cookie. */}
     {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-    {unconfirmed && <p className={noteLeftStyle}>Configurarea anterioară poate fi deja salvată. Verifică rezultatul în Cont, după ce te conectezi. Dacă nu ai salvat noile coduri, generează altele. <a href="/?tab=setari&amp;sec=cont">Verifică accesul la cont</a></p>}
+    {unconfirmed && <p className={noteLeftStyle}>E posibil ca cheia să fie deja salvată. Verifică în Cont după ce te conectezi. Dacă nu ai salvat noile coduri, generează altele. <a href="/?tab=setari&amp;sec=cont">Verifică accesul la cont</a></p>}
   </Form>;
 }
 
@@ -134,15 +169,16 @@ export function SetupAccount({ link, onDone, passkeysAvailable = false }: { link
     const result = await request.run(() => postAuth<Factor>("setup/begin", { link, password }));
     setConfirm(""); if (result) { setPassword(""); setFactor(result); }
   };
-  if (factor) return <FactorCode factor={factor} onDone={async () => { rememberMethod("password"); await onDone(); }} onRestart={() => setFactor(null)} finish={async code => (await postAuth<{ codes: string[] }>("setup/finish", { link, ticket: factor.ticket, code })).codes} />;
+  if (factor) return <FactorCode setup factor={factor} onDone={async () => { rememberMethod("password"); await onDone(); }} onRestart={() => setFactor(null)} finish={async code => (await postAuth<{ codes: string[] }>("setup/finish", { link, ticket: factor.ticket, code })).codes} />;
   if (!user) return error ? <><p role="alert">{error}</p>{request.feedback}{error === UNAVAILABLE && <Actions><Button disabled={request.busy} onClick={() => { setError(""); setRead(n => n + 1); }}>Reîncearcă</Button></Actions>}</> : <Loading />;
-  const account = <p className={noteLeftStyle}>Cont: <b>{user.username}</b>.</p>;
-  if (key) return <>{account}<PasskeyEnrollment onDone={async () => { rememberMethod("passkey"); await onDone(); }} onCancel={() => setKey(false)} cancelLabel="Folosește parola și codul"
+  const account = <p className="flex items-center gap-2 text-muted wrap-anywhere [&_svg]:size-4"><I n="user" />{user.username}</p>;
+  if (key) return <>{account}<PasskeyEnrollment setup onDone={async () => { rememberMethod("passkey"); await onDone(); }} onCancel={() => setKey(false)} cancelLabel="Folosește parola și codul"
     begin={(name, signal) => postAuth("setup/passkey/options", { link, name }, signal)}
     finish={async (ticket, proof, signal) => (await postAuth<{ codes: string[] }>("setup/passkey/finish", { link, ticket, ...proof }, signal)).codes} /></>;
-  return <><Form onSubmit={begin} aria-busy={request.busy}>
-    {account}<NewPassword password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
-    {error && <p role="alert">{error}</p>}{request.feedback}<Actions><Button disabled={request.busy}>Configurează autentificarea</Button>
+  return <>{account}<Form onSubmit={begin} aria-busy={request.busy}>
+    <SetupSteps method="password" step={0} />
+    <NewPassword password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
+    {error && <p role="alert">{error}</p>}{request.feedback}<Actions><Button disabled={request.busy}>Continuă</Button>
   {keys && <Button type="button" variant="secondary" disabled={request.busy} onClick={() => { setPassword(""); setConfirm(""); setError(""); request.clear(); setKey(true); }}><I n="fingerprint" /><span>Folosește o cheie de acces</span></Button>}</Actions></Form></>;
 }
 

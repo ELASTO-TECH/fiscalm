@@ -65,7 +65,7 @@ describe("desktop", () => {
   it("keeps account access available before the first firm on desktop", async () => {
     const setup = { setup: "needs_company", companies: [], live: false, can_manage_companies: true };
     renderApp({ state: () => json(setup), all: () => json(setup), companies: () => json({ companies: [], palettes: [], limits: { key_pattern: "", reserved_keys: [], name_max: 100 } }) });
-    await screen.findByRole("heading", { name: "Prima firmă", level: 1 });
+    await screen.findByRole("heading", { name: "Adaugă o firmă", level: 1 });
     act(() => {
       at(screen.getByRole("link", { name: "Cont" }).getAttribute("href")!);
       window.dispatchEvent(new PopStateEvent("popstate"));

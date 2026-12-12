@@ -894,7 +894,7 @@ def company_action(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
             result = cc.add_account(L=L, **args)
         else:
             result = (
-                cc.lookup(args["cui"], date.today())
+                cc.lookup(cc.new_cui(args["cui"], companies.all(L)), date.today())
                 if ctx.action == "company-lookup"
                 else cc.change(L=L, **args, today=date.today())
             )
@@ -1358,7 +1358,7 @@ ACTIONS = {
     'integration-enable': Action(integration, 'id on', role='manage_integrations', firm=False, description='id, on ("1" or "0")', public_description='App authentication required; bearer requests return 403 app_required.'),
     'integration-default': Action(integration, 'id', role='manage_integrations', firm=False, description='id', public_description='App authentication required; bearer requests return 403 app_required.'),
     'integration-remove': Action(integration, 'id', role='manage_integrations', firm=False, description='id', public_description='App authentication required; bearer requests return 403 app_required.'),
-    'company-lookup': Action(company_action, 'cui', role='manage_firms', firm=False, public=False, strings=True, description='{ "cui": "12345674" }. Refused with done.retry=true when ANAF gave no usable answer (ask again later), without it when ANAF does not know the CUI.'),
+    'company-lookup': Action(company_action, 'cui', role='manage_firms', firm=False, public=False, strings=True, description='{ "cui": "12345674" }. Invalid or already registered CUIs are refused before contacting ANAF. Only an unusable ANAF response sets done.retry=true. An unknown CUI is not retryable.'),
     'company-add': Action(company_action, 'cui name palette', role='manage_firms', firm=False, public=False, strings=True, description='{ "cui": "12345674", "name": "Exemplu", "palette": "blue" } (name, palette optional). Looks the CUI up again; refused with done.retry=true when ANAF gave no usable answer.'),
     'company-update': Action(company_action, 'key name palette', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "name": "Alt nume", "palette": "rose" } (at least one display field)'),
     'company-bank': Action(company_action, 'key iban', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "iban": "<RON IBAN>" } (both required)'),

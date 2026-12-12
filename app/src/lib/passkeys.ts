@@ -57,14 +57,14 @@ export async function assertPasskey(options: AssertionOptions, signal: AbortSign
 /** A coarse browser-device nickname, never an authenticator identity or OS hostname. */
 export function suggestedPasskeyName(client: Pick<Navigator, "userAgent" | "maxTouchPoints">): string {
   const ua = client.userAgent;
-  let device = "Dispozitiv";
+  let device = "Cheie de acces";
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && client.maxTouchPoints > 1)) device = "iPad";
   else if (/iPhone/.test(ua)) device = "iPhone";
   else if (/Android/.test(ua)) device = "Android";
   else if (/Windows/.test(ua)) device = "Windows";
   else if (/Macintosh|Mac OS X/.test(ua)) device = "Mac";
   else if (/Linux/.test(ua)) device = "Linux";
-  return `${device} Passkey`;
+  return device;
 }
 
 /** The last sign-in method on this device: not a secret, only which form comes first. */

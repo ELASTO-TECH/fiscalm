@@ -128,7 +128,7 @@ function PasskeyEditor({ item, busy, save, cancel }: { item: AccountPasskey | "n
   useEffect(() => { input.current?.focus(); }, []);
   return <Form aria-busy={busy} onSubmit={e => { e.preventDefault(); void save(name); }}>
     <Label htmlFor={id}>Numele cheii de acces</Label><Input ref={input} id={id} value={name} onChange={e => setName(e.target.value)} maxLength={80} autoComplete="off" required />
-    <Actions><Button disabled={busy}>{item === "new" && <I n="fingerprint" />}<span>{item === "new" ? "Configurează cheia de acces" : "Salvează numele"}</span></Button>
+    <Actions><Button disabled={busy}>{item === "new" && <I n="fingerprint" />}<span>{item === "new" ? "Creează cheia de acces" : "Salvează numele"}</span></Button>
       <Button variant="secondary" type="button" disabled={busy} onClick={cancel}>Renunță</Button></Actions>
   </Form>;
 }

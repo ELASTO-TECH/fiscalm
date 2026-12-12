@@ -146,13 +146,21 @@ def test_add_asks_anaf_again_and_refuses_an_inactive_or_unconfirmed_firm(config,
 
     monkeypatch.setattr(cc, "lookup", lookup)
     old = entries()
-    assert actions.act("company-lookup", "", {"cui": "12345674"})["ok"]
+    assert actions.act("company-lookup", "", {"cui": "RO 1234 5674"})["ok"]
     result = actions.act("company-add", "", {"cui": "12345674"})  # the preview said active; ANAF now says inactive
     assert not result["ok"] and "inactivă" in result["message"] and calls == ["12345674", "12345674"]
     monkeypatch.setattr(cc, "lookup", lambda cui, today: (_ for _ in ()).throw(cc.AnafSilent(cc.SILENT)))
     silent = actions.act("company-add", "", {"cui": "12345674"})
     assert (silent["ok"], silent["message"], silent["done"]) == (False, cc.SILENT, {"retry": True})
     assert entries() == old
+
+
+@pytest.mark.parametrize("cui", ["RO 1234 5670", "11111111"])
+def test_preview_rejects_the_same_invalid_or_existing_firm_as_add(config, cui, monkeypatch):
+    monkeypatch.setattr(cc, "lookup", lambda *_: pytest.fail("No registry lookup for a known refusal"))
+    preview, add = (actions.act(action, "", {"cui": cui}) for action in ("company-lookup", "company-add"))
+    assert not preview["ok"] and not add["ok"]
+    assert preview["message"] == add["message"] != cc.BAD
 
 
 def test_duplicate_cui_and_key_collisions(config):
