@@ -615,6 +615,20 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(screen.queryAllByRole("checkbox")).toEqual([]);
   });
 
+  it("reveals the search field when tabbing back from the selection bar in a short window", async () => {
+    await choose();
+    await userEvent.click(box("Telecom Rapid SRL"));
+    const bar = screen.getByRole("region", { name: "Facturi alese" }), search = screen.getByRole("searchbox", { name: "Caută firmă sau număr" });
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(8, 120, 624, 124));
+    vi.spyOn(search, "getBoundingClientRect").mockReturnValue(new DOMRect(28, 98, 584, 44));
+    const scroll = vi.fn();
+    vi.stubGlobal("scrollBy", scroll);
+    within(bar).getByRole("button", { name: "Renunță" }).focus();
+    await userEvent.tab({ shift: true });
+    expect(search).toHaveFocus();
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 30)); // 22px covered, plus the 8px gap
+  });
+
   it("keeps scrolling totals reachable when a refresh changes the amounts on the same invoices", async () => {
     const s = fixture(), invoice = s.invoices.find((r) => r.id === "102")!;
     invoice.left = "20.00";

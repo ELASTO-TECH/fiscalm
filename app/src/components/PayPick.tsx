@@ -73,6 +73,25 @@ export function PickRow({ r, sel, whole = false, children }: { r: Invoice; sel: 
 export const barStyle = "[&_:focus-visible]:outline-canvas! fixed inset-x-2 bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+12px)] z-[6] flex flex-wrap items-center gap-x-2 rounded-panel bg-ink px-2 pb-2 text-canvas shadow-pop sm:flex-nowrap sm:py-2 min-[1100px]:bottom-6 min-[1100px]:left-[calc(var(--sp,0px)+24px)] min-[1100px]:right-6 min-[1100px]:mx-auto min-[1100px]:max-w-[720px]";
 const barButton = `${buttonStyle} min-w-0 flex-auto! border-transparent px-2! sm:px-4!`;
 
+/** Tabbing back to search or the filters can leave half the control behind the bar, or above the window.
+ * Check after the browser scrolls on focus. Leave the bar itself and any open sheet alone. */
+function keepFocusClear(bar: HTMLElement) {
+  const page = bar.closest("main");
+  let frame = 0;
+  const reveal = () => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || !page?.contains(field) || bar.contains(field)) return;
+    if (field.tabIndex < 0 || !field.matches(":focus-visible")) return;
+    const rect = field.getBoundingClientRect(), edge = bar.getBoundingClientRect().top - 8;
+    if (!rect.height) return;
+    if (rect.top < 8) window.scrollBy(0, rect.top - 8);
+    else if (rect.bottom > edge) window.scrollBy(0, rect.bottom - edge);
+  };
+  const focus = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(reveal); };
+  page?.addEventListener("focusin", focus);
+  return () => { page?.removeEventListener("focusin", focus); cancelAnimationFrame(frame); };
+}
+
 /** The bar over the list while something is chosen: how many and how much, Marchează ca plătită (the
  * "Cum ai plătit?" sheet, when the engine lets each of them be marked) and Pune în fișier (the file chooser, for the
  * invoices the engine lets in a file; it names the others' reasons when it answers). */
@@ -101,10 +120,11 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
       else totals.removeAttribute("tabindex");
     };
     measure();
+    const stop = keepFocusClear(el);
     const watch = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     watch?.observe(el);
     watch?.observe(totals);
-    return () => { watch?.disconnect(); panel.style.removeProperty("--pick-gap"); };
+    return () => { stop(); watch?.disconnect(); panel.style.removeProperty("--pick-gap"); };
   }, [table, list.length, totalText]);
   const onCancel = () => {
     // The search or page may hide every checked box.
