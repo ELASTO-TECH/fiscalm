@@ -16,7 +16,7 @@ import { bankTasks } from "./BankConnect";
 import { PageNav, usePage } from "./Paging";
 import { FirmMark, markOf } from "./CompanyLogo";
 import { pal } from "@/lib/palette";
-import { SetupCard } from "./SetupCard";
+import { AccountingLinks, SetupCard } from "./SetupCard";
 import { Act, I, L, Task, Title, Summary } from "./ui";
 
 /** A month's pack that can be downloaded now: ready (prepared on the tap) or prepared and not yet marked sent. */
@@ -399,11 +399,11 @@ const quickActionStyle = `${buttonStyle} ${buttonTone.secondary} min-w-0 max-w-f
 // The upload input is hidden. An odd last action takes the whole row on phones.
 const quickActionsStyle = "grid grid-cols-2 gap-2 min-[900px]:flex min-[900px]:flex-wrap [&>:nth-child(odd_of_:not(input)):last-child]:col-span-2";
 
-function QuickActions() {
+function QuickActions({ starting }: { starting: boolean }) {
   const { view, route } = useApp();
   const allowed = useCan("member");
   if (!allowed) return null;
-  if (!isAll(view)) return <CompanyActions />;
+  if (!isAll(view)) return <CompanyActions starting={starting} />;
   return (
     <nav aria-label="Alege firma" className={quickActionsStyle}>
       {view.companies.map((c) => <L key={c.key} className={quickActionStyle} to={{ co: c.key, tab: "home", per: route.per }}>
@@ -414,14 +414,14 @@ function QuickActions() {
   );
 }
 
-function CompanyActions() {
+function CompanyActions({ starting }: { starting: boolean }) {
   const s = useCompany();
   const rp = packToSend(s);
   return (
     <div className={quickActionsStyle}>
       <NewInvoice className={quickActionStyle}><I n="plus" />Factură nouă</NewInvoice>
       <UploadTile />
-      <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><I n="list-checks" />Pregătește plățile</L>
+      {!starting && <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><I n="list-checks" />Pregătește plățile</L>}
       {rp ? <PackDownload month={rp.month} className={quickActionStyle}><I n="paper-plane-tilt" />Dosar pentru contabil</PackDownload> : null}
     </div>
   );
@@ -504,11 +504,19 @@ function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urg
 }
 
 export function Home() {
-  const { view } = useApp();
+  const { view, route } = useApp();
   const { total, brief, urgent } = homeTasks(view);
   const admin = useCan("manage_firms");
   const setup = admin && view.co !== "ALL" && "setup" in view && !view.setup?.hidden ? view.setup : null;
-  const short = setup ? !total : total > 0 && brief.length < 3;
+  const starting = setup?.empty && !total && !route.per;
+  const steps = setup ? <SetupCard card={setup} co={view.co} /> : null;
+  const financials = <>
+    <Overview short={setup && !starting ? !total : total > 0 && brief.length < 3}>
+      <Attention brief={brief} all={total} urgent={urgent} />
+      {!starting && steps}
+    </Overview>
+    <Dashboard />
+  </>;
   return (
     <div className="home pb-4">
       <div className="hdr mb-3 flex flex-col gap-2 min-[900px]:gap-3 min-[900px]:mb-4 min-[900px]:flex-row min-[900px]:flex-wrap min-[900px]:items-center min-[900px]:justify-between min-[1100px]:mb-6">
@@ -516,13 +524,15 @@ export function Home() {
           <Title className="mb-0!">Acasă</Title>
           <p className={`${leadStyle} mb-0!`}>{weekday(view.today)}</p>
         </div>
-        <QuickActions />
+        <QuickActions starting={!!starting} />
       </div>
-      <Overview short={short}>
-        <Attention brief={brief} all={total} urgent={urgent} />
-        {setup ? <SetupCard card={setup} co={view.co} /> : null}
-      </Overview>
-      <Dashboard />
+      {starting ? <>
+        <div className="grid gap-3 md:grid-cols-2 md:gap-4">{steps}<AccountingLinks /></div>
+        <details key={view.co} className="mt-3 md:mt-4">
+          <Summary className="mb-2">Situația financiară</Summary>
+          {financials}
+        </details>
+      </> : financials}
     </div>
   );
 }

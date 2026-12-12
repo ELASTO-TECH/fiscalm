@@ -33,7 +33,7 @@ describe("Firme", () => {
     expect(p.getByText("Atelier Nord SRL, CUI 11111110")).toBeInTheDocument();
     expect(p.queryByRole("button", { name: "Adaugă o firmă" })).toBeNull();
     expect(p.queryByRole("button", { name: "Modifică STUDIO9" })).toBeNull();
-    expect(p.getByText("Doar administratorul instalării adaugă și modifică firmele.")).toBeInTheDocument();
+    expect(p.getByText("Doar administratorii pot adăuga sau modifica firme.")).toBeInTheDocument();
   });
 
   it("adds a company after showing what ANAF says, with a name and the colour picked", async () => {

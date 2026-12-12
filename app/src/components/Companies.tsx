@@ -58,7 +58,7 @@ export function Firme() {
   // The session capability and current metadata must both allow company changes.
   const { view } = useApp();
   const manage = useCan("manage_firms") && view.can_manage_companies === true;
-  // A link to a firm's banks (#conn-CO) or earlier invoices (#hist-CO), from Acasă's Configurează card, opens only that part.
+  // A link to a firm's banks (#conn-CO) or earlier invoices (#hist-CO), from Acasă's setup links, opens only that part.
   const hash = useHash(); // going to Firme without it shows the whole list again
   const only = manage ? (["conn", "hist"] as const).find((p) => hash === `#${p}-${view.co}`) : undefined;
   const [editing, setEditing] = useState("");
@@ -125,9 +125,9 @@ export function Firme() {
         </Panel>
       </section>
       {manage && mine && setup?.hidden ? <Actions>
-        <Act action="setup-card-show" body={{}} label={`Arată cardul Configurează pentru ${mine.name}`} cls="btn g" />
+        <Act action="setup-card-show" body={{}} label={`Arată pe Acasă pașii de configurare pentru ${mine.name}`} cls="btn g" />
       </Actions> : null}
-      {!manage ? <p className={noteLeftStyle}>Doar administratorul instalării adaugă și modifică firmele.</p> : null}
+      {!manage ? <p className={noteLeftStyle}>Doar administratorii pot adăuga sau modifica firme.</p> : null}
     </div>
   );
 }
