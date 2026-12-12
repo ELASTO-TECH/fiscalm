@@ -59,6 +59,7 @@ const choice = `${rowStyle} w-full cursor-pointer rounded-field border-0 bg-tran
 
 export function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useDocumentUpload>> }) {
   const { view } = useApp();
+  const links = useCan("manage_tokens");
   const [picked, setPicked] = useState("");
   const all = isAll(view);
   const firm = view.companies.find(c => c.key === (all ? picked : view.co));
@@ -90,7 +91,7 @@ export function NewChoices({ close, upload }: { close: () => void; upload: NonNu
         {link({ new: "1" }, "invoice", "Factură nouă")}
         {co ? <StornoPick key={co} co={co} today={view.today} onGo={close} />
           : <button type="button" className={choice} disabled><I n="arrow-counter-clockwise" />Factură de stornare</button>}
-        {link({ tab: "setari", sec: "acces" }, "link-simple", "Linkuri pentru bonuri (Bondrop)", "h-links")}
+        {links && link({ tab: "setari", sec: "acces" }, "link-simple", "Linkuri pentru bonuri (Bondrop)", "h-links")}
       </div>
       <div className={`${surfaceStyle} divide-y divide-line`}>
         {link({ p: NEW_PARTNER }, "user", "Partener nou")}

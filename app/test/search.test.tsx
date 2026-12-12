@@ -112,7 +112,7 @@ describe("Search account capabilities", () => {
     const dialog = within(screen.getByRole("dialog", { name: "Caută" }));
     const titles = dialog.getAllByRole("option").map(el => el.textContent);
     for (const name of ["Firme", "Integrări", "Utilizatori"]) expect(titles.includes(name + "Setări")).toBe(role === "admin");
-    expect(titles.includes("BondropSetări")).toBe(role !== "readonly");
+    expect(titles.includes("BondropSetări")).toBe(role === "admin");
     expect(dialog.getByRole("option", { name: "Cont, Setări" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=cont");
     expect(dialog.getByRole("option", { name: "Linkuri și chei API, Setări" })).toBeVisible();
   });

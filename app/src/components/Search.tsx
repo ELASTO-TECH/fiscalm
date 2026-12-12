@@ -24,7 +24,7 @@ const SECTIONS: [string, Partial<Route>, string, (keyof Capabilities)?, string?]
   ["Fișiere de plăți", { tab: "plati" }, ""], ["Tranzacții", { tab: "tranzactii" }, ""], ["Parteneri", { tab: "parteneri" }, ""],
   ["Produse", { tab: "produse" }, "", "read", "servicii catalog"], ["Rapoarte", { tab: "rapoarte" }, "", "read", "dosar lunar"], ["Automatizări", { tab: "automatizari" }, "", "read", "reguli"], ["Setări", { tab: "setari" }, ""],
   ["Firme", { tab: "setari", sec: "firme" }, "Setări", "manage_firms"], ["Integrări", { tab: "setari", sec: "integrari" }, "Setări", "manage_integrations"],
-  ["Linkuri și chei API", { tab: "setari", sec: "acces" }, "Setări", "own_tokens"], ["Bondrop", { tab: "setari", sec: "acces" }, "Setări", "member"],
+  ["Linkuri și chei API", { tab: "setari", sec: "acces" }, "Setări", "own_tokens"], ["Bondrop", { tab: "setari", sec: "acces" }, "Setări", "manage_tokens", "link bonuri"],
   ["Serii de facturi", { tab: "setari", sec: "facturare" }, "Setări", "read", "facturare serie număr"],
   ["Contabil", { tab: "setari", sec: "contabil" }, "Setări"],
   ["Live sau Sandbox", { tab: "setari", sec: "mod" }, "Setări", "manage_firms", "mod"],

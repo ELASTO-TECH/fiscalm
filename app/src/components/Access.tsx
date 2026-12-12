@@ -52,21 +52,13 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
   const send = useSend(reload);
   const opener = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
-  const [made, setMade] = useState("");
-  // Focus goes back to the section's "new" button after cancelling, after "Gata" and after a revoke.
+  const [made, setMade] = useState<{ value: string; target: string } | null>(null);
   const back = () => setTimeout(() => opener.current?.focus());
-  const [label, setLabel] = useState("");
-  const [days, setDays] = useState("30");
-  const [allFirms, setAllFirms] = useState(false);
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy || !label.trim()) return;
-    const r = await send("upload-link-create", { label: label.trim(), expires_in_days: Number(days), ...(allFirms ? { all_firms: true } : {}) });
+  const create = async (label: string, days: number, all: boolean) => {
+    const r = await send("upload-link-create", { label, expires_in_days: days, ...(all ? { all_firms: true } : {}) });
     if (r?.ok && r.done?.path) {
       setAdding(false);
-      // The engine's public address for receipt links when the install has one; else the address the app is open on
-      setMade(r.done.url ?? `${window.location.origin}${r.done.path}`);
-      setLabel("");
+      setMade({ value: r.done.url ?? `${window.location.origin}${r.done.path}`, target: all ? "toate firmele" : company });
     }
   };
   const now = new Date().toISOString();
@@ -75,36 +67,14 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
     <section aria-labelledby="h-links">
       <div className={sectionHeadingStyle}>
         <h2 id="h-links">Bondrop</h2>
-        {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => setAdding(true)}>Link nou</Button> : null}
+        {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => setAdding(true)}>Creează un link</Button> : null}
       </div>
-      <p className={noteLeftStyle}>Cine are linkul poate trimite documente pentru {company}, fără să vadă contabilitatea.</p>
-      {adding ? (
-        <Form className={`${surfaceStyle} mb-3 p-5 sm:p-6`} onSubmit={create} aria-label="Link nou">
-          <Label htmlFor="link-label">Nume</Label>
-          <Input id="link-label" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} autoComplete="off" autoFocus
-            placeholder="De exemplu: telefonul de serviciu" aria-describedby="link-label-hint" />
-          <p id="link-label-hint" className={noteLeftStyle}>Numele apare pe pagina Bondrop.</p>
-          <Label htmlFor="link-firms">Firmă</Label>
-          <Select id="link-firms" value={allFirms ? "all" : "one"} onChange={(e) => setAllFirms(e.target.value === "all")}>
-            <option value="one">{company}</option><option value="all">Toate firmele</option>
-          </Select>
-          <Label htmlFor="link-days">Valabil</Label>
-          <Select id="link-days" value={days} onChange={(e) => setDays(e.target.value)}>
-            {DAYS.map(([d, text]) => <option key={d} value={d}>{text}</option>)}
-          </Select>
-          <Actions>
-            <Button type="submit" disabled={busy || !label.trim()}>Creează linkul</Button>
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => {
-              setAdding(false);
-              back();
-            }}>Renunță</Button>
-          </Actions>
-        </Form>
-      ) : null}
-      {made ? <Secret value={made} what="linkul" onDone={() => {
-        setMade("");
-        back();
-      }} /> : null}
+      <p className={noteLeftStyle}>Prin link poți primi bonuri și facturi. Persoana care le încarcă nu vede datele din contabilitate.</p>
+      {adding && <LinkForm company={company} busy={busy} create={create} cancel={() => { setAdding(false); back(); }} />}
+      {made && <>
+        <p className={noteLeftStyle}>Link pentru {made.target}</p>
+        <Secret value={made.value} what="linkul" onDone={() => { setMade(null); back(); }} />
+      </>}
       <Panel padded={false}>
         {links === null ? (failed ? null : <Loading rows={1} />) : sorted.length ? sorted.map((l) => {
           const st = state(l, now);
@@ -119,7 +89,7 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
               {st.order === 0 ? (
                 <Button type="button" variant="secondary" disabled={busy} aria-label={`Revocă linkul ${l.label}`}
                   onClick={async () => {
-                    await send("upload-link-revoke", { id: l.id }, { text: `Revoci linkul „${l.label}”? Nu se mai pot trimite bonuri prin el.`, yes: "Revocă linkul", danger: true });
+                    await send("upload-link-revoke", { id: l.id }, { text: `Revoci linkul „${l.label}”? Nu se mai pot încărca documente prin el.`, yes: "Revocă linkul", danger: true });
                     back();
                   }}>
                   Revocă
@@ -130,6 +100,41 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
         }) : <Empty />}
       </Panel>
     </section>
+  );
+}
+
+function LinkForm({ company, busy, create, cancel }: {
+  company: string; busy: boolean; create: (label: string, days: number, all: boolean) => Promise<void>; cancel: () => void;
+}) {
+  const [label, setLabel] = useState("");
+  const [days, setDays] = useState("30");
+  const [allFirms, setAllFirms] = useState(false);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!busy && label.trim()) void create(label.trim(), Number(days), allFirms);
+  };
+  return (
+    <Form className={`${surfaceStyle} mb-3 p-5 sm:p-6`} onSubmit={submit} aria-busy={busy} aria-label="Creează un link">
+      <Label htmlFor="link-label">Nume</Label>
+      <Input id="link-label" disabled={busy} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} autoComplete="off" autoFocus
+        placeholder="De exemplu: telefonul de serviciu" aria-describedby="link-label-hint" />
+      <p id="link-label-hint" className={noteLeftStyle}>Numele apare pe pagina Bondrop.</p>
+      <Label htmlFor="link-firms">Firmă</Label>
+      <Select id="link-firms" disabled={busy} aria-describedby="link-target" value={allFirms ? "all" : "one"} onChange={(e) => setAllFirms(e.target.value === "all")}>
+        <option value="one">{company}</option><option value="all">Toate firmele</option>
+      </Select>
+      <p id="link-target" className={noteLeftStyle}>{allFirms
+        ? "Linkul acceptă documente pentru toate firmele. Dacă firma nu e clară, o alegi din Sarcini."
+        : `Documentele ajung la ${company}.`}</p>
+      <Label htmlFor="link-days">Valabilitate</Label>
+      <Select id="link-days" disabled={busy} value={days} onChange={(e) => setDays(e.target.value)}>
+        {DAYS.map(([d, text]) => <option key={d} value={d}>{text}</option>)}
+      </Select>
+      <Actions>
+        <Button type="submit" disabled={busy || !label.trim()}>Creează linkul</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>Renunță</Button>
+      </Actions>
+    </Form>
   );
 }
 
@@ -181,7 +186,7 @@ function TokenList() {
   const opener = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
   const [made, setMade] = useState("");
-  // Focus goes back to the section's "new" button after cancelling, after "Gata" and after a revoke.
+  // Focus goes back to the section's "new" button after cancelling, after closing the one-time value and after a revoke.
   const back = () => setTimeout(() => opener.current?.focus());
   const create = async (name: string, scope: "read" | "write") => {
     const r = await send("token-create", { name, scope });
@@ -192,9 +197,9 @@ function TokenList() {
     <section aria-labelledby="h-tokens">
       <div className={sectionHeadingStyle}>
         <h2 id="h-tokens">Chei API</h2>
-        {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => { clearError(); setAdding(true); }}>Cheie nouă</Button> : null}
+        {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => { clearError(); setAdding(true); }}>Creează o cheie</Button> : null}
       </div>
-      <p className={noteLeftStyle}>O cheie are cel mult drepturile contului care o creează, la toate firmele.</p>
+      <p className={noteLeftStyle}>Cheia dă acces la toate firmele, în limita drepturilor contului.</p>
       {failed && <div className={bannerStyle} role="alert"><p>Cheile API nu au putut fi actualizate.</p><Button variant="secondary" onClick={reload}>Reîncearcă</Button></div>}
       {error && <p className={`${noteLeftStyle} text-danger`} role="alert">{error}</p>}
       {adding && <TokenForm busy={busy} canWrite={canWrite} create={create} cancel={() => { setAdding(false); clearError(); back(); }} />}
@@ -239,11 +244,11 @@ function TokenRows({ tokens, failed, today, busy, revoke }: { tokens: ApiToken[]
 function TokenForm({ busy, canWrite, create, cancel }: { busy: boolean; canWrite: boolean; create: (name: string, scope: "read" | "write") => Promise<void>; cancel: () => void }) {
   const [name, setName] = useState(""), [scope, setScope] = useState<"read" | "write">("read");
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && name.trim()) void create(name.trim(), canWrite ? scope : "read"); };
-  return <Form className={`${surfaceStyle} mb-3 p-5 sm:p-6`} onSubmit={submit} aria-label="Cheie nouă">
+  return <Form className={`${surfaceStyle} mb-3 p-5 sm:p-6`} onSubmit={submit} aria-label="Creează o cheie" aria-busy={busy}>
           <Label htmlFor="token-name">Nume</Label>
-          <Input id="token-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoComplete="off" autoFocus
+          <Input id="token-name" disabled={busy} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoComplete="off" autoFocus
             placeholder="De exemplu: asistentul AI" />
-          <fieldset className="m-0 mt-4 min-w-0 border-0 p-0 [&>label]:mt-2">
+          <fieldset disabled={busy} className="m-0 mt-4 min-w-0 border-0 p-0 [&>label]:mt-2">
             <legend className={legendStyle}>Drepturi</legend>
             <Label><Input type="radio" name="scope" checked={!canWrite || scope === "read"} onChange={() => setScope("read")} /> Doar citire</Label>
             {canWrite && <Label><Input type="radio" name="scope" checked={scope === "write"} onChange={() => setScope("write")} /> Citire și acțiuni</Label>}

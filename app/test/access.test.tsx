@@ -59,10 +59,19 @@ describe("Linkuri și chei API", () => {
     at("?co=NORD&tab=setari&sec=acces");
     const { p } = await page({ uploadLinks: () => json([]) });
     const links = within(await p.findByRole("region", { name: "Bondrop" }));
-    expect(links.getByText("Cine are linkul poate trimite documente pentru NORD, fără să vadă contabilitatea.")).toBeInTheDocument();
+    expect(links.getByText(/nu vede datele din contabilitate/)).toBeInTheDocument();
     expect(await links.findByText("Niciun element")).toBeInTheDocument();
-    await userEvent.click(links.getByRole("button", { name: "Link nou" }));
+    await userEvent.click(links.getByRole("button", { name: "Creează un link" }));
     expect(links.getByLabelText("Nume")).toHaveAccessibleDescription("Numele apare pe pagina Bondrop.");
+    await userEvent.type(links.getByLabelText("Nume"), "Telefon");
+    await choose(links.getByLabelText("Firmă"), "all");
+    expect(links.getByLabelText("Firmă")).toHaveAccessibleDescription(/pentru toate firmele/);
+    await choose(links.getByLabelText("Valabilitate"), "90");
+    await userEvent.click(links.getByRole("button", { name: "Renunță" }));
+    await userEvent.click(links.getByRole("button", { name: "Creează un link" }));
+    expect(links.getByLabelText("Nume")).toHaveValue("");
+    expect(links.getByLabelText("Firmă")).toHaveAccessibleDescription("Documentele ajung la NORD.");
+    expect(links.getByLabelText("Valabilitate")).toHaveTextContent("30 de zile");
   });
 
   it("lists the company's links, active first, and the install's keys", async () => {
@@ -97,18 +106,19 @@ describe("Linkuri și chei API", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const { api, p } = await page({ onPost: () => ok({ id: "l9", path: "/u/l9.s3cr3t" }) });
     const links = within(await p.findByRole("region", { name: "Bondrop" }));
-    await userEvent.click(links.getByRole("button", { name: "Link nou" }));
+    await userEvent.click(links.getByRole("button", { name: "Creează un link" }));
     const create = links.getByRole("button", { name: "Creează linkul" });
     expect(create).toBeDisabled(); // a name first
     await userEvent.type(links.getByLabelText("Nume"), " Telefonul lui Andrei ");
     if (allFirms) await choose(links.getByLabelText("Firmă"), "all");
-    await choose(links.getByLabelText("Valabil"), "90");
+    await choose(links.getByLabelText("Valabilitate"), "90");
     await userEvent.click(create);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/upload-link-create", method: "POST",
       body: { co: "NORD", label: "Telefonul lui Andrei", expires_in_days: 90, ...(allFirms ? { all_firms: true } : {}) } });
     const url = `${window.location.origin}/u/l9.s3cr3t`;
     expect(await links.findByText(url)).toBeInTheDocument();
+    expect(links.getByText(allFirms ? "Link pentru toate firmele" : "Link pentru NORD")).toBeVisible();
     expect(links.getByText("Linkul se afișează doar acum.")).toBeInTheDocument();
     expect(links.getByRole("button", { name: "Copiază linkul" })).toHaveFocus(); // ready to copy
     await userEvent.click(links.getByRole("button", { name: "Copiază linkul" }));
@@ -116,7 +126,9 @@ describe("Linkuri și chei API", () => {
     expect(links.getByRole("button", { name: "Copiat" })).toBeInTheDocument();
     await userEvent.click(links.getByRole("button", { name: "Închide" }));
     expect(links.queryByText(url)).toBeNull();
-    await waitFor(() => expect(links.getByRole("button", { name: "Link nou" })).toHaveFocus());
+    await waitFor(() => expect(links.getByRole("button", { name: "Creează un link" })).toHaveFocus());
+    await userEvent.click(links.getByRole("button", { name: "Creează un link" }));
+    expect(links.getByLabelText("Firmă")).toHaveTextContent("NORD");
   });
 
   it("a link that took all the files it may is shown as used up, with nothing to revoke", async () => {
@@ -129,7 +141,7 @@ describe("Linkuri și chei API", () => {
   it("Enter in the name makes the link", async () => {
     at("?co=NORD&tab=setari&sec=acces");
     const { api, p } = await page({ onPost: () => ok({ id: "l9", path: "/u/l9.x" }) });
-    await userEvent.click(p.getByRole("button", { name: "Link nou" }));
+    await userEvent.click(p.getByRole("button", { name: "Creează un link" }));
     await userEvent.type(p.getByLabelText("Nume"), "Telefon{Enter}");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
   });
@@ -138,7 +150,7 @@ describe("Linkuri și chei API", () => {
     at("?co=NORD&tab=setari&sec=acces");
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     const { p } = await page({ onPost: () => ok({ id: "t9", token: "fiscalm_synthetic_test_token_0123456789", scope: "read" }) });
-    await userEvent.click(p.getByRole("button", { name: "Cheie nouă" }));
+    await userEvent.click(p.getByRole("button", { name: "Creează o cheie" }));
     await userEvent.type(p.getByLabelText("Nume"), "AI");
     await userEvent.click(p.getByRole("button", { name: "Creează cheia" }));
     await userEvent.click(await p.findByRole("button", { name: "Copiază cheia" }));
@@ -152,7 +164,7 @@ describe("Linkuri și chei API", () => {
     await userEvent.click(await p.findByRole("button", { name: "Revocă cheia Asistentul AI" }));
     expect(await answer()).toBe("Revoci cheia „Asistentul AI”? Programele care o folosesc pierd accesul.");
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/token-revoke", method: "POST", body: { id: "t1" } }));
-    await waitFor(() => expect(p.getByRole("button", { name: "Cheie nouă" })).toHaveFocus());
+    await waitFor(() => expect(p.getByRole("button", { name: "Creează o cheie" })).toHaveFocus());
   });
 
   it("says who made each key", async () => {
@@ -165,7 +177,7 @@ describe("Linkuri și chei API", () => {
   it("shows the install's public address for a new link when the engine gives one", async () => {
     at("?co=NORD&tab=setari&sec=acces");
     const { p } = await page({ onPost: () => ok({ id: "l9", path: "/u/l9.s", url: "https://bonuri.exemplu.ro/u/l9.s" }) });
-    await userEvent.click(p.getByRole("button", { name: "Link nou" }));
+    await userEvent.click(p.getByRole("button", { name: "Creează un link" }));
     await userEvent.type(p.getByLabelText("Nume"), "Telefon{Enter}");
     expect(await p.findByText("https://bonuri.exemplu.ro/u/l9.s")).toBeInTheDocument();
   });
@@ -179,7 +191,7 @@ describe("Linkuri și chei API", () => {
     await answer(false);
     expect(api.posts()).toHaveLength(0);
     await userEvent.click(revoke);
-    expect(await answer()).toBe("Revoci linkul „Telefonul de serviciu”? Nu se mai pot trimite bonuri prin el.");
+    expect(await answer()).toBe("Revoci linkul „Telefonul de serviciu”? Nu se mai pot încărca documente prin el.");
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/upload-link-revoke", method: "POST",
       body: { co: "NORD", id: "l1" } }));
     expect(await screen.findByText("Linkul a fost revocat.")).toBeInTheDocument();
@@ -189,7 +201,7 @@ describe("Linkuri și chei API", () => {
     at("?co=NORD&tab=setari&sec=acces");
     const { api, p } = await page({ onPost: () => ok({ id: "t9", token: "fiscalm_synthetic_test_token_0123456789", scope: "write" }) });
     const keys = within(await p.findByRole("region", { name: "Chei API" }));
-    await userEvent.click(keys.getByRole("button", { name: "Cheie nouă" }));
+    await userEvent.click(keys.getByRole("button", { name: "Creează o cheie" }));
     await userEvent.type(keys.getByLabelText("Nume"), "Asistentul AI");
     expect(keys.getByLabelText("Doar citire")).toBeChecked(); // the safer default
     await userEvent.click(keys.getByLabelText("Citire și acțiuni"));
@@ -204,7 +216,7 @@ describe("Linkuri și chei API", () => {
     at("?co=NORD&tab=setari&sec=acces");
     const { p } = await page({ onPost: () => json({ ok: false, message: "Numele cheii are cel mult 100 de caractere." }) });
     const keys = within(await p.findByRole("region", { name: "Chei API" }));
-    await userEvent.click(keys.getByRole("button", { name: "Cheie nouă" }));
+    await userEvent.click(keys.getByRole("button", { name: "Creează o cheie" }));
     await userEvent.type(keys.getByLabelText("Nume"), "x");
     await userEvent.click(keys.getByRole("button", { name: "Creează cheia" }));
     expect(await screen.findByText("Numele cheii are cel mult 100 de caractere.")).toBeInTheDocument();
@@ -218,7 +230,7 @@ describe("Linkuri și chei API", () => {
     s.live = false;
     const { api, p } = await page({ state: () => json(s), onPost: (c: Call) => ok(c.url.endsWith("token-create") ? { id: "t9", token: "fiscalm_x" } : null) });
     const keys = within(await p.findByRole("region", { name: "Chei API" }));
-    await userEvent.click(keys.getByRole("button", { name: "Cheie nouă" }));
+    await userEvent.click(keys.getByRole("button", { name: "Creează o cheie" }));
     await userEvent.type(keys.getByLabelText("Nume"), "Test");
     await userEvent.click(keys.getByRole("button", { name: "Creează cheia" }));
     await waitFor(() => expect(api.posts()).toHaveLength(1));
@@ -242,14 +254,14 @@ it.each(["admin", "member", "readonly"] as UserRole[])("shows user-owned keys an
   expect(await screen.findByText("Asistentul AI")).toBeVisible(); expect(!!screen.queryByText("Alt proprietar")).toBe(role === "admin");
   expect(api.calls.some(c => c.url.includes("api/upload-links?"))).toBe(role === "admin");
   expect(!!screen.queryByRole("region", { name: "Bondrop" })).toBe(role === "admin");
-  await user.click(screen.getByRole("button", { name: "Cheie nouă" })); expect(!!screen.queryByLabelText("Citire și acțiuni")).toBe(role !== "readonly");
+  await user.click(screen.getByRole("button", { name: "Creează o cheie" })); expect(!!screen.queryByLabelText("Citire și acțiuni")).toBe(role !== "readonly");
 });
 
 it("creates a read-only key before any company and retains its one-time secret after a metadata-read failure", async () => {
   at("?tab=setari&sec=cont"); const user = userEvent.setup(); let created = false;
   const api = server({ identity: () => json(fixtureIdentity("readonly")), all: () => json({ setup: "needs_company", companies: [], live: false, can_manage_companies: false }),
     tokens: () => created ? json({}, 500) : json([]), onPost: () => { created = true; return ok({ id: "new", token: "fiscalm_fixture_once" }); } });
-  render(<Authentication><App /></Authentication>); await user.click(await screen.findByRole("button", { name: "Cheie nouă" }));
+  render(<Authentication><App /></Authentication>); await user.click(await screen.findByRole("button", { name: "Creează o cheie" }));
   await user.type(screen.getByLabelText("Nume"), "Export"); await user.click(screen.getByRole("button", { name: "Creează cheia" }));
   expect(await screen.findByText("fiscalm_fixture_once")).toBeVisible(); expect(await screen.findByRole("alert")).toHaveTextContent("Cheile API nu au putut fi actualizate.");
   expect(api.posts()).toEqual([{ url: "/web/api/token-create", method: "POST", body: { name: "Export", scope: "read" } }]);
@@ -260,14 +272,14 @@ it("creates a read-only key before any company and retains its one-time secret a
 it("keeps an uncertain token mutation warning while refreshing without replay", async () => {
   at("?co=NORD&tab=setari&sec=acces"); const user = userEvent.setup(); let changed = false;
   const api = renderApp({ tokens: () => json(changed ? [token({ name: "Cheie înregistrată" })] : []), onPost: () => { changed = true; return new Response('{"ok":', { headers: { "Content-Type": "application/json" } }); } });
-  await user.click(await screen.findByRole("button", { name: "Cheie nouă" })); await user.type(screen.getByLabelText("Nume"), "Cheie înregistrată");
+  await user.click(await screen.findByRole("button", { name: "Creează o cheie" })); await user.type(screen.getByLabelText("Nume"), "Cheie înregistrată");
   await user.click(screen.getByRole("button", { name: "Creează cheia" })); expect(await screen.findByRole("alert")).toHaveTextContent("Nu a sosit confirmarea.");
   expect(await screen.findByText("Cheie înregistrată", { selector: "b" })).toBeVisible(); expect(api.posts()).toHaveLength(1);
 });
 
 it("publishes one key for synchronous double-submit and prevents cancellation while pending", async () => {
   at("?co=NORD&tab=setari&sec=acces"); const user = userEvent.setup(), pending = deferred<Response>(); const api = renderApp({ onPost: () => pending.promise });
-  await user.click(await screen.findByRole("button", { name: "Cheie nouă" })); await user.type(screen.getByLabelText("Nume"), "Conexiune");
+  await user.click(await screen.findByRole("button", { name: "Creează o cheie" })); await user.type(screen.getByLabelText("Nume"), "Conexiune");
   const button = screen.getByRole("button", { name: "Creează cheia" }); act(() => { button.click(); button.click(); }); expect(api.posts()).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Renunță" })).toBeDisabled(); await act(async () => pending.resolve(ok({ id: "new", token: "fiscalm_fixture_once" })));
   expect(await screen.findByText("fiscalm_fixture_once")).toBeVisible();

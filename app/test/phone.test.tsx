@@ -229,6 +229,15 @@ describe("tab bar", () => {
     expect(sheet.getByRole("button", { name: "Factură de stornare" })).toHaveAccessibleDescription("Nicio factură de stornat.");
   });
 
+  it("keeps uploads available to a member without offering link management", async () => {
+    renderApp({ principal: fixtureIdentity("member") });
+    await loaded();
+    await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Adaugă" }));
+    expect(sheet.getByRole("button", { name: "Încarcă bon sau factură" })).toBeEnabled();
+    expect(sheet.queryByRole("link", { name: BONDROP })).toBeNull();
+  });
+
   it("Bondrop opens the receipt links in Setări › Linkuri și chei API", async () => {
     renderApp();
     await loaded();

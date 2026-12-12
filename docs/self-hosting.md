@@ -340,8 +340,8 @@ keys, with their live role checked at the revocation write. The server CLI remai
 available for administrators choosing an explicit owner with `--user`. The UI
 shows each key’s owner and displays its secret only once. An unconfirmed mutation
 refreshes metadata and keeps a warning without automatically repeating the POST.
-Bondrop controls require Membru or Administrator; Doar citire never reads the firm’s
-upload-link data or offers a write token.
+Only administrators manage Bondrop links in the app. Members and read-only users manage
+their own API keys. Read-only users can create read keys only.
 
 Browser actions, statement/report uploads and history imports recheck the current
 session and role in every outer ledger write transaction. API v1 and MCP do the same
