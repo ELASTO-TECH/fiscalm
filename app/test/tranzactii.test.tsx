@@ -289,7 +289,9 @@ describe("Tranzacții", () => {
 
   it("keeps the statement picker closed for members even with a direct link", async () => {
     at("?co=NORD&tab=tranzactii#incarca-extras");
-    renderApp({ principal: fixtureIdentity("member"), companies: () => json(config()) });
+    const cfg = config();
+    cfg.companies[0].accounts = [];
+    renderApp({ principal: fixtureIdentity("member"), companies: () => json(cfg) });
     await screen.findByRole("region", { name: "Conturi" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Încarcă/ })).toBeNull();
