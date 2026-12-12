@@ -49,9 +49,9 @@ async function openUpload(choice: "Încarcă extras" | "Încarcă raport de deco
 }
 
 /** The list's rows as the user reads them: name, line under it, amount, line under the amount; and where each leads. */
-const list = () => screen.getByRole("navigation", { name: "Filtru" }).parentElement!.querySelector(".card") as HTMLElement;
+const list = () => screen.getByRole("region", { name: "Tranzacții" });
 async function rows() {
-  const card = (await screen.findByRole("navigation", { name: "Filtru" })).parentElement!.querySelector(".card") as HTMLElement;
+  const card = await screen.findByRole("region", { name: "Tranzacții" });
   await waitFor(() => expect(card).toHaveAttribute("aria-busy", "false"));
   return [...card.querySelectorAll(".row")].map((r) => [r.querySelector(".t b")?.textContent, r.querySelector(".t small")?.textContent,
     r.querySelector(".v")?.firstChild?.textContent, r.querySelector(".v small")?.textContent ?? "", r.getAttribute("href")]);

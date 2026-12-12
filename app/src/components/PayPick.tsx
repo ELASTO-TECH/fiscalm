@@ -1,11 +1,12 @@
 "use client";
 // Choosing received invoices to pay in Cheltuieli › De plătit and Restante: a box on each invoice the engine lets the person
 // act on, and one bar with what was chosen and what can be done with it.
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { nOf, cap } from "@/lib/format";
 import { parts, type Invoice, type State } from "@/lib/types";
 import { allowedInShadow } from "@/lib/api";
-import { buttonStyle, buttonTone, Input, rowRef } from "./Controls";
+import { buttonStyle, iconButtonStyle, Input, rowRef } from "./Controls";
+import { I } from "./ui";
 import { useApp, useCan } from "./context";
 import { AddToFile, totalOf, useCanFile } from "./AddToFile";
 import { MarkPaid } from "./MarkPaid";
@@ -55,22 +56,27 @@ export function PickRow({ r, sel, whole = false, children }: { r: Invoice; sel: 
   const can = write && pickable(r, s);
   const on = can && sel.has(r);
   const box = <Input type="checkbox" className="size-5! disabled:opacity-40" checked={on} disabled={!can || busy}
-    aria-label={`Alege ${r.supplier}, nr. ${r.number}`} onChange={(e) => sel.toggle(r, e.target.checked)} />;
-  const boxCell = "grid min-h-11 w-11 shrink-0 place-items-center self-stretch pl-3";
-  const row = <div className="min-w-0 flex-1 [&>.row]:pl-2">{children}</div>;
+    aria-label={`Alege ${r.supplier}, nr. ${r.number}`} onChange={({ currentTarget }) => {
+      sel.toggle(r, currentTarget.checked);
+      // The new bar changes scroll margins. Keep this box visible when it appears.
+      if (!whole && currentTarget.checked) requestAnimationFrame(() => currentTarget.scrollIntoView({ block: "nearest" }));
+    }} />;
+  const boxCell = "grid min-h-11 w-11 shrink-0 place-items-center self-stretch sm:pl-3";
+  const row = <div className="min-w-0 flex-1 [&>.row]:pl-0 sm:[&>.row]:pl-2 max-[480px]:[&_.ic]:hidden">{children}</div>;
+  const cls = `flex min-w-0 items-center ${on ? "bg-selected" : ""}`;
   return whole
-    ? <label ref={rowRef} className="m-0 flex min-w-0 cursor-pointer items-center has-disabled:cursor-default"><span className={boxCell}>{box}</span>{row}</label>
-    : <div ref={rowRef} className="flex min-w-0 items-center"><label className={`${boxCell} cursor-pointer has-disabled:cursor-default`}>{box}</label>{row}</div>;
+    ? <label ref={rowRef} className={`${cls} m-0 cursor-pointer has-disabled:cursor-default`}><span className={boxCell}>{box}</span>{row}</label>
+    : <div ref={rowRef} className={cls}><label className={`${boxCell} cursor-pointer has-disabled:cursor-default`}>{box}</label>{row}</div>;
 }
 
 /** The chosen invoices' bar: ink on the page, so its controls draw their focus ring in the page's colour. */
-export const barStyle = "[&_:focus-visible]:outline-canvas! fixed inset-x-2 bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+8px)] z-[6] flex items-center gap-1 rounded-card bg-ink py-2 pr-1.5 pl-3 text-canvas shadow-pop min-[1100px]:bottom-6 min-[1100px]:left-[calc(var(--sp,0px)+24px)] min-[1100px]:right-6 min-[1100px]:mx-auto min-[1100px]:max-w-[720px] min-[1100px]:gap-3 min-[1100px]:pr-2";
-const barButton = `${buttonStyle} px-2! whitespace-nowrap! text-[13px]! min-[1100px]:px-3!`;
+export const barStyle = "[&_:focus-visible]:outline-canvas! fixed inset-x-2 bottom-[calc(var(--tabbar)+env(safe-area-inset-bottom)+12px)] z-[6] flex flex-wrap items-center gap-x-2 rounded-panel bg-ink px-2 pb-2 text-canvas shadow-pop sm:flex-nowrap sm:py-2 min-[1100px]:bottom-6 min-[1100px]:left-[calc(var(--sp,0px)+24px)] min-[1100px]:right-6 min-[1100px]:mx-auto min-[1100px]:max-w-[720px]";
+const barButton = `${buttonStyle} min-w-0 flex-auto! border-transparent px-2! sm:px-4!`;
 
-/** The bar over the list while something is chosen, on one row: how many and how much, Marchează ca plătită (the
+/** The bar over the list while something is chosen: how many and how much, Marchează ca plătită (the
  * "Cum ai plătit?" sheet, when the engine lets each of them be marked) and Pune în fișier (the file chooser, for the
  * invoices the engine lets in a file; it names the others' reasons when it answers). */
-export function PickedBar({ sel }: { sel: Picked }) {
+export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDivElement | null> }) {
   const { busy } = useApp();
   const stateOf = useStateOf();
   const s = sel.list[0] ? stateOf(sel.list[0]) : undefined;
@@ -80,16 +86,37 @@ export function PickedBar({ sel }: { sel: Picked }) {
   const list = sel.list;
   const mark = list.length > 0 && list.every((r) => r.can_mark_paid);
   const approve = list.filter((r) => r.can_approve);
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bar.current, panel = table.current;
+    if (!el || !panel) return;
+    // Measure before the checkbox scrolls, then follow changes from zoom or wrapping.
+    // Allow the desktop inset (24px) and an 8px gap. The phone nav has its own scroll padding.
+    const measure = () => panel.style.setProperty("--pick-gap", `${el.offsetHeight + 32}px`);
+    measure();
+    const watch = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    watch?.observe(el);
+    return () => { watch?.disconnect(); panel.style.removeProperty("--pick-gap"); };
+  }, [table, list.length]);
+  const onCancel = () => {
+    // The search or page may hide every checked box.
+    const target = table.current?.querySelector<HTMLInputElement>("input:checked:enabled") ?? table.current;
+    sel.clear();
+    target?.focus();
+  };
   return <>
-    {list.length ? <div className={barStyle} role="region" aria-label="Facturi alese">
-      <p className="m-0 min-w-0 flex-1 leading-tight" aria-live="polite">
-        <b className="block truncate text-[13px]">{cap(nOf(list.length, "o factură", "facturi"))}</b>
-        <small className="block text-[11.5px] tabular-nums tracking-tight [overflow-wrap:anywhere] opacity-75">{totalOf(list)}</small>
+    {list.length ? <div ref={bar} className={barStyle} role="region" aria-label="Facturi alese">
+      <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 py-1 pl-2 sm:block" aria-live="polite">
+        <b className="font-medium">{cap(nOf(list.length, "o factură", "facturi"))}</b>
+        <small className="block max-h-[25dvh] overflow-auto text-[13px] font-semibold wrap-anywhere tabular-nums min-[360px]:text-sm">{totalOf(list)}</small>
       </p>
-      <button type="button" className={`${barButton} border-transparent bg-canvas/12 text-canvas hover:bg-canvas/20`} aria-haspopup="dialog"
-        disabled={busy || !mark} onClick={() => setMarking(list)}>Marchează ca plătită</button>
-      {files ? <button type="button" className={`${barButton} ${buttonTone.primary}`} aria-haspopup="dialog" disabled={busy || !approve.length}
-        onClick={() => setFiling(approve)}>Pune în fișier</button> : null}
+      <button type="button" className={`${iconButtonStyle} border-transparent hover:bg-canvas/12`} aria-label="Renunță" disabled={busy} onClick={onCancel}><I n="x" /></button>
+      <div className="flex basis-full gap-2 sm:basis-auto">
+        <button type="button" className={`${barButton} bg-canvas/12 text-canvas hover:bg-canvas/20`} aria-haspopup="dialog"
+          disabled={busy || !mark} onClick={() => setMarking(list)}>Marchează ca plătită</button>
+        {files ? <button type="button" className={`${barButton} bg-canvas text-ink hover:bg-canvas/90`} aria-haspopup="dialog" disabled={busy || !approve.length}
+          onClick={() => setFiling(approve)}>Pune în fișier</button> : null}
+      </div>
     </div> : null}
     {marking ? <MarkPaid invoices={marking} onDone={(r) => { setMarking(null); if (r) sel.clear(); }} /> : null}
     {filing && s ? <AddToFile s={s} invoices={filing} left={list.filter((r) => !filing.includes(r))} onDone={(sent) => { setFiling(null); if (sent) sel.clear(); }} /> : null}

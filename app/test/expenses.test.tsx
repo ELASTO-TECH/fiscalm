@@ -480,6 +480,23 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(box("Telecom Rapid SRL")).toBeEnabled();
   });
 
+  it.each(["Telecom", "absent"])("clears hidden choices and restores focus without a request after searching for %s", async (query) => {
+    const api = await choose();
+    for (const name of ["Telecom Rapid SRL", "Software Licente SRL"]) await userEvent.click(box(name));
+    const search = screen.getByRole("searchbox", { name: "Caută firmă sau număr" });
+    await userEvent.type(search, query);
+    await listLoaded();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(query === "Telecom" ? 1 : 0);
+    const bar = screen.getByRole("region", { name: "Facturi alese" });
+    await userEvent.click(within(bar).getByRole("button", { name: "Renunță" }));
+    expect(query === "Telecom" ? box("Telecom Rapid SRL") : document.querySelector("main .tbl")).toHaveFocus();
+    expect(bar).not.toBeInTheDocument();
+    await userEvent.clear(search);
+    await waitFor(() => expect(box("Software Licente SRL")).not.toBeChecked());
+    expect(screen.queryAllByRole("checkbox", { checked: true })).toEqual([]);
+    expect(api.posts()).toEqual([]);
+  });
+
   it("puts the chosen lei invoices in the newest open file with one request, and names the one the engine keeps out", async () => {
     const s = withFiles();
     const api = await choose("open", { state: () => json(s), onPost: ok(s) });

@@ -1,5 +1,5 @@
 "use client";
-import { Button, Skeleton, SkeletonRows, controlHeight, markerStyle, pageTabsStyle, motion, replay, rowsMayLeave, rowsStay, useMarker, bannerStyle, iconButtonStyle, buttonTone, surfaceStyle } from "./Controls";
+import { Button, Skeleton, SkeletonRows, controlHeight, markerStyle, pageTabsStyle, filterBarStyle, motion, replay, rowsMayLeave, rowsStay, useMarker, bannerStyle, iconButtonStyle, buttonTone, surfaceStyle } from "./Controls";
 import { SignOut, UserAccount } from "./UserAccount";
 import { SettlementSheet } from "./Settlements";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
@@ -19,7 +19,7 @@ import { CoMenu, Spine, SpineSkeleton, navCounts, updateDot, useWide } from "./D
 import { OrderSheet, DocSheet, InvoiceSheet, IssuedSheet, MailSheet } from "./Sheets";
 import { PartnerSheet } from "./Partners";
 import { Products } from "./Products";
-import { listCountStyle } from "./Paging";
+import { listCountStyle, listFieldsStyle, listMonthStyle, listSearchStyle, listToolsStyle } from "./Paging";
 import { TxSheet } from "./TxSheet";
 import { NewInvoiceSheet } from "./Invoicing";
 import { IntegrationSheet } from "./Settings";
@@ -107,13 +107,14 @@ function TabBar() {
 
 /** What a list page holds above and in its card, so the shapes before its firm's state is read stand where it will:
  * `button` beside the title (`tight`: the title keeps its margin, Tranzacții), page `tabs`, `filters`, a `month` select and
- * the search field, the card's `count` line and its column header (`header`, from 1100px), and Tranzacții's side column. */
-type PageShape = { button?: boolean; tight?: boolean; tabs?: number; filters?: number; month?: boolean; search?: boolean; count?: boolean; header?: boolean; aside?: boolean };
+ * the search field, the `count` alongside and the list's column header (`header`, from 1100px), and Tranzacții's side column. */
+type PageShape = { button?: boolean; tight?: boolean; tabs?: number; filters?: number; month?: boolean; count?: boolean; header?: boolean; aside?: boolean };
 const PAGE_SHAPES: Partial<Record<Tab, PageShape>> = {
-  cheltuieli: { button: true, tabs: 2, filters: 3, month: true, search: true, count: true, header: true },
-  vanzari: { button: true, filters: 3, month: true, search: true, count: true, header: true },
-  parteneri: { button: true, filters: 3, search: true },
-  tranzactii: { button: true, tight: true, filters: 4, month: true, search: true, count: true, aside: true },
+  cheltuieli: { button: true, tabs: 2, filters: 3, month: true, count: true, header: true },
+  vanzari: { button: true, filters: 3, month: true, count: true, header: true },
+  parteneri: { button: true, filters: 3 },
+  produse: { button: true, filters: 2, header: true },
+  tranzactii: { button: true, tight: true, filters: 4, month: true, count: true, aside: true },
   plati: { tight: true },
 };
 const control = "h-11 min-[1100px]:h-[42px]";
@@ -130,12 +131,15 @@ function PageSkeleton() {
     <div className={`${surfaceStyle} rounded-panel!`}><SkeletonRows rows={6} quiet /></div>
   </>;
   const list = <>
-    {shape.filters ? <div className="my-4 flex flex-wrap gap-1">{Array.from({ length: shape.filters }, (_, i) => <Skeleton key={i} className={`${control} w-20 rounded-control`} />)}</div> : null}
-    {shape.search ? <div className="mb-4 flex min-w-0 flex-col gap-2 sm:flex-row">
-      {shape.month ? <Skeleton className={`${control} rounded-field sm:w-52`} /> : null}<Skeleton className={`${control} min-w-0 rounded-full sm:flex-1`} />
+    {shape.filters ? <div className={listToolsStyle}>
+      <div className={filterBarStyle}>{Array.from({ length: shape.filters }, (_, i) => <Skeleton key={i} className="h-11 w-14 rounded-field sm:w-20 min-[1100px]:h-[38px]" />)}</div>
+      <div className={listFieldsStyle(!!shape.month)}>
+        {shape.month ? <Skeleton className={`${control} ${listMonthStyle} rounded-field`} /> : null}
+        <Skeleton className={`${control} ${listSearchStyle} rounded-full`} />
+        {shape.count ? <p className={listCountStyle}><Skeleton className="h-3.5 w-24" /></p> : null}
+      </div>
     </div> : null}
     <div className={`${surfaceStyle} rounded-panel!`}>
-      {shape.count ? <p className={listCountStyle}><Skeleton className="h-3.5 w-24" /></p> : null}
       {shape.header ? <div className="hidden min-h-[42px] items-center border-0 border-b border-solid border-line px-4 min-[1100px]:flex"><Skeleton className="h-3 w-1/2" /></div> : null}
       <SkeletonRows rows={6} quiet />
     </div>
