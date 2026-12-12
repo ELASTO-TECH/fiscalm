@@ -4,7 +4,7 @@ import { Button, buttonStyle, buttonTone, leadStyle, noteLeftStyle, surfaceStyle
 import { CodTasks, SettlementTasks } from "./Settlements";
 import { useCallback, useState, type ReactElement, type ReactNode } from "react";
 import { FIXTURES, actionRole, getCandidates, packFile, post } from "@/lib/api";
-import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, weekday } from "@/lib/format";
+import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, phrase, weekday } from "@/lib/format";
 import { FirmStatementUpload } from "./Accounts";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type MailProof, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
@@ -85,16 +85,25 @@ export const ambiguousBody = (a: Ambiguous, today: string) =>
     ? "Alege ce ai plătit."
     : "Verifică dacă este plata corectă."}`;
 
+/** Include invoice identifiers on paged lists since a duplicate can be on another page.
+ * A payment id contains the full IBAN. Only its separately masked account suffix can be shown. */
+function candidateDetail(c: Ambiguous["candidates"][number], all: Ambiguous["candidates"], paged: boolean) {
+  if (c.kind === "payment") return c.iban_last4 && `cont ••••${c.iban_last4}`;
+  const cuis = all.flatMap((x) => x.kind === "efactura" && x.id !== c.id && x.supplier === c.supplier && x.number === c.number
+    ? [x.supplier_cui] : []);
+  if (!paged && !cuis.length) return "";
+  const repeated = paged || cuis.includes(c.supplier_cui);
+  return phrase(c.supplier_cui && `CUI ${c.supplier_cui}`, repeated && `nr. intern ${c.id}`);
+}
+
 function CandidateButtons({ candidates, tx, today, paged = false }: {
   candidates: Ambiguous["candidates"]; tx: string; today: string; paged?: boolean;
 }) {
   return candidates.map((c) => {
-    // A namesake can be on another page. Payment ids include the full IBAN and must never be shown.
     const amount = `${lei(c.amount)} ${curOf(c.currency)}`;
     const date = c.date ? `din ${dm(c.date, today)}` : "";
-    const repeated = paged || candidates.some((x) => x.id !== c.id && x.supplier === c.supplier && x.number === c.number);
     const invoice = c.kind === "efactura";
-    const detail = invoice ? repeated && c.supplier_cui && `CUI ${c.supplier_cui}` : c.iban_last4 && `cont ••••${c.iban_last4}`;
+    const detail = candidateDetail(c, candidates, paged);
     const who = c.supplier ? `${invoice ? " de la" : " către"} ${c.supplier}` : "";
     const title = invoice ? `factura ${c.number}${who}` : `plata${who}`;
     const target = [title + (detail ? ` (${detail})` : ""), !invoice && c.number, amount, date].filter(Boolean).join(", ");
@@ -108,7 +117,7 @@ function CandidatePages({ a, today }: { a: Ambiguous; today: string }) {
   const { co } = useCompany();
   const read = useCallback((cursor: string) => getCandidates(co, a.tx, cursor), [co, a]);
   const page = usePage(read, 0, `${co}|${a.tx}`);
-  return <><PageNav page={page} label="Paginare facturi posibile" /><CandidateButtons paged candidates={page.data} tx={a.tx} today={today} /></>;
+  return <><PageNav page={page} label="Paginare facturi și plăți" /><CandidateButtons paged candidates={page.data} tx={a.tx} today={today} /></>;
 }
 
 export function ResolveBtns({ a, today }: { a: Ambiguous; today: string }) {

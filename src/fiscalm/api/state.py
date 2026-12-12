@@ -340,7 +340,7 @@ def ambiguous(L: Ledger, co: str, live: bool = False) -> list[dict]:
                         "kind": kind,
                         "supplier": statements.masked(r["supplier_name"] or ""),
                         "supplier_cui": partner_anaf.supplier_cui(r),
-                        "number": r["number"],
+                        "number": r["number"] or "",
                         "amount": money(r["total"]),
                         "currency": r["currency"] or "RON",
                         "date": r["issue_date"],

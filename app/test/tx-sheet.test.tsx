@@ -540,6 +540,7 @@ describe("Plată de lămurit", () => {
     a.candidates = [
       { ...invoice, kind: "efactura", id: "203", supplier_cui: "9000004" },
       { ...invoice, kind: "efactura", id: "204", supplier_cui: "9000012" },
+      { ...invoice, kind: "efactura", id: "206", supplier_cui: "9000012" },
       { ...invoice, kind: "payment", id: "private-payment-key", iban_last4: "0021" },
       { ...invoice, kind: "efactura", id: "205", supplier: "Atelier Test SRL", supplier_cui: "9000020" },
     ];
@@ -549,10 +550,11 @@ describe("Plată de lămurit", () => {
     const card = (await screen.findByText("Plată de lămurit")).closest(".task") as HTMLElement;
     expect(card).toHaveTextContent(
       "Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL. Alege ce ai plătit.");
-    const chosen = "CX-1010 de la Contabil Expert SRL (CUI 9000012), 350,00 lei, din 21 oct";
+    const chosen = "CX-1010 de la Contabil Expert SRL (CUI 9000012, nr. intern 204), 350,00 lei, din 21 oct";
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "Factura CX-1010 de la Contabil Expert SRL (CUI 9000004), 350,00 lei, din 21 oct",
       `Factura ${chosen}`,
+      "Factura CX-1010 de la Contabil Expert SRL (CUI 9000012, nr. intern 206), 350,00 lei, din 21 oct",
       "Plata către Contabil Expert SRL (cont ••••0021), CX-1010, 350,00 lei, din 21 oct",
       "Factura CX-1010 de la Atelier Test SRL, 350,00 lei, din 21 oct",
     ]);

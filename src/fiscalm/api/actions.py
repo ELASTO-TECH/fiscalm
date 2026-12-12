@@ -38,7 +38,7 @@ from fiscalm import (
 from fiscalm.api import limits, public_url, sessions, setup_links, state as api, tokens, uploads as upload_links, users
 from fiscalm.api.responses import Error as APIError
 from fiscalm.bank import connections as bank_connect, csv as cs, enablebanking
-from fiscalm.bank.statements import StatementError
+from fiscalm.bank.statements import StatementError, masked
 from fiscalm.commerce import emag_sync, orders as commerce
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura
 from fiscalm.invoicing import issued
@@ -544,11 +544,12 @@ def resolve_debit(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     """A statement debit may have confirmed an invoice or a prepared payment."""
     try:
         kind, target = efactura.resolve_debit(L, co, ctx.get("tx"), ctx.get("target"))
-        invoice = L.efactura(target) if kind == "efactura" else None
-        if invoice:
+        if kind == "efactura" and (invoice := L.efactura(target)):
             out = _res(
                 True, f"Factura {invoice['number']} este confirmată ca plătită, cu plata de pe extras ca dovadă."
             )
+        elif kind == "payment" and (payment := L.payment(target)) and payment["payee_name"]:
+            out = _res(True, f"Extrasul de cont confirmă plata către {masked(payment['payee_name'])}.")
         else:
             out = _res(True, "Plata a fost confirmată cu extrasul de cont.")
     except efactura.ResolveError:

@@ -758,7 +758,8 @@ def schemas() -> dict:
                 )
             }
         ),
-        **{k: array(OBJECT) for k in ("to_check", "news", "ambiguous", "bank_connections")},
+        **{k: array(OBJECT) for k in ("to_check", "news", "bank_connections")},
+        "ambiguous": array(ref("AmbiguousDebit")),
         "mail_proofs": array(
             obj(
                 {
@@ -858,6 +859,23 @@ def schemas() -> dict:
         "Document": entity(document),
         "Payment": entity({**payment, **strings("id", "company", "status", "month")}),
         "Report": entity({"company": STRING, **report}),
+        "AmbiguousDebit": obj(
+            {
+                **strings("tx", "date", "currency", "counterparty", "description", "month"),
+                "amount": MONEY,
+                "can_resolve": BOOL,
+                "candidates": array(ref("DebitCandidate")),
+            }
+        ),
+        "DebitCandidate": obj({**strings("id", "supplier", "number", "currency"), "date": NULL_STRING, "amount": MONEY})
+        | {
+            "description": "Use id as the resolve-debit target. Supplier is the masked supplier or payee name. "
+            "An unavailable CUI or account suffix is an empty string.",
+            "oneOf": [
+                obj({"kind": {"const": "efactura"}, "supplier_cui": STRING}),
+                obj({"kind": {"const": "payment"}, "iban_last4": {**STRING, "maxLength": 4}}),
+            ],
+        },
         "State": obj(state),
         "Sums": sums,
         "Turnover": turnover,
