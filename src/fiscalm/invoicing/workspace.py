@@ -266,7 +266,14 @@ def _recurrence(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
         raise ValueError
     if ctx.op == "recurrence-create":
         ctx.result["id"] = recurring.create(
-            L, co, body["draft_id"], body["day"], body["due_days"], ctx.today, body.get("first_period")
+            L,
+            co,
+            body["draft_id"],
+            body["day"],
+            body["due_days"],
+            ctx.today,
+            body.get("first_period"),
+            version=body.get("version"),
         )
     else:
         recurring.change(L, co, body["id"], ctx.op.removeprefix("recurrence-"))
@@ -366,7 +373,7 @@ def act(
 
 
 def _validate_body(op: str, body: dict, iid: str | None, spec: actions.Action) -> None:
-    if op in {"draft-save", "issue", "draft-delete", "issued-edit"} and "version" in body:
+    if op in {"draft-save", "issue", "draft-delete", "issued-edit", "recurrence-create"} and "version" in body:
         engine._version(body["version"])
     for key in ("series", "client_id", "code", "cui"):
         if key in body:

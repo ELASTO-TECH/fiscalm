@@ -15,7 +15,15 @@ from fiscalm.ledger import Ledger
 
 
 def create(
-    L: Ledger, company: str, draft_id: str, day: int, due_days: int, today: str, first_period: str | None = None
+    L: Ledger,
+    company: str,
+    draft_id: str,
+    day: int,
+    due_days: int,
+    today: str,
+    first_period: str | None = None,
+    *,
+    version: int | None = None,
 ) -> str:
     """Copy a company's saved-client draft; later edits cannot change the template."""
     i._company(L, company)
@@ -39,6 +47,8 @@ def create(
     except (ValueError, i.InvoiceError):
         raise i.InvoiceError("Prima perioadă trebuie scrisă în formatul AAAA-LL și nu poate fi în trecut.") from None
     with L.tx() as db:
+        if version is not None:
+            i._draft_version(L, draft_id, company, version)
         inv = i.invoice(L, draft_id, company=company)
         if default_period and inv["data"]["issue_date"][:7] == today[:7]:
             first_period = (current.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")

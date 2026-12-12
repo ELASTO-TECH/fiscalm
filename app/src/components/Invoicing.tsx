@@ -598,8 +598,8 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const [dirty, setDirty] = useState(!saved);
   const [notIssued, setNotIssued] = useState(false);
   // Repetă lunar's fields, open under the saved draft (as the engine holds it now).
-  const [repeat, setRepeat] = useState(false);
-  const repeatDraft = repeat && id && !dirty ? inv.drafts.find((d) => d.id === id) : undefined;
+  const [repeat, setRepeat] = useState<Draft | null>(null);
+  const repeatButton = useRef<HTMLButtonElement>(null);
   const [focusLine, setFocusLine] = useState<number | null>(null);
   // Produs nou, over the invoice, for this line: the form stays as it is under it and the line takes the saved product.
   const [newProduct, setNewProduct] = useState<number | null>(null);
@@ -736,6 +736,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     const clean = rev.current === sent;
     refused(r);
     if (r?.ok && r.id) {
+      setRepeat(null);
       setId(r.id);
       setVersion(r.version);
       setReloaded(null);
@@ -787,7 +788,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       const changed = differing(mine, now);
       fill(now);
       setVersion(d.version);
-      setRepeat(false);
+      setRepeat(null);
       setStale("");
       setDirty(false);
       unsavedRef.current = typed && changed.length > 0; // their text is only aside now: closing still asks
@@ -1021,12 +1022,21 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
               () => ({ co: s.co, tab: "vanzari" })))}>
             Șterge ciorna
           </Button>
-          <Button type="button" className="btn g" aria-expanded={repeat} aria-controls="repeat" onClick={() => setRepeat(!repeat)}>
+          <Button ref={repeatButton} type="button" variant="secondary" disabled={busy || !!stale} aria-expanded={!!repeat} aria-controls="repeat"
+            onClick={() => {
+              if (repeat) return setRepeat(null);
+              if (!draft || draft.version !== version) return setStale("Reîncarcă ciorna înainte să activezi emiterea lunară.");
+              setRepeat(draft);
+            }}>
             Repetă lunar
           </Button>
         </Actions>
       ) : null}
-      {repeatDraft && !stale ? <RepeatMonthly draft={repeatDraft} onDone={() => setRepeat(false)} /> : null}
+      {repeat && !dirty && !stale ? <RepeatMonthly draft={repeat} onDone={(result) => {
+        setRepeat(null);
+        refused(result);
+        repeatButton.current?.focus();
+      }} /> : null}
       {!inv.seller ? null : <Button type="button" id="inv-edit-seller" variant="quiet" disabled={busy} onClick={onEditSeller}>Modifică datele firmei de pe factură</Button>}
     </Form>
   );
