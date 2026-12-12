@@ -105,12 +105,15 @@ function StornoPick({ co, today, onGo }: { co: Co; today: string; onGo: () => vo
   const empty = !page.loading && !page.error && !page.total;
   return (
     <>
-      <button type="button" className={choice} aria-disabled={empty} aria-expanded={open && !empty} aria-controls="nou-storno"
+      <button type="button" className={`${choice} aria-disabled:hover:bg-transparent`} aria-disabled={empty} aria-expanded={open && !empty} aria-controls="nou-storno"
+        aria-label="Factură de stornare"
         aria-describedby={empty ? "nou-storno-none" : undefined} onClick={() => { if (!empty) setOpen(!open); }}>
-        <I n="arrow-counter-clockwise" />Factură de stornare
-        <span className="ml-auto text-muted"><I n={open && !empty ? "caret-down" : "caret-right"} /></span>
+        <I n="arrow-counter-clockwise" />
+        <span>Factură de stornare
+          {empty && <small id="nou-storno-none" className="block text-[13px] font-normal">Nicio factură de stornat.</small>}
+        </span>
+        {!empty && <span className="ml-auto text-muted"><I n={open ? "caret-down" : "caret-right"} /></span>}
       </button>
-      {empty ? <p id="nou-storno-none" className={`${noteLeftStyle} px-3 pb-3 border-0!`}>Nicio factură de stornat.</p> : null}
       <div id="nou-storno" className={`${surfaceStyle} overflow-hidden`} role="group" aria-label="Alege factura de stornat" hidden={!open || empty}>
         {page.loading || page.error ? <PageNav page={page} /> : null}
         {page.data.filter((r): r is Issued => !("kind" in r)).slice(0, 6).map((r) => (
