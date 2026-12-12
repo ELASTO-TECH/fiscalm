@@ -126,6 +126,7 @@ def test_http_workspace_draft_scopes_and_company(token_owner, context, server, m
     iid = result["id"]
     code, ws = request(server, reader, ROOT)
     assert code == 200 and ws["drafts"][0]["id"] == iid
+    assert ws["spv_environment"] == anaf.env() and ws["drafts"][0]["spv_scope"] == "required"
     assert "logo" not in ws["seller"] and "spv" not in ws["seller"]
     monkeypatch.setattr(
         invoicing_api, "workspace", lambda *a, **kw: pytest.fail("a single-draft read built the workspace")
@@ -462,7 +463,7 @@ def test_legal_fields_survive_strict_http_schema(context, server):
     assert preview["client"]["ro_vat_status"] == "not_registered" and preview["supply_country"] == "DE"
     assert preview["chargeability_date"] == "2026-09-01" and preview["warnings"]
     assert preview["advance_invoice"] is True
-    assert spv.scope(i.invoice(L, result["id"], company="NORD")) == "not_required"
+    assert preview["spv_scope"] == spv.scope(i.invoice(L, result["id"], company="NORD")) == "not_required"
 
 
 def test_strict_versions_and_specific_conflicts(context, server):

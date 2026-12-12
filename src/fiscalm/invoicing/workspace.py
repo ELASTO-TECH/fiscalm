@@ -193,6 +193,7 @@ def workspace(L: Ledger, co: str, today: str | None = None) -> dict:
         if seller
         else None,
         seller_prefill=party_out(prefill, True),
+        spv_environment=anaf.env(),
         auto_upload=invoice_spv.auto_upload_enabled(L, co),
         upload_after_days=invoice_spv.upload_after_days(L, co),
         series=[x | dict(imported=used[x["code"]]["max"] if x["code"] in used else None) for x in series],
@@ -226,6 +227,7 @@ def draft_out(L: Ledger, inv: dict) -> dict:
         series=inv["series"],
         client_id=L.get_meta("draft_client:" + inv["id"]),
         client=party_out(d["client"]),
+        spv_scope=invoice_spv.scope(inv),
         issue_date=d["issue_date"],
         due_date=d["due_date"],
         currency=d["currency"],
