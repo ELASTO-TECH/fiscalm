@@ -1,5 +1,5 @@
 "use client";
-import { Button, Select, buttonStyle, buttonTone, rowStyle, surfaceStyle, Input, Label, Actions, settingsPageStyle, noteLeftStyle, legendStyle } from "./Controls";
+import { Select, buttonStyle, buttonTone, rowStyle, surfaceStyle, Input, Label, Actions, settingsPageStyle, noteLeftStyle, legendStyle } from "./Controls";
 import { Mod } from "./Mode";
 // The quieter tabs: Sarcini, Setări and the phone's Mai mult (its link is in the top bar); the answers to a mailed document in doubt;
 // the Adaugă menu.
