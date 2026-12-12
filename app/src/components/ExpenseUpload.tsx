@@ -33,7 +33,7 @@ async function checkFiles(chosen: File[]) {
 }
 
 /** The picker and what follows it: one new document opens its sheet, several open Bonuri și chitanțe with a count. `done` runs
- * once the files are sent (the Nou menu closes then). With `tx` (a card payment's sheet) one photo is that payment's bon:
+ * once the files are sent (the Adaugă menu closes then). With `tx` (a card payment's sheet) one photo is that payment's bon:
  * the engine links them and the sheet stays, showing it explained. The batches stop when the account changes (here or in another tab)
  * or the control leaves the page, and a finished upload moves the page only if the user is still where it started. Under Toate
  * firmele `pickFor` takes the firm the person chose, and the upload then opens that firm's documents. Null for an account that can't

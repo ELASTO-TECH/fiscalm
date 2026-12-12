@@ -10,7 +10,8 @@ import { cents, fromCents, curOf, dm, lei, lunaName, phrase } from "@/lib/format
 import { type Label as TransactionLabel, type LinkKind, type MemoryKey, type Partner, type Reason, type Transaction,
   type TxLink, type CoveredRow, type TransactionChoices, type TransactionInvoiceChoice, type TransactionChoiceRows } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
-import { NEW, partnerName } from "./Partners";
+import { NEW_PARTNER } from "@/lib/nav";
+import { partnerName } from "./Partners";
 import { KEPT_BY } from "./RememberedList";
 import { CloseX, DetailSheet, SHEET_SHAPES, Sheet, SheetHead } from "./Sheets";
 import { DetailPages, useDetail } from "./DocumentDetail";
@@ -338,7 +339,7 @@ function LinkForm({ t, link, onDone, onCancel }: {
         {partner && !partners.data.some((p) => p.id === partner) ? <option value={partner}>{partnerChoice ? partnerName(partnerChoice) : partner}</option> : null}
         {partners.data.map((p) => <option key={p.id} value={p.id}>{partnerName(p)}</option>)}
       </Select>
-      {credit ? null : <p className="mt-3"><L to={{ p: NEW }}>Furnizor nou</L></p>}
+      {credit ? null : <p className="mt-3"><L to={{ p: NEW_PARTNER }}>Furnizor nou</L></p>}
     </fieldset>
     {!readySelection ? <PageNav page={restored} /> : null}
     <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={(p) => {
