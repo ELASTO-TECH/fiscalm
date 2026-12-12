@@ -38,7 +38,7 @@ from fiscalm import (
 from fiscalm.api import limits, public_url, sessions, setup_links, state as api, tokens, uploads as upload_links, users
 from fiscalm.api.responses import Error as APIError
 from fiscalm.bank import connections as bank_connect, csv as cs, enablebanking
-from fiscalm.bank.statements import StatementError
+from fiscalm.bank.statements import StatementError, masked
 from fiscalm.commerce import emag_sync, orders as commerce
 from fiscalm.efactura import client as anaf, credits as received_credits, inbox as efactura
 from fiscalm.invoicing import issued
@@ -541,20 +541,17 @@ def issued_unmark(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 def resolve_debit(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
-    """A statement debit that fit several invoices: the user picks the one it paid (efactura.resolve_debit)."""
-    number = next(
-        (
-            c["number"]
-            for a in api.ambiguous(L, co)
-            if a["tx"] == ctx.get("tx")
-            for c in a["candidates"]
-            if c["id"] == ctx.get("target")
-        ),
-        "",
-    )
+    """A statement debit may have confirmed an invoice or a prepared payment."""
     try:
-        efactura.resolve_debit(L, co, ctx.get("tx"), ctx.get("target"))
-        out = _res(True, f"Factura {number} este confirmată ca plătită, cu plata de pe extras ca dovadă.")
+        kind, target = efactura.resolve_debit(L, co, ctx.get("tx"), ctx.get("target"))
+        if kind == "efactura" and (invoice := L.efactura(target)):
+            out = _res(
+                True, f"Factura {invoice['number']} este confirmată ca plătită, cu plata de pe extras ca dovadă."
+            )
+        elif kind == "payment" and (payment := L.payment(target)) and payment["payee_name"]:
+            out = _res(True, f"Extrasul de cont confirmă plata către {masked(payment['payee_name'])}.")
+        else:
+            out = _res(True, "Plata a fost confirmată cu extrasul de cont.")
     except efactura.ResolveError:
         out = _res(False, "Plata nu mai așteaptă un răspuns.")
     ctx.log(f"web: resolve-debit {ctx.get('tx')[:20]}: {'ok' if out['ok'] else 'nothing'}")

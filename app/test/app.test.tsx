@@ -25,7 +25,7 @@ const total = (t: string) => {
 const taskWith = (title: string) => screen.getByText(title).closest(".task") as HTMLElement;
 const loaded = () => screen.findByRole("region", { name: "De plătit" });
 /** A confirmed action on Sarcini: STUDIO9's debit that fits two invoices, answered by picking one. */
-const SARCINI = "?co=STUDIO9&tab=sarcini", AMBIGUOUS = "Plată de lămurit", PICKED = "Plata de pe extras devine dovada facturii CX-1009?";
+const SARCINI = "?co=STUDIO9&tab=sarcini", AMBIGUOUS = "Plată de lămurit", PICKED = "Asociezi tranzacția din extras cu factura CX-1009 de la Contabil Expert SRL, 350,00 lei, din 22 sep?";
 const pick = () => fixture("STUDIO9");
 const pickBtn = () => within(taskWith(AMBIGUOUS)).getByRole("button", { name: /^Factura CX-1009/ });
 
@@ -837,9 +837,10 @@ it("reads one task page at a time, retains keyboard focus and reaches a later in
 it("pages every ambiguous candidate and posts the chosen target from a later page", async () => {
   at("?co=STUDIO9&tab=sarcini");
   const s = fixture("STUDIO9"), a = s.ambiguous[0];
-  a.candidates = Array.from({ length: 101 }, (_, i) => ({ ...a.candidates[0], id: `target-${i}`, number: `SYN${String(i).padStart(3, "0")}` }));
+  a.candidates = Array.from({ length: 101 }, (_, i) => ({ ...a.candidates[0], kind: "efactura" as const, supplier_cui: "9000004",
+    id: `target-${i}`, number: `SYN${String(i).padStart(3, "0")}` }));
   const api = renderApp({ state: () => json(s) });
-  const nav = within(await screen.findByRole("navigation", { name: "Paginare facturi posibile" }));
+  const nav = within(await screen.findByRole("navigation", { name: "Paginare facturi și plăți" }));
   const next = nav.getByRole("button", { name: "Pagina următoare" });
   for (let i = 0; i < 2; i++) {
     await userEvent.click(next);
@@ -847,7 +848,7 @@ it("pages every ambiguous candidate and posts the chosen target from a later pag
   }
   expect(screen.getAllByRole("button", { name: /^Factura SYN/ })).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: /^Factura SYN100/ }));
-  expect(await answer()).toBe("Plata de pe extras devine dovada facturii SYN100?");
+  expect(await answer()).toBe("Asociezi tranzacția din extras cu factura SYN100 de la Contabil Expert SRL (CUI 9000004, nr. intern target-100), 350,00 lei, din 22 sep?");
   expect(api.posts()[0].body).toEqual({ co: "STUDIO9", tx: a.tx, target: "target-100" });
 });
 

@@ -306,7 +306,7 @@ describe("sections", () => {
     const texts = [...document.querySelectorAll(".tasks .task p")].map((p) => p.textContent ?? "");
     expect(texts.some((t) => t.startsWith("NORD. "))).toBe(true);
     const card = (await screen.findByText(/^STUDIO9\. Plată de 350,00 lei/)).closest(".task") as HTMLElement;
-    await userEvent.click(within(card).getByRole("button", { name: "Factura CX-1010, 350,00 lei, din 21 oct" }));
+    await userEvent.click(within(card).getByRole("button", { name: "Factura CX-1010 de la Contabil Expert SRL, 350,00 lei, din 21 oct" }));
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].url).toMatch(/api\/resolve-debit$/);
