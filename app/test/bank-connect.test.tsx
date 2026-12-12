@@ -217,7 +217,7 @@ it("offers to choose an inbox when none reads the firm's statements", async () =
 });
 
 it("offers a catalogue bank before an IBAN is registered", async () => {
-  const data = config([ING]);
+  const data = config([{ ...ING, sources: SOURCES([]) }]);
   data.companies[0].accounts = [];
   data.companies[0].has_ron_account = false;
   at("?co=NORD&tab=setari&sec=firme");
@@ -226,6 +226,7 @@ it("offers a catalogue bank before an IBAN is registered", async () => {
   const region = within(screen.getByRole("region", { name: "Bănci și conturi" }));
   expect(region.getByRole("form", { name: "Contul pentru plăți al firmei NORD" })).toBeVisible();
   await choose(screen.getByRole("combobox", { name: "Conectează o bancă" }), "ing");
+  expect(rows(region)[0]).toMatch(/^Conexiune directă/);
   expect(screen.getByText("Alege conturile după ce conectezi banca.")).toBeInTheDocument(); // its card waits for the accounts chosen at the bank
   expect(screen.getByRole("button", { name: "Conectează banca" })).toBeInTheDocument();
 });

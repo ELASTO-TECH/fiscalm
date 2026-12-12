@@ -592,7 +592,9 @@ function AddAccount({ c, accounts, reload }: { c: CompanyEntry; accounts: Compan
     <details>
       <Summary>Adaugă un cont pentru facturi și extrase</Summary>
       <Form className="mt-2" onSubmit={add} aria-label={`Adaugă un cont pentru ${c.name}`}>
-        <p id={`acc-${c.key}-note`} className={noteLeftStyle}>Acest cont nu intră în fișierele de plăți.</p>
+        <p id={`acc-${c.key}-note`} className={noteLeftStyle}>{currency === "RON" && c.has_ron_account === false
+          ? "Dacă vrei să folosești acest IBAN în fișierele de plăți, adaugă-l mai sus, la „Cont pentru plăți”."
+          : "Acest cont nu intră în fișierele de plăți."}</p>
         <Label htmlFor={`acc-${c.key}-iban`}>IBAN-ul contului nou</Label>
         <Input id={`acc-${c.key}-iban`} value={iban} onChange={(e) => setIban(e.target.value)} autoComplete="off" aria-describedby={`acc-${c.key}-note`}
           spellCheck={false} maxLength={42} data-1p-ignore data-lpignore="true" data-bwignore="true" />

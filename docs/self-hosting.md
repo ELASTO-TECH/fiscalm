@@ -987,7 +987,7 @@ reference count once, including copies held while sources overlap across month b
 amount, currency or direction holds the evidence; rereading a stable key never replaces its original
 monetary proof or settles another item. Historical statement uploads remain available as fallback.
 
-An administrator can use “Oprește citirea directă” on the firm's bank card. This removes the local session
+An administrator can use “Deconectează banca” on the firm's bank card. This removes the local session
 and cancels pending connections and account choices for that firm and bank. Imported history, firm accounts,
 other banks, and mail/upload statement intake remain. A read already started can finish. This makes no provider
 request and does not revoke bank-side consent; revoke that separately in the bank or Enable Banking if needed.

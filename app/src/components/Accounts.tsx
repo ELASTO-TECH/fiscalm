@@ -90,15 +90,24 @@ export function UploadMenu({ c, accounts, reload, label = "Încarcă", statement
 }) {
   const { route, go } = useApp();
   const [open, setOpen] = useState<"" | "menu" | "report">("");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returnToUpload = useRef(false);
   const close = () => {
     setOpen("");
-    if (statement) go(route, { replace: true });
+    if (statement) { returnToUpload.current = true; go(route, { replace: true }); }
   };
+  useEffect(() => {
+    // A deep link has no opener on this page. Wait for the sheet to release the background.
+    if (!statement && returnToUpload.current) {
+      returnToUpload.current = false;
+      trigger.current?.focus();
+    }
+  }, [statement]);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (open === "report") heading.current?.focus(); }, [open]); // the menu button it replaces had focus
   return (
     <>
-      <Button type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open || !!statement} onClick={() => setOpen("menu")}>{label}</Button>
+      <Button ref={trigger} type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open || !!statement} onClick={() => setOpen("menu")}>{label}</Button>
       {open || statement ? createPortal(
         <Sheet label={statement ? "Încarcă extrasul" : open === "report" ? "Încarcă raport de decontare" : "Încarcă"} onClose={close}>
           <CloseX onClose={close} />

@@ -166,7 +166,7 @@ def _statement_csv_format(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 def _account_dates(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
-    """Setări › Firme › Bănci și conturi, Date cont: when an account (current or closed) was open. Only the dates sent
+    """Setări › Firme › Bănci și conturi, Deschiderea și închiderea contului: when an account (current or closed) was open. Only the dates sent
     change; one left out keeps what is recorded, so a form opened before another person's change never undoes it."""
     given = set(args) - {"co"}
     if not {"key", "account"} <= given <= {"key", "account", "opened", "retired"} or len(given) == 2:
