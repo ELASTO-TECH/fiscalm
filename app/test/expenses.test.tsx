@@ -890,9 +890,9 @@ describe("Încarcă bon sau factură", () => {
     at("?co=ALL&tab=cheltuieli");
     const api = renderApp(engine());
     await userEvent.click(await screen.findByRole("button", { name: "Încarcă bon sau factură" }));
-    const ask = within(screen.getByRole("dialog", { name: "Pentru ce firmă?" }));
+    const ask = within(screen.getByRole("dialog", { name: "Alege firma" }));
     await userEvent.click(ask.getByRole("button", { name: coName(fixture("STUDIO9")) }));
-    expect(screen.queryByRole("dialog", { name: "Pentru ce firmă?" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Alege firma" })).toBeNull();
     await pick([photo("bon.jpg")]);
     await waitFor(() => expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=STUDIO9", files: ["bon.jpg"] }]));
     await waitFor(() => expect(window.location.search).toBe(`?co=STUDIO9&tab=cheltuieli&side=bonuri&doc=${sha(1)}`));
@@ -906,7 +906,7 @@ describe("Încarcă bon sau factură", () => {
     const page = render(signedIn("u_example"));
     const firm = async () => {
       await userEvent.click(await screen.findByRole("button", { name: "Încarcă bon sau factură" }));
-      await userEvent.click(within(screen.getByRole("dialog", { name: "Pentru ce firmă?" })).getByRole("button", { name: coName(fixture("STUDIO9")) }));
+      await userEvent.click(within(screen.getByRole("dialog", { name: "Alege firma" })).getByRole("button", { name: coName(fixture("STUDIO9")) }));
     };
     await firm();
     page.rerender(signedIn("u_other")); // the account in this tab changed

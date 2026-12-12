@@ -2,15 +2,14 @@
 // "Încarcă bon sau factură": receipt photos and invoice PDFs from this device, straight into the company's receipts
 // through api/document-upload, in the batches the Bondrop page sends. On a phone the browser offers the camera too.
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { SESSION_CHANGED, SESSION_ENDED, postDocuments } from "@/lib/api";
 import { nOf } from "@/lib/format";
 import { href } from "@/lib/nav";
 import { batches, checkFile, failure } from "@/lib/upload";
-import { coName, isAll, parts, type Co } from "@/lib/types";
+import { isAll, type Co } from "@/lib/types";
 import { Button } from "./Controls";
 import { IdentityContext, useApp, useCan } from "./context";
-import { CloseX, Sheet } from "./Sheets";
+import { ChooseFirm } from "./FirmScope";
 import { I, targetOf } from "./ui";
 
 export const UPLOAD_LABEL = "Încarcă bon sau factură";
@@ -121,26 +120,10 @@ export function useExpenseUpload(done?: () => void, tx?: string): { pick: () => 
 
 /** The primary button of Cheltuieli's header. Under Toate firmele it first asks which firm the documents are for. */
 export function ExpenseUploadButton() {
-  const { view } = useApp();
   const up = useExpenseUpload();
-  const [asking, setAsking] = useState(false);
   if (!up) return null;
-  const close = () => setAsking(false);
-  return (
-    <>
-      {up.input}
-      <Button type="button" variant="secondary" disabled={up.busy} aria-busy={up.busy} aria-haspopup={up.company ? undefined : "dialog"}
-        onClick={() => up.company ? up.pick() : setAsking(true)}>
-        <I n="camera" />{up.busy ? "Se încarcă…" : UPLOAD_LABEL}
-      </Button>
-      {asking ? createPortal(
-        <Sheet label="Pentru ce firmă?" onClose={close}>
-          <CloseX onClose={close} />
-          <h2 className="mt-0 mb-4 text-lg font-semibold">Pentru ce firmă?</h2>
-          <div className="grid gap-2 [&_.btn]:w-full [&_.btn]:justify-start">
-            {parts(view).map((s) => <Button key={s.co} type="button" className="btn g" onClick={() => { close(); up.pickFor(s.co); }}>{coName(s)}</Button>)}
-          </div>
-        </Sheet>, document.body) : null}
-    </>
-  );
+  const label = <><I n="camera" />{up.busy ? "Se încarcă…" : UPLOAD_LABEL}</>;
+  return <>{up.input}{up.company
+    ? <Button type="button" variant="secondary" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>{label}</Button>
+    : <ChooseFirm action={{ pick: up.pickFor }} busy={up.busy}>{label}</ChooseFirm>}</>;
 }

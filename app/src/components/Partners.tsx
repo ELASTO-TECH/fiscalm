@@ -7,16 +7,17 @@ import { andList, cap, curOf, dm, lei, nOf, nonzero, phrase, sums } from "@/lib/
 import { ApiError, getBrowse, getPartnerPages, post, postInvoicing } from "@/lib/api";
 import { coName, isAll, parts, type Client, type Co, type InvoicingResult, type Partner, type State, type PartnerPages, type PartnerRows, type PartnerCollection, type Page, type Turnover } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { ListTools, PageNav, usePage } from "./Paging";
+import { ClearFilters, ListTools, PageNav, usePage } from "./Paging";
 import { HistoryRow, IssuedRow, ReceivedRow } from "./Facturi";
 import { ClientForm, editable, InvoicingFailed, useInvoicing } from "./Invoicing";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
-import { NEW_PARTNER } from "@/lib/nav";
+import { NEW_PARTNER, NO_SHEET } from "@/lib/nav";
 import { NewInvoice } from "./Tabs";
+import { ChooseFirm, FirmChoices } from "./FirmScope";
 import { TxRow } from "./Tranzactii";
 import { RememberedList } from "./RememberedList";
 import { REPORT_FIELDS } from "./ReportUpload";
-import { Act, Empty, I, L, Off, Row, Summary, Sums } from "./ui";
+import { Act, Empty, I, L, Row, Summary, Sums } from "./ui";
 
 const ROLE: Record<string, string> = { supplier: "Furnizor", client: "Client", courier: "Curier", processor: "Procesator" };
 
@@ -70,7 +71,7 @@ export function PartnerList({ filters }: { filters: ReactNode }) {
           const source = ss.find((s) => s.co === p.company);
           return <PartnerRow key={p.id} p={p} tag={ss.length > 1 ? source ? coName(source) : p.company : ""} />;
         })}
-        {!page.loading && !page.error && !page.total ? <Empty action={!isAll(view) && !route.f && !query ? <NewPartnerButton /> : null} /> : null}
+        {!page.loading && !page.error && !page.total ? <Empty action={route.f || query ? <ClearFilters clear={() => setQuery("")} /> : null} /> : null}
       </Panel>
     </>
   );
@@ -80,12 +81,20 @@ export function PartnerList({ filters }: { filters: ReactNode }) {
 export function NewPartnerButton() {
   const { view } = useApp();
   if (!useCan("member")) return null;
-  return isAll(view) ? <Off cls="btn" why="Alege mai întâi o firmă.">Partener nou</Off> : <L to={{ p: NEW_PARTNER }} className="btn">Partener nou</L>;
+  const label = <><I n="plus" />Partener nou</>;
+  return isAll(view) ? <ChooseFirm action={{ to: { p: NEW_PARTNER } }}>{label}</ChooseFirm>
+    : <L to={{ p: NEW_PARTNER }} className="btn primary">{label}</L>;
 }
 
 /** A partner's sheet, or Partener nou. */
 export function PartnerSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  return id === NEW_PARTNER ? <NewPartner onClose={onClose} /> : <KnownPartner id={id} onClose={onClose} />;
+  const { view, route, go } = useApp();
+  const member = useCan("member");
+  useEffect(() => {
+    if (!member && id === NEW_PARTNER) go({ ...route, ...NO_SHEET }, { replace: true });
+  }, [go, id, member, route]);
+  if (id !== NEW_PARTNER) return <KnownPartner id={id} onClose={onClose} />;
+  return member ? <NewPartner key={view.co} onClose={onClose} /> : null;
 }
 
 const CUI_FORMAT = /^(RO)?\s*\d{2,10}$/i;
@@ -142,7 +151,7 @@ function NewPartner({ onClose }: { onClose: () => void }) {
     <Sheet onClose={onClose} label="Partener nou">
       <CloseX onClose={onClose} />
       <SheetHead title="Partener nou" sub={isAll(view) ? null : <span className="font-normal text-muted">{coName(view)}</span>} />
-      {isAll(view) ? <p className={noteLeftStyle}>Alege mai întâi o firmă.</p> : (
+      {isAll(view) ? <><p className={noteLeftStyle}>Alege firma</p><FirmChoices action={{ to: { p: NEW_PARTNER } }} /></> : (
         <form className="my-5" onSubmit={(e) => {
           e.preventDefault();
           if (CUI_FORMAT.test(asked)) void lookup();
@@ -289,10 +298,12 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
             </div>)}
           </dl>
         </Panel> : null}
-        {p.roles.includes("client") || p.client_id ? (
+        {allowed && (p.roles.includes("client") || p.client_id) ? (
           <Actions>
-            <NewInvoice className="btn" partner={p.id}>Factură nouă</NewInvoice>
-            {allowed && p.client_id ? <Button ref={edit} type="button" className="btn g" disabled={isAll(view)} onClick={() => setEditing(true)}>Modifică</Button> : null}
+            {isAll(view) ? <L to={{ co: s.co, p: p.id }} className="btn">Deschide în {coName(s)}</L> : <>
+              <NewInvoice className="btn" partner={p.id}>Factură nouă</NewInvoice>
+              {p.client_id ? <Button ref={edit} type="button" className="btn g" onClick={() => setEditing(true)}>Modifică</Button> : null}
+            </>}
           </Actions>
         ) : null}
         {facts.some(([, v]) => v) || p.anaf_eligible ? (

@@ -83,10 +83,12 @@ export function Accounts({ c, accounts, manage, balances = [] }: {
   );
 }
 
-/** Tranzacții's Încarcă, for an administrator: a sheet with Încarcă extras and Încarcă raport de decontare. The report
+const UPLOAD = "Încarcă extras sau raport";
+
+/** Tranzacții: the administrator picks either a statement or a settlement report. The report
  * keeps its own flow and every check (ReportUpload); only where it starts moved here. */
-export function UploadMenu({ c, accounts, reload, label = "Încarcă", statement }: {
-  c: CompanyEntry; accounts: CompanyAccount[]; reload: () => void; label?: string; statement?: boolean;
+export function UploadMenu({ c, accounts, reload, statement }: {
+  c: CompanyEntry; accounts: CompanyAccount[]; reload: () => void; statement?: boolean;
 }) {
   const { route, go } = useApp();
   const [open, setOpen] = useState<"" | "menu" | "report">("");
@@ -107,9 +109,9 @@ export function UploadMenu({ c, accounts, reload, label = "Încarcă", statement
   useEffect(() => { if (open === "report") heading.current?.focus(); }, [open]); // the menu button it replaces had focus
   return (
     <>
-      <Button ref={trigger} type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open || !!statement} onClick={() => setOpen("menu")}>{label}</Button>
+      <Button ref={trigger} type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open || !!statement} onClick={() => setOpen("menu")}>{UPLOAD}</Button>
       {open || statement ? createPortal(
-        <Sheet label={statement ? "Încarcă extrasul" : open === "report" ? "Încarcă raport de decontare" : "Încarcă"} onClose={close}>
+        <Sheet label={statement ? "Încarcă extrasul" : open === "report" ? "Încarcă raport de decontare" : UPLOAD} onClose={close}>
           <CloseX onClose={close} />
           {open === "report" ? <>
             <h2 className="m-0 text-xl font-semibold focus:outline-none" tabIndex={-1} ref={heading}>Încarcă raport de decontare</h2>

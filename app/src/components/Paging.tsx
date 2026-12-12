@@ -3,7 +3,8 @@ import { Button, Input, Select, Skeleton, SkeletonRows, filterBarStyle } from ".
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Page } from "@/lib/types";
 import { cap, integer, luna } from "@/lib/format";
-import { I } from "./ui";
+import { useApp } from "./context";
+import { I, L } from "./ui";
 
 /** Keep one response, discard stale reads, and reset cursors whenever the reader's filters or company change. `scope` keeps the
  * months across reads; `query` names the rows' question (firm, screen, filters, search; the scope by default): while the same
@@ -134,6 +135,16 @@ export const listCountStyle = "m-0 ml-auto shrink-0 text-[13px] text-muted tabul
 export function ListCount({ page, text }: { page: ReturnType<typeof usePage>; text: string }) {
   if (page.total) return <p className={listCountStyle}>{text}</p>;
   return page.loading && !page.refreshing ? <p className={listCountStyle} aria-hidden="true"><Skeleton className="h-3.5 w-24" /></p> : null;
+}
+
+/** Clear both local fields and URL filters without leaving the current firm or expense category. */
+export function ClearFilters({ clear }: { clear: () => void }) {
+  const { route } = useApp();
+  return <L to={{ tab: route.tab, side: route.side, f: route.tab === "tranzactii" ? "all" : "" }}
+    className="btn" onGo={() => {
+      clear();
+      document.querySelector<HTMLElement>("main h1")?.focus();
+    }}>Șterge filtrele</L>;
 }
 
 export function ListTools({ filters, month, months, range, onMonth, monthLabel = "Luna", query, onQuery, label, count }: {

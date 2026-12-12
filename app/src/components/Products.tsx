@@ -10,10 +10,10 @@ import { isAll, type Co, type Invoicing, type Product } from "@/lib/types";
 import { Button, Panel, filterLinkStyle, noteLeftStyle } from "./Controls";
 import { useApp, useCan } from "./context";
 import { InvoicingFailed, useInvoicing } from "./Invoicing";
-import { ListTools, PageNav, usePage } from "./Paging";
+import { ClearFilters, ListTools, PageNav, usePage } from "./Paging";
 import { KIND, ProductSheet, unitOf, vatLabel } from "./ProductForm";
 import { CloseX, SHEET_SHAPES, Sheet, SheetSkeleton } from "./Sheets";
-import { Empty, I, L, Off, Row, Title, tableHeaderStyle } from "./ui";
+import { Empty, I, L, Row, Title, tableHeaderStyle } from "./ui";
 
 /** Firma › Produse: Active or Arhivate, searched by name or code. */
 export function Products() {
@@ -43,6 +43,7 @@ function useProduct(co: Co, id: string, listed?: Product) {
 function ProductList({ co, archived, sheet, close }: { co: Co; archived: boolean; sheet: string; close: () => void }) {
   const { view } = useApp();
   const inv = useInvoicing(co);
+  const member = useCan("member");
   const [query, setQuery] = useState("");
   const f = archived ? "archived" : "";
   // `view`: a new state after an action reads the page again
@@ -54,7 +55,7 @@ function ProductList({ co, archived, sheet, close }: { co: Co; archived: boolean
     <div className="min-w-0 max-w-none">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <Title className="mb-0!">Produse</Title>
-        <AddProductButton />
+        {member ? <L to={{ prod: NEW_PRODUCT }} className="btn primary"><I n="plus" />Produs sau serviciu</L> : null}
       </div>
       <ListTools query={query} onQuery={setQuery} label="Caută produs sau cod"
         filters={([["", "Active"], ["archived", "Arhivate"]] as const).map(([to, label]) => (
@@ -68,7 +69,7 @@ function ProductList({ co, archived, sheet, close }: { co: Co; archived: boolean
         <div className="divide-x-0 divide-y divide-solid divide-line/60">
           {page.data.map((p) => <ProductRow key={p.id} p={p} inv={inv.data} />)}
         </div>
-        {!page.loading && !page.error && !page.total ? <Empty action={!archived && !query ? <AddProductButton first /> : null} /> : null}
+        {!page.loading && !page.error && !page.total ? <Empty action={archived || query ? <ClearFilters clear={() => setQuery("")} /> : null} /> : null}
       </Panel>
       {sheet ? createPortal(
         inv.data && ready ? <ProductSheet key={sheet} inv={inv.data} product={product} missing={missing} onClose={close} />
@@ -86,13 +87,3 @@ function ProductRow({ p, inv }: { p: Product; inv: Invoicing | null }) {
     sub={[KIND[p.kind], inv ? unitOf(inv, p.unit) : "", inv ? vatLabel(inv, p) : ""].filter(Boolean).join(", ")}
     val={`${lei(p.unit_price)} ${curOf(p.currency)}`} vsub={p.code} to={{ prod: p.id }} badge={p.archived ? "quiet" : ""} />;
 }
-
-/** Adaugă produs: for one firm, for those who may change records. `first`: the empty catalog's invitation. */
-function AddProductButton({ first = false }: { first?: boolean }) {
-  const { view } = useApp();
-  if (!useCan("member")) return null;
-  const label = first ? "Adaugă primul produs" : "Adaugă produs";
-  return isAll(view) ? <Off cls="btn" why="Alege mai întâi o firmă.">{label}</Off>
-    : <L to={{ prod: NEW_PRODUCT }} className={first ? "btn" : "btn primary"}><I n="plus" />{label}</L>;
-}
-

@@ -1,14 +1,62 @@
 "use client";
-// Which firms an ANAF connection or an inbox serves (`firm_scope`): every firm, those added later too, or the ones
-// chosen. The engine decides which connection reads each firm (`coverage`); the app only shows it and the choice.
-import { Input, Label, legendStyle } from "./Controls";
-import type { Companies, Coverage, FirmScope, Integration } from "@/lib/types";
+// Choosing firms for one operation or for a connection. The engine decides which connection reads each firm.
+// Disambiguate repeated display names in both selectors, including the saved choice.
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Button, Input, Label, legendStyle, rowStyle, surfaceStyle } from "./Controls";
+import type { Co, Companies, Coverage, FirmScope, Integration } from "@/lib/types";
+import type { Route } from "@/lib/nav";
+import { pal } from "@/lib/palette";
+import { FirmMark, markOf } from "./CompanyLogo";
+import { useApp } from "./context";
+import { CloseX, Sheet, SheetHead } from "./Sheets";
+import { I, L } from "./ui";
+
+type Choice = { to: Partial<Route> } | { pick: (co: Co) => void };
+
+export function choiceName(c: Companies[number], firms: Companies) {
+  return firms.some(other => other.name === c.name && other.key !== c.key) ? `${c.name} (${c.key})` : c.name;
+}
+
+/** Under Toate firmele, an explicit choice scopes just this operation. No company is preselected. */
+export function ChooseFirm({ action, children, busy }: { action: Choice; children: ReactNode; busy?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return <>
+    <Button type="button" aria-haspopup="dialog" aria-expanded={open} aria-busy={busy} disabled={busy}
+      variant={"pick" in action ? "secondary" : "primary"} onClick={() => setOpen(true)}>{children}</Button>
+    {open && createPortal(<Sheet label="Alege firma" onClose={close}>
+      <CloseX onClose={close} />
+      <SheetHead title="Alege firma" />
+      <FirmChoices action={action} close={close} />
+    </Sheet>, document.body)}
+  </>;
+}
+
+export function FirmChoices({ action, close }: { action: Choice; close?: () => void }) {
+  const { view } = useApp();
+  const style = `${rowStyle} w-full cursor-pointer border-0 bg-transparent text-left text-ink hover:bg-inset focus-visible:-outline-offset-2`;
+  return <div className={`${surfaceStyle} mt-4 divide-y divide-line overflow-hidden`}>
+    {view.companies.map(c => {
+      const name = choiceName(c, view.companies);
+      const row = <>
+        <FirmMark co={c.key} logo={c.logo} letters={markOf(c.name)} pal={pal(c.palette)} className="size-9 text-xs" />
+        <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">{name}
+          {c.legal_name && c.legal_name !== c.name ? <small className="block font-normal text-muted">{c.legal_name}</small> : null}
+        </span>
+        <I n="caret-right" />
+      </>;
+      return "to" in action ? <L key={c.key} className={style} to={{ ...action.to, co: c.key }} onGo={close} label={name}>{row}</L>
+        : <button key={c.key} className={style} type="button" aria-label={name} onClick={() => { close?.(); action.pick(c.key); }}>{row}</button>;
+    })}
+  </div>;
+}
 
 /** How a connection's firms read on its row: "Toate firmele" or their names. Nothing with a single firm. */
 export function scopeLine(scope: FirmScope | undefined, firms: Companies): string {
   if (firms.length < 2 || scope === undefined) return "";
   if (scope === "all") return "Toate firmele";
-  const names = firms.filter((c) => scope.includes(c.key)).map((c) => c.name);
+  const names = firms.filter((c) => scope.includes(c.key)).map((c) => choiceName(c, firms));
   return names.length ? names.join(", ") : "Nicio firmă";
 }
 
@@ -46,7 +94,7 @@ export function FirmScopeField({ value, onChange, firms, disabled = false }: {
         onChange={(e) => onChange(e.target.checked ? "all" : firms.map((c) => c.key))} />Toate firmele</Label>
       {value !== "all" ? <div className="pl-7">
         {firms.map((c) => <Label key={c.key} className="cursor-pointer !mt-3"><Input type="checkbox" checked={value.includes(c.key)}
-          onChange={(e) => toggle(c.key, e.target.checked)} />{c.name}</Label>)}
+          onChange={(e) => toggle(c.key, e.target.checked)} />{choiceName(c, firms)}</Label>)}
       </div> : null}
     </fieldset>
   );

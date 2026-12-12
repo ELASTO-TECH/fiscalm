@@ -96,11 +96,18 @@ describe("Factură nouă", () => {
     await waitFor(() => expect(within(d).getByRole("button", { name: "Reîncearcă" })).toBeEnabled());
   });
 
-  it("is not offered under Toate firmele, where it isn't clear which company issues it", async () => {
+  it("chooses the issuing company under Toate firmele without creating a draft", async () => {
     at("?co=ALL&tab=vanzari");
-    renderApp();
+    const api = renderApp();
     await screen.findByText("Vânzări", { selector: ".ttl" });
     expect(screen.queryByRole("link", { name: "Factură nouă" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Factură nouă" }));
+    const picker = within(screen.getByRole("dialog", { name: "Alege firma" }));
+    expect(picker.getByRole("link", { name: "STUDIO9" })).toHaveAttribute("href", "?co=STUDIO9&tab=vanzari&new=1");
+    await userEvent.click(picker.getByRole("link", { name: "NORD" }));
+    expect(await screen.findByRole("dialog", { name: "Factură nouă" })).toBeVisible();
+    expect(location.search).toBe("?co=NORD&tab=vanzari&new=1");
+    expect(api.posts()).toEqual([]);
   });
 
   it("offers registry facts as editable fields without saving them", async () => {
@@ -1565,9 +1572,9 @@ it("changing a draft's VAT keeps the gross prices the customer paid and the deli
     { description: "Cană", unit_price: "50", gross_unit_price: "50", product_id: "7" },
     { description: "Ambalaj", vat_rate: "21", unit_price: "30", gross_unit_price: "30" }] });
   await userEvent.click(within(first).getByRole("button", { name: "Produse" }));
-  await userEvent.click(screen.getByRole("option", { name: "Produs nou" }));
+  await userEvent.click(screen.getByRole("option", { name: "Adaugă în catalog" }));
   // A product's price is net: one started from a line priced with VAT asks for it instead of reading the line's.
-  expect(within(await screen.findByRole("dialog", { name: "Produs nou" })).getByLabelText("Preț unitar")).toHaveValue("");
+  expect(within(await screen.findByRole("dialog", { name: "Adaugă în catalog" })).getByLabelText("Preț unitar")).toHaveValue("");
 });
 
 describe("Serii de facturi", () => {
@@ -1685,13 +1692,13 @@ describe("Factură nouă: produse pe linie", () => {
       onPost: () => answer(invoicingData(), "Ciorna a fost salvată.", "d9") });
     await choose(f.getByLabelText("Client"), "c1");
     const field = f.getByLabelText("Produs sau serviciu");
-    await userEvent.click(field); // the whole list, Produs nou last
+    await userEvent.click(field); // the whole list, Adaugă în catalog last
     const options = within(screen.getByRole("listbox", { name: "Produse" })).getAllByRole("option");
     expect(options).toHaveLength(4);
     expect(options[0]).toHaveAccessibleName(/Consultanță fiscală.*CONS-02.*350,00 lei \/ oră/);
     expect(options[1]).toHaveAccessibleName(/Consultanță fiscală.*CONS-01.*350,00 lei \/ oră/);
     expect(options[2]).toHaveAccessibleName(/Carte tipărită.*350,00 EUR \/ buc/);
-    expect(options[3]).toHaveAccessibleName("Produs nou");
+    expect(options[3]).toHaveAccessibleName("Adaugă în catalog");
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     expect(field).toHaveValue("Consultanță fiscală");
     expect([f.getByLabelText("UM"), f.getByLabelText("Preț unitar"), f.getByLabelText("TVA")].map((x) => (x as HTMLInputElement).value)).toEqual(["HUR", "350.00", "S11"]);
@@ -1710,7 +1717,7 @@ describe("Factură nouă: produse pe linie", () => {
     expect(f.getByLabelText("Preț unitar")).toHaveValue("");
   });
 
-  it("Produs nou opens over the invoice from the line, saves the product, links it and keeps the draft", async () => {
+  it("Adaugă în catalog opens over the invoice from the line, saves the product, links it and keeps the draft", async () => {
     const { api, f } = await openInvoice("1", { ...withProducts([]),
       onPost: (c: Call) => c.url.endsWith("/product-add") ? json({ ok: true, message: "Produsul a fost salvat.", state: fixture(),
         done: { product: product({ ...c.body, id: "12", can_delete: true }) } }) : answer(invoicingData(), "Gata.", "d9") });
@@ -1718,14 +1725,14 @@ describe("Factură nouă: produse pe linie", () => {
     await userEvent.type(f.getByLabelText("Produs sau serviciu"), "Montaj rafturi");
     await userEvent.type(f.getByLabelText("Preț unitar"), "220");
     await userEvent.click(screen.getByRole("button", { name: "Produse" }));
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Produs nou"]); // an empty catalog: only Produs nou
-    await userEvent.click(screen.getByRole("option", { name: "Produs nou" }));
-    const added = within(await screen.findByRole("dialog", { name: "Produs nou" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Adaugă în catalog"]); // an empty catalog: only Adaugă în catalog
+    await userEvent.click(screen.getByRole("option", { name: "Adaugă în catalog" }));
+    const added = within(await screen.findByRole("dialog", { name: "Adaugă în catalog" }));
     expect(added.getByLabelText("Denumire")).toHaveValue("Montaj rafturi");
     expect(added.getByLabelText("Preț unitar")).toHaveValue("220");
     await userEvent.type(added.getByLabelText("Cod (opțional)"), "MONT-1");
     await userEvent.click(added.getByRole("button", { name: "Adaugă produsul" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Produs nou" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Adaugă în catalog" })).toBeNull());
     expect(api.posts()[0]).toEqual({ url: "/web/api/product-add", method: "POST", body: { co: "NORD",
       kind: "produs", name: "Montaj rafturi", code: "MONT-1", unit: "H87", unit_price: "220.00", currency: "RON", vat_category: "S", vat_rate: "21",
       exemption: "", description: "" } });
@@ -1737,17 +1744,17 @@ describe("Factură nouă: produse pe linie", () => {
       vat_category: "S", vat_rate: "21", exemption: "", product_id: "12" }]));
   });
 
-  it("Produs nou closed while its save is on its way leaves the invoice's lines as they are", async () => {
+  it("Adaugă în catalog closed while its save is on its way leaves the invoice's lines as they are", async () => {
     const held = deferred<Response>();
     const { f } = await openInvoice("1", { ...withProducts([]), onPost: (c: Call) => c.url.endsWith("/product-add") ? held.promise : answer(invoicingData(), "Gata.", "d9") });
     await userEvent.type(f.getByLabelText("Produs sau serviciu"), "Montaj");
     await userEvent.type(f.getByLabelText("Preț unitar"), "220");
     await userEvent.click(screen.getByRole("button", { name: "Produse" }));
-    await userEvent.click(screen.getByRole("option", { name: "Produs nou" }));
-    const added = within(await screen.findByRole("dialog", { name: "Produs nou" }));
+    await userEvent.click(screen.getByRole("option", { name: "Adaugă în catalog" }));
+    const added = within(await screen.findByRole("dialog", { name: "Adaugă în catalog" }));
     await userEvent.click(added.getByRole("button", { name: "Adaugă produsul" }));
     await userEvent.click(added.getByRole("button", { name: "Închide" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Produs nou" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Adaugă în catalog" })).toBeNull());
     await act(async () => held.resolve(json({ ok: true, message: "Produsul a fost salvat.", state: fixture(), done: { product: product({ id: "12", name: "Altceva" }) } })));
     expect(f.getByLabelText("Produs sau serviciu")).toHaveValue("Montaj");
     expect(f.queryByText("Din Produse")).toBeNull();
@@ -1758,10 +1765,10 @@ describe("Factură nouă: produse pe linie", () => {
     const seen = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     const { f } = await openInvoice("1", withProducts(Array.from({ length: 12 }, (_, i) => product({ id: String(i), name: `Produs ${i}` }))));
     await userEvent.click(f.getByLabelText("Produs sau serviciu"));
-    await userEvent.keyboard("{ArrowUp}"); // from the top, round to the last option: Produs nou
-    expect(seen.mock.contexts.at(-1)).toHaveTextContent("Produs nou");
+    await userEvent.keyboard("{ArrowUp}"); // from the top, round to the last option: Adaugă în catalog
+    expect(seen.mock.contexts.at(-1)).toHaveTextContent("Adaugă în catalog");
     seen.mockRestore();
-    await userEvent.keyboard("zzz{Escape}{ArrowUp}{Enter}"); // reopened after a search that matched nothing: still Produs nou
-    expect(await screen.findByRole("dialog", { name: "Produs nou" })).toBeInTheDocument();
+    await userEvent.keyboard("zzz{Escape}{ArrowUp}{Enter}"); // reopened after a search that matched nothing: still Adaugă în catalog
+    expect(await screen.findByRole("dialog", { name: "Adaugă în catalog" })).toBeInTheDocument();
   });
 });

@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
 import { parse } from "@/lib/nav";
 import type { State } from "@/lib/types";
-import { facts, at, fixture, fixtureAll, invoicingData, json, server, renderApp, becomeVisible, deferred, partnerResult, summaryResult } from "./helpers";
+import { facts, at, fixture, fixtureAll, fixtureIdentity, invoicingData, json, server, renderApp, becomeVisible, deferred, partnerResult, summaryResult } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -335,13 +335,13 @@ describe("Partenerul", () => {
     expect(within(d).getByRole("button", { name: "Modifică" })).toBeEnabled();
   });
 
-  it("under Toate firmele, Factură nouă and Modifică are disabled", async () => {
+  it("under Toate firmele, opens the partner's own firm before offering edit or invoice actions", async () => {
     at("?co=ALL&tab=parteneri&p=NORD.99999992");
     renderApp({ all: () => json(fixtureAll()) });
     const d = await screen.findByRole("dialog", { name: "Client Exemplu SRL" });
     expect(within(d).queryByRole("link", { name: "Factură nouă" })).toBeNull();
-    expect(within(d).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
-    expect(within(d).getByRole("button", { name: "Modifică" })).toBeDisabled();
+    expect(within(d).queryByRole("button", { name: "Modifică" })).toBeNull();
+    expect(within(d).getByRole("link", { name: "Deschide în NORD" })).toHaveAttribute("href", "?co=NORD&tab=parteneri&p=NORD.99999992");
   });
 
   it("names a partner for a new invoice only, never for a draft", () => {
@@ -409,10 +409,23 @@ describe("Partener nou", () => {
     expect(api.posts()).toHaveLength(1);
   });
 
+  it("a shared creation link never offers a lookup to a read-only user", async () => {
+    at("?co=NORD&tab=parteneri&p=nou");
+    renderApp({ principal: fixtureIdentity("readonly") });
+    await screen.findByRole("heading", { name: "Parteneri" });
+    await waitFor(() => expect(location.search).toBe("?co=NORD&tab=parteneri"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("waits for a firm under Toate firmele", async () => {
     at("?co=ALL&tab=parteneri");
     renderApp({ all: () => json(fixtureAll()) });
-    expect(await screen.findByRole("button", { name: "Partener nou" })).toBeDisabled();
+    await userEvent.click(await screen.findByRole("button", { name: "Partener nou" }));
+    const picker = within(screen.getByRole("dialog", { name: "Alege firma" }));
+    expect(picker.getByRole("link", { name: "STUDIO9" })).toHaveAttribute("href", "?co=STUDIO9&tab=parteneri&p=nou");
+    await userEvent.keyboard("{Escape}");
+    expect(location.search).toBe("?co=ALL&tab=parteneri");
+    expect(screen.getByRole("button", { name: "Partener nou" })).toHaveFocus();
   });
 });
 

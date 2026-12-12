@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
 import { parse } from "@/lib/nav";
-import { at, companiesConfig, taskState, fixture, json, server, renderApp } from "./helpers";
+import { at, companiesConfig, taskState, fixture, fixtureIdentity, json, server, renderApp } from "./helpers";
 import type { State } from "@/lib/types";
 
 beforeEach(() => {
@@ -270,17 +270,40 @@ describe("sections", () => {
     expect(await screen.findByText("Niciun element")).toBeInTheDocument();
   });
 
-  it("an empty list of a new firm offers its first step; a filter that hides everything offers none", async () => {
+  it.each(["member", "readonly"] as const)("keeps import off the empty sales list for %s", async role => {
+    at("?co=NORD&tab=vanzari");
+    renderApp({ principal: fixtureIdentity(role), browse: () => json({ data: [], total: 0, next_cursor: null, months: [] }) });
+    await screen.findByText("Niciun element");
+    expect(screen.queryByRole("link", { name: "Importă facturi" })).toBeNull();
+    expect(!!screen.queryByRole("link", { name: "Factură nouă" })).toBe(role === "member");
+  });
+
+  it("empty lists offer an import or a way to remove filters without duplicating header actions", async () => {
     const s = fixture();
     s.system.anaf = { ...s.system.anaf, status: "not_set_up", authorized: false };
     renderApp({ state: () => json(s), companies: () => json(companiesConfig()), browse: () => json({ data: [], total: 0, next_cursor: null, months: [] }) });
     await loaded();
     const empty = () => document.querySelector("main .empty") as HTMLElement;
-    for (const [tab, step] of [["vanzari", "Emite prima factură"], ["cheltuieli", "Încarcă bon sau factură"], ["tranzactii", "Încarcă extrasul"],
-      ["parteneri", "Partener nou"], ["vanzari&f=late", ""], ["parteneri&f=open", ""], ["tranzactii&from=2026-10-01&to=2026-10-31", ""]]) {
+    for (const [tab, step] of [["vanzari", "Importă facturi"], ["cheltuieli", "Importă facturi"], ["tranzactii", "Încarcă extrasul"],
+      ["parteneri", ""], ["vanzari&f=late", "Șterge filtrele"], ["parteneri&f=open", "Șterge filtrele"],
+      ["tranzactii&from=2026-10-01&to=2026-10-31", "Șterge filtrele"]]) {
       open(`?co=NORD&tab=${tab}`);
       await waitFor(() => expect(empty()?.textContent).toBe(`Niciun element${step}`));
+      if (step === "Importă facturi") expect(within(empty()).getByRole("link")).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#hist-NORD");
     }
+    await userEvent.click(within(empty()).getByRole("link"));
+    expect(location.search).toBe("?co=NORD&tab=tranzactii&f=all");
+  });
+
+  it("clears search and status in the current expense category", async () => {
+    at("?co=NORD&tab=cheltuieli&side=bonuri&f=open");
+    renderApp({ browse: () => json({ data: [], total: 0, next_cursor: null, months: [] }) });
+    const search = await screen.findByRole("searchbox", { name: "Caută firmă sau număr" });
+    await userEvent.type(search, "absent");
+    await userEvent.click(await screen.findByRole("link", { name: "Șterge filtrele" }));
+    expect(location.search).toBe("?co=NORD&tab=cheltuieli&side=bonuri");
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
   });
 
   it("a payment mail left for review becomes one invoice's proof, or leaves the tasks", async () => {
