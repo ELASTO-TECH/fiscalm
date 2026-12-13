@@ -94,27 +94,31 @@ describe("The receipt page", () => {
     vi.spyOn(unavailable, "slice").mockImplementation(() => { throw new DOMException("Unavailable", "NotReadableError"); });
     await userEvent.upload(pickInput(), [file("mare.jpg", MAX_FILE + 1), file("poza.jpg", 1000, WEBP), // WebP bytes under a JPEG name
       unavailable, file("a.jpg"), file("b.jpg")]);
-    expect(screen.getByText("Peste 15 MB, nu se poate trimite")).toBeInTheDocument();
-    expect(await screen.findByText("Nu e fotografie sau PDF, nu se poate trimite")).toBeInTheDocument();
+    expect(screen.getByText("Depășește 15 MB. Alege un fișier mai mic.")).toBeInTheDocument();
+    expect(await screen.findByText("Alege o fotografie JPEG, PNG sau HEIC ori un PDF.")).toBeInTheDocument();
     expect(await screen.findByText("Fișierul nu s-a putut citi. Alege-l din nou.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Scoate b.jpg" }));
+    expect(await ready(1)).toHaveAccessibleDescription("3 fișiere nu se pot trimite.");
     await userEvent.click(await ready(1));
     await waitFor(() => expect(api.sent).toHaveLength(1));
     expect(api.sent[0].files).toEqual(["a.jpg"]);
     expect(await screen.findByText("A fost trimis un fișier.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Trimite/ })).toBeNull();
     expect(screen.getByText("mare.jpg")).toBeInTheDocument(); // stays, to be taken out
     expect(screen.getByText("poza.jpg")).toBeInTheDocument();
   });
 
-  it("taking a file out moves focus to the next one", async () => {
+  it("taking a file out focuses its neighbour or the file picker when none remain", async () => {
     link();
     render(<Upload />);
     await screen.findByRole("heading", { name: "Firma Exemplu SRL" });
-    await userEvent.upload(pickInput(), [file("a.jpg"), file("b.jpg")]);
+    await userEvent.upload(pickInput(), [file("a.jpg"), file("b.jpg"), file("c.jpg")]);
     await userEvent.click(screen.getByRole("button", { name: "Scoate a.jpg" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Scoate b.jpg" })).toHaveFocus());
+    await userEvent.click(screen.getByRole("button", { name: "Scoate c.jpg" }));
+    expect(screen.getByRole("button", { name: "Scoate b.jpg" })).toHaveFocus();
     await userEvent.click(screen.getByRole("button", { name: "Scoate b.jpg" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Alege fișiere" })).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Alege fișiere" })).toHaveFocus();
   });
 
   it("an answer that isn't the engine's confirmation (a Wi-Fi login page) keeps every file", async () => {
@@ -159,6 +163,11 @@ describe("The receipt page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Au fost trimise 2 fișiere. Linkul Bondrop nu mai este valabil. Cere un link nou persoanei care ți l-a trimis.");
     expect(api.sent.map((s) => s.files)).toEqual([["a.jpg", "b.jpg", "c.jpg"], ["a.jpg"], ["b.jpg"], ["c.jpg"]]);
     expect(screen.getByRole("alert")).toHaveFocus();
+    expect(screen.getByText("c.jpg")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^(Trimite|Fotografiază|Alege fișiere)/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Scoate c.jpg" }));
+    expect(screen.getByRole("alert")).toHaveFocus();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("no confirmation for a batch: one at a time", async () => {
@@ -197,7 +206,8 @@ describe("The receipt page", () => {
     render(<Upload />);
     await screen.findByRole("heading", { name: "Firma Exemplu SRL" });
     await userEvent.upload(pickInput(), [slow]);
-    expect(screen.getByRole("button", { name: /^Trimite/ })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Se verifică fișierele");
+    expect(screen.getByRole("button", { name: "Trimite" })).toBeDisabled();
     finish();
     expect(await ready(1)).toBeEnabled();
   });
@@ -213,7 +223,10 @@ describe("The receipt page", () => {
     expect(api.sent.map((s) => s.files.length)).toEqual([10, 2]); // a quota isn't retried file by file
     const left = within(screen.getByRole("list", { name: "Fișiere alese" }));
     expect(left.getAllByRole("listitem").map((li) => li.querySelector("b")?.textContent)).toEqual(["bon11.jpg", "bon12.jpg"]);
-    expect(screen.getByRole("button", { name: "Trimite 2 fișiere" })).toBeEnabled();
+    await userEvent.click(await ready(2));
+    expect(await screen.findByText("Au fost trimise 2 fișiere.")).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.sent.at(-1)).toEqual({ url: `${LINK}api/files`, files: ["bon11.jpg", "bon12.jpg"] });
   });
 
   it("no answer at all keeps every file and says to check the connection", async () => {
