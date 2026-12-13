@@ -372,6 +372,7 @@ describe("sections", () => {
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "", state: s }) });
     render(<App />);
     const card = (await screen.findByText("Verifică stornarea de la Tipografia Test SRL")).closest(".task") as HTMLElement;
+    expect(card).toHaveTextContent("Până alegi, facturile rămân de plată.");
     expect(within(card).getByRole("button", { name: "Niciuna" })).toBeTruthy();
     await userEvent.click(within(card).getByRole("button", { name: new RegExp(`^Factura ${b.number}, din `) }));
     await answer();

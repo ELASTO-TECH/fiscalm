@@ -172,7 +172,7 @@ function ReminderText({ t }: { t: ReminderTask }) {
 function creditQuestionCard(s: State, r: Invoice, own: string | undefined): ReactElement {
   const amount = `${lei(r.total.replace("-", ""))} ${curOf(r.currency)}`;
   return <Task co={own} key={`${s.co}cq${r.id}`} icon="warning-circle" title={`Verifică stornarea de la ${r.supplier}`}
-    body={`Stornarea ${r.number} de ${amount} se potrivește cu mai multe facturi. Alege factura pe care o anulează sau „Niciuna”.`}>
+    body={`Stornarea ${r.number} de ${amount} se potrivește cu mai multe facturi. Alege factura pe care o anulează sau „Niciuna”. Până alegi, facturile rămân de plată.`}>
     <div className="grid w-full gap-2">
       {r.credit_question?.map((c) => <Act key={c.id} action="credit-pick" body={{ id: r.id, target: c.id }} cls="btn g"
         label={`Factura ${c.number}, din ${dm(c.date, s.today)}`}
@@ -264,7 +264,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const when = r.paid_at ? ` pe ${dm(r.paid_at, today)}` : "";
     add(
       <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`Plata către ${r.supplier} nu apare în extras`}
-        body={`Factura ${r.number} de ${lei(r.total)} ${curOf(r.currency)} este marcată ca plătită${how}${when}. Dacă metoda de plată e greșită, anulează marcarea.`}>
+        body={`Factura ${r.number} este marcată ca plătită${how}${when}. Verifică plata de ${lei(r.left)} ${curOf(r.currency)}. Anulează marcarea dacă e greșită.`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );

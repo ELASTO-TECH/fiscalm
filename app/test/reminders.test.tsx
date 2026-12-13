@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { lunaName } from "@/lib/format";
-import { at, fixture, fixtureIdentity, json, renderApp, taskState } from "./helpers";
+import { allWith, at, fixture, fixtureIdentity, json, renderApp, taskState } from "./helpers";
 
 beforeEach(() => { localStorage.clear(); at("?co=NORD&tab=sarcini"); });
 
@@ -21,16 +21,18 @@ it.each([false, true])("copies reminder text locally with LIVE=%s and never post
   expect(api.posts()).toEqual([]);
 });
 
-it("shows the engine's warning on a reminder whose statements are behind, the usual line otherwise", async () => {
+it("opens the owning firm from a reminder under ALL and offers no link when the invoice is missing", async () => {
+  at("?co=ALL&tab=sarcini");
   const s = taskState();
   s.reminder_tasks = [{ ...s.reminder_tasks[0], warning: "Extrasele sunt în urmă." }, { ...s.reminder_tasks[0], id: "other", warning: null }];
-  renderApp({ state: () => json(s) });
-  const warning = await screen.findByText("Extrasele sunt în urmă.");
+  renderApp({ all: () => json(allWith(s)) });
+  const warning = await screen.findByText("NORD. Extrasele sunt în urmă.");
   const reminder = s.reminder_tasks[0].id;
   const invoice = s.issued.find((r) => r.id === reminder || r.local_id === reminder)!;
   expect(within(warning.closest(".task") as HTMLElement).getByRole("link", { name: "Vezi factura" }))
     .toHaveAttribute("href", `?co=NORD&tab=sarcini&iss=${encodeURIComponent(invoice.id)}`);
-  expect(screen.getAllByText("Copiază mesajul și trimite-l clientului prin e-mail.")).toHaveLength(1);
+  const fallback = screen.getByText("NORD. Copiază mesajul și trimite-l clientului prin e-mail.");
+  expect(within(fallback.closest(".task") as HTMLElement).queryByRole("link")).toBeNull();
 });
 
 it("prepares the company ZIP then confirms exactly the displayed snapshot", async () => {
@@ -80,11 +82,13 @@ it("asks about an invoice marked as paid with the firm's card that the statement
   at("?co=NORD&tab=sarcini");
   const s = fixture();
   const r = s.invoices.find((x) => x.status === "marked")!;
-  Object.assign(r, { unproved: true, paid_method: "card", paid_at: "2026-10-17T10:00:00" });
+  Object.assign(r, { unproved: true, paid_method: "card", paid_at: "2026-10-17T10:00:00", total: "175.50", left: "125.50",
+    credits: [{ id: "c1", number: "CR-100", amount: "-50.00", date: "2026-10-14" }] });
   renderApp({ state: () => json(s) });
   const task = (await screen.findByText(`Plata către ${r.supplier} nu apare în extras`)).closest(".task") as HTMLElement;
-  expect(task).toHaveTextContent(`Factura ${r.number} de`);
-  expect(task).toHaveTextContent("este marcată ca plătită cu cardul pe 17 oct. Dacă metoda de plată e greșită, anulează marcarea.");
+  expect(task).toHaveTextContent(`Factura ${r.number} este marcată ca plătită cu cardul pe 17 oct.`);
+  expect(task).toHaveTextContent("125,50 lei");
+  expect(task).not.toHaveTextContent("175,50 lei");
   expect(within(task).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&inv=${r.id}`);
 });
 

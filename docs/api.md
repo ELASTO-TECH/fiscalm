@@ -123,5 +123,5 @@ Upload links can accept documents for every configured firm: pass `all_firms: tr
 when creating a link, or use `fiscalm upload-link create --all-firms --label Phone`.
 The upload page identifies this scope as « Toate firmele ». The next tick reads the
 buyer using the same ownership evidence as mail intake. Unclear documents remain
-in install-level staging, outside every firm's inbox, until a person answers
-« Pentru ce firmă e documentul? » in Sarcini. Assignment then starts normal receipt processing.
+in install-level staging, outside every firm's inbox, until someone selects a firm
+in Sarcini under « Alege firma pentru document ». Assignment then starts normal receipt processing.
