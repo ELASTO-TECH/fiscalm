@@ -899,6 +899,7 @@ it.each(["late", "failed, then read again"])("keeps one Cont when the state arri
   }
   await user.click(await screen.findByRole("button", { name: "Înlocuiește codurile de recuperare" })); await user.click(screen.getByRole("button", { name: "Generează coduri noi" }));
   expect(await screen.findByText(recoveryCodes[0])).toBeVisible();
+  expect(document.title).toBe(kind === "late" ? "Cont, fiscalm, NORD" : "Cont, fiscalm");
   if (kind !== "late") { await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await waitFor(() => expect(reads).toBe(2)); }
   expect(screen.getByText(recoveryCodes[0])).toBeVisible(); expect(!!screen.queryByRole("navigation", { name: "Secțiuni" })).toBe(kind === "late");
   expect(api.posts()).toEqual([{ url: "/auth/me/recovery-codes", method: "POST", body: {} }]);
@@ -998,10 +999,16 @@ it("retains an uncertain session-close warning while refreshing without repeatin
 });
 
 it("retries failed session metadata and cancels a close without posting", async () => {
-  const user = userEvent.setup(); let failed = true;
-  const api = server({ identity: () => failed ? json({}, 500) : json({ ...fixtureIdentity(), sessions: [sessionMetadata(false)] }) });
-  renderSignedIn(<UserAccount back="/" />); await screen.findByRole("alert"); failed = false; await user.click(screen.getByRole("button", { name: "Reîncearcă" }));
+  const user = userEvent.setup(); let failed = true, reads = 0;
+  const api = server({ identity: () => ++reads > 1 && failed ? json({}, 500) : json({ ...fixtureIdentity(), sessions: [sessionMetadata(false)] }) });
+  at("?co=NORD&tab=setari&sec=cont");
+  renderSignedIn(<App />);
+  await screen.findByRole("alert");
+  expect(document.title).toBe("Cont, fiscalm, NORD");
+  failed = false;
+  await user.click(screen.getByRole("button", { name: "Reîncearcă" }));
   await user.click(await screen.findByRole("button", { name: "Închide sesiunea" }));
+  expect(document.title).toBe("Cont, fiscalm, NORD");
   expect(await answer(false)).toBe("Închizi sesiunea de pe „Navigare de test”, activă ultima dată pe 4 nov 2026, 12:30? Va trebui să te conectezi din nou pe acel dispozitiv."); expect(api.posts()).toEqual([]);
 });
 

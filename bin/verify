@@ -105,6 +105,7 @@ browser() { # sign in through the real form, then screenshot the dashboard at ph
   "${ab[@]}" set viewport 1280 800 >/dev/null
   "${ab[@]}" wait 1000 >/dev/null
   "${ab[@]}" screenshot "$out/dashboard-1280.png" >/dev/null
+  [[ "$("${ab[@]}" get title)" == 'Acasă, fiscalm' ]] || { say "dashboard title lost after sign-in" >&2; return 1; }
   errors=$("${ab[@]}" errors)
   [[ -z "${errors//[[:space:]]/}" ]] || { say "page errors: $errors" >&2; return 1; }
   say "PASS browser: signed in with password + TOTP, dashboard shows the imported statement's October task, no page errors"

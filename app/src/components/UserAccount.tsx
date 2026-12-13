@@ -21,8 +21,10 @@ export function UserAccount({ back }: { back?: string }) {
   const [account, setAccount] = useState<Identity | null>(null), [read, setRead] = useState(0);
   const [error, setError] = useState(""), [failed, setFailed] = useState(false), [busy, setBusy] = useState(false);
   const sending = useRef(false); const owner = identity.me.id; const { ask, dialog } = useConfirm();
+  // Inside the app, the shell owns the title including the current company.
+  useEffect(() => { if (back) document.title = `Cont, ${PRODUCT}`; }, [back]);
   useEffect(() => {
-    let live = true; document.title = `Cont, ${PRODUCT}`;
+    let live = true;
     getIdentity().then(value => {
       if (!live) return;
       if (value.me.id !== owner || value.auth.recovery_only) { window.dispatchEvent(new Event(SESSION_ENDED)); return; }
