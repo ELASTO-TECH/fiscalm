@@ -23,6 +23,8 @@ export function integer(n: number): string {
   return n.toLocaleString("ro-RO", { maximumFractionDigits: 0 });
 }
 
+export const overdueLabel = (n: number) => n ? `Restante (${integer(n)})` : "Restante";
+
 /** 6114.2 -> "6.114,20" */
 export function lei(a: string | number): string {
   const exact = typeof a === "string" ? a.trim().match(/^([+-]?)(\d+)(?:\.(\d{1,2}))?$/) : null;

@@ -289,7 +289,7 @@ describe("Document corrections", () => {
     Object.assign(d, { amount: null, date: null, held: true, unread: "unreadable", can_correct: true, number: null });
     at("?co=NORD&tab=sarcini");
     const api = renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
-    const task = (await screen.findByText("Document de completat")).closest(".task") as HTMLElement;
+    const task = (await screen.findByText("Completează datele documentului")).closest(".task") as HTMLElement;
     await userEvent.click(within(task).getByRole("link", { name: "Vezi documentul" }));
     expect(await screen.findByText("Documentul nu s-a putut citi automat.")).toBeVisible();
     await userEvent.click(await screen.findByRole("button", { name: "Completează datele" }));

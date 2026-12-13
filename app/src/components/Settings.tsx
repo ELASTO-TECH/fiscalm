@@ -98,7 +98,7 @@ function hostOf(url: string): string {
 function integrationsLine(s: State, n: number | null): [string, Tone | ""] {
   const { anaf: a, mail: m } = s.system;
   const late = [a.status === "expired" ? "Conexiunea ANAF a expirat" : "",
-    a.status === "error" || (a.status === "ok" && !a.authorized) ? "Eroare la citirea facturilor din ANAF" : "",
+    a.status === "error" || (a.status === "ok" && !a.authorized) ? "Nu s-au putut citi facturile din SPV" : "",
     m.state === "error" ? "E-mailul nu poate fi citit" : m.stale ? "Sincronizare e-mail întârziată" : ""].filter(Boolean);
   // red only for what fails until a person acts; a read that retries on its own or a delay is amber
   const broken = a.status === "expired" || a.reconnect || m.reconnect;

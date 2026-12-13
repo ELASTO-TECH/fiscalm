@@ -152,7 +152,7 @@ export function MaiMult() {
 /** Why a mailed document waits for an answer, in one sentence. */
 export function questionLine(m: MailQuestion): string {
   return {
-    "upload-firm": "Pentru ce firmă e documentul?",
+    "upload-firm": "Alege firma pentru document",
     "no-firm": "Pe document nu apare nicio firmă.",
     "two-firms": "Pe document apar mai multe firme.",
     "other-firm": "Documentul numește altă firmă decât cea aleasă pentru acest expeditor.",

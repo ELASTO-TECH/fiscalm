@@ -1,7 +1,7 @@
 "use client";
 // The desktop navigation column and the shared company switch.
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { andList, cap, dmt, nOf } from "@/lib/format";
+import { andList, cap, dmt, nOf, overdueLabel } from "@/lib/format";
 import { BOTH, NO_SHEET, useHash, type Tab } from "@/lib/nav";
 import { PALETTES, pal } from "@/lib/palette";
 import { Skeleton, buttonStyle, buttonTone, markerStyle, motion, useMarker } from "./Controls";
@@ -166,7 +166,7 @@ export function Spine({ menu }: MenuProps) {
   const n = navCounts(view);
   const counts: Partial<Record<Tab, string>> = {
     sarcini: String(n.sarcini || ""), tranzactii: String(n.tranzactii || ""),
-    cheltuieli: view.payable.late ? nOf(view.payable.late, "una restantă", "restante") : "",
+    cheltuieli: view.payable.late ? overdueLabel(view.payable.late) : "",
   };
   const checked = ss.map((s) => s.system.last_check).filter(Boolean).sort().pop();
   const on = route.tab === "setari";

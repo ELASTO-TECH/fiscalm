@@ -405,7 +405,7 @@ function MailBody({ mailKey, onClose }: { mailKey: string; onClose: () => void }
   const s = useCompany();
   const m = s.to_check.find((x) => x.key === mailKey);
   if (!m) return null;
-  const title = m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : m.supplier || m.subject || "Document din e-mail";
+  const title = m.reason === "upload-firm" ? "Alege firma pentru document" : m.supplier || m.subject || "Document din e-mail";
   const fileUrl = (png = false) => m.reason === "upload-firm" && m.file ? docFile(s.co, { id: m.key, type: m.file === "pdf" ? "pdf" : "image" }, png) : mailFile(s.co, m.key, png);
   const one = m.totals.length === 1 ? m.totals[0] : null;
   return (

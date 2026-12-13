@@ -532,7 +532,7 @@ describe("a transaction's sheet", () => {
   });
 });
 
-describe("Plată de lămurit", () => {
+describe("Verifică plata din extras", () => {
   it("shows a debit that fits several invoices and posts { co, tx, target } for the one the user picks", async () => {
     at("?co=STUDIO9&tab=sarcini");
     const s = fixture("STUDIO9");
@@ -547,7 +547,7 @@ describe("Plată de lămurit", () => {
     const api = server({ state: () => json(s),
       onPost: () => json({ ok: true, message: "Factura CX-1010 este confirmată ca plătită, cu plata de pe extras ca dovadă.", state: s }) });
     render(<App />);
-    const card = (await screen.findByText("Plată de lămurit")).closest(".task") as HTMLElement;
+    const card = (await screen.findByText("Verifică plata din extras")).closest(".task") as HTMLElement;
     expect(card).toHaveTextContent(
       "Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL. Alege ce ai plătit.");
     const chosen = "CX-1010 de la Contabil Expert SRL (CUI 9000012, nr. intern 204), 350,00 lei, din 21 oct";
@@ -570,7 +570,7 @@ describe("Plată de lămurit", () => {
     const s = fixture("STUDIO9");
     s.ambiguous[0].currency = "EUR";
     renderApp({ state: () => json(s) });
-    const card = (await screen.findByText("Plată de lămurit")).closest(".task") as HTMLElement;
+    const card = (await screen.findByText("Verifică plata din extras")).closest(".task") as HTMLElement;
     expect(card).toHaveTextContent("Plată de 350,00 EUR pe 25 oct către CONTABIL EXPERT SRL.");
   });
 
@@ -580,7 +580,7 @@ describe("Plată de lămurit", () => {
     s.live = false;
     s.ambiguous[0].can_resolve = canResolve;
     renderApp({ state: () => json(s) });
-    const row = (await screen.findByText("Plată de lămurit")).closest(".row") as HTMLElement;
+    const row = (await screen.findByText("Verifică plata din extras")).closest(".row") as HTMLElement;
     expect(row).toHaveTextContent("Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL.");
     expect(row.parentElement!.querySelectorAll("button")).toHaveLength(canResolve ? 2 : 0);
     if (!canResolve) expect(row).toHaveAttribute("href", expect.stringContaining(`tx=${s.ambiguous[0].tx}`));

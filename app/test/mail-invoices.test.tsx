@@ -68,7 +68,7 @@ it("assigns an uploaded photo from its preview without a sender rule", async () 
   s.to_check = [q];
   at(`?co=NORD&tab=sarcini&mail=${q.key}`);
   const api = renderApp({ state: () => json(s) });
-  const dialog = within(await screen.findByRole("dialog", { name: "Pentru ce firmă e documentul?", busy: false }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Alege firma pentru document", busy: false }));
   expect(dialog.queryByRole("checkbox")).toBeNull();
   expect(dialog.queryByRole("button", { name: "Nu este factură" })).toBeNull();
   expect(dialog.getByRole("img")).toHaveAttribute("src", expect.stringContaining("docfile?"));

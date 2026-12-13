@@ -74,7 +74,7 @@ Raport lunar ── every Factură, Bon, Extras, Tranzacție of that firm and mo
 | Partener | its invoices (primite, emise), what is owed either way, the bank accounts it was paid from or to, its CUI data from ANAF; for a courier or processor, what it holds for the firm and its Decontări; the associations the user made for it (section 4) |
 | Plată | what it pays (Factură, Taxă, contabil); its Fișier de plăți; the Tranzacție that confirmed it |
 | Fișier de plăți | its payments, each with what it pays and its proof; its downloads |
-| Tranzacție | what it settled (Factură, Plată, Factură emisă), or the candidates when it fits several, or, for a transfer to an account no invoice lists, the invoices of exactly its amount dated up to 45 days before it ("Plată de lămurit"; a person confirms; a debit without an IBAN, such as a card or direct debit, settles the one invoice of its exact amount on its own); for a credit explained by a Decontare, every invoice it collected and the fee; its Extras |
+| Tranzacție | what it settled (Factură, Plată, Factură emisă), or the candidates when it fits several, or, for a transfer to an account no invoice lists, the invoices of exactly its amount dated up to 45 days before it ("Verifică plata din extras"; a person confirms; a debit without an IBAN, such as a card or direct debit, settles the one invoice of its exact amount on its own); for a credit explained by a Decontare, every invoice it collected and the fee; its Extras |
 | Decontare | its Tranzacție (credit); each line's Factură emisă and AWB; the fee |
 | Bon | the Factură primită of the same purchase (if any); the card Tranzacție |
 | Raport lunar | every entity of the month, and what is missing |
@@ -82,7 +82,7 @@ Raport lunar ── every Factură, Bon, Extras, Tranzacție of that firm and mo
 Rules:
 - **One way to name a thing.** A partner is always shown by its name (CUI under it), an invoice by partner + number
   + amount, a transaction by date + counterparty + amount. Never an internal id.
-- **Every count is a door.** "3 restante", "2 de lămurit", "4 facturi" open the filtered list they count.
+- **Counts open their filtered lists.** This includes "Restante (3)", "2 tranzacții de explicat" and "Urgente (4)".
 - **Nothing is a dead end.** Every sheet has at least one way forward (a related entity or an action) and one way
   back (the browser's back, the close button).
 - **A firm is always in the URL.** Under "Toate firmele" every row carries its firm's name, and opening it switches
@@ -126,7 +126,7 @@ Acasă
 Sarcini              9         every open task
 Bani
   Vânzări                       issued invoices and drafts
-  Cheltuieli         4 restante  received invoices, bonuri and chitanțe
+  Cheltuieli         Restante (4)   received invoices, bonuri and chitanțe
   Fișiere de plăți
   Tranzacții         4         the count is De explicat (one firm only)
 Firma
