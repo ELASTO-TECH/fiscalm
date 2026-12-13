@@ -296,12 +296,13 @@ describe("Acasă's numbers", () => {
     renderApp();
     await loaded();
     const sup = region("Furnizori principali").getAllByRole("link");
-    expect(sup[0]).toHaveTextContent("Mentenanta IT SRLo factură1.500,00 lei");
+    expect(sup[0]).toHaveTextContent("Mentenanta IT SRL o factură 1.500,00 lei");
+    expect(sup[0]).toHaveAccessibleName("Mentenanta IT SRL o factură 1.500,00 lei");
     expect(sup[0]).toHaveAttribute("href", "?co=NORD&p=NORD.1007");
     const cli = region("Clienți principali").getAllByRole("link");
     expect(cli.map((a) => a.textContent)).toEqual(
-      ["Client Exemplu SRL6 facturi847,00 lei", "Client Grafic 0o factură650,00 lei",
-        "Client Grafic 1o factură650,00 lei", "Client Grafic 4o factură650,00 lei", "Client Beta SRLo factură403,00 lei"]);
+      ["Client Exemplu SRL 6 facturi 847,00 lei", "Client Grafic 0 o factură 650,00 lei",
+        "Client Grafic 1 o factură 650,00 lei", "Client Grafic 4 o factură 650,00 lei", "Client Beta SRL o factură 403,00 lei"]);
   });
 
   it("lists the next 30 days by date, each opening its invoice, a payment opening Plăți", async () => {
@@ -368,14 +369,28 @@ describe("Open invoices by days late", () => {
     const card = region("Facturi emise, după scadență");
     const rows = card.getAllByRole("link");
     expect(rows.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["Nescadente4645,00 lei", "?co=NORD&tab=vanzari&f=open"],
-      ["Restante 1-30 de zile35.405,00 lei", "?co=NORD&tab=vanzari&f=late"],
-      ["Restante 31-60 de zile00,00 lei", "?co=NORD&tab=vanzari&f=late"],
-      ["Restante peste 60 de zile1200,00 lei", "?co=NORD&tab=vanzari&f=late"],
+      ["Nescadente (4) 645,00 lei", "?co=NORD&tab=vanzari&f=open"],
+      ["Restante 1-30 de zile (3) 5.405,00 lei", "?co=NORD&tab=vanzari&f=late"],
+      ["Restante 31-60 de zile (0) 0,00 lei", "?co=NORD&tab=vanzari&f=late"],
+      ["Restante peste 60 de zile (1) 200,00 lei", "?co=NORD&tab=vanzari&f=late"],
     ]);
     expect(rows.map((a) => a.querySelector("b")!.classList.contains("text-danger"))).toEqual([false, true, false, true]);
     expect(card.getByRole("img", { name: /^Facturi emise, după scadență: nescadente 645,00 lei, restante 1-30 de zile 5\.405,00 lei/ })).toBeInTheDocument();
     expect(card.queryByText("Bara arată doar sumele în lei.")).toBeNull(); // only lei here; with euro the bar says so
+  });
+
+  it("keeps bucket counts apart from multi-currency balances in text and accessible names", async () => {
+    const s = fixture();
+    const other = [{ currency: "EUR", total: "2013.50" }, { currency: "USD", total: "4389.40" }];
+    s.dashboard.charts.aging.payables.buckets = s.dashboard.charts.aging.payables.buckets.map((b) =>
+      b.bucket === "31_60" ? { ...b, count: 23, total: "841347.85", other } : b);
+    renderApp({ state: () => json(s) });
+    await loaded();
+    const link = region("Facturi primite, după scadență").getByRole("link", { name: /^Restante 31-60 de zile/ });
+    const expected = "Restante 31-60 de zile (23) 841.347,85 lei, 2.013,50 EUR și 4.389,40 USD";
+    expect(link.textContent).toBe(expected);
+    expect(link).toHaveAccessibleName(expected);
+    expect(link).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=late");
   });
 });
 
@@ -393,8 +408,8 @@ describe("Vânzări pe produse", () => {
     renderApp({ state: () => json(s) });
     await loaded();
     const card = region("Vânzări pe produse");
-    expect(card.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Consultanță3 facturi4.800,00 lei",
-      "Fără produs (oră)3 facturi120,00 lei", "Fără produs (bucată)3 facturi60,00 lei", "Licență3 facturi900,00 EUR"]);
+    expect(card.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Consultanță 3 facturi 4.800,00 lei",
+      "Fără produs (oră) 3 facturi 120,00 lei", "Fără produs (bucată) 3 facturi 60,00 lei", "Licență 3 facturi 900,00 EUR"]);
     expect(card.getByText("În EUR")).toBeInTheDocument(); // never added to the lei
     expect(card.getByText("Incomplet")).toBeInTheDocument();
     expect(card.getByText("Lipsesc rândurile din 2 facturi din SPV.")).toBeInTheDocument();
@@ -408,7 +423,7 @@ describe("Vânzări pe produse", () => {
     renderApp({ state: () => json(s) });
     await loaded();
     const items = region("Vânzări pe produse").getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual(["Fără produs (toString)3 facturi300,00 lei", "Fără produs (bucată)3 facturi100,00 lei", "Retur3 facturi-50,00 lei"]);
+    expect(items.map((li) => li.textContent)).toEqual(["Fără produs (toString) 3 facturi 300,00 lei", "Fără produs (bucată) 3 facturi 100,00 lei", "Retur 3 facturi -50,00 lei"]);
     expect(items.map((li) => li.querySelectorAll("i").length)).toEqual([1, 1, 0]);
   });
 
@@ -420,8 +435,32 @@ describe("Vânzări pe produse", () => {
     await loaded();
     const card = region("Vânzări pe produse");
     const [nord, studio] = v.parts.map(coName);
-    expect(card.getAllByRole("listitem").map((li) => li.textContent)).toEqual([`Fotografie${studio}, 3 facturi1.200,00 lei`, `Consultanță${nord}, 3 facturi800,00 lei`]);
+    expect(card.getAllByRole("listitem").map((li) => li.textContent)).toEqual([`Fotografie ${studio}, 3 facturi 1.200,00 lei`, `Consultanță ${nord}, 3 facturi 800,00 lei`]);
     expect(card.queryByText("Incomplet")).toBeNull();
+  });
+
+  it("appends firm keys only for duplicate display names under Toate firmele while keeping unit labels", async () => {
+    at("?co=ALL");
+    const v = fixtureAll();
+    const shared = "Atelierul de corpuri de iluminat pentru holuri și grădini";
+    v.companies = [
+      ...v.companies.map((c) => ({ ...c, name: shared })),
+      { key: "EST", name: "Est Design", legal_name: "Est Design SRL", palette: "slate", late: 0, logo: null },
+    ];
+    for (const p of v.parts) p.companies = v.companies;
+    v.dashboard.periods.month.product_sales = [
+      sales("NORD", [{ ...row("Fără produs", "RON", "1200.00", "HUR", null), invoice_count: 20 }, { ...row("Fără produs", "RON", "900.00", "H87", null), invoice_count: 1 }]),
+      sales("STUDIO9", [row("Fără produs", "RON", "800.00", "H87", null)]),
+      sales("EST", [row("Consultanță", "RON", "500.00", "HUR")]),
+    ];
+    renderApp({ all: () => json(v) });
+    await loaded();
+    expect(region("Vânzări pe produse").getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      `Fără produs (oră) ${shared} (NORD), 20 de facturi 1.200,00 lei`,
+      `Fără produs (bucată) ${shared} (NORD), o factură 900,00 lei`,
+      `Fără produs ${shared} (STUDIO9), 3 facturi 800,00 lei`,
+      "Consultanță Est Design, 3 facturi 500,00 lei",
+    ]);
   });
 });
 
@@ -509,8 +548,8 @@ describe("Pending amounts and urgent tasks", () => {
   });
 
   it.each([
-    ["1934.00", "În curs de confirmare21.934,00 lei și 20,00 EUR"],
-    ["0.00", "În curs de confirmare220,00 EUR"],
+    ["1934.00", "În curs de confirmare (2) 1.934,00 lei și 20,00 EUR"],
+    ["0.00", "În curs de confirmare (2) 20,00 EUR"],
   ])("shows what was marked paid without proof apart from the open buckets, in its currencies, with RON %s", async (confirming, expected) => {
     const s = fixture();
     s.dashboard.charts.aging.payables.confirming = { count: 2, total: confirming, other: [{ currency: "EUR", total: "20.00" }] };
@@ -518,6 +557,7 @@ describe("Pending amounts and urgent tasks", () => {
     await loaded();
     const line = region("Facturi primite, după scadență").getByRole("link", { name: /^În curs de confirmare/ });
     expect(line.textContent).toBe(expected);
+    expect(line).toHaveAccessibleName(expected);
     expect(line).toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
   });
 
@@ -530,13 +570,15 @@ describe("Pending amounts and urgent tasks", () => {
     expect(within(pay).getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit9.392,30leiși 20,00 EUR");
     expect(within(pay).getByRole("link", { name: /^De plătit/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
     // what the open payment files hold; an imported file's money is in the bank already
-    expect(within(pay).getByRole("link", { name: /^În fișiere de plăți/ })).toHaveAttribute("href", "?co=NORD&tab=plati");
-    expect(within(pay).getByRole("link", { name: /^În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");
-    expect(within(pay).getByRole("link", { name: /Scadente în 7 zile/ })).toHaveTextContent("2");
+    const inFiles = within(pay).getByRole("link", { name: /^În fișiere de plăți/ });
+    expect(inFiles).toHaveAttribute("href", "?co=NORD&tab=plati");
+    expect(inFiles.textContent).toBe("În fișiere de plăți 4.871,00 lei");
+    expect(inFiles).toHaveAccessibleName("În fișiere de plăți 4.871,00 lei");
+    expect(within(pay).getByRole("link", { name: /Scadente în 7 zile/ })).toHaveTextContent("Scadente în 7 zile 2");
     // the overdue part: what the engine counts in `late`, with its amount (`late_total`)
     expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=late");
-    expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveTextContent("Restante (6)4.701,30 lei");
-    expect(within(collect).getByRole("link", { name: /^Restante/ })).toHaveTextContent("Restante (6)7.355,00 lei");
+    expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveAccessibleName("Restante (6) 4.701,30 lei");
+    expect(within(collect).getByRole("link", { name: /^Restante/ })).toHaveAccessibleName("Restante (6) 7.355,00 lei");
     expect(within(collect).getByRole("link", { name: /^De încasat/ })).toHaveTextContent("De încasat9.300,00leiși 900,00 EUR");
     expect(within(collect).queryByRole("link", { name: /^În curs de confirmare/ })).toBeNull();
     await userEvent.click(within(collect).getByRole("link", { name: /^Restante/ }));

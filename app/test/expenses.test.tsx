@@ -506,14 +506,14 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     for (const name of ["Servicii Web SRL", "Mentenanta IT SRL", "Papetarie Birou SRL"]) expect(box(name)).toBeDisabled();
     for (const name of ["Telecom Rapid SRL", "Energie Furnizare SA", "Software Licente SRL"]) await userEvent.click(box(name));
     const bar = screen.getByRole("region", { name: "Facturi alese" });
-    expect(bar).toHaveTextContent("3 facturi506,40 lei + 20,00 EUR");
+    expect(bar.querySelector("p")!.textContent).toBe("3 facturi 506,40\u00a0lei + 20,00\u00a0EUR");
     await put();
     const dialog = await chooser();
     expect(within(dialog).getAllByRole("radio").map((r) => [r.closest("label")!.querySelector("b, .font-semibold")!.textContent, (r as HTMLInputElement).checked]))
       .toEqual([["NORD plăți 27 oct 2026", true], ["NORD furnizori", false], ["Fișier nou", false]]);
     await userEvent.click(within(dialog).getByText("Facturi alese (2)"));
     const included = within(dialog.querySelector("details")!).getAllByRole("listitem");
-    expect(included.map(r => r.textContent)).toEqual([expect.stringMatching(/Telecom Rapid SRL.*120,00 lei/), expect.stringMatching(/Energie Furnizare SA.*386,40 lei/)]);
+    expect(included.map(r => r.textContent)).toEqual(["Telecom Rapid SRL, nr. TR-2210 120,00 lei", "Energie Furnizare SA, nr. EF-55120 386,40 lei"]);
     expect(dialog).toHaveTextContent("Software Licente SRL, nr. SL-0091: Fișierul de plăți e doar în lei.");
     expect(dialog).toHaveTextContent("Fișierul a fost descărcat. După ce adaugi facturile, descarcă-l din nou.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Pune în fișier" }));
@@ -703,7 +703,7 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     Object.assign(s.invoices.find((r) => r.id === "102")!, { status: "linked", payment_state: "in_file", can_approve: false, can_mark_paid: false });
     becomeVisible();
     await waitFor(() => expect(box("Telecom Rapid SRL")).toBeDisabled());
-    expect(screen.getByRole("region", { name: "Facturi alese" })).toHaveTextContent("O factură386,40 lei");
+    expect(screen.getByRole("region", { name: "Facturi alese" }).querySelector("p")!.textContent).toBe("O factură 386,40\u00a0lei");
     await put();
     await userEvent.click(within(await chooser()).getByRole("button", { name: "Pune în fișier" }));
     await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ action: "payment_file_add", file_id: 9, invoice_ids: ["101"], amounts: { 101: "386.40" } }]));

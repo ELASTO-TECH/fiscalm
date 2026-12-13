@@ -8,8 +8,9 @@ import { getDashboardPage } from "@/lib/api";
 import { PageNav, usePage } from "./Paging";
 import { cap, cents, curOf, fromCents, dm, dueText, lei, luna, lunaName, nOf, overdueLabel, sums } from "@/lib/format";
 import type { Route } from "@/lib/nav";
-import { coName, isAll, parts, type AgingKey, type Aging as AgingData, type ChartMonth, type Dashboard as Dash, type DashboardCollection, type DashboardRows, type Money, type Page, type Period, type State, type Sums, type TopPartner, type Upcoming, type VatMonth } from "@/lib/types";
+import { isAll, parts, type AgingKey, type Aging as AgingData, type ChartMonth, type Companies, type Dashboard as Dash, type DashboardCollection, type DashboardRows, type Money, type Page, type Period, type State, type Sums, type TopPartner, type Upcoming, type VatMonth } from "@/lib/types";
 import { useApp } from "./context";
+import { choiceName, firmLabel } from "./FirmScope";
 import { ProductSales } from "./ProductSales";
 import { AreaChart, BarList, ColumnChart, SegmentBar, Swatch, type Column, type Tone } from "./Charts";
 import { Big, Empty, I, L, Row, Sums as SumsText } from "./ui";
@@ -123,7 +124,7 @@ function totalSize(...values: Sums[]) {
 
 /** Încasat, cheltuit, sold net: what moved in the accounts in the period, each opening Tranzacții for the period's days and
  * money in or out (one firm); a period with a month not proven says so beside the figures. Then the months, drawn. */
-function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per: Route["per"] }) {
+function CashFlow({ d, ss, companies, all, per }: { d: Dash; ss: State[]; companies: Companies; all: boolean; per: Route["per"] }) {
   const p = d.periods[periodOf(per)];
   const fontSize = totalSize(p.in, p.out, p.left);
   const fig = (label: string, s: Sums, f: "in" | "out" | "all") => {
@@ -154,25 +155,28 @@ function CashFlow({ d, ss, all, per }: { d: Dash; ss: State[]; all: boolean; per
       <CashChart d={d} all={all} per={per} />
       {through === null ? <p className={remark}>Niciun extras încă.</p>
         : through < p.to ? <p className={remark}>{`Tranzacții până pe ${dm(through, today)}.`}</p> : null}
-      {through !== null && none.length ? <p className={remark}>{`Fără tranzacții în această perioadă: ${none.map(coName).join(", ")}.`}</p> : null}
-      {d.to_explain ? <Unexplained count={d.to_explain} firms={all ? ss : []} /> : null}
+      {through !== null && none.length ? <p className={remark}>{`Fără tranzacții în această perioadă: ${none.map((s) => firmLabel({ co: s.co, companies })).join(", ")}.`}</p> : null}
+      {d.to_explain ? <Unexplained count={d.to_explain} firms={all ? ss : []} companies={companies} /> : null}
     </Card>
   );
 }
 
 /** Tranzacții can only open one firm. Keep the aggregate, then link each firm to its own queue. */
-function Unexplained({ count, firms }: { count: number; firms: State[] }) {
+function Unexplained({ count, firms, companies }: { count: number; firms: State[]; companies: Companies }) {
   const label = (n: number, one = "o") => nOf(n, `${one} tranzacție de explicat`, "tranzacții de explicat");
   if (!firms.length) return <p className={remark}><L to={{ tab: "tranzactii" }}>{cap(label(count))}</L></p>;
   return <div className={remark}>
     {cap(label(count))}
     <div className="mt-1 flex flex-wrap gap-1.5">
-      {firms.filter((s) => s.dashboard.to_explain).map((s) => (
-        <L key={s.co} to={{ co: s.co, tab: "tranzactii" }} label={`${coName(s)} ${label(s.dashboard.to_explain, "1")}`}
-          className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-field bg-inset px-3 wrap-anywhere no-underline hover:bg-selected min-[1100px]:min-h-9">
-          {coName(s)} <span className="font-normal text-muted">{s.dashboard.to_explain}</span>
-        </L>
-      ))}
+      {firms.filter((s) => s.dashboard.to_explain).map((s) => {
+        const name = firmLabel({ co: s.co, companies });
+        return (
+          <L key={s.co} to={{ co: s.co, tab: "tranzactii" }} label={`${name} ${label(s.dashboard.to_explain, "1")}`}
+            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-field bg-inset px-3 wrap-anywhere no-underline hover:bg-selected min-[1100px]:min-h-9">
+            {name} <span className="font-normal text-muted">{s.dashboard.to_explain}</span>
+          </L>
+        );
+      })}
     </div>
   </div>;
 }
@@ -211,9 +215,9 @@ const detailLink = "-mx-1.5 flex min-h-11 flex-wrap items-center gap-x-1 rounded
 /** De încasat / De plătit's lines: due in 7 days, and the overdue part with its count (`late_total`, `late`). */
 function DueLines({ m, list }: { m: Money; list: Partial<Route> }) {
   return <>
-    <L className={detailLink} to={{ ...list, f: "open" }}><span>Scadente în 7 zile</span><b className="text-ink">{m.due_soon}</b></L>
-    <L className={detailLink} to={{ ...list, f: "late" }}><span>{overdueLabel(m.late)}</span>
-      <b className={m.late ? "late text-danger" : "text-ink"}>{sums({ total: m.late_total, other: m.late_other })}</b></L>
+    <L className={detailLink} to={{ ...list, f: "open" }}><span>Scadente în 7 zile</span> <b className="tabular-nums text-ink">{m.due_soon}</b></L>
+    <L className={detailLink} to={{ ...list, f: "late" }}><span>{overdueLabel(m.late)}</span>{" "}
+      <b className={`tabular-nums ${m.late ? "late text-danger" : "text-ink"}`}><SumsText s={{ total: m.late_total, other: m.late_other }} /></b></L>
   </>;
 }
 
@@ -261,7 +265,7 @@ const vatLine = (v: VatMonth) => [cap(lunaName(v.month)) + (v.in_progress ? ", l
  * per currency. An estimate, never the declaration. */
 function Vat({ vat }: { vat: VatMonth[] }) {
   return (
-    <Card title="TVA colectată și deductibilă" className="md:col-span-2 min-[1270px]:col-span-1" aside={<span className="flex gap-1.5">{vat.some((v) => v.partial) ? <span className={unproven}>Incomplet</span> : null}<span className={unproven}>Estimare</span></span>}>
+    <Card title="TVA colectată și deductibilă" className="md:col-span-2 min-[1270px]:col-span-1" aside={<span className="flex gap-1.5">{vat.some((v) => v.partial) ? <><span className={unproven}>Incomplet</span>{" "}</> : null}<span className={unproven}>Estimare</span></span>}>
       <div className="overflow-x-auto"><table className="m-0 w-full border-collapse text-[13px] [&_td]:py-1.5 [&_td]:pl-2 [&_td]:text-right [&_td]:align-top [&_td]:tabular-nums [&_th]:py-1.5 [&_th]:text-left [&_th]:align-top [&_th]:font-normal [&_thead_th]:font-medium [&_thead_th]:text-muted [&_thead_th:not(:first-child)]:text-right">
         <thead><tr><th scope="col"><span className="sr-only">TVA</span></th>{vat.map((v) => <th key={v.month} scope="col">{cap(lunaName(v.month))}</th>)}</tr></thead>
         <tbody>
@@ -282,8 +286,11 @@ function InFiles({ s }: { s: State | null }) {
   if (!open.length) return null;
   const by = new Map<string, bigint>();
   for (const f of open) by.set(curOf(f.currency), (by.get(curOf(f.currency)) ?? 0n) + cents(f.total));
-  const text = [...by].map(([c, n]) => `${lei(fromCents(n))} ${c}`).join(" și ");
-  return <L className={detailLink} to={{ tab: "plati" }}><span>În fișiere de plăți</span><b className="text-ink">{text}</b></L>;
+  const amount: Sums = {
+    total: fromCents(by.get("lei") ?? 0n),
+    other: [...by].filter(([c]) => c !== "lei").map(([currency, n]) => ({ currency, total: fromCents(n) })),
+  };
+  return <L className={detailLink} to={{ tab: "plati" }}><span>În fișiere de plăți</span> <b className="tabular-nums text-ink"><SumsText s={amount} /></b></L>;
 }
 
 /** Each current account: its balance as the newest statement proves it, and its proven closings over time (one small chart
@@ -334,13 +341,14 @@ function AgingCard({ title, a, side }: { title: string; a: AgingData; side: "van
         {rows.map((b) => <li key={b.bucket}><L to={{ co: route.co, tab: side, f: AGING[b.bucket].late ? "late" : "open" }}
           className="-mx-2 flex items-start gap-2 rounded-control px-2 py-1.5 text-[13px] text-ink no-underline hover:bg-inset">
           <i aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-badge ${AGING[b.bucket].cls}`} />
-          <span className="min-w-0 flex-1">{AGING[b.bucket].label}<span className="ml-1.5 text-muted">{b.count}</span></span>
+          <span className="min-w-0 flex-1">{AGING[b.bucket].label} <span className="text-muted">({b.count})</span></span>{" "}
           <b className={`max-w-[55%] text-right font-semibold tabular-nums ${AGING[b.bucket].late && b.count ? "text-danger" : ""}`}><SumsText s={b} /></b>
         </L></li>)}
       </ul>
       {rows.some((b) => b.other.length) ? <p className={remark}>Bara arată doar sumele în lei.</p> : null}
-      {a.confirming.count ? <L to={{ co: route.co, tab: side }} className="mt-2 -mx-2 flex justify-between gap-2 rounded-control border-0 border-t border-solid border-line px-2 pt-2.5 pb-1.5 text-[13px] text-muted no-underline hover:bg-inset">
-        <span>În curs de confirmare<span className="ml-1.5">{a.confirming.count}</span></span><b className="font-semibold text-ink"><SumsText s={a.confirming} /></b></L> : null}
+      {a.confirming.count ? <L to={{ co: route.co, tab: side }} className="mt-2 -mx-2 flex items-start justify-between gap-2 rounded-control border-0 border-t border-solid border-line px-2 pt-2.5 pb-1.5 text-[13px] text-muted no-underline hover:bg-inset">
+        <span className="min-w-0 flex-1">În curs de confirmare ({a.confirming.count})</span>{" "}
+        <b className="max-w-[55%] text-right font-semibold tabular-nums text-ink"><SumsText s={a.confirming} /></b></L> : null}
     </Card>
   );
 }
@@ -350,8 +358,8 @@ function Top({ title, rows, all, label, tone }: { title: string; rows: TopPartne
   return (
     <Card title={title} aside={<span className="text-[12.5px] text-muted">{label}</span>}>
       {rows.length ? <BarList tone={tone} rows={rows.map((e) => ({
-        key: `${e.company}${e.partner ?? e.name}`, value: sums(e), size: Number(e.total),
-        name: <>{e.name}<span className="ml-1.5 text-muted">{all ? `${e.company}, ` : ""}{nOf(e.count, "o factură", "facturi")}</span></>,
+        key: `${e.company}${e.partner ?? e.name}`, value: <SumsText s={e} />, size: Number(e.total),
+        name: <>{e.name} <span className="block text-muted">{all ? `${e.company}, ` : ""}{nOf(e.count, "o factură", "facturi")}</span></>,
         to: e.partner ? { co: e.company, p: e.partner } : undefined,
       }))} /> : <Empty />}
     </Card>
@@ -360,7 +368,7 @@ function Top({ title, rows, all, label, tone }: { title: string; rows: TopPartne
 
 /** Toate firmele: one line per firm, any number of them, with its own sums (never added across currencies); each opens
  * that firm's Acasă for the same period. */
-function Firms({ ss, period }: { ss: State[]; period: Period }) {
+function Firms({ ss, companies, period }: { ss: State[]; companies: Companies; period: Period }) {
   const { route } = useApp();
   return (
     <Section title="Pe firme" className={span}>
@@ -368,7 +376,7 @@ function Firms({ ss, period }: { ss: State[]; period: Period }) {
         {ss.map((s) => {
           const q = s.dashboard.periods[period];
           return (
-            <Row cls="rule" key={s.co} icon="bank" title={coName(s)} to={{ co: s.co, tab: "home", per: route.per }}
+            <Row cls="rule" key={s.co} icon="bank" title={firmLabel({ co: s.co, companies })} to={{ co: s.co, tab: "home", per: route.per }}
               sub={`Încasat ${sums(q.in)}, cheltuit ${sums(q.out)}`} val={sums(q.left)} vsub="Sold net" />
           );
         })}
@@ -433,18 +441,18 @@ export function Dashboard() {
   const label = periodRow(route.per)[2];
   return (
     <div className={`dash mt-3 items-start md:mt-4 ${columns}`}>
-      <CashFlow d={d} ss={ss} all={all} per={route.per} />
+      <CashFlow d={d} ss={ss} companies={view.companies} all={all} per={route.per} />
       <Balances d={d} all={all} today={view.today} />
       <div className={`grid gap-3 md:grid-cols-2 md:gap-4 ${d.charts.vat.length ? "min-[1270px]:grid-cols-3" : ""} ${span}`}>
         <AgingCard title="Facturi emise, după scadență" a={d.charts.aging.receivables} side="vanzari" />
         <AgingCard title="Facturi primite, după scadență" a={d.charts.aging.payables} side="cheltuieli" />
         {d.charts.vat.length ? <Vat vat={d.charts.vat} /> : null}
       </div>
-      {all ? <Firms ss={ss} period={period} /> : null}
+      {all ? <Firms ss={ss} companies={view.companies} period={period} /> : null}
       <div className={`grid gap-3 md:grid-cols-2 md:gap-4 min-[1400px]:grid-cols-3 ${span}`}>
         <Top title="Clienți principali" rows={p.clients} all={all} label={label} tone="in" />
         <Top title="Furnizori principali" rows={p.suppliers} all={all} label={label} tone="out" />
-        <ProductSales sales={p.product_sales} label={label} names={all ? Object.fromEntries(ss.map((x) => [x.co, coName(x)])) : undefined} className="col-span-full min-[1400px]:col-span-1" />
+        <ProductSales sales={p.product_sales} label={label} names={all ? Object.fromEntries(view.companies.map((c) => [c.key, choiceName(c, view.companies)])) : undefined} className="col-span-full min-[1400px]:col-span-1" />
       </div>
       <HeldMoney />
       <Ahead all={all} today={view.today} />
