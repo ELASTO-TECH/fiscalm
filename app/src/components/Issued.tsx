@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getDetail, invoiceFile, postInvoicing, type InvoicingOp } from "@/lib/api";
 import { andList, curOf, dayMonth, lei, nOf, type Tone } from "@/lib/format";
 import { editedTotal, invoiceDecimal, linePrice } from "@/lib/invoice-totals";
-import { choiceName } from "./FirmScope";
+import { useFirmLabel } from "./FirmScope";
 import type { InvoiceLine, InvoicingResult, Issued, SpvState } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import type { Ask } from "./Confirm";
@@ -214,6 +214,7 @@ export function EditUnsent({ r, id, base, close }: {
 }) {
   const { busy } = useApp();
   const send = useSend();
+  const firm = useFirmLabel();
   const [notes, setNotes] = useState(base.notes);
   const [due, setDue] = useState(base.due_date);
   const [lines, setLines] = useState(base.lines);
@@ -238,9 +239,12 @@ export function EditUnsent({ r, id, base, close }: {
   const disabled = invalid || (!changed && due === base.due_date && notes === base.notes);
   const submit = async () => {
     if (busy || disabled) return;
-    const text = `Modifici factura ${r.number} pentru ${r.client}? ${total ? `Noul total estimat este ${total}. ` : ""}Numărul și data emiterii rămân aceleași.`;
+    const rows: [string, string][] = [["Firmă", firm], ["Client", r.client], ["Scadență", `${dayMonth(due)} ${due.slice(0, 4)}`]];
+    if (total) rows.push(["Total estimat", total]);
+    else if (!changed) rows.push(["Total", `${lei(r.total)} ${curOf(r.currency)}`]);
     const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
-      { text, yes: "Salvează factura" });
+      { text: `Modifici factura ${r.number}?`, yes: "Salvează factura",
+        details: { rows, note: "Numărul și data emiterii rămân aceleași." } });
     if (res?.ok) close();
     else if (res?.code === "stale_draft") setConflict(true);
   };
@@ -311,8 +315,7 @@ function EditLine({ l, i, error, first, change }: {
  * existing fallback to its company; navigation while the write/read is pending is never pulled back. */
 function Storno({ r, id, preview }: { r: Issued; id: string; preview: NonNullable<Issued["storno"]> }) {
   const s = useCompany();
-  const firm = s.companies.find((c) => c.key === s.co);
-  const name = firm ? choiceName(firm, s.companies) : s.co;
+  const name = useFirmLabel();
   const { version, remaining, lines } = preview;
   const amount = `${lei(preview.total)} ${curOf(r.currency)}`;
   const scope = lines.length ? `${lines.length === 1 ? "linia" : "liniile"} ${andList(lines.map(String))}`
@@ -332,8 +335,14 @@ function Storno({ r, id, preview }: { r: Issued; id: string; preview: NonNullabl
     if (busy || !reason.trim()) return;
     const at = window.location.href;
     const body = { id, reason: reason.trim(), version, ...(remaining ? { remaining } : {}) };
-    const res = await send("storno", body, { text: `Stornezi factura ${r.number} emisă de ${name} pentru ${r.client}? ${effect}`,
-      yes: "Emite factura de stornare", danger: true });
+    const res = await send("storno", body, {
+      text: `Stornezi factura ${r.number}?`, yes: "Emite factura de stornare", danger: true,
+      details: {
+        rows: [["Firmă", name], ["Client", r.client], ["Motiv", body.reason],
+          ["Total de stornat", amount]],
+        note: remaining ? `Se stornează doar ${scope}.` : "Factura se stornează integral.",
+      },
+    });
     if (!res?.ok || window.location.href !== at) return;
     setOpen(false);
     setReason("");

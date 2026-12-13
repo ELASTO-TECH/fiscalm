@@ -6,7 +6,8 @@ import { Button, Input, Label, Actions, Panel, noteLeftStyle, rowStyle, rowTextS
 import { useState, type KeyboardEvent } from "react";
 import { postInvoicing } from "@/lib/api";
 import { cap, curOf, daysAfter, daysTo, dm, lei, luna, nOf, type Tone } from "@/lib/format";
-import { coName, type Draft, type InvoicingResult, type Recurrence } from "@/lib/types";
+import type { Draft, InvoicingResult, Recurrence } from "@/lib/types";
+import { useFirmLabel } from "./FirmScope";
 import { useApp, useCan, useCompany } from "./context";
 import type { Ask } from "./Confirm";
 import { I, L, ROW_TINT, TONE_TEXT, ICON_TINT } from "./ui";
@@ -81,6 +82,7 @@ const whole = (v: string) => (/^\d{1,3}$/.test(v.trim()) ? Number(v) : null);
 export function RepeatMonthly({ draft, onDone }: { draft: Draft; onDone: (r: InvoicingResult | null) => void }) {
   const s = useCompany();
   const { run, busy } = useApp();
+  const firm = useFirmLabel();
   const [day, setDay] = useState(draft.issue_date.slice(8, 10).replace(/^0/, ""));
   const [dueDays, setDueDays] = useState(String(Math.max(0, daysTo(draft.due_date, draft.issue_date) ?? 0)));
   const month = s.today.slice(0, 7);
@@ -92,8 +94,17 @@ export function RepeatMonthly({ draft, onDone }: { draft: Draft; onDone: (r: Inv
     if (busy || problem) return;
     const body = { co: s.co, draft_id: draft.id, version: draft.version, day: when, due_days: due, first_period: first };
     const total = `${lei(draft.totals.total)} ${curOf(draft.currency)}`;
-    const text = `Activezi emiterea automată pentru ${draft.client.name}? Din ${luna(first)}, ${coName(s)} emite lunar o factură în seria ${draft.series}, în ziua ${when}. Totalul ciornei este de ${total}.`;
-    const r = await run(s.co, () => postInvoicing("recurrence-create", body), { text, yes: "Activează emiterea lunară" }, () => false);
+    const question: Ask = {
+      text: "Activezi emiterea lunară?", yes: "Activează emiterea lunară",
+      details: {
+        rows: [["Firmă", firm], ["Client", draft.client.name], ["Serie", draft.series], ["Luna de început", luna(first)],
+          ["Ziua din lună", String(when)], ["Scadență", due ? nOf(due, "o zi", "zile") : "La emitere"], ["Totalul ciornei", total]],
+        note: first === month
+          ? "Dacă ziua aleasă a trecut, factura se poate emite la următoarea sincronizare."
+          : "Facturile se emit automat. Modificările ulterioare ale ciornei nu schimbă regula.",
+      },
+    };
+    const r = await run(s.co, () => postInvoicing("recurrence-create", body), question, () => false);
     if (r?.ok || r?.code === "stale_draft") onDone(r);
   };
   const enter = (e: KeyboardEvent<HTMLInputElement>) => {
