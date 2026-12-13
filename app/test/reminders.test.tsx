@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { lunaName } from "@/lib/format";
-import { allWith, at, fixture, fixtureIdentity, json, renderApp, taskState } from "./helpers";
+import { allWith, answer, at, fixture, fixtureIdentity, json, renderApp, taskState } from "./helpers";
 
 beforeEach(() => { localStorage.clear(); at("?co=NORD&tab=sarcini"); });
 
@@ -63,7 +63,7 @@ it("undoes a sent mark on the month", async () => {
   const s = fixture(); s.live = false;
   Object.assign(s.reports.find(r => r.month === "2026-09")!, { status: "sent", version: "a".repeat(64), sent_on: "2026-10-04", mark: "m2" });
   const api = renderApp({ state: () => json(s), onPost: () => json({ ok: true, message: "", state: s }) });
-  await userEvent.click(await screen.findByRole("button", { name: "Anulează marcarea" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Anulează marcarea ca trimis" }));
   await waitFor(() => expect(api.posts()[0].url).toContain("pack-unsent"));
   expect(api.posts()[0].body).toEqual({ co: "NORD", month: "2026-09", version: "a".repeat(64), mark: "m2" });
 });
@@ -129,15 +129,29 @@ it("prepares a changed month again instead of offering its old ZIP", async () =>
   Object.assign(again.reports.find((r) => r.month === old.month)!, { version: "c".repeat(64), prepared_at: "2026-11-11T09:05:00", stale: false });
   const api = renderApp({ state: () => json(initial), onPost: () => json({ ok: true, message: "", state: again }) });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  expect(await screen.findByText(/^Pregătit pe 3 oct, 14:20\. Între timp/)).toBeInTheDocument();
+  expect(await screen.findByText(/^Pregătit pe 3 oct, 14:20\. După pregătirea dosarului/)).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Descarcă dosarul" })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "Pregătește din nou" }));
+  await userEvent.click(screen.getByRole("button", { name: "Am trimis versiunea anterioară" }));
+  expect(await answer(false)).toContain("doar documentele din versiunea anterioară");
+  expect(api.posts()).toEqual([]);
+  await userEvent.click(screen.getByRole("button", { name: "Actualizează și descarcă" }));
   expect(api.posts()[0].url).toContain("pack-prepare");
   expect(api.posts()[0].body).toEqual({ co: "NORD", month: old.month });
   const link = await screen.findByRole("link", { name: "Descarcă dosarul" });
   expect(link).toHaveAttribute("href", `/web/packfile?co=NORD&month=${old.month}&v=${"c".repeat(64)}`);
   expect(screen.getByText(/^Pregătit pe .*09:05\.$/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Pregătește din nou" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actualizează și descarcă" })).not.toBeInTheDocument();
+});
+
+it("records the displayed earlier pack only after confirming its month and firm", async () => {
+  const s = fixture(), old = s.reports.find((r) => r.status === "ready")!;
+  Object.assign(old, { status: "prepared", version: "b".repeat(64), stale: true, mark: "snapshot" });
+  const api = renderApp({ state: () => json(s), onPost: () => json({ ok: true, message: "", state: s }) });
+  await userEvent.click(await screen.findByRole("button", { name: "Am trimis versiunea anterioară" }));
+  expect(await answer()).toContain("septembrie 2026 pentru NORD?");
+  await waitFor(() => expect(api.posts()).toEqual([{
+    url: "/web/api/pack-sent", method: "POST", body: { co: "NORD", month: old.month, version: old.version, mark: "snapshot" },
+  }]));
 });
 
 it("tells a readonly account who sends the pack, not to mark it sent", async () => {

@@ -6,9 +6,10 @@ import { useCallback, useState, type ReactElement, type ReactNode } from "react"
 import { FIXTURES, actionRole, getCandidates, packFile, post } from "@/lib/api";
 import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, phrase, weekday } from "@/lib/format";
 import { FirmStatementUpload } from "./Accounts";
+import { choiceName } from "./FirmScope";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type MailProof, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { anafExpiringSoon, FILE_LIVE_ONLY, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
+import { anafExpiringSoon, FILE_LIVE_ONLY, findIssued, openInvoices, PAID_HOW, refusalReason, packLabel } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard, Overview } from "./Dashboard";
@@ -25,24 +26,22 @@ const packToSend = (s: State) => s.reports.find((r) => r.status === "ready" || r
 /** "Descarcă dosarul": a ready month is prepared on the person's tap (pack-prepare, local) and the ZIP of the version it
  * froze is downloaded; a prepared one downloads as it is, unless the month changed since (`stale`): then the tap prepares
  * a new version, and the old one is never offered. */
-function PackDownload({ month, className = `${buttonStyle} ${buttonTone.primary}`, children = "Descarcă dosarul" }: {
-  month: string; className?: string; children?: ReactNode;
-}) {
+function PackDownload({ r }: { r: Report }) {
   const { run, busy } = useApp();
   const s = useCompany();
   const canPrepare = useCan(actionRole("pack-prepare"));
-  const r = s.reports.find((x) => x.month === month);
-  if (!r) return null;
-  if (r.status !== "ready" && r.version && !r.stale) return <a className={className} href={packFile(s.co, month, r.version)}>{children}</a>;
+  const { month, version, stale } = r;
+  const className = `${buttonStyle} ${buttonTone.primary}`;
+  if (r.status !== "ready" && version && !stale) return <a className={className} href={packFile(s.co, month, version)}>Descarcă dosarul</a>;
   if (!canPrepare) return null;
   const download = async () => {
     const res = await run(s.co, () => post("pack-prepare", { co: s.co, month }), undefined, () => false);
-    const version = res?.ok ? res.state?.reports.find((x) => x.month === month)?.version : null;
-    if (!version || FIXTURES) return;
+    const prepared = res?.ok && res.state?.co === s.co ? res.state.reports.find((x) => x.month === month) : null;
+    if (!prepared?.version || prepared.stale || FIXTURES) return;
     const link = document.createElement("a");
-    link.href = packFile(s.co, month, version); document.body.append(link); link.click(); link.remove();
+    link.href = packFile(s.co, month, prepared.version); document.body.append(link); link.click(); link.remove();
   };
-  return <button type="button" className={className} disabled={busy} onClick={download}>{children}</button>;
+  return <button type="button" className={className} disabled={busy} onClick={download}>{stale ? "Actualizează și descarcă" : "Descarcă dosarul"}</button>;
 }
 
 export function PackButtons({ month }: { month: string }) {
@@ -54,19 +53,25 @@ export function PackButtons({ month }: { month: string }) {
   const open = r.status !== "ready" && !r.stale ? [] : r.bank?.open_debits ?? [];
   const unexplained = open.reduce((n, o) => n + o.count, 0);
   const total = open.map((o) => `${lei(o.total)} ${curOf(o.currency)}`).join(" + ");
+  const firm = s.companies.find((c) => c.key === s.co);
   const prepared = r.status === "prepared" && r.version && r.prepared_at ? `Pregătit pe ${dmt(r.prepared_at, s.today)}. ` : "";
   return <>
     {prepared || r.stale || unexplained > 0 || r.held > 0 || r.late > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
-      {prepared}{r.stale ? "Între timp s-au schimbat tranzacții sau documente. " : null}
+      {prepared}{r.stale ? "După pregătirea dosarului s-au schimbat documente sau tranzacții. " : null}
       {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{`${cap(nOf(unexplained, "o plată fără document", "plăți fără document"))}, ${total}`}</L> : null}
       {unexplained > 0 && r.held > 0 ? ". " : null}
       {r.held > 0 ? <L to={{ co: s.co, tab: "cheltuieli", side: "bonuri" }}>{cap(nOf(r.held, "un document în afara dosarului", "documente în afara dosarului"))}</L> : null}
       {(unexplained > 0 || r.held > 0) && r.late > 0 ? ". " : null}
       {r.late > 0 ? <L to={{ co: s.co, tab: "rapoarte", month }}>{cap(nOf(r.late, "un document dintr-o lună anterioară", "documente din luni anterioare"))}</L> : null}
     </p> : null}
-    <PackDownload month={month}>{r.stale ? "Pregătește din nou" : undefined}</PackDownload>
-    {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }} label="Marchează ca trimis" cls="btn g" /> : null}
-    {r.status === "sent" && r.version ? <Act action="pack-unsent" body={{ month, version: r.version, mark: r.mark }} label="Anulează marcarea" cls="btn g" /> : null}
+    <PackDownload r={r} />
+    {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }}
+      label={r.stale ? "Am trimis versiunea anterioară" : "Marchează ca trimis"} cls="btn g"
+      confirm={r.stale ? {
+        text: `Ai trimis deja dosarul pe ${luna(month)} pentru ${firm ? choiceName(firm, s.companies) : s.co}? Marchezi ca trimise doar documentele din versiunea anterioară.`,
+        yes: "Marchează ca trimis",
+      } : undefined} /> : null}
+    {r.status === "sent" && r.version ? <Act action="pack-unsent" body={{ month, version: r.version, mark: r.mark }} label="Anulează marcarea ca trimis" cls="btn g" /> : null}
   </>;
 }
 
@@ -75,7 +80,8 @@ function PackTask({ r, title, co }: { r: Report; title: string; co?: string }) {
   const sends = useCan(actionRole("pack-sent"));
   const body = !sends ? r.status === "ready" ? "Doar un membru sau un administrator poate pregăti dosarul."
     : "Doar un membru sau un administrator poate marca dosarul ca trimis."
-    : r.status === "ready" ? "Descarcă-l și trimite-l contabilului." : "Trimite-l contabilului prin e-mail.";
+    : r.stale ? "Dacă nu l-ai trimis încă, descarcă dosarul actualizat."
+      : r.status === "ready" ? "Descarcă dosarul și trimite-l contabilului." : "După ce îl trimiți contabilului, marchează dosarul ca trimis.";
   return <Task co={co} icon="paper-plane-tilt" title={title} body={body}><PackButtons month={r.month} /></Task>;
 }
 
@@ -324,7 +330,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const name = lunaName(r.month);
     if (r.status === "ready" || r.status === "prepared") {
       // the pack's state names the task, as in Rapoarte: "De pregătit" is prepared by the download, "De trimis" waits for the person
-      add(<PackTask co={own} key={`${co}pk${r.month}`} r={r} title={`Dosarul pe ${name}: ${REPORT_LABEL[r.status][1].toLowerCase()}`} />);
+      add(<PackTask co={own} key={`${co}pk${r.month}`} r={r} title={`Dosarul pe ${name}: ${packLabel(r)[1].toLowerCase()}`} />);
     }
   }
   for (const m of s.to_check) {
@@ -424,7 +430,9 @@ function CompanyActions({ starting }: { starting: boolean }) {
       <NewInvoice className={quickActionStyle}><I n="plus" />Factură nouă</NewInvoice>
       <UploadTile />
       {!starting && <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><I n="list-checks" />Pregătește plățile</L>}
-      {rp ? <PackDownload month={rp.month} className={quickActionStyle}><I n="paper-plane-tilt" />Dosar pentru contabil</PackDownload> : null}
+      {rp ? <L to={{ tab: "rapoarte", month: rp.month }} at="pachet" className={quickActionStyle}>
+        <I n="file-text" /><span>Dosar pentru contabil <small className="block font-normal text-muted">{cap(luna(rp.month))}</small></span>
+      </L> : null}
     </div>
   );
 }
