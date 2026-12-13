@@ -54,7 +54,7 @@ from fiscalm.api import (
     v1 as api_v1,
 )
 from fiscalm.api.actions import log
-from fiscalm.bank import connections as bank_connect, enablebanking, upload as su
+from fiscalm.bank import connections as bank_connect, csv as bank_csv, enablebanking, upload as su
 from fiscalm.commerce import emag_sync, shopify
 from fiscalm.company_config import listing
 from fiscalm.config_errors import ConfigError
@@ -604,15 +604,18 @@ class Handler(BaseHTTPRequestHandler):
         if len(digits) > 9 or int(digits) > (receipt_upload.REQUEST_MAX if several else su.MAX_PDF):
             return refuse(413, su.TOO_BIG)
         n = int(digits)
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         co, bank, account = query.get("co", [""])[0], query.get("bank", [""])[0], query.get("account", [""])[0]
+        mapping = query.get("mapping", [""])[0]
         if (
             co not in companies.all()
             or n == 0
             or any(len(v) != 1 for v in query.values())
-            or set(query) - {"co", "bank", "account", "report", "date", "partner", "format"}
+            or set(query) - {"co", "bank", "account", "mapping", "report", "date", "partner", "format"}
             or query.get("report", ["1"]) != ["1"]
             or ("report" not in query and bool(set(query) & {"date", "partner", "format"}))
+            or ("report" in query and bool(set(query) & {"account", "mapping"}))
+            or ("mapping" in query and ("account" not in query or not bank_csv.MAPPING_ID.fullmatch(mapping)))
         ):
             return refuse(400, actions.BAD)
         if query.get("report") == ["1"] and n > bank_upload.LIMIT:
@@ -652,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif several:
                     res = su.accept_pdfs(L, co, bank, data)
                 else:
-                    res = su.accept(L, co, bank, data, ctype, account)
+                    res = su.accept(L, co, bank, data, ctype, account, mapping)
             except AuthorizationRefused:
                 return refuse(403, actions.ROLE_REFUSALS["manage_firms"])
             except bank_upload.Refused as e:
@@ -661,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except su.Refused as e:
                 log(f"statement-upload {co}: refused {e.status}")
-                if e.extra:  # a CSV's first upload: its columns and first rows, for picking which is which
+                if e.extra:  # first upload or changed headers, for the administrator to choose the columns
                     return self._json(e.status, {"ok": False, "message": e.message, "state": None, "csv": e.extra})
                 return refuse(e.status, e.message)
             except Exception as exc:

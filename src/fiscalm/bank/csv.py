@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import re
+from collections import Counter
 from datetime import datetime
 from decimal import Decimal
 
@@ -26,6 +27,9 @@ from fiscalm.ledger import Ledger, now
 
 MAX_CSV = 5 * 1024 * 1024
 MAX_ROWS = 20000
+MAX_HEADER = 80
+MAX_COLUMNS = 100
+MAPPING_ID = re.compile(r"[0-9a-f]{32}")
 DATE_FORMATS = ("%d.%m.%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%m/%d/%Y")
 FIELDS = ("date", "amount", "debit", "credit", "description", "counterparty", "counterparty_iban", "reference")
 NO_TOTALS = "CSV statement: no balances to check its totals against"
@@ -34,6 +38,12 @@ NO_TOTALS = "CSV statement: no balances to check its totals against"
 def account_id(company: str, iban: str) -> str:
     """An opaque name for one of a company's accounts, so the app can point at it without its IBAN."""
     return hashlib.sha256(f"{company}|{iban}".encode()).hexdigest()[:12]
+
+
+def mapping_id(company: str, iban: str, mapping: dict) -> str:
+    """Opaque deterministic id of one company account's canonical checked CSV mapping."""
+    payload = json.dumps([company, iban, check_mapping(mapping)], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(b"csv-mapping\x00" + payload.encode()).hexdigest()[:32]
 
 
 def account_by_id(company: str, ident: str):
@@ -65,10 +75,21 @@ def _rows(data: bytes) -> list[list[str]]:
 
 
 def preview(data: bytes) -> dict:
-    """The header and first rows, for the person to pick columns from, and what the whole file settles by itself."""
+    """The header and first rows, for the person to pick columns from, and what the whole file settles by itself.
+    Only unambiguous, bounded column names are offered so preview choices match what the parser accepts."""
     rows = _rows(data)
-    columns = [c.strip()[:80] for c in rows[0]]
-    return {"columns": columns, "rows": [[c.strip()[:80] for c in r] for r in rows[1:6]], "detected": _detect(rows)}
+    header = [c.strip() for c in rows[0]]
+    if len(header) > MAX_COLUMNS:
+        raise StatementError("CSV has too many columns")
+    counts = Counter(header)
+    keep = [i for i, name in enumerate(header) if name and counts[name] == 1 and len(name) <= MAX_HEADER]
+    if len(keep) < 3:
+        raise StatementError("CSV headers cannot be chosen")
+    return {
+        "columns": [header[i] for i in keep],
+        "rows": [[r[i].strip()[:MAX_HEADER] if i < len(r) else "" for i in keep] for r in rows[1:6]],
+        "detected": _detect(rows, header, keep),
+    }
 
 
 def _is_date(value: str, fmt: str) -> bool:
@@ -79,12 +100,13 @@ def _is_date(value: str, fmt: str) -> bool:
         return False
 
 
-def _detect(rows: list[list[str]]) -> dict:
-    """Per column, the one date format or the one decimal separator that reads every value in it. A separator counts
-    only with a decimal part as proof (1.250,50), never thousands alone (-1.234). A column two fit (every day up to the
-    12th, only whole amounts) settles nothing: the person picks, and the import checks every row."""
+def _detect(rows: list[list[str]], header: list[str], keep: list[int]) -> dict:
+    """Per selectable column, the one date format or the one decimal separator that reads every value in it. A separator
+    counts only with a decimal part as proof (1.250,50), never thousands alone (-1.234). A column two fit (every day up
+    to the 12th, only whole amounts) settles nothing: the person picks, and the import checks every row."""
     dates, decimals = {}, {}
-    for i, name in enumerate(c.strip()[:80] for c in rows[0]):
+    for i in keep:
+        name = header[i]
         values = [r[i].strip() for r in rows[1:] if i < len(r) and r[i].strip()]
         formats = [f for f in DATE_FORMATS if values and all(_is_date(v, f) for v in values)]
         separators = [
@@ -101,24 +123,36 @@ def _detect(rows: list[list[str]]) -> dict:
     return {"dates": dates, "decimals": decimals}
 
 
+class MissingColumns(StatementError):
+    """The bank export no longer has all the headers picked for this account."""
+
+
 def check_mapping(m: dict, columns: list[str] | None = None) -> dict:
-    """A mapping's shape (and, with `columns`, that its columns exist). Refuses what would read money wrongly."""
+    """A mapping's shape (and, with `columns`, that each selected header occurs once). Refuses what would read money wrongly."""
     if not isinstance(m, dict) or set(m) - set(FIELDS) - {"date_format", "decimal"}:
         raise StatementError("CSV mapping has unknown fields")
     if not all(isinstance(v, str) for v in m.values()):
         raise StatementError("CSV mapping values must be text")
-    if not m.get("date") or not m.get("description"):
+    if any(v and not v.strip() for k, v in m.items() if k in FIELDS):
+        raise StatementError("CSV mapping column names cannot be blank")
+    if not (m.get("date") or "").strip() or not (m.get("description") or "").strip():
         raise StatementError("CSV mapping needs the date and the details columns")
-    if bool(m.get("amount")) == bool(m.get("debit") or m.get("credit")) or (
-        not m.get("amount") and not (m.get("debit") and m.get("credit"))
-    ):
+    has_amount = bool((m.get("amount") or "").strip())
+    debit, credit = (m.get("debit") or "").strip(), (m.get("credit") or "").strip()
+    if has_amount == bool(debit or credit) or (not has_amount and not (debit and credit)):
         raise StatementError("CSV mapping needs one amount column, or a debit and a credit column")
+    if not has_amount and debit == credit:
+        raise StatementError("CSV mapping needs distinct debit and credit columns")
     if m.get("date_format") not in DATE_FORMATS or m.get("decimal") not in (",", "."):
         raise StatementError("CSV mapping needs a date format and a decimal separator")
     if columns is not None:
-        missing = [v for k, v in m.items() if k in FIELDS and v and v not in columns]
+        counts = Counter(c.strip() for c in columns)
+        selected = [v.strip() for k, v in m.items() if k in FIELDS and v]
+        if any(counts[v] > 1 for v in selected):
+            raise StatementError("CSV selected column appears more than once")
+        missing = [v for v in selected if counts[v] == 0]
         if missing:
-            raise StatementError("CSV columns not found: " + ", ".join(missing[:3]))
+            raise MissingColumns("CSV columns not found: " + ", ".join(missing[:3]))
     return {k: v for k, v in m.items() if v}
 
 
@@ -152,7 +186,7 @@ def parse_csv(data: bytes, company: str, iban: str, mapping: dict) -> Statement:
     rows = _rows(data)
     header = [c.strip() for c in rows[0]]
     m = check_mapping(mapping, header)
-    col = {k: header.index(v) for k, v in m.items() if k in FIELDS}
+    col = {k: header.index(v.strip()) for k, v in m.items() if k in FIELDS}
 
     def cell(r: list[str], k: str) -> str:
         i = col.get(k)
@@ -211,6 +245,8 @@ def saved_mapping(L: Ledger, company: str, iban: str) -> dict | None:
 
 def save_mapping(L: Ledger, company: str, iban: str, mapping: dict) -> dict:
     m = check_mapping(mapping)
+    if any(v != v.strip() or len(v) > MAX_HEADER for k, v in m.items() if k in FIELDS):
+        raise StatementError("CSV mapping column names are invalid")
     with L.tx() as db:
         db.execute(
             "INSERT INTO csv_formats(company,iban,mapping,updated_at) VALUES(?,?,?,?) "

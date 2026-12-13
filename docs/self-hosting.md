@@ -624,7 +624,9 @@ missing references, mixed batch directions and unsupported precision require man
 MT940 follows the same rules as CAMT: the accounts are the company's, opening and closing balances chain and add
 up, one full calendar month, booked lines only; reversals are refused. CSV exports are read with the columns picked
 once per account in fiscalm (date, amount or debit and credit, details, optionally the other party, its IBAN and the
-reference); a CSV names no account, so it is uploaded on one, and it carries no balances, so its document says its
+reference). If the bank changes a column name, the import stops and shows the new headers for review (duplicate or
+oversized headers cannot be chosen, and each selected header must appear once). Cancelling leaves the saved choices
+intact. Confirming replaces the choices for that account and tries the import again. A CSV names no account, so it is uploaded on one, and it carries no balances, so its document says its
 totals can't be checked. A CSV is a partial import: it proves only the days it holds (CSVs of one account add up day
 by day, overlapping days are refused), it never stands for the month's statement in the accountant's pack (automatic
 payments go out once statements, CSVs or the bank's feed cover every day of last month), and two identical rows are refused (map the bank's reference column). Amounts must be written as the mapping

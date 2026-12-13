@@ -373,7 +373,7 @@ export const statementType = (f: File): StatementType | null =>
 
 /** A CSV's first upload on an account: its columns and first rows, for picking which is which, and per column the date
  * format or decimal separator that alone reads every row. */
-export type CsvPreview = { columns: string[]; rows: string[][]; account: string;
+export type CsvPreview = { columns: string[]; rows: string[][]; account: string; replace?: boolean;
   detected: { dates: Record<string, string>; decimals: Record<string, string> } };
 export type StatementResult = ActionResult & { csv?: CsvPreview };
 
@@ -381,14 +381,14 @@ export type StatementResult = ActionResult & { csv?: CsvPreview };
 const fixtureCsvAsked = new Set<string>();
 
 /** POST api/statement-upload: one statement's bytes for a company, one of its banks and, for a CSV, one account. */
-export async function postStatement(co: Co, bank: string, file: File, type: StatementType, account = ""): Promise<StatementResult> {
+export async function postStatement(co: Co, bank: string, file: File, type: StatementType, account = "", mapping = ""): Promise<StatementResult> {
   if (FIXTURES) return (type === "text/csv" && !fixtureCsvAsked.has(account) && fixtureCsvAsked.add(account)
-    ? { ok: false, message: "La primul extras CSV al contului, se aleg coloanele pentru dată, sumă și detalii.", next: null, done: null, state: null,
+    ? { ok: false, message: "Alege coloanele pentru dată, sumă și detalii din extrasul CSV.", next: null, done: null, state: null,
       csv: { columns: ["Data", "Detalii", "Suma", "Beneficiar"], rows: [["02.10.2026", "Chirie birou", "-1.250,50", "Imobil SRL"],
         ["15.10.2026", "Incasare factura 12", "3.000,00", "Client SRL"]], account,
         detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }
     : { ok: true, message: "Extrasul a fost încărcat.", next: null, done: null, state: null });
-  const q = new URLSearchParams({ co, ...(bank ? { bank } : {}), ...(account ? { account } : {}) });
+  const q = new URLSearchParams({ co, ...(bank ? { bank } : {}), ...(account ? { account } : {}), ...(type === "text/csv" && mapping ? { mapping } : {}) });
   const r = await call(`${base()}api/statement-upload?${q}`, { method: "POST", headers: { "Content-Type": type }, body: file });
   let data: StatementResult | null = null;
   try {

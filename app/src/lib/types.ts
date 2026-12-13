@@ -749,8 +749,8 @@ export const parts = (v: View): State[] => (isAll(v) ? v.parts : [v]);
 /** The name the app shows for a company's state (its key if the config has no name for it). */
 export const coName = (s: State): string => s.companies.find((c) => c.key === s.co)?.name ?? s.co;
 
-/** `partner`: history-track's newly tracked invoice's partner. */
-export type Done = { id: string; held: string; partner?: string | null };
+/** `partner`: history-track's newly tracked invoice's partner; `mapping`: statement-csv-format's saved mapping id. */
+export type Done = { id: string; held: string; partner?: string | null; mapping?: string };
 
 /** Integrări (GET api/integrations): what can be added, and what is configured. Secrets only as set or not set. */
 export type IntegrationField = {
