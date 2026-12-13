@@ -40,7 +40,7 @@ TOOLS = {
 # Body fields mirror the public actions in api.actions.ACTIONS (docs/openapi.json x-action-fields). Not offered:
 # integration-* (bearer requests always get 403 app_required) and upload-link-* (their own typed routes).
 ACTION_FIELDS = {
-    "mark-paid": (("id", "method"), ("detail",)),
+    "mark-paid": (("id", "method"), ("detail", "left")),
     "reopen": (("id",), ()),
     "withdraw": (("id", "method"), ("detail",)),
     "pack-prepare": (("month",), ()),

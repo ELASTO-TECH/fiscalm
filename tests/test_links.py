@@ -305,6 +305,13 @@ def test_a_partly_paid_received_invoice_never_goes_into_the_payment_file_or_sett
     assert efactura.rivals(ledger, "NORD")(rest) == {("partial", "207")}
     efactura.match_statement(ledger, statements.Statement("NORD", None, None, [statements.Account("x", "RON", [rest])]))
     assert ledger.efactura("207")["status"] == "open"
+    shown = {"id": "207", "method": "cash"}
+    assert not actions.act("mark-paid", "NORD", shown | {"left": "100.00"})["ok"]
+    _bill(ledger, "208", total="-15.00", status="credit")
+    ledger.db.execute("UPDATE efactura SET doc_type='credit_note', billing_ref='FE-207' WHERE message_id='208'")
+    ledger.db.commit()
+    assert not actions.act("mark-paid", "NORD", shown | {"left": inv["left"]})["ok"]
+    assert actions.act("mark-paid", "NORD", shown | {"left": "25.00"})["ok"]
 
 
 def test_the_partner_the_statement_text_points_to_is_suggested(ledger, live):

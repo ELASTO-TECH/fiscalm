@@ -59,7 +59,7 @@ export function AddToFile({ s, invoices, left = [], stale, onDone }: {
   const why = stale ? SELECTION_CHANGED
     : lost ? (files.length ? "Fișierul ales nu mai este disponibil. Alege altul." : "Fișierul ales nu mai este disponibil. Alege „Fișier nou”.")
     : unpicked ? "Alege contul pentru fiecare factură." : fresh && !name.trim() ? "Scrie numele fișierului." : "";
-  const reason = useReason(why);
+  const reason = useReason(sending ? "" : why, undefined, true);
   const send = async () => {
     const invoice_ids = invoices.map((r) => r.id);
     if (why || sending || busy) return;

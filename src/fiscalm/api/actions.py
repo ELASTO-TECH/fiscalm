@@ -486,6 +486,16 @@ PAID_METHOD_RO = {
 }
 
 
+def _same_open_balance(L: Ledger, co: str, mid: str, shown: str) -> bool:
+    """Compare the app's two-decimal balance with the net invoice less linked debits, under the marking lock."""
+    row = L.efactura(mid)
+    if not row or row["company"] != co or row["status"] != "open" or row["parse_error"] or not row["total"]:
+        return False
+    item = f"efactura {mid}"
+    left = links.need(L, co)(item) - ledger.covered(L, co).get(item, 0)
+    return left > 0 and api.money(left) == shown
+
+
 def _mark_paid(L: Ledger, co: str, mid: str, ctx: Context) -> dict:
     """mark-paid (an open invoice) or withdraw (one in the payment file), with how the person paid: the marking stays
     awaiting a statement or a mail whatever the method."""
@@ -495,7 +505,11 @@ def _mark_paid(L: Ledger, co: str, mid: str, ctx: Context) -> dict:
         return _res(False, PAID_METHOD_RO[e.code])
     note = f"{USER} already paid (page)"
     if ctx.action == "mark-paid":
-        ok = L.mark_efactura_paid(mid, note, how=how)
+        # A filter may have hidden the row before a credit or a linked debit arrived.
+        with L.tx():
+            if "left" in ctx.args and not _same_open_balance(L, co, mid, ctx.get("left")):
+                return _res(False, "Factura s-a schimbat. Verifică restul de plată în Cheltuieli.")
+            ok = L.mark_efactura_paid(mid, note, how=how)
         return _res(
             ok, "Factura a fost marcată ca plătită." if ok else "Factura nu a putut fi marcată. Reîncarcă pagina."
         )
@@ -1327,7 +1341,7 @@ ACTIONS = {
     'payment_file_delete': Action(_file_delete, 'file_id', effect='local', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'file_id': {'type': 'integer'}}, 'required': ['file_id']}),
     'payment_file_download': Action(_file_download, 'file_id', effect='payment_file', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'file_id': {'type': 'integer'}}, 'required': ['file_id']}),
     'payment_file_import': Action(_file_import, 'file_id download_id', effect='payment_file', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'file_id': {'type': 'integer'}, 'download_id': {'type': 'integer'}}, 'required': ['file_id', 'download_id']}),
-    'mark-paid': Action(invoice_action, 'id method detail', strings=True, public_description='id; method: how the person paid, one of bank (the firm\'s account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method.'),
+    'mark-paid': Action(invoice_action, 'id method detail left', strings=True, public_description='id; method: how the person paid, one of bank (the firm\'s account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Optional left is the exact two-decimal balance shown after credit notes and linked debits. If supplied, the invoice must still be open with that balance. The app always supplies it. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method.'),
     'reopen': Action(invoice_action, 'id', public_description='id'),
     'withdraw': Action(invoice_action, 'id method detail', strings=True, public_description='id, method, detail: as mark-paid. Takes the invoice out of the payment file and marks it paid.'),
     'pack-prepare': Action(pack_action, 'month', public_description='month: YYYY-MM. Freeze the company ZIP for download; an unsent stale version is replaced by a new one, a sent one never. Local in both modes.'),

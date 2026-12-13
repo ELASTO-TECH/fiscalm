@@ -281,13 +281,13 @@ export function Reasons({ children, className = "" }: { children: ReactNode; cla
 }
 
 /** Says `why` (when not empty) for a disabled control: under its group, or right after it outside one (a line of its own in a
- * flex row or a grid). Returns the id that describes the control and the line to render after it. */
-export function useReason(why: string, more?: ReactElement): { id?: string; line: ReactNode } {
+ * flex row or a grid). `standalone`: keep the line here (a portalled dialog opened from inside another `Actions` group). */
+export function useReason(why: string, more?: ReactElement, standalone = false): { id?: string; line: ReactNode } {
   const group = useContext(ReasonsContext), own = useId();
-  const add = group?.add;
+  const add = standalone ? undefined : group?.add;
   useLayoutEffect(() => (add && why ? add({ why, more }) : undefined), [add, why, more]);
   if (!why) return { line: null };
-  if (group) return { id: reasonId(group.base, why), line: null };
+  if (group && !standalone) return { id: reasonId(group.base, why), line: null };
   return { id: own, line: <ReasonLine id={own} r={{ why, more }} className="order-last col-span-full" /> };
 }
 export function Panel({ padded = true, className = padded ? "card pad" : "card", ...props }: ComponentProps<"div"> & { padded?: boolean }) {

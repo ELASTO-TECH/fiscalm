@@ -293,13 +293,15 @@ function paidHow(r: Invoice): string {
 
 /** "Marchează ca plătită" opens "Cum ai plătit?" for this invoice; closing it without sending changes nothing. */
 function MarkPaidButton({ r }: { r: Invoice }) {
-  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState<Invoice | null>(null);
   const allowed = useCan(actionRole(r.status === "linked" ? "withdraw" : "mark-paid"));
   const { busy } = useApp();
   if (!allowed) return null;
+  const stale = !!shown && (shown.left !== r.left || shown.currency !== r.currency || shown.status !== r.status
+    || (shown.status === "linked" ? !r.can_withdraw : !r.can_mark_paid));
   return <>
-    <Button type="button" className="btn g" disabled={busy} aria-haspopup="dialog" onClick={() => setOpen(true)}>Marchează ca plătită</Button>
-    {open ? <MarkPaid invoices={[r]} onDone={() => setOpen(false)} /> : null}
+    <Button type="button" className="btn g" disabled={busy} aria-haspopup="dialog" onClick={() => setShown(r)}>Marchează ca plătită</Button>
+    {shown ? <MarkPaid invoices={[shown]} stale={stale} onDone={() => setShown(null)} /> : null}
   </>;
 }
 
