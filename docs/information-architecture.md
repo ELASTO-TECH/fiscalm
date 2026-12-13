@@ -41,7 +41,7 @@ covers firms, integrations and users. **Cont și acces** and **Sistem** follow. 
 | **Facturare** | `facturare` | Per firm, its invoice series: code, next number and issued count, the default (new invoices start in it), Adaugă serie, Setează ca implicită, and Șterge seria only while no issued invoice, draft or recurring invoice uses it (else the engine's reason). A series' numbers never go back. |
 | **Integrări** | `integrari` | Installation connections, any number of each kind: ANAF, AI service, mail, Google Drive archive, Enable Banking (open banking: the install's application, used by every firm's bank connection), shops (WooCommerce, PrestaShop, Shopify, eMAG). Only shops belong to one firm, named in their `company` field. AI, ANAF and mail setup appears here only, never on a firm's checklist. No firm's bank settings. Secrets are write-only. Each opens its sheet (`int`). An ANAF connection or an inbox serves Toate firmele (later ones too) or the firms chosen in its Firme field, asked on adding and editable later; the choice is hidden with one firm, and each row names its firms. The ANAF section warns about a firm two connections cover (the engine reads it with one) or none covers. |
 | **Utilizatori** | `utilizatori` | Accounts and installation-wide roles: Administrator, Membru, Doar citire. Administrators only; each opens its sheet (`usr`). |
-| **Linkuri și chei API** | `acces` | API keys (for other apps and MCP clients) and Bondrop receipt upload links: created, listed without the secret, revoked. |
+| **Linkuri și chei API** | `acces` | API keys (for other apps and MCP clients) and administrator-managed Bondrop receipt upload links: created, listed without the secret, revoked. |
 
 The Setări overview lists these pages first; a connection that needs a person (ANAF, mail reading) shows on the
 Integrări row. It ends with **Sistem**: the version and, for administrators only, the release check ("Verifică versiunile noi"),
@@ -122,7 +122,7 @@ Dismissing search or changing the company, page or filters clears the selection.
 ```
 [Firma ˅]                      company switcher; Toate firmele is one of its entries
 [Caută            ⌘K]          searches partners, invoices (number, amount), receipts, sections
-[+ Adaugă]                     Upload, new invoice, storno, Bondrop links, partner, product or service
+[+ Adaugă]                     Upload, new invoice, storno, Bondrop links (admins), partner, product or service
 Acasă
 Sarcini              9         every open task
 Bani

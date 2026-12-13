@@ -1,7 +1,7 @@
 "use client";
 import { ActionColumn, Actions, Button, Panel, bannerLateStyle, noteLeftStyle, surfaceStyle } from "./Controls";
 // The public receipt page (/u/<id>.<secret>): anyone holding the link photographs receipts or picks PDFs and sends them
-// into one company's inbox. It shows nothing of the company but its name and the link's label.
+// for a firm or for all firms. Only the public destination and label are shown.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { nOf } from "@/lib/format";
 import { batches, checkFile, failure, linkInfo, sendFiles, uploadBase, type FileCheck, type LinkInfo } from "@/lib/upload";
@@ -165,7 +165,7 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
   return (
     <Shell>
       <h1>{info.company}</h1>
-      <p className={noteLeftStyle}>Bonurile fotografiate și facturile PDF ajung direct în contabilitatea firmei.</p>
+      <p className={noteLeftStyle}>Încarcă fotografii cu bonuri sau facturi în format PDF.</p>
       <p className="mt-2 mb-6 text-sm text-muted">{info.label}</p>
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
         add(e.target.files);

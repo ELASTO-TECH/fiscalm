@@ -88,6 +88,7 @@ function RuleRow({ r, today }: { r: Rule; today: string }) {
   const why = r.reason ? WHY[r.reason] : undefined;
   const tone: Tone = why?.[0] === "late" ? "late" : r.enabled && !r.reason ? "ok" : "";
   const allowed = useCan("manage_rules"), integrate = useCan("manage_integrations"), mode = useCan("manage_firms");
+  const links = useCan("manage_tokens");
   const days = r.settings && "upload_after_days" in r.settings ? r.settings.upload_after_days : null;
   const edit = allowed && !!r.can_edit && days !== null && !editing;
   const change = allowed && (r.can_pause || r.can_resume);
@@ -115,7 +116,7 @@ function RuleRow({ r, today }: { r: Rule; today: string }) {
       </span> : null}
     </>
   );
-  const row = x.to && !change ? <L to={x.to} className={linkRow}>{inner}</L> : <div className={`${rowStyle} flex-wrap sm:flex-nowrap`}>{inner}</div>;
+  const row = x.to && !change && (r.kind !== "receipt_upload" || links) ? <L to={x.to} className={linkRow}>{inner}</L> : <div className={`${rowStyle} flex-wrap sm:flex-nowrap`}>{inner}</div>;
   if (!editing || days === null) return row;
   return <>{row}<SpvDay r={r} days={days} onClose={() => {
     setEditing(false);
@@ -151,8 +152,6 @@ function SpvDay({ r, days, onClose }: { r: Rule; days: number; onClose: () => vo
 
 /** Bondrop before its first link: where links are made. */
 function NoLinks({ co }: { co: string }) {
-  const allowed = useCan("member");
-  if (!allowed) return null;
   return (
     <L to={{ co, tab: "setari", sec: "acces" }} className={linkRow}>
       <span className={`${rowIconStyle} ${ICON_TINT}`}><I n="link-simple" /></span>
@@ -177,6 +176,7 @@ function NewRecurring({ co }: { co: string }) {
 /** A company's rules by group, Facturare with its recurring invoices; a group with nothing in it is left out, except
  * Facturare and Documente's ways to a new recurring invoice and to Bondrop. */
 function Groups({ s, head }: { s: State; head: (name: string, id: string) => ReactNode }) {
+  const links = useCan("manage_tokens");
   const kept = (s.record_counts?.remembered ?? s.transactions.remembered.length) ? (
     <section key="kept" aria-labelledby={`r-${s.co}-kept`}>
       {head("Reguli salvate", `r-${s.co}-kept`)}
@@ -186,7 +186,7 @@ function Groups({ s, head }: { s: State; head: (name: string, id: string) => Rea
   return [...GROUPS.map(([name, kinds]) => {
     const rules = s.rules.filter((r) => kinds.includes(r.kind));
     const invoicing = kinds.includes("spv_auto_upload");
-    const bondrop = kinds.includes("receipt_upload") && !rules.some((r) => r.kind === "receipt_upload");
+    const bondrop = links && kinds.includes("receipt_upload") && !rules.some((r) => r.kind === "receipt_upload");
     if (!rules.length && !bondrop && !invoicing) return null;
     const id = `r-${s.co}-${name}`;
     return (

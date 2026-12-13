@@ -117,6 +117,7 @@ export function ConfigCard() {
   const { data, failed } = useIntegrations();
   const firms = useCan("manage_firms"), integrations = useCan("manage_integrations"), users = useCan("manage_users");
   const s = useCompany();
+  const links = useCan("manage_tokens");
   const [intSub, intTone] = integrationsLine(s, data ? data.items.length : null);
   const accountant = s.accountant;
   const group = "card divide-x-0 divide-y divide-solid divide-line/60";
@@ -144,7 +145,7 @@ export function ConfigCard() {
       <div className={sectionHeadingStyle}><h2>Cont și acces</h2></div>
       <Panel padded={false} className={group}>
         <Setting sec="cont" icon="fingerprint" title="Cont" sub="Autentificare și sesiuni" />
-        <Setting sec="acces" icon="link-simple" title="Linkuri și chei API" sub="Bondrop și alte aplicații" />
+        <Setting sec="acces" icon="link-simple" title="Linkuri și chei API" sub={links ? "Bondrop și alte aplicații" : "Acces pentru alte aplicații"} />
       </Panel>
     </div>
   );
