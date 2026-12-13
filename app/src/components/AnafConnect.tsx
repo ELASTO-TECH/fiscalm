@@ -109,12 +109,13 @@ export function AnafConnect({ item, children }: { item: Integration; children: R
     if (!leaving) setOpening(false); // while the browser leaves for ANAF, the button keeps saying so
   };
   // Without a client the fields below are the next step; nothing else needs saying.
-  const why = !client ? "" : !admin ? "Conectarea o pornește un administrator."
+  const why = !client ? "" : !admin ? "Doar un administrator poate conecta ANAF."
     : !item.enabled ? "Integrarea este oprită. Pornește-o ca să te conectezi."
     : c.redirect_error ?? "";
   const setup = <div className="mt-2 flex flex-col gap-4">
-    <p className={noteLeftStyle}>{view.live ? "Facturile se trimit la ANAF Producție." : "Facturile se trimit la ANAF Test, fără valoare fiscală."} Mediul urmează modul din Setări. Facturile primite și emise se citesc din Producție.</p>
-    <p className={noteLeftStyle}>Trimiterea automată în SPV se alege pe fiecare firmă, în <L to={{ tab: "automatizari" }} className="font-semibold text-ink underline">Automatizări</L>.</p>
+    <p className={noteLeftStyle}>{view.live ? "În Live, facturile se citesc și se trimit prin ANAF Producție."
+      : "În Sandbox, facturile se citesc din ANAF Producție și se trimit doar la ANAF Test, fără valoare fiscală."}</p>
+    <p className={noteLeftStyle}>În <L to={{ tab: "automatizari" }} className="font-semibold text-ink underline">Automatizări</L>, {admin ? "alegi" : "un administrator alege"} pentru fiecare firmă dacă facturile se trimit automat în SPV.</p>
     {client && !c.redirect_uri ? null : <AnafRedirectField r={c} />}
     {children}
   </div>;

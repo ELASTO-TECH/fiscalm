@@ -282,20 +282,32 @@ describe("Firme", () => {
     at("?co=NORD&tab=setari&sec=firme");
     const d = fixtureIntegrations();
     const anaf = d.items.find((i) => i.kind === "anaf")!, mail = d.items.find((i) => i.kind === "mail")!;
+    anaf.firm_scope = "all";
     d.items.push({ ...anaf, id: "anaf-2", name: "ANAF Studio" });
     d.coverage = [{ firm: "NORD", anaf: null, anaf_also: [], mail: [mail.id] },
       { firm: "STUDIO9", anaf: anaf.id, anaf_also: ["anaf-2"], mail: [] }];
     const { p } = await page({ companies: () => json(config()), integrations: () => json(d) });
-    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
-    const part = within(await p.findByRole("region", { name: "Integrări" }));
-    expect(part.getByRole("link", { name: anaf.name })).toHaveAttribute("href", expect.stringContaining(`int=${anaf.id}`));
-    expect(part.getByText(/Este și în/)).toHaveTextContent("Este și în ANAF Studio. Lasă firma într-una singură.");
-    expect(part.getByRole("link", { name: "Nicio adresă" })).toBeInTheDocument();
-    await userEvent.click(p.getByRole("button", { name: "Renunță" }));
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const nord = within(await p.findByRole("region", { name: "Integrări" }));
-    expect(nord.getByRole("link", { name: "Neconectat" })).toBeInTheDocument();
-    expect(nord.getByRole("link", { name: mail.name })).toBeInTheDocument();
+    expect(nord.getByRole("link", { name: "Configurează ANAF" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-anaf");
+    expect(nord.getByRole("link", { name: mail.name })).toHaveAttribute("href", `?co=NORD&tab=setari&sec=integrari&int=${mail.id}`);
+    await userEvent.click(p.getByRole("button", { name: "Renunță" }));
+    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
+    const part = within(await p.findByRole("region", { name: "Integrări" }));
+    const anafLink = part.getByRole("link", { name: anaf.name });
+    expect(anafLink).toHaveAttribute("href", `?co=STUDIO9&tab=setari&sec=integrari&int=${anaf.id}`);
+    expect(part.getByText(/Firma apare și în/)).toHaveTextContent("Firma apare și în ANAF Studio. Alege o singură conexiune pentru facturile din SPV.");
+    expect(part.getByRole("link", { name: "ANAF Studio" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari&int=anaf-2");
+    expect(part.getByRole("link", { name: "Configurează e-mailul" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari#k-mail");
+    await userEvent.click(anafLink);
+    const dialog = within(await screen.findByRole("dialog", { name: anaf.name }));
+    expect(window.location.search).toBe(`?co=STUDIO9&tab=setari&sec=integrari&int=${anaf.id}`);
+    await userEvent.click(dialog.getByText("Setări avansate"));
+    expect(dialog.getByRole("link", { name: "Automatizări" })).toHaveAttribute("href", "?co=STUDIO9&tab=automatizari");
+    expect(dialog.getByLabelText("Toate firmele")).toBeChecked();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Integrări" })).toHaveFocus());
   });
 
   it("marks the account payments leave from on its bank, and never offers to replace it from the app", async () => {

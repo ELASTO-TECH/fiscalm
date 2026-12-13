@@ -114,8 +114,11 @@ export function FirmScopeField({ value, onChange, firms, disabled = false }: {
 export function anafWarnings(coverage: Coverage[] | undefined, items: Integration[], firms: Companies): string[] {
   if (!coverage || !items.some((i) => i.kind === "anaf" && i.enabled)) return [];
   const name = (id: string) => items.find((i) => i.id === id)?.name ?? id;
-  const firm = (key: string) => firms.find((c) => c.key === key)?.name ?? key;
-  return coverage.flatMap((r) => r.anaf === null ? [`${firm(r.firm)} nu este în nicio conexiune ANAF. Facturile ei din e-Factura nu se citesc.`]
-    : r.anaf_also.length ? [`${firm(r.firm)} este în ${r.anaf_also.length + 1} conexiuni ANAF: ${[r.anaf, ...r.anaf_also].map(name).join(", ")}. Se citește prin ${name(r.anaf)}. Lasă firma într-una singură.`]
-    : []);
+  return coverage.flatMap((r) => {
+    const row = firms.find((c) => c.key === r.firm);
+    const firm = row ? choiceName(row, firms) : r.firm;
+    if (!r.anaf) return [`Lipsește conexiunea ANAF pentru ${firm}. Facturile din SPV nu se citesc.`];
+    if (!r.anaf_also.length) return [];
+    return [`Pentru ${firm}, facturile din SPV se citesc prin ${name(r.anaf)}. Firma apare și în ${r.anaf_also.map(name).join(", ")}. Alege o singură conexiune.`];
+  });
 }

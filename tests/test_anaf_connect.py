@@ -154,7 +154,7 @@ def test_connecting_is_configuration_and_works_in_shadow_mode(ledger, sec, admin
 def test_only_an_administrator_starts_it(ledger, sec, admins):
     iid = anaf_fake.setup(ledger)
     code, r = _api(admins, "integration-connect", {"id": iid}, user="member")
-    assert code == 403 and r == {"ok": False, "message": "Conectarea ANAF o poate porni doar un administrator."}
+    assert code == 403 and r == {"ok": False, "message": "Doar un administrator poate conecta fiscalm la ANAF."}
     assert not ledger.db.execute("SELECT 1 FROM anaf_auth_states").fetchone()
     assert _api(admins, "integration-connect", {"id": iid}, user="unknown")[0] == 401
 
@@ -165,7 +165,7 @@ def test_an_administrator_removed_meanwhile_cannot_finish(ledger, sec, admins, e
     ledger.db.execute("UPDATE users SET role='member' WHERE id='u_admin'")
     ledger.db.commit()
     code, _, raw = _back(admins, "code=one-time-code-123", browser)
-    assert code == 303 and "doar un administrator" in raw.decode() and not endpoint.forms
+    assert code == 303 and anaf.NOT_ADMIN in raw.decode() and not endpoint.forms
     assert anaf_fake.tokens(ledger) is None
 
 
@@ -232,8 +232,9 @@ def test_a_disabled_removed_or_incomplete_integration_cannot_start(ledger, sec, 
 
 def test_another_integration_kind_cannot_be_connected(ledger, sec):
     other = ig.add(ledger, "ai", "Local", {"provider": "claude-cli"})["id"]
-    with pytest.raises(anaf.ConnectError, match="oprită sau nu există"):
+    with pytest.raises(anaf.ConnectError) as error:
         anaf.start(ledger, other, "Admin")
+    assert error.value.message == anaf.NOT_SET_UP
 
 
 @pytest.mark.parametrize("cookie", [None, "", "x" * 43, "wrong-" + "a" * 40, "bad cookie;"])

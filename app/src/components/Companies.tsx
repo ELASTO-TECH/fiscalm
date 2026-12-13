@@ -344,7 +344,7 @@ function FirmIntegrations({ co }: { co: string }) {
   if (!data || !row) return null;
   const link = (id: string) => {
     const it = data.items.find((i) => i.id === id);
-    return it ? <L key={id} className={linkButtonStyle} to={{ int: id }}>{it.name}</L> : null;
+    return it ? <L key={id} className={linkButtonStyle} to={{ co, tab: "setari", sec: "integrari", int: id }}>{it.name}</L> : null;
   };
   const list = (ids: string[]) => ids.map((id, n) => <span key={id}>{n ? ", " : ""}{link(id)}</span>);
   return (
@@ -352,10 +352,10 @@ function FirmIntegrations({ co }: { co: string }) {
       <h3 className={partHeading} id={`int-${co}`}>Integrări</h3>
       <dl className={detailListStyle}>
         <dt>ANAF</dt>
-        <dd>{row.anaf ? link(row.anaf) : <L className={linkButtonStyle} to={{ tab: "setari", sec: "integrari" }}>Neconectat</L>}
-          {row.anaf && row.anaf_also.length ? <span className="mt-1 block text-wait">Este și în {list(row.anaf_also)}. Lasă firma într-una singură.</span> : null}</dd>
+        <dd>{row.anaf ? link(row.anaf) : <L className={linkButtonStyle} to={{ co, tab: "setari", sec: "integrari" }} at="k-anaf">Configurează ANAF</L>}
+          {row.anaf && row.anaf_also.length ? <span className="mt-1 block text-wait">Firma apare și în {list(row.anaf_also)}. Alege o singură conexiune pentru facturile din SPV.</span> : null}</dd>
         <dt>E-mail</dt>
-        <dd>{row.mail.length ? list(row.mail) : <L className={linkButtonStyle} to={{ tab: "setari", sec: "integrari" }}>Nicio adresă</L>}</dd>
+        <dd>{row.mail.length ? list(row.mail) : <L className={linkButtonStyle} to={{ co, tab: "setari", sec: "integrari" }} at="k-mail">Configurează e-mailul</L>}</dd>
       </dl>
     </section>
   );
