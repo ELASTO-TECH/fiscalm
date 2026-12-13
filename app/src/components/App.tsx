@@ -23,7 +23,7 @@ import { listCountStyle, listFieldsStyle, listMonthStyle, listSearchStyle, listT
 import { TxSheet } from "./TxSheet";
 import { NewInvoiceSheet } from "./Invoicing";
 import { IntegrationSheet } from "./Settings";
-import { SearchButton } from "./Search";
+import { SearchButton, SearchScope } from "./Search";
 import { Setup } from "./Setup";
 import { Automatizari } from "./Automatizari";
 import { MORE_TABS, MaiMult, NewMenu, Sarcini, Setari } from "./Tabs";
@@ -533,7 +533,7 @@ export default function App() {
     </>
   );
   return (
-    <AppCtx.Provider value={ctx}>
+    <AppCtx.Provider value={ctx}><SearchScope>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-surface focus:p-3">Mergi la conținut</a>
       <div className={spine} role="status" aria-live="polite">{toast ? <Toast key={toast.n} text={toast.text} /> : null}</div>
       {lost ? <NoAnswer reload={() => load(lost).then((v) => { if (v) setLost(null); })} /> : null}
@@ -558,6 +558,6 @@ export default function App() {
                     : route.int && canIntegrate && route.tab === "setari" && !isAll(view)
                       ? <Company s={view}><IntegrationSheet id={route.int} onClose={close} /></Company> : null}
       {dialog}
-    </AppCtx.Provider>
+    </SearchScope></AppCtx.Provider>
   );
 }

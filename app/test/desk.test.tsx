@@ -28,6 +28,23 @@ it.each([
 });
 
 describe("desktop", () => {
+  it("keeps a search and the selected firm when the navigation changes layout", async () => {
+    const layout = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => layout);
+    at("?co=ALL&tab=vanzari");
+    renderApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Caută" }));
+    const input = screen.getByRole("combobox", { name: "Caută" });
+    await userEvent.type(input, "iban{ArrowDown}");
+    const target = await screen.findByRole("option", { selected: true, name: /Bănci și conturi, STUDIO9/ });
+    act(() => { layout.matches = false; layout.dispatchEvent(new Event("change")); });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("iban");
+    expect(input).toHaveAttribute("aria-activedescendant", target.id);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Caută" })).toHaveFocus();
+  });
+
   it("keeps a checked invoice and its keyboard focus when the phone navigation takes over", async () => {
     const layout = Object.assign(new EventTarget(), { matches: true });
     vi.stubGlobal("matchMedia", () => layout);

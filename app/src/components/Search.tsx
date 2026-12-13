@@ -1,7 +1,7 @@
 "use client";
 // Caută: bounded API matches for the company on screen or all companies; sections stay local.
 import { Button, noteStyle } from "./Controls";
-import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase } from "@/lib/format";
 import { getSearch } from "@/lib/api";
@@ -92,10 +92,14 @@ export function search(view: View, query: string, can: Partial<Capabilities>, fo
 /** "⌘K" on a Mac, "Ctrl K" elsewhere. */
 const shortcut = () => (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K");
 
-/** The button that opens Caută; with `keys` (the desktop column), ⌘K or Ctrl+K opens it too, unless the user is typing or
- * a dialog is already open. */
-export function SearchButton({ className, keys = false, children }: { className: string; keys?: boolean; children: ReactNode }) {
-  // Authentication remounts on account changes. A sheet keeps its page, firm and filters.
+const SearchContext = createContext<{
+  open: boolean; setOpen: (open: boolean) => void; button: RefObject<HTMLButtonElement | null>;
+} | null>(null);
+
+/** Phone and desktop replace the trigger. Keep the dialog, query and keyboard selection across that change. */
+export function SearchScope({ children }: { children: ReactNode }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
   const { route } = useApp();
   const page = href({ ...route, ...NO_SHEET });
   const [open, setOpen] = useState(false);
@@ -105,6 +109,20 @@ export function SearchButton({ className, keys = false, children }: { className:
     setLast(selection && { ...selection, page });
     setOpen(false);
   };
+  useLayoutEffect(() => {
+    // Sheet restores the opener unless the other navigation replaced it.
+    if (!open && wasOpen.current && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    wasOpen.current = open;
+  }, [open]);
+  return <SearchContext.Provider value={{ open, setOpen, button }}>
+    {children}
+    {open && createPortal(<Finder key={route.co} last={last} onClose={close} />, document.body)}
+  </SearchContext.Provider>;
+}
+
+/** The desktop shortcut only applies outside other dialogs and text fields. */
+export function SearchButton({ className, keys = false, children }: { className: string; keys?: boolean; children: ReactNode }) {
+  const { open, setOpen, button } = useContext(SearchContext)!;
   useEffect(() => {
     if (!keys) return;
     const f = (e: globalThis.KeyboardEvent) => {
@@ -115,16 +133,13 @@ export function SearchButton({ className, keys = false, children }: { className:
     };
     document.addEventListener("keydown", f);
     return () => document.removeEventListener("keydown", f);
-  }, [keys]);
+  }, [keys, setOpen]);
   return (
-    <>
-      <button type="button" className={className} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-        aria-keyshortcuts={keys ? "Meta+K Control+K" : undefined}>
-        {children}
-        {keys ? <kbd aria-hidden="true">{shortcut()}</kbd> : null}
-      </button>
-      {open ? createPortal(<Finder key={route.co} last={last} onClose={close} />, document.body) : null}
-    </>
+    <button ref={button} type="button" className={className} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+      aria-keyshortcuts={keys ? "Meta+K Control+K" : undefined}>
+      {children}
+      {keys ? <kbd aria-hidden="true">{shortcut()}</kbd> : null}
+    </button>
   );
 }
 
