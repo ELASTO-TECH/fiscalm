@@ -39,7 +39,7 @@ export function AccountingLinks() {
       <h2 id="accounting" className="flex min-h-[52px] items-center border-b border-line px-4 text-base font-semibold">Facturare și contabilitate</h2>
       <div className="card grid flex-1 divide-y divide-line">
         {integrations && <Row chevron icon="plugs" title="Integrări" sub="ANAF e-Factura, e-mail și alte servicii" to={{ tab: "setari", sec: "integrari" }} />}
-        <Row chevron icon="receipt" title="Serii de facturi" sub="Seria și numărul de început" to={{ tab: "setari", sec: "facturare" }} />
+        <Row chevron icon="receipt" title="Facturare" sub="Datele firmei, seria și numărul de început" to={{ tab: "setari", sec: "facturare" }} />
         <Row chevron icon="calculator" title="Contabil" sub="Date de contact și adrese de e-mail" to={{ tab: "setari", sec: "contabil" }} />
       </div>
     </section>

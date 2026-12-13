@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
 import type { Invoicing, Product } from "@/lib/types";
-import { answer as decide, at, becomeVisible, deferred, fixture, invoicingData, json, server, type Call, renderApp } from "./helpers";
+import { answer as decide, at, becomeVisible, deferred, fixture, fixtureIdentity, invoicingData, json, server, type Call, renderApp } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -144,7 +144,7 @@ describe("Factură nouă", () => {
       current = { ...invoicingData(), series: [] };
       return answer(current, "Am salvat datele firmei.");
     } });
-    expect(f.getByRole("heading", { name: "Completează pentru facturare" })).toBeInTheDocument();
+    expect(f.getByRole("heading", { name: "Completează datele firmei" })).toBeInTheDocument();
     const save = f.getByRole("button", { name: /Salvează datele firmei|Continuă/ });
     expect(save).toBeEnabled(); // reachable by Tab: a press says what is missing
     await userEvent.clear(f.getByLabelText("CUI"));
@@ -1150,13 +1150,23 @@ describe("Factură nouă", () => {
 
   it("the company's details can be changed later, from the form", async () => {
     const { api, f } = await openInvoice("1", { onPost: () => answer(invoicingData(), "Am salvat datele firmei.") });
-    await userEvent.click(f.getByRole("button", { name: "Modifică datele firmei de pe factură" }));
-    expect(f.getByLabelText("CUI")).toHaveValue("11111111");
+    const edit = () => userEvent.click(f.getByRole("button", { name: "Modifică datele firmei de pe factură" }));
+    const notes = () => f.getByLabelText("Mențiuni (opțional)");
+    await userEvent.type(notes(), "De păstrat");
+    await edit();
+    await userEvent.click(f.getByRole("button", { name: "Renunță" }));
+    expect(notes()).toHaveValue("De păstrat");
+    await userEvent.click(f.getByRole("button", { name: /^Adaugă un client/ }));
+    await userEvent.type(f.getByLabelText("Nume"), "Client Exemplu");
+    await edit();
+    expect(within(f.getByRole("form", { name: "Datele firmei pe factură" })).getByLabelText("CUI")).toHaveValue("11111111");
     expect(f.getByLabelText("Plătitor de TVA")).toBeChecked();
-    await userEvent.type(f.getByLabelText("E-mail (opțional)"), "x");
+    await userEvent.type(within(f.getByRole("form", { name: "Datele firmei pe factură" })).getByLabelText("E-mail (opțional)"), "x");
     await userEvent.click(f.getByRole("button", { name: /Salvează datele firmei|Continuă/ }));
     await waitFor(() => expect(api.posts()[0].url).toContain("seller-save"));
     expect(await f.findByRole("button", { name: "Emite factura" })).toBeInTheDocument(); // back to the invoice
+    expect(notes()).toHaveValue("De păstrat");
+    expect(f.getByLabelText("Nume")).toHaveValue("Client Exemplu");
   });
 
   it("a saved IBAN written with spaces or lower case reopens on its account and is sent as the account is", async () => {
@@ -1583,13 +1593,59 @@ describe("Serii de facturi", () => {
     { code: "DEMO", next_number: 6, issued: 5, default: true, remove_refusal: "Seria are facturi emise." },
     { code: "FREE", next_number: 1, issued: 0, default: false, remove_refusal: null }] });
 
-  async function openPage(onPost?: (c: Call) => Response | Promise<Response>) {
+  async function openPage(onPost?: (c: Call) => Response | Promise<Response>, strict = false) {
     at("?co=NORD&tab=setari&sec=facturare");
-    const api = renderApp({ invoicing: () => json(twoSeries()), onPost });
+    const api = renderApp({ invoicing: () => json(twoSeries()), onPost, strict });
     const list = await screen.findByRole("region", { name: "Serii de facturi" });
     await within(list).findByText("FREE");
     return { api, list: within(list) };
   }
+
+  it("opens the same company details from settings and locks them until the save finishes", async () => {
+    const held = deferred<Response>();
+    const { api } = await openPage(() => held.promise, true);
+    const edit = screen.getByRole("button", { name: "Modifică datele firmei" });
+    await userEvent.click(edit);
+    const f = within(sheet());
+    expect(f.getByLabelText("Denumire")).toHaveFocus();
+    await userEvent.click(f.getByRole("button", { name: "Salvează datele firmei" }));
+    expect(f.getByLabelText("Denumire")).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(sheet()).toBeVisible();
+    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/seller-save", method: "POST",
+      body: { co: "NORD", seller: lacksAccount().known } }]);
+    await act(async () => held.resolve(answer(twoSeries(), "Datele firmei au fost salvate.")));
+    await waitFor(() => expect(edit).toHaveFocus());
+  });
+
+  it("keeps the edited seller after refusal and asks before dismissing the settings sheet", async () => {
+    const { api } = await openPage(() => json({ ok: false, message: "Verifică adresa." }));
+    const edit = screen.getByRole("button", { name: "Modifică datele firmei" });
+    await userEvent.click(edit);
+    const f = within(sheet());
+    const address = f.getByLabelText("Adresă");
+    await userEvent.clear(address);
+    await userEvent.type(address, "Exemplu{Enter}");
+    await waitFor(() => expect(f.getByRole("button", { name: "Salvează datele firmei" })).toHaveFocus());
+    await userEvent.keyboard("{Escape}");
+    expect(await decide(false)).toBe("Închizi fără să salvezi datele firmei?");
+    expect(address).toHaveValue("Exemplu");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Închide fără salvare" }));
+    expect(edit).toHaveFocus();
+    const seller = lacksAccount().known;
+    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/seller-save", method: "POST",
+      body: { co: "NORD", seller: { ...seller, address: { ...seller.address, street: "Exemplu" } } } }]);
+  });
+
+  it("keeps invoice settings read only for a viewer", async () => {
+    at("?co=NORD&tab=setari&sec=facturare");
+    renderApp({ principal: fixtureIdentity("readonly"), invoicing: () => json(twoSeries()) });
+    await screen.findByText("FREE");
+    for (const name of ["Datele firmei pe factură", "Serii de facturi"]) {
+      expect(within(screen.getByRole("region", { name })).queryByRole("button")).toBeNull();
+    }
+  });
 
   it("lists each series; a series in use says why it stays, the others can become the default or go", async () => {
     const { api, list } = await openPage(() => answer(twoSeries(), "Gata."));
@@ -1611,8 +1667,11 @@ describe("Serii de facturi", () => {
   it("adds a series with its first number; its fields wait while it is created", async () => {
     const held = deferred<Response>();
     const { api, list } = await openPage(() => held.promise);
-    await userEvent.click(list.getByRole("button", { name: "Adaugă serie" }));
-    await userEvent.type(list.getByLabelText("Serie"), "av");
+    await userEvent.click(list.getByRole("button", { name: "Adaugă o serie" }));
+    await userEvent.type(list.getByLabelText("Serie"), " av ");
+    await userEvent.clear(list.getByLabelText("Primul număr"));
+    await userEvent.type(list.getByLabelText("Primul număr"), "1e3");
+    expect(list.getByRole("button", { name: "Adaugă seria" })).toBeDisabled();
     await userEvent.clear(list.getByLabelText("Primul număr"));
     await userEvent.type(list.getByLabelText("Primul număr"), "7");
     await userEvent.click(list.getByRole("button", { name: "Adaugă seria" }));
@@ -1622,20 +1681,20 @@ describe("Serii de facturi", () => {
     expect(list.getByLabelText("Primul număr")).toBeDisabled();
     await act(async () => held.resolve(answer(twoSeries(), "Seria a fost creată.")));
     await waitFor(() => expect(list.queryByRole("button", { name: "Adaugă seria" })).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(list.getByRole("button", { name: "Adaugă serie" })));
+    await waitFor(() => expect(document.activeElement).toBe(list.getByRole("button", { name: "Adaugă o serie" })));
   });
 
-  it("a new invoice starts in the default series, and Serie nouă… adds one and chooses it", async () => {
+  it("a new invoice starts in the default series, and Adaugă o serie… adds one and chooses it", async () => {
     const inv = twoSeries();
     const made: Invoicing = { ...inv, series: [...inv.series, { code: "NOU", next_number: 1, issued: 0, default: false, remove_refusal: null }] };
     let now = { ...inv, series: [...inv.series].reverse() }; // the default is not the first listed
     const { api, f } = await openInvoice("1", { invoicing: () => json(now), onPost: () => { now = made; return answer(made, "Seria a fost creată."); } });
     expect(f.getByLabelText("Serie")).toHaveValue("DEMO");
-    await choose(f.getByLabelText("Serie"), "Serie nouă…");
-    const group = within(f.getByRole("group", { name: "Serie nouă" }));
+    await choose(f.getByLabelText("Serie"), "Adaugă o serie…");
+    const group = within(f.getByRole("group", { name: "Adaugă o serie" }));
     await userEvent.type(group.getByLabelText("Serie"), "NOU");
     await userEvent.click(group.getByRole("button", { name: "Adaugă seria" }));
-    await waitFor(() => expect(f.queryByRole("group", { name: "Serie nouă" })).toBeNull());
+    await waitFor(() => expect(f.queryByRole("group", { name: "Adaugă o serie" })).toBeNull());
     expect(api.posts()[0]).toMatchObject({ url: "/web/api/invoicing/series-create", body: { co: "NORD", code: "NOU", start: 1 } });
     expect(f.getByLabelText("Serie")).toHaveValue("NOU");
   });
@@ -1673,6 +1732,9 @@ describe("Contul de pe factură", () => {
       drafts: inv.drafts.map((d) => ({ ...d, iban: EUR })) }; // EUR retired since the draft was saved
     const { api, f } = await openInvoice("d1", { invoicing: () => json(one), onPost: () => answer(one, "Gata.", "d1") });
     expect(f.getByLabelText("Cont")).toHaveTextContent("Alege contul");
+    await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
+    await waitFor(() => expect(f.getByLabelText("Cont")).toHaveFocus());
+    expect(api.posts()).toEqual([]);
     await choose(f.getByLabelText("Cont"), RON);
     await settled(api, () => userEvent.click(f.getByRole("button", { name: "Salvează ciorna" })));
     expect(api.posts()[0].body).toMatchObject({ id: "d1", iban: RON });

@@ -25,7 +25,7 @@ const SECTIONS: [string, Partial<Route>, string, (keyof Capabilities)?, string?]
   ["Produse", { tab: "produse" }, "", "read", "servicii catalog"], ["Rapoarte", { tab: "rapoarte" }, "", "read", "dosar lunar"], ["Automatizări", { tab: "automatizari" }, "", "read", "reguli"], ["Setări", { tab: "setari" }, ""],
   ["Firme", { tab: "setari", sec: "firme" }, "Setări", "manage_firms"], ["Integrări", { tab: "setari", sec: "integrari" }, "Setări", "manage_integrations"],
   ["Linkuri și chei API", { tab: "setari", sec: "acces" }, "Setări", "own_tokens"], ["Bondrop", { tab: "setari", sec: "acces" }, "Setări", "manage_tokens", "link bonuri"],
-  ["Serii de facturi", { tab: "setari", sec: "facturare" }, "Setări", "read", "facturare serie număr"],
+  ["Facturare", { tab: "setari", sec: "facturare" }, "Setări", "read", "serii de facturi serie număr datele firmei siglă TVA"],
   ["Contabil", { tab: "setari", sec: "contabil" }, "Setări"],
   ["Live sau Sandbox", { tab: "setari", sec: "mod" }, "Setări", "manage_firms", "mod"],
   ["Cont", { tab: "setari", sec: "cont" }, "Setări", "read", "autentificare parolă passkey chei de acces coduri de recuperare sesiuni"],

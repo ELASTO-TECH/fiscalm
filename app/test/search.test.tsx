@@ -73,7 +73,7 @@ describe("search", () => {
 
   it("shows only sections below two characters, and every section with no query", () => {
     expect(titles("a")).toEqual([["Secțiuni", ["Acasă", "Sarcini", "Vânzări", "Bonuri și chitanțe", "Fișiere de plăți", "Tranzacții", "Parteneri",
-      "Rapoarte", "Automatizări", "Setări", "Firme", "Integrări", "Linkuri și chei API", "Bondrop", "Serii de facturi", "Contabil", "Live sau Sandbox", "Cont", "Utilizatori"]]]);
+      "Rapoarte", "Automatizări", "Setări", "Firme", "Integrări", "Linkuri și chei API", "Bondrop", "Facturare", "Contabil", "Live sau Sandbox", "Cont", "Utilizatori"]]]);
     expect(find(fixture(), "")[0].hits).toHaveLength(21);
   });
 

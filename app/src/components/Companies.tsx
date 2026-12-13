@@ -361,11 +361,12 @@ function FirmIntegrations({ co }: { co: string }) {
 /** A company's first RON account (the engine sets it once; a change is the administrator's, from the command line). */
 export const PAYMENT_ACCOUNT_NOTE = "Fișierele de plăți vor folosi acest cont în lei. După salvare, îl schimbi doar din linia de comandă.";
 
-export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți" }: {
-  c: { key: string; name: string }; busy: boolean; send: SendCompany; title?: string;
+export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți", unsavedRef }: {
+  c: { key: string; name: string }; busy: boolean; send: SendCompany; title?: string; unsavedRef?: { current: boolean };
 }) {
   const [iban, setIban] = useState("");
   const clean = iban.replace(/\s+/g, "").toUpperCase();
+  useEffect(() => { if (unsavedRef) unsavedRef.current = !!clean; }, [clean, unsavedRef]);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || !clean) return;
@@ -377,7 +378,7 @@ export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți" }
       <h3 className={partHeading}>{title}</h3>
       <p className={noteLeftStyle} id={`co-${c.key}-payment`}>{PAYMENT_ACCOUNT_NOTE}</p>
       <Label htmlFor={`co-${c.key}-iban`}>IBAN</Label>
-      <Input id={`co-${c.key}-iban`} value={iban} onChange={(e) => setIban(e.target.value)} autoComplete="off" spellCheck={false}
+      <Input id={`co-${c.key}-iban`} value={iban} disabled={busy} onChange={(e) => setIban(e.target.value)} autoComplete="off" spellCheck={false}
         aria-describedby={`co-${c.key}-payment`} inputMode="text" maxLength={42} data-1p-ignore data-lpignore="true" data-bwignore="true" />
       <Actions>
         <Button type="submit" disabled={busy || !clean}>Salvează contul</Button>
