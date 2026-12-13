@@ -2,16 +2,17 @@
 import { Actions, Panel, amountStyle, detailListStyle, sectionHeadingStyle } from "./Controls";
 import { curOf, dm, lei, nOf } from "@/lib/format";
 import { type Settlement, type State } from "@/lib/types";
-import { useCompany } from "./context";
+import { useCan, useCompany } from "./context";
+import { choiceName } from "./FirmScope";
 import { CloseX, DetailSheet, SHEET_SHAPES, Sheet, SheetHead } from "./Sheets";
-import { DetailPages } from "./DocumentDetail";
+import { DetailPages, useDetail } from "./DocumentDetail";
 import { Act, L, Task } from "./ui";
 
 export function SettlementTasks({ s, co }: { s: State; co?: string }) {
   return (s.settlements ?? []).filter((r) => r.status === "pending").map((r) => (
-    <Task key={`${s.co}set${r.id}`} co={co} icon="bank" title={r.can_confirm ? "Decontare de confirmat" : "Decontare de verificat"}
-      body={[`${nOf(r.invoice_count, "O factură", "facturi")}, net ${lei(r.net)} ${curOf(r.currency)}, de la ${r.payer.name}.`, details(r, s.today)].filter(Boolean).join(" ")}>
-      {r.can_confirm && r.credit ? <Confirm r={r} /> : null}
+    <Task key={`${s.co}set${r.id}`} co={co} icon="bank" title={`Decontare de la ${r.payer.name}`}
+      body={[`${nOf(r.invoice_count, "O factură", "facturi")}, ${lei(r.net)} ${curOf(r.currency)} după comision.`, details(r, s.today)].filter(Boolean).join(" ")}>
+      <Confirm r={r} />
       <L to={{ co: s.co, set: r.id }} className="btn g">Vezi decontarea</L>
     </Task>
   ));
@@ -31,32 +32,44 @@ export function CodTasks({ s, co }: { s: State; co?: string }) {
 
 /** The person's answer to a waiting batch, on its card and its sheet alike: the engine re-checks the credit it names. */
 function Confirm({ r }: { r: Settlement }) {
-  return <Act action="settlement-confirm" body={{ id: r.id, tx: r.credit!.id, confirmed: "yes" }} label="Confirmă decontarea" />;
+  const s = useCompany();
+  if (!r.can_confirm || !r.credit) return null;
+  const firm = s.companies.find((c) => c.key === s.co);
+  const credit = `${lei(r.credit.amount)} ${curOf(r.credit.currency)} din ${dm(r.credit.date, s.today)}`;
+  const result = r.invoice_count === 1 ? "Factura din raport va fi marcată ca încasată."
+    : `Cele ${nOf(r.invoice_count, "o factură", "facturi")} din raport vor fi marcate ca încasate.`;
+  return <Act action="settlement-confirm" body={{ id: r.id, tx: r.credit.id, confirmed: "yes" }} label="Confirmă decontarea"
+    confirm={{ text: `Confirmi încasarea de ${credit} de la ${r.payer.name} pentru ${firm ? choiceName(firm, s.companies) : s.co}? ${result}`,
+      yes: "Confirmă decontarea" }} />;
 }
 
 function details(r: Settlement, today: string) {
-  if (r.status === "collected") return "Intrarea în cont apare în extras.";
-  if (r.can_confirm && r.credit) return `${r.error === "mail_confirmation_required" ? "Raportul a venit pe mail: verifică-l. " : ""}Așteaptă confirmarea ta: intrare de ${lei(r.credit.amount)} ${curOf(r.credit.currency)} pe ${dm(r.credit.date, today)}.`;
+  if (r.status === "collected") return r.human_confirmed ? "Decontare confirmată." : "Decontare confirmată automat, pe baza raportului și a extrasului.";
+  if (r.status === "withdrawn") return "Raport retras.";
+  if (r.can_confirm && r.credit) {
+    const source = r.error === "mail_confirmation_required" ? "Verifică raportul primit prin e-mail." : "Verifică încasarea din extras.";
+    return `${source} În cont au intrat ${lei(r.credit.amount)} ${curOf(r.credit.currency)} pe ${dm(r.credit.date, today)}.`;
+  }
   const reasons: Record<string, string> = {
-    statement_unavailable: "Extrasul încărcat nu poate fi citit. Încarcă din nou extrasul corect.",
-    statement_changed: "Extrasul s-a schimbat. Verifică noua intrare înainte de confirmare.",
-    credit_unavailable: "Intrarea verificată nu mai este disponibilă. Verifică extrasul perioadei.",
+    statement_unavailable: "Extrasul încărcat nu poate fi citit. Verifică fișierul și încarcă-l din nou.",
+    statement_changed: "Extrasul s-a schimbat. Verifică încasarea înainte să confirmi.",
+    credit_unavailable: "Cardul din extras nu este asociat firmei. Verifică titularul cardului.",
     invoice_changed: "O factură s-a schimbat. Verifică facturile din raport.",
     report_changed: "Raportul s-a schimbat între timp. Verifică liniile înainte de confirmare.",
-    confirmation_refused: "Intrarea din extras s-a schimbat între timp. Verifică intrarea înainte de confirmare.",
+    confirmation_refused: "Decontarea nu a fost confirmată. Verifică din nou încasarea din extras.",
     report_unavailable: "Raportul nu mai este disponibil pentru confirmare.",
-    credit_used: "Intrarea în cont este deja folosită pentru altă încasare.",
-    competing_reports: "Mai multe rapoarte cer aceeași intrare. Șterge raportul greșit.",
+    credit_used: "Încasarea din extras este deja asociată cu altă operațiune.",
+    competing_reports: "Mai multe rapoarte indică aceeași încasare. Retrage raportul greșit.",
     wrong_company: "Raportul și extrasul sunt pentru firme diferite.",
-    invalid_report: "Raportul nu poate fi citit. Șterge-l și încarcă raportul corect.",
+    invalid_report: "Raportul nu poate fi citit. Retrage-l și încarcă raportul corect.",
   };
   if (r.failed_line) return `Linia ${r.failed_line}: ${lineError(r)}`;
   if (r.error === "credit_missing_or_ambiguous" && r.candidate) {
-    if (r.candidate.amount === r.net) return "Mai multe intrări pot corespunde raportului. Verifică extrasul.";
-    return `Suma netă ${lei(r.net)} ${curOf(r.currency)} nu se potrivește; cea mai apropiată: ${lei(r.candidate.amount)} ${curOf(r.candidate.currency)} pe ${dm(r.candidate.date, today)}, de la ${r.candidate.payer}.`;
+    if (r.candidate.amount === r.net) return "Suma coincide, dar încasarea nu poate fi asociată cu certitudine. Verifică extrasul.";
+    return `Suma netă din raport este de ${lei(r.net)} ${curOf(r.currency)}. Cea mai apropiată încasare este de ${lei(r.candidate.amount)} ${curOf(r.candidate.currency)} pe ${dm(r.candidate.date, today)}, de la ${r.candidate.payer}.`;
   }
-  if (r.error === "credit_missing_or_ambiguous") return "Nicio intrare de la acest partener în cele 14 zile de la raport. Încarcă extrasul perioadei.";
-  return reasons[r.error || ""] || "Raportul nu poate fi confirmat. Șterge-l și încarcă raportul corect.";
+  if (r.error === "credit_missing_or_ambiguous") return "Nu s-a identificat încasarea. Verifică extrasul din ziua raportului și din următoarele 14 zile.";
+  return reasons[r.error || ""] || "Verifică raportul și încasarea din extras.";
 }
 
 /** Why a report line names no single open invoice, with the value it carries when this page of lines has it. */
@@ -78,6 +91,9 @@ export function SettlementSheet({ id, onClose }: { id: string; onClose: () => vo
 function SettlementBody({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
   const r = s.settlements!.find((x) => x.id === id)!;
+  const manage = useCan("manage_firms") && s.can_manage_companies;
+  const tx = useDetail().settlement_tx;
+  const missing = r.error === "statement_unavailable" || (r.error === "credit_missing_or_ambiguous" && !r.candidate);
   return <Sheet label="Decontare" cls={SHEET_SHAPES.settlement.cls} onClose={onClose}>
     <CloseX onClose={onClose} />
     <SheetHead title="Decontare" sub={<span className="font-normal text-muted">{r.partner ? <L to={{ co: s.co, p: r.partner }}>{r.payer.name}</L> : r.payer.name}</span>} />
@@ -87,11 +103,15 @@ function SettlementBody({ id, onClose }: { id: string; onClose: () => void }) {
       <p className="mt-2 mb-0 text-sm text-muted">{nOf(r.invoice_count, "o factură", "facturi")}</p>
     </Panel>
     <Panel className="my-4">
-      <dl className={detailListStyle}>
+      <dl className={`${detailListStyle} grid-cols-[max-content_minmax(0,1fr)]! text-right tabular-nums [&_dt]:text-left`}>
+        <dt>Data raportului</dt><dd>{dm(r.date, s.today)}</dd>
         {r.reference && <><dt>Referință</dt><dd>{r.reference}</dd></>}
-        <dt>Comision curier sau procesator</dt><dd>{lei(r.fee)} {curOf(r.currency)}</dd>
+        <dt>Total brut</dt><dd>{lei(r.gross)} {curOf(r.currency)}</dd>
+        <dt>Comision</dt><dd>{lei(r.fee)} {curOf(r.currency)}</dd>
       </dl>
-      <p className="mt-4 mb-0 text-sm leading-relaxed">{details(r, s.today)}</p>
+      <p className="m-0 pt-4 text-sm leading-relaxed">{details(r, s.today)}</p>
+      {tx ? <p className="m-0 pt-2"><L to={{ co: s.co, tx }} className="font-semibold text-ink underline">Vezi tranzacția</L></p>
+        : missing && manage ? <Actions><L to={{ co: s.co, tab: "tranzactii" }} at="incarca-extras" className="btn g">Încarcă extrasul</L></Actions> : null}
     </Panel>
     <div className={sectionHeadingStyle}><h3 className="m-0 text-base font-semibold">Facturile din raport</h3></div>
     <Panel padded={false}>
@@ -105,8 +125,9 @@ function SettlementBody({ id, onClose }: { id: string; onClose: () => void }) {
     </Panel>
     {r.can_confirm && r.credit && <Actions><Confirm r={r} /></Actions>}
     {(!r.can_confirm || r.error === "mail_confirmation_required") && r.status === "pending" && <Actions><Act action="settlement-withdraw" body={{ id: r.id }}
-      label="Șterge raportul" cls="btn g" confirm={{ text: "Ștergi raportul greșit? Facturile rămân neîncasate.", yes: "Șterge raportul", danger: true }} /></Actions>}
-    {(r.tx_key || r.credit?.id || r.candidate?.id) && <p><L to={{ co: s.co, tx: r.tx_key || r.credit?.id || r.candidate?.id }}>Vezi tranzacția</L></p>}
-    {r.status === "collected" && <p>{r.human_confirmed ? "Decontare confirmată." : "Decontare confirmată automat, pe baza raportului și a extrasului."}</p>}
+      label="Retrage raportul" cls="btn g" confirm={{
+        text: `Retragi raportul ${r.reference ? r.reference + " " : ""}din ${dm(r.date, s.today)} de la ${r.payer.name}? Celelalte rapoarte în așteptare se verifică din nou. Unele încasări se pot confirma automat.`,
+        yes: "Retrage raportul", danger: true,
+      }} /></Actions>}
   </Sheet>;
 }

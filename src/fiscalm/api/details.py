@@ -88,7 +88,13 @@ def context(full: dict, shell: dict, kind: str, row: dict, offset: int, limit: i
     related = relations(full, kind, row, offset, limit)
     result = shell | bounded(selected)
     result.update(related_context(full, kind, row, related["data"]))
-    return {"state": result, "related": related}
+    detail = {"state": result, "related": related}
+    if kind == "settlement":
+        # Reports can outlive the transaction list. Preserve the evidence even when the link is gone.
+        tx = row["tx_key"] or (row["credit"] or row["candidate"] or {}).get("id")
+        if tx and find(full, "transaction", tx):
+            detail["settlement_tx"] = tx
+    return detail
 
 
 def related_context(full: dict, kind: str, row: dict, data: list[dict]) -> dict:

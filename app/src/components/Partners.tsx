@@ -262,7 +262,9 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
           {(f) => <div key={`${p.id}:${f.signature}`} className="flex flex-wrap items-center justify-between gap-3 py-2">
             <p className="m-0 min-w-0 flex-1 basis-56 wrap-anywhere">{Object.entries(f.mapping).map(([k, v]) => `${REPORT_FIELDS.find(([key]) => key === k)?.[1] ?? "Coloană"}: ${v}`).join(", ")}</p>
             <Act action="settlement-format-delete" body={{ partner: p.id, signature: f.signature }} label="Șterge formatul" cls="btn g"
-              confirm={{ text: "Ștergi formatul? La următorul raport alegi din nou coloanele.", yes: "Șterge formatul", danger: true }} />
+              confirm={{ text: f.senders.length
+                ? `Ștergi formatul pentru ${partnerName(p)} la ${coName(s)}? Se șterg și adresele expeditorilor. Importul prin e-mail se oprește pentru acest format. Rapoartele deja importate rămân.`
+                : "Ștergi formatul? La următorul raport alegi din nou coloanele.", yes: "Șterge formatul", danger: true }} />
             <FormatSenders key={`${p.id}:${f.signature}:${f.senders.join(",")}`} partner={p.id} signature={f.signature} saved={f.senders} />
           </div>}</PartnerHistory></Company> : null}
         {pages.transactions!.total ? (
@@ -279,16 +281,21 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
 /** The exact addresses whose mailed reports in this format are imported for this payer; administrators only. */
 function FormatSenders({ partner, signature, saved }: { partner: string; signature: string; saved: string[] }) {
   const [senders, setSenders] = useState(saved.join("\n"));
-  const admin = useCan("manage_firms");
+  const admin = useCan("manage_firms"), { busy } = useApp();
   const id = `senders-${signature.slice(0, 12)}`;
+  const stop = saved.length > 0 && !senders.trim();
+  if (!admin && !saved.length) return null;
   return <details className="w-full">
-    <Summary>{`Rapoarte primite pe mail${saved.length ? ` (${saved.length})` : ""}`}</Summary>
-    <Label htmlFor={id}>Adresele de la care vine raportul</Label>
-    <p className={noteLeftStyle} id={`${id}-note`}>Câte una pe linie. Raportul cu aceste coloane, primit de la ele, se încarcă singur.</p>
-    <Textarea id={id} value={senders} rows={2} maxLength={2550} disabled={!admin} aria-describedby={`${id}-note`}
-      onChange={(e) => setSenders(e.target.value)} />
-    {admin ? <Actions><Act action="settlement-format-senders" body={{ partner, signature, senders }} label="Salvează adresele"
-      off={senders === saved.join("\n")} why="Nicio modificare de salvat." /></Actions> : null}
+    <Summary>{`Expeditori de rapoarte${saved.length ? ` (${saved.length})` : ""}`}</Summary>
+    {admin ? <>
+      <Label htmlFor={id}>Adrese de e-mail</Label>
+      <p className={noteLeftStyle} id={`${id}-note`}>Cel mult 10 adrese, câte una pe rând. Rapoartele în acest format se importă automat. Confirmă încasările după ce verifici extrasul.</p>
+      <Textarea id={id} value={senders} rows={2} maxLength={2550} readOnly={busy} aria-describedby={`${id}-note`}
+        onChange={(e) => setSenders(e.target.value)} />
+      <Actions><Act action="settlement-format-senders" body={{ partner, signature, senders }}
+        label={stop ? "Oprește importul prin e-mail" : "Salvează adresele"}
+        off={senders === saved.join("\n")} why="Nicio modificare de salvat." /></Actions>
+    </> : <p className={noteLeftStyle}>{saved.join(", ")}</p>}
   </details>;
 }
 

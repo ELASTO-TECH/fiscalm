@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Settlement } from "@/lib/types";
 import { fixtureDetailData } from "@/lib/fixtures";
-import { at, detailResult, fixture, json, renderApp, summaryResult } from "./helpers";
+import { answer, at, detailResult, fixture, json, renderApp, summaryResult } from "./helpers";
 
 const id = "a".repeat(32), tx = "b".repeat(20);
 export const settlement = (): Settlement => ({
@@ -39,13 +39,15 @@ it("pages settlement lines without root history, keeping complete money, links a
     await waitFor(() => expect(within(dialog).queryByText("Se încarcă…")).toBeNull());
   }
   expect(within(dialog).getByText("151 de facturi")).toBeVisible();
+  expect(within(dialog).queryByRole("link", { name: "Vezi tranzacția" })).toBeNull();
   expect(within(dialog).getByText("Total net").nextElementSibling).toHaveTextContent(/^300,49 lei$/);
-  expect(within(dialog).getByText("Comision curier sau procesator").nextElementSibling).toHaveTextContent(/^1,51 lei$/);
+  expect(within(dialog).getByText("Comision").nextElementSibling).toHaveTextContent(/^1,51 lei$/);
   expect(within(dialog).getAllByRole("link", { name: /^Factura SYN-/ })).toHaveLength(1);
   expect(within(dialog).getByRole("link", { name: "Factura SYN-150" })).toHaveAttribute("href", "?co=NORD&tab=sarcini&iss=5001");
   expect(within(dialog).getByRole("button", { name: "Pagina următoare" })).toHaveFocus();
   await userEvent.click(within(dialog).getByRole("button", { name: "Confirmă decontarea" }));
-  expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", id, tx, confirmed: "yes" }]);
+  expect(await answer()).toContain("Cele 151 de facturi din raport vor fi marcate ca încasate.");
+  await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", id, tx, confirmed: "yes" }]));
 });
 
 it("confirms exactly the displayed credit from the task card, the sheet one link away", async () => {
@@ -57,10 +59,15 @@ it("confirms exactly the displayed credit from the task card, the sheet one link
   });
   renderApp({ state: () => json(s), onPost });
   const u = userEvent.setup();
-  const card = (await screen.findByText("Decontare de confirmat")).closest(".task") as HTMLElement;
-  expect(card).toHaveTextContent("2 facturi, net 294,00 lei, de la Curier Exemplu SRL. Așteaptă confirmarea ta: intrare de 294,00 lei pe 31 oct.");
+  const card = (await screen.findByText("Decontare de la Curier Exemplu SRL")).closest(".task") as HTMLElement;
+  expect(card).toHaveTextContent("2 facturi, 294,00 lei după comision. Verifică încasarea din extras. În cont au intrat 294,00 lei pe 31 oct.");
   expect(within(card).getByRole("link", { name: "Vezi decontarea" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&set=${id}`);
-  await u.click(within(card).getByRole("button", { name: "Confirmă decontarea" }));
+  const confirm = within(card).getByRole("button", { name: "Confirmă decontarea" });
+  await u.click(confirm);
+  expect(await answer(false)).toContain("294,00 lei din 31 oct de la Curier Exemplu SRL pentru NORD?");
+  expect(onPost).not.toHaveBeenCalled();
+  await u.click(confirm);
+  await answer();
   await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
   expect(screen.getByRole("status")).toHaveTextContent("Decontare confirmată.");
 });
@@ -69,14 +76,14 @@ it("lets a person confirm or withdraw a report that came by mail", async () => {
   const s = fixture(); s.settlements = [{ ...settlement(), error: "mail_confirmation_required" }];
   const onPost = vi.fn(({ body }: { body: unknown }) => {
     expect(body).toEqual({ co: "NORD", id });
-    return json({ ok: true, message: "Raportul a fost șters.", next: null, done: null, state: s });
+    return json({ ok: true, message: "Raportul a fost retras.", next: null, done: null, state: s });
   });
   at(`?co=NORD&tab=sarcini&set=${id}`); renderApp({ state: () => json(s), onPost });
   const dialog = await screen.findByRole("dialog", { busy: false });
-  expect(dialog).toHaveTextContent("Raportul a venit pe mail: verifică-l. Așteaptă confirmarea ta");
+  expect(dialog).toHaveTextContent("Verifică raportul primit prin e-mail.");
   expect(within(dialog).getByRole("button", { name: "Confirmă decontarea" })).toBeEnabled();
-  await userEvent.click(within(dialog).getByRole("button", { name: "Șterge raportul" }));
-  await userEvent.click(within(await screen.findByRole("dialog", { name: "Ștergi raportul greșit? Facturile rămân neîncasate." })).getByRole("button", { name: "Șterge raportul" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Retrage raportul" }));
+  expect(await answer()).toContain("Retragi raportul BATCH-1 din 30 oct de la Curier Exemplu SRL?");
   await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
 });
 
@@ -100,7 +107,7 @@ it.each([
   s.settlements = [{ ...r, credit: null, can_confirm: false, failed_line: 2, error: `line_2_${reason}` }];
   at(`?co=NORD&tab=sarcini&set=${id}`); renderApp({ state: () => json(s) });
   expect(await screen.findByRole("dialog", { busy: false })).toHaveTextContent(text);
-  expect((await screen.findByText("Decontare de verificat")).closest(".task")).toHaveTextContent(text);
+  expect((await screen.findByText("Decontare de la Curier Exemplu SRL")).closest(".task")).toHaveTextContent(text);
   expect(screen.queryByRole("button", { name: "Confirmă decontarea" })).not.toBeInTheDocument();
 });
 
@@ -112,7 +119,7 @@ it("distinguishes automatic reconciliation from a human confirmation", async () 
   expect(within(dialog).getByText("o factură")).toBeVisible();
   expect(within(dialog).getByText("Total net").nextElementSibling).toHaveTextContent(/^294,00 lei$/);
   expect(dialog).toHaveTextContent("Decontare confirmată automat, pe baza raportului și a extrasului.");
-  expect(dialog).toHaveTextContent("Intrarea în cont apare în extras.");
+  expect(within(dialog).getByText("Total brut").nextElementSibling).toHaveTextContent("300,00 lei");
   expect(screen.queryByRole("button", { name: "Confirmă decontarea" })).not.toBeInTheDocument();
 });
 
@@ -138,19 +145,30 @@ it.each([false, true])("opens the invoice for a COD warning, returned=%s", async
 it("shows a generated reference as absent, compares the nearest credit and withdraws only the report", async () => {
   const s = fixture(); s.settlements = [{ ...settlement(), reference: null, error: "credit_missing_or_ambiguous", credit: null, can_confirm: false,
     candidate: { id: tx, date: "2026-10-31", amount: "294.01", currency: "RON", payer: "Curier Exemplu SRL" } }];
+  s.transactions.rows[0].id = tx;
+  expect(fixtureDetailData(s, "settlement", id, "").settlement_tx).toBe(tx);
   at(`?co=NORD&tab=sarcini&set=${id}`); const api = renderApp({ state: () => json(s) });
   const dialog = await screen.findByRole("dialog", { busy: false });
   expect(dialog).not.toHaveTextContent("Referință");
-  expect(dialog).toHaveTextContent("Suma netă 294,00 lei nu se potrivește; cea mai apropiată: 294,01 lei");
+  expect(dialog).toHaveTextContent("Suma netă din raport este de 294,00 lei. Cea mai apropiată încasare este de 294,01 lei");
   expect(within(dialog).getByRole("link", { name: "Vezi tranzacția" })).toHaveAttribute("href", `?co=NORD&tab=sarcini&tx=${tx}`);
-  await userEvent.click(within(dialog).getByRole("button", { name: "Șterge raportul" }));
-  await userEvent.click(within(screen.getByRole("dialog", { name: "Ștergi raportul greșit? Facturile rămân neîncasate." })).getByRole("button", { name: "Șterge raportul" }));
-  expect(api.posts().map(c => c.body)).toEqual([{ co: "NORD", id }]);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Retrage raportul" }));
+  expect(await answer()).toContain("Celelalte rapoarte în așteptare se verifică din nou. Unele încasări se pot confirma automat.");
+  await waitFor(() => expect(api.posts().map(c => c.body)).toEqual([{ co: "NORD", id }]));
 });
 
-it("distinguishes unreadable statements from a missing matching credit", async () => {
-  const s = fixture(); s.settlements = [{ ...settlement(), error: "statement_unavailable", credit: null, can_confirm: false }];
+it.each([
+  ["statement_unavailable", "Extrasul încărcat nu poate fi citit.", true],
+  ["credit_unavailable", "Cardul din extras nu este asociat firmei.", false],
+  ["credit_missing_or_ambiguous", "Verifică extrasul din ziua raportului și din următoarele 14 zile.", true],
+] as const)("names the reason for %s and offers another statement only when relevant", async (error, message, upload) => {
+  const s = fixture(); s.can_manage_companies = true;
+  s.settlements = [{ ...settlement(), error, credit: null, can_confirm: false }];
   at(`?co=NORD&tab=sarcini&set=${id}`); renderApp({ state: () => json(s) });
-  expect(await screen.findByRole("dialog", { busy: false })).toHaveTextContent("Extrasul încărcat nu poate fi citit.");
+  const dialog = await screen.findByRole("dialog", { busy: false });
+  expect(dialog).toHaveTextContent(message);
+  const statement = within(dialog).queryByRole("link", { name: "Încarcă extrasul" });
+  if (upload) expect(statement).toHaveAttribute("href", "?co=NORD&tab=tranzactii#incarca-extras");
+  else expect(statement).toBeNull();
   expect(screen.queryByRole("button", { name: "Confirmă decontarea" })).not.toBeInTheDocument();
 });

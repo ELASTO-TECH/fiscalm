@@ -260,7 +260,8 @@ def test_detail_reads_only_candidate_owner_and_preserves_public_sheet_context(
     assert request(server, secret, "/companies/ALL/" + path)[0] == 404
 
 
-def test_settlement_lines_keep_full_money_controls_and_all_later_links(ledger, world, monkeypatch):
+@pytest.mark.parametrize("visible", [True, False])
+def test_settlement_lines_keep_full_money_controls_and_all_later_links(ledger, world, monkeypatch, visible):
     identity = setup_settlement(ledger)
     full = api.state(ledger, "NORD")
     row = next(r for r in full["settlements"] if r["id"] == identity)
@@ -268,12 +269,14 @@ def test_settlement_lines_keep_full_money_controls_and_all_later_links(ledger, w
     row["lines"] = lines
     row["invoice_count"] = 251
     row.update(gross="25100.00", fee="502.00", net="24598.00", can_confirm=True, failed_line=None)
-    row["credit"] = {"id": "c" * 20, "date": "2026-10-12", "amount": row["net"], "currency": "RON"}
+    tx = full["transactions"]["rows"][0]["id"] if visible else "c" * 20
+    row["credit"] = {"id": tx, "date": "2026-10-12", "amount": row["net"], "currency": "RON"}
     monkeypatch.setattr(api, "state", lambda *a, **kw: full)
     seen, cursor = [], ""
     while True:
         result = lists.detail(ledger, "NORD", {"kind": "settlement", "id": identity, "limit": "200", "cursor": cursor})
         selected = result["state"]["settlements"][0]
+        assert result.get("settlement_tx") == (tx if visible else None)
         assert {
             k: selected[k] for k in ("net", "gross", "fee", "invoice_count", "can_confirm", "credit", "failed_line")
         } == {k: row[k] for k in ("net", "gross", "fee", "invoice_count", "can_confirm", "credit", "failed_line")}

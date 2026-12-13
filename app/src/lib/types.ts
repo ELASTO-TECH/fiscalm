@@ -34,6 +34,7 @@ export type TransactionChoiceCollection = Exclude<keyof TransactionChoiceRows, "
 export type TransactionChoices = { pages: { [K in keyof TransactionChoiceRows]?: Page<TransactionChoiceRows[K]> } };
 export type TransactionChoiceQuery = { id: string; collection?: TransactionChoiceCollection; partner?: string; q?: string; cursor?: string; limit?: string };
 export type StateDetail = { state: State; related: Page<NonNullable<Invoice["credits"]>[number] | Issued | Settlement["lines"][number] | CoveredRow>;
+  settlement_tx?: string;
   transaction?: { said: TransactionSaid | null; parts_count: number; payments_count: number; choices: TransactionChoices["pages"] };
   lines?: InvoiceLines };
 /** An invoice's lines as written: decimal strings, a unit label or code, display only. `vat` and `gross` are the engine's

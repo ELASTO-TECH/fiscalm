@@ -1254,6 +1254,10 @@ def schemas() -> dict:
             ),
         }
     )
+    out["StateDetail"]["properties"]["settlement_tx"] = {
+        **STRING,
+        "description": "Open this transaction from the settlement sheet when it is in the firm's transaction list. A candidate is not proof of collection.",
+    }
     out["StateDetail"]["properties"]["transaction"] = obj(
         {
             "said": {"anyOf": [said, {"type": "null"}]},
