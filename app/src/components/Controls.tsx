@@ -23,6 +23,19 @@ export function Button({ className = "btn", variant, ...props }: ComponentProps<
   return <button {...props} className={`${className} ${buttonStyle} ${buttonTone[tone]}`} />;
 }
 
+/** A public value shown next to the button can also be selected by hand. */
+export function CopyButton({ value, label }: { value: string; label: string }) {
+  const [result, setResult] = useState<"copied" | "failed">();
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setResult("copied"); }
+    catch { setResult("failed"); }
+  };
+  return <>
+    <Button type="button" variant="secondary" onClick={() => void copy()}>{result === "copied" ? "Copiat" : label}</Button>
+    {result === "failed" && <p role="status">Copierea nu a reușit. Selectează textul și copiază-l manual.</p>}
+  </>;
+}
+
 export function Anchor({ className = "btn g", variant = "secondary", ...props }: ComponentProps<"a"> & { variant?: keyof typeof buttonTone }) {
   return <a {...props} className={`${className} ${buttonStyle} ${buttonTone[variant]}`} />;
 }

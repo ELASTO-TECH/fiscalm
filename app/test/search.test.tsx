@@ -81,6 +81,7 @@ describe("search", () => {
     const view = fixtureAll();
     view.can_manage_companies = true;
     const admin = fixtureIdentity().me.can;
+    expect(search(view, "ex", admin).flatMap(g => g.hits).filter(h => h.at?.startsWith("conn-"))).toEqual([]);
     expect(search(view, "iban", admin)[0].hits.map(h => [h.to.co, h.at])).toEqual([["NORD", "conn-NORD"], ["STUDIO9", "conn-STUDIO9"]]);
     expect(search(view, "import studio9", admin)[0].hits.map(h => h.at)).toEqual(["hist-STUDIO9"]);
     for (const q of ["iban", "gmail", "sandbox", "spv"]) expect(search(view, q, { read: true })).toEqual([]);

@@ -39,7 +39,7 @@ describe("Integrări", () => {
     expect(claude).toHaveTextContent("Anthropic (cheie API), claude-opus-5-5");
     expect(claude).not.toHaveTextContent("Implicită"); // one of its kind: nothing to choose between
     expect(screen.queryByRole("region", { name: "Webhook" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Adaugă: Webhook" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Webhook/ })).toBeNull();
     expect(within(screen.getByRole("region", { name: "Arhivă Google Drive" })).getByRole("link", { name: /Arhiva documentelor/ }))
       .toHaveTextContent(/Google Drive, firma NORD$/);
     expect(screen.queryByRole("region", { name: "Bancă" })).toBeNull(); // a firm's bank is set in Firme › Bănci
@@ -53,8 +53,8 @@ describe("Integrări", () => {
     const shop = within(await screen.findByRole("region", { name: "Magazin online" }));
     expect(screen.queryByRole("region", { name: "Serviciu AI" })).toBeNull();
     expect(shop.queryByText("Niciun element")).toBeNull();
-    await userEvent.click(shop.getByRole("link", { name: "Adaugă: Magazin online" }));
-    expect(await screen.findByRole("dialog", { name: "Adaugă: Magazin online" })).toBeVisible();
+    await userEvent.click(shop.getByRole("link", { name: /^Conectează un magazin/ }));
+    expect(await screen.findByRole("dialog", { name: "Conectează un magazin" })).toBeVisible();
   });
 
   it("names the default when a kind has several, and the ones switched off", async () => {
@@ -80,7 +80,7 @@ describe("Integrări", () => {
     const key = within(sheet()).getByLabelText("Cheie API") as HTMLInputElement; // Anthropic: required (the engine's rule)
     expect(key.type).toBe("password");
     expect(key.value).toBe("");
-    expect(key.placeholder).toBe("Salvată. Lasă gol pentru a o păstra.");
+    expect(key).toHaveAccessibleDescription(/păstrezi valoarea salvată/);
     const model = within(sheet()).getByLabelText("Model (opțional)");
     await userEvent.clear(model);
     await userEvent.type(model, "claude-sonnet-5-5");
@@ -100,9 +100,10 @@ describe("Integrări", () => {
     at("?co=NORD&tab=setari&sec=integrari");
     const api = renderApp({ onPost: () => json({ ok: true, message: "Integrarea a fost adăugată.", state: fixture() }) });
     await page();
-    await userEvent.click(screen.getByRole("link", { name: "Adaugă: Arhivă Google Drive" }));
+    await userEvent.click(screen.getByRole("link", { name: /^Adaugă o arhivă Google Drive/ }));
     expect(within(sheet()).queryByText("Integrare nouă")).not.toBeInTheDocument();
-    const add = within(sheet()).getByRole("button", { name: "Adaugă integrarea" });
+    const add = within(sheet()).getByRole("button", { name: "Adaugă arhiva" });
+    expect(within(sheet()).getByText("NORD")).toBeVisible();
     expect(add).toBeDisabled();
     expect(within(sheet()).queryByLabelText("Firmă")).toBeNull(); // the firm on screen, sent without asking
     await userEvent.type(within(sheet()).getByLabelText("Remote rclone"), "arhiva:");
@@ -139,7 +140,7 @@ describe("Integrări", () => {
     await userEvent.type(f.getByLabelText("Model"), "qwen3");
     await userEvent.type(f.getByLabelText("Cheie API (opțional)"), "typed-then-hidden");
     await choose(f.getByLabelText("Serviciu"), "claude-cli");
-    await userEvent.click(f.getByRole("button", { name: "Adaugă integrarea" }));
+    await userEvent.click(f.getByRole("button", { name: "Adaugă serviciul" }));
     expect(api.posts()[0].body).toEqual({ co: "NORD", kind: "ai", name: "Serviciu AI", f_provider: "claude-cli", f_model: "qwen3" });
   });
 
@@ -245,7 +246,7 @@ describe("Integrări", () => {
     expect(region.getByRole("status")).toHaveTextContent("STUDIO9 este în 2 conexiuni ANAF: ANAF e-Factura, ANAF Studio. Se citește prin ANAF e-Factura.");
     expect(region.getByRole("link", { name: /^ANAF Studio/ })).toHaveTextContent(/ANAF Producție\. STUDIO9$/);
     expect(region.getByRole("link", { name: /^ANAF Studio/ })).not.toHaveTextContent("Implicită"); // the engine picks per firm
-    await userEvent.click(screen.getByRole("link", { name: "Adaugă: ANAF e-Factura" }));
+    await userEvent.click(screen.getByRole("link", { name: "Configurează ANAF e-Factura" }));
     expect(within(sheet()).getByLabelText("Nume")).toHaveValue("ANAF e-Factura 3");
     await userEvent.type(within(sheet()).getByLabelText("Client ID"), "client-2");
     await userEvent.type(within(sheet()).getByLabelText("Client secret"), "synthetic-secret-2");
@@ -305,13 +306,13 @@ describe("Integrări", () => {
 it("saves a firm's archive destination and a fixed layout", async () => {
   at("?co=NORD&tab=setari&sec=integrari&int=new:storage");
   const api = renderApp();
-  await screen.findByRole("dialog", { name: "Adaugă: Arhivă Google Drive" });
+  await screen.findByRole("dialog", { name: "Adaugă o arhivă Google Drive" });
   const form = within(sheet());
   await userEvent.type(form.getByLabelText("Remote rclone"), "drive:");
   await userEvent.type(form.getByLabelText("ID dosar Google Drive"), "folder");
   await choose(form.getByLabelText("Organizarea documentelor"), "quarter");
   expect((await choicesOf(form.getByLabelText("Organizarea documentelor"))).map((o) => o.text)).toContain("Pe luni și tipuri de documente");
-  await userEvent.click(form.getByRole("button", { name: "Adaugă integrarea" }));
+  await userEvent.click(form.getByRole("button", { name: "Adaugă arhiva" }));
   expect(api.posts()[0].body).toEqual({ co: "NORD", kind: "storage", name: "Arhivă Google Drive",
     f_company: "NORD", f_remote: "drive:", f_root: "folder", f_layout: "quarter" });
 });
@@ -350,7 +351,7 @@ it.each([["claude-cli", "code"], ["claude-cli", "cancel"], ["claude-cli", "add"]
   } });
   const name = provider === "claude-cli" ? "Claude Code" : "Codex";
   if (op === "add") await choose(await screen.findByLabelText("Serviciu"), provider);
-  expect(screen.queryByRole("button", { name: "Adaugă integrarea" })).toBeNull(); // the login adds it
+  expect(screen.queryByRole("button", { name: "Adaugă serviciul" })).toBeNull(); // the login adds it
   await userEvent.click(await screen.findByRole("button", { name: `Conectează ${name}` }));
   const link = await screen.findByRole("link", { name: `Deschide pagina ${provider === "claude-cli" ? "Claude" : "OpenAI"}` });
   expect(link).toHaveAttribute("href", "https://claude.ai/login");
@@ -423,14 +424,14 @@ it("a new inbox asks the address, explains the app password, and saves only afte
   const form = within(await screen.findByRole("dialog", { name: "Adaugă o adresă de e-mail" }));
   expect(form.queryByLabelText(/Parola/)).toBeNull();
   await userEvent.type(form.getByLabelText("Adresa de e-mail"), "facturi.nord@gmail.com");
-  await userEvent.click(form.getByRole("button", { name: "Continuă" }));
+  await userEvent.click(form.getByRole("button", { name: "Verifică adresa" }));
   expect(await form.findByText("Cont Gmail")).toBeInTheDocument();
   expect(form.getByRole("link", { name: /Creează parola în Gmail/ })).toHaveAttribute("href", GMAIL.app_password_url);
   expect(form.queryByRole("button", { name: "Salvează" })).toBeNull();
   await userEvent.type(form.getByLabelText("Parola de aplicație"), "parola-exemplu");
   await userEvent.click(form.getByRole("button", { name: "Testează conexiunea" }));
   expect(await form.findByText("Gmail nu acceptă parola contului.")).toBeInTheDocument();
-  expect(form.getByRole("button", { name: "Salvează oricum" })).toBeEnabled();
+  expect(form.getByRole("button", { name: "Salvează setările" })).toBeEnabled();
   await userEvent.click(form.getByRole("button", { name: "Testează conexiunea" }));
   expect(await form.findByText("Conexiune verificată.")).toBeInTheDocument();
   await userEvent.click(form.getByRole("button", { name: "Salvează" }));
@@ -478,7 +479,7 @@ it("Proton is said calmly, with the forwarding tip, and nothing to test", async 
   renderApp({ onPost: mailEngine({ ...GMAIL, provider: "Proton Mail", app_password_required: false, app_password_url: "", supported: false, method: "imap" }, []) });
   const form = within(await screen.findByRole("dialog", { name: "Adaugă o adresă de e-mail" }));
   await userEvent.type(form.getByLabelText("Adresa de e-mail"), "facturi@proton.me{Enter}");
-  expect(await form.findByRole("status")).toHaveTextContent(/Proton Mail nu se poate conecta direct.*redirecționează spre ea/);
+  expect(await form.findByRole("status")).toHaveTextContent(/Proton Mail nu se poate conecta direct.*Redirecționează facturile și extrasele către ea/);
   expect(form.queryByRole("alert")).toBeNull();
   expect(form.queryByLabelText(/Parola/)).toBeNull();
   expect(form.queryByRole("button", { name: /Testează|Salvează/ })).toBeNull();
@@ -600,10 +601,10 @@ it("lists each inbox with how its reading goes, and tests a saved one by its id"
     { ...mail, id: "mail-3", name: "arhiva@exemplu.ro", enabled: false });
   const api = renderApp({ integrations: () => json(d), onPost: mailEngine({}, ["wrong_password"]) });
   const inboxes = within(await screen.findByRole("region", { name: "Cont de e-mail" }));
-  expect(inboxes.getByRole("link", { name: /E-mail/ })).toHaveTextContent("Conectată. Citită pe 27 oct, 09:10");
+  expect(inboxes.getByRole("link", { name: /E-mail/ })).toHaveTextContent("Ultima sincronizare pe 27 oct, 09:10");
   expect(inboxes.getByRole("link", { name: /office@/ })).toHaveTextContent("Serverul nu a răspuns la timp.");
   expect(inboxes.getByRole("link", { name: /arhiva@/ })).toHaveTextContent("Oprită");
-  expect(screen.getByRole("link", { name: "Adaugă: Cont de e-mail" })).toHaveTextContent("Adaugă încă o adresă");
+  expect(inboxes.getByRole("link", { name: "Adaugă încă o adresă" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari&int=new%3Amail");
   await userEvent.click(inboxes.getByRole("link", { name: /office@/ }));
   await userEvent.click(within(sheet()).getByRole("button", { name: "Testează conexiunea" }));
   expect(await within(sheet()).findByText("Parola nu este corectă.")).toBeInTheDocument();
@@ -645,7 +646,7 @@ it("with one firm, an inbox has no Firme choice, and a saved scope of no firm st
 it("a new shop asks its platform first, then only that platform's fields, for the firm on screen", async () => {
   at("?co=NORD&tab=setari&sec=integrari&int=new:shop");
   const api = renderApp();
-  await screen.findByRole("dialog", { name: "Adaugă: Magazin online" });
+  await screen.findByRole("dialog", { name: "Conectează un magazin" });
   const form = within(sheet());
   const labels = () => form.getAllByLabelText(/./).filter((e) => e.id.startsWith("int-")).map((e) => e.id.slice(4));
   expect(labels()).toEqual(["platform"]);
@@ -658,7 +659,7 @@ it("a new shop asks its platform first, then only that platform's fields, for th
   await userEvent.type(form.getByLabelText("Domeniu Shopify"), "exemplu.myshopify.com");
   await userEvent.type(form.getByLabelText("Token Admin API"), "token-exemplu");
   await userEvent.type(form.getByLabelText("Secret Shopify"), "secret-exemplu");
-  await userEvent.click(form.getByRole("button", { name: "Adaugă integrarea" }));
+  await userEvent.click(form.getByRole("button", { name: "Adaugă magazinul" }));
   expect(api.posts()[0].body).toEqual({ co: "NORD", kind: "shop", name: "Magazin online", f_platform: "shopify", f_company: "NORD",
     f_series: "WEB", f_shop_domain: "exemplu.myshopify.com", f_admin_token: "token-exemplu",
     f_shopify_secret: "secret-exemplu", f_fiscalm_url: "https://fiscalm.example.com" });

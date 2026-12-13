@@ -1,7 +1,7 @@
 "use client";
 // Choosing firms for one operation or for a connection. The engine decides which connection reads each firm.
 // Disambiguate repeated display names in both selectors, including the saved choice.
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Input, Label, legendStyle, rowStyle, surfaceStyle } from "./Controls";
 import type { Co, Companies, Coverage, FirmScope, Integration } from "@/lib/types";
@@ -82,6 +82,7 @@ export const scopeBody = (scope: FirmScope, firms: Companies, saved?: FirmScope)
 export function FirmScopeField({ value, onChange, firms, disabled = false }: {
   value: FirmScope; onChange: (v: FirmScope) => void; firms: Companies; disabled?: boolean;
 }) {
+  const note = useId();
   if (firms.length < 2) return null;
   const toggle = (key: string, on: boolean) => {
     const chosen = value === "all" ? [] : value;
@@ -90,8 +91,9 @@ export function FirmScopeField({ value, onChange, firms, disabled = false }: {
   return (
     <fieldset className="m-0 mt-4 min-w-0 border-0 p-0" disabled={disabled}>
       <legend className={legendStyle}>Firme</legend>
-      <Label className="cursor-pointer !mt-0"><Input type="checkbox" checked={value === "all"}
+      <Label className="cursor-pointer !mt-0"><Input type="checkbox" checked={value === "all"} aria-describedby={value === "all" ? note : undefined}
         onChange={(e) => onChange(e.target.checked ? "all" : firms.map((c) => c.key))} />Toate firmele</Label>
+      {value === "all" && <p id={note} className="mt-1 mb-0 pl-7 text-sm text-muted">Include și firmele pe care le adaugi ulterior.</p>}
       {value !== "all" ? <div className="pl-7">
         {firms.map((c) => <Label key={c.key} className="cursor-pointer !mt-3"><Input type="checkbox" checked={value.includes(c.key)}
           onChange={(e) => toggle(c.key, e.target.checked)} />{choiceName(c, firms)}</Label>)}

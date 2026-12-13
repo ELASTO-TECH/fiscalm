@@ -57,7 +57,7 @@ export function Firme() {
   // The session capability and current metadata must both allow company changes.
   const { view, hash } = useApp();
   const manage = useCan("manage_firms") && view.can_manage_companies === true;
-  // A link to a firm's banks (#conn-CO) or earlier invoices (#hist-CO), from Acasă's setup links, opens only that part.
+  // Direct links open one firm section. Its breadcrumb names the parent settings page regardless of entry point.
   const only = manage ? (["conn", "hist"] as const).find((p) => hash === `#${p}-${view.co}`) : undefined;
   const [editing, setEditing] = useState("");
   const [adding, setAdding] = useState(false);

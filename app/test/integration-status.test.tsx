@@ -76,6 +76,13 @@ describe("integrations not set up", () => {
     expect(screen.queryByText("Sincronizare e-mail întârziată")).toBeNull();
   });
 
+  it("omits company setup shortcuts when the installation does not allow company changes", async () => {
+    const s = withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL);
+    s.can_manage_companies = false;
+    await setari(s);
+    expect(screen.queryByRole("link", { name: /^Bănci și conturi|^Importă facturi/ })).toBeNull();
+  });
+
   it("shows no connection warning on Setări when no connection is set up, and still links to Integrări", async () => {
     const s = withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL);
     s.can_manage_companies = true;
