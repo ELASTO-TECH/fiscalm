@@ -531,8 +531,8 @@ def issued_mark(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 COLLECTED_METHOD_RO = {
-    "method": "Alege cum a fost încasată.",
-    "detail": "Scrie cum a fost încasată.",
+    "method": "Alege metoda de încasare.",
+    "detail": "Scrie cum ai încasat factura.",
     "long": f"Textul poate avea cel mult {efactura.PAID_DETAIL_MAX} de caractere.",
 }
 

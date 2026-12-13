@@ -369,7 +369,7 @@ describe("Received invoices and payment confirmation", () => {
     render(<App />);
     await userEvent.click(await screen.findByText("Servicii Web SRL"));
     await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Marchează ca plătită" }));
-    expect(await markPaidAs("Numerar")).toHaveTextContent("Marcarea scoate factura din fișierul de plăți.");
+    expect(await markPaidAs("Numerar")).toHaveTextContent("Marcarea scoate factura din fișierul de plăți. Copiile descărcate rămân neschimbate.");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/withdraw", method: "POST", body: { co: "NORD", id: "105", method: "cash", detail: "" } });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -1083,13 +1083,16 @@ describe("Cum ai plătit?", () => {
 
   it("names the stored method on a marked invoice, still awaiting proof", async () => {
     const s = fixture(), r = s.invoices.find((x) => x.id === "108")!;
-    Object.assign(r, { paid_method: "card", paid_detail: "0001" });
+    Object.assign(r, { paid_method: "card", paid_detail: "0001", covered: "10.00", left: "79.00" });
     at("?co=NORD&tab=cheltuieli&inv=108");
     renderApp({ state: () => json(s) });
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet.querySelector("header + .st")).toHaveTextContent("Marcată ca plătită, cu cardul");
     expect(sheet).toHaveTextContent("Rămâne în curs de confirmare până apare în extrasul cardului.");
-    expect(sheet).toHaveTextContent("PlătităCu cardul firmei, card •• 0001"); // text matching folds the no-break space
+    expect(within(sheet).getByText("În curs de confirmare", { selector: "dt" }).nextElementSibling).toHaveTextContent("79,00 lei");
+    expect(within(sheet).queryByText("Rest de plată")).toBeNull();
+    expect(within(sheet).queryByText("Cont plătitor")).toBeNull();
+    expect(sheet).toHaveTextContent("Metodă de platăCu cardul firmei, card •• 0001"); // text matching folds the no-break space
   });
 
   const mount = (invoices: Invoice[], onDone = vi.fn()) => {
@@ -1130,7 +1133,7 @@ describe("Cum ai plătit?", () => {
       ["/web/api/withdraw", { co: "NORD", id: "105", method: "cash", detail: "" }],
       ["/web/api/mark-paid", { co: "STUDIO9", id: "201", method: "cash", detail: "" }],
     ]);
-    expect(out).toHaveTextContent(/^O factură a fost marcată ca plătită\. Verifică dacă factura .+ apare ca plătită\. O factură a rămas nemodificată\./);
+    expect(out).toHaveTextContent(/^O factură a fost marcată ca plătită\. Verifică dacă factura .+ a fost marcată ca plătită\. O factură a rămas nemodificată\./);
     expect(within(out).getByRole("listitem")).toHaveTextContent(/: Factura nu mai este la plată\.$/);
     expect(onDone).not.toHaveBeenCalled();
     await userEvent.click(within(out).getByRole("button", { name: "Închide" }));

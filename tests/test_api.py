@@ -1067,9 +1067,9 @@ def test_withdraw_refuses_an_import_interrupted_by_a_crash(ledger, home, monkeyp
 
 def test_http_issued_mark_and_unmark(ledger, world, server):
     for body, message in (
-        ({"method": "other", "detail": "   "}, "Scrie cum a fost încasată."),
+        ({"method": "other", "detail": "   "}, "Scrie cum ai încasat factura."),
         ({"method": "other", "detail": "x" * 201}, "Textul poate avea cel mult 200 de caractere."),
-        ({"method": "own"}, "Alege cum a fost încasată."),
+        ({"method": "own"}, "Alege metoda de încasare."),
     ):
         code, r = _api(server, "issued-mark", {"co": "NORD", "id": "5001"} | body)
         assert (r["ok"], r["message"], ledger.issued("5001")["status"]) == (False, message, "open")

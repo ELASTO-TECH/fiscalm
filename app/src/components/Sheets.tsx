@@ -11,7 +11,7 @@ import type { Ask } from "./Confirm";
 import { useFirmLabel } from "./FirmScope";
 import { DocumentDetail, DetailPages } from "./DocumentDetail";
 import { useApp, useCan, useCompany } from "./context";
-import { expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
+import { PAID_AWAITING, expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
 import { InvoiceLines } from "./InvoiceLines";
 import { cardName, COLLECTED_METHODS, collectedOf, MarkPaid, MethodList, methodOf } from "./MarkPaid";
 import { DocumentFields } from "./DocumentFields";
@@ -323,6 +323,8 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
   // The state as the lists show it, in the same words and colour (derive's table).
   const [c, label, detail] = receivedState(r, today);
   const state = phrase(label, detail);
+  const firm = useFirmLabel();
+  const partlyPaid = r.covered && r.covered !== "0.00";
   const ron = isRon(r.currency);
   const cur = curOf(r.currency);
   let note = "";
@@ -377,24 +379,22 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
         <dl className={`${detailListStyle} py-2`}><dt>Număr</dt><dd>{r.number}</dd></dl>
         <dl className={`${detailListStyle} py-2`}><dt>Data emiterii</dt><dd>{dm(r.issue_date, today)}</dd></dl>
         <dl className={`${detailListStyle} py-2`}><dt>Scadență</dt><dd>{dm(r.due_date, today) || "-"}</dd></dl>
-        {r.paid_method ? <dl className={`${detailListStyle} py-2`}><dt>Plătită</dt><dd>{paidHow(r)}</dd></dl> : null}
-        {ron ? <dl className={`${detailListStyle} py-2`}><dt>Cont plătitor</dt><dd>{coName(s)}, contul în lei</dd></dl> : null}
+        {r.paid_method ? <dl className={`${detailListStyle} py-2`}><dt>Metodă de plată</dt><dd>{paidHow(r)}</dd></dl> : null}
+        {ron && r.status === "linked"
+          ? <dl className={`${detailListStyle} py-2`}><dt>Cont plătitor</dt><dd>{firm}, contul în lei</dd></dl>
+          : <dl className={`${detailListStyle} py-2`}><dt>Firma</dt><dd>{firm}</dd></dl>}
         <dl className={`${detailListStyle} py-2`}><dt>Sursă</dt><dd>{expenseSource(s, "invoice", r.id)}</dd></dl>
       </Panel>
       <InvoiceLines />
-      {r.amount_changed ? <p className={noteLeftStyle}>Factura are o factură de stornare. Verifică în bancă plata din fișier înainte să plătești din nou.</p> : null}
-      {r.credits?.length ? <Panel className="my-4">
-        {r.credits.map((credit) => <dl className={`${detailListStyle} py-2`} key={credit.id}><dt>Storno {credit.number}</dt><dd>{lei(credit.amount)} {cur}</dd></dl>)}
-        {(!r.covered || r.covered === "0.00") ? <dl className={`${detailListStyle} py-2`}><dt>Rest de plată</dt><dd>{lei(r.left)} {cur}</dd></dl> : null}
+      {r.amount_changed ? <p className={noteLeftStyle}>Suma din fișierul de plăți diferă de suma rămasă după stornare. Verifică plata în aplicația băncii.</p> : null}
+      {r.credits?.length || partlyPaid ? <Panel className="my-4">
+        {r.credits?.map((credit) => <dl className={`${amountRowStyle} py-2`} key={credit.id}><dt>Storno {credit.number}</dt><dd>{lei(credit.amount)} {cur}</dd></dl>)}
+        {partlyPaid ? <dl className={`${amountRowStyle} py-2`}><dt>Plătit</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
+        <dl className={`${amountRowStyle} py-2`}><dt>{r.status === "marked" ? PAID_AWAITING : "Rest de plată"}</dt>
+          <dd className="font-semibold">{lei(r.left)} {cur}</dd></dl>
       </Panel> : null}
       <DetailPages />
       {r.credit_note ? <p className={noteLeftStyle}>Factura stornată nu a fost identificată. Verifică referința.</p> : null}
-      {r.covered && r.covered !== "0.00" ? (
-        <Panel className="my-4">
-          <dl className={`${detailListStyle} py-2`}><dt>Plătit</dt><dd>{lei(r.covered)} {cur}</dd></dl>
-          <dl className={`${detailListStyle} py-2`}><dt>Rest de plată</dt><dd>{lei(r.left)} {cur}</dd></dl>
-        </Panel>
-      ) : null}
       {bon ? <DocFiles d={bon} small /> : null}
       {bon ? <Actions><L to={{ doc: bon.id }} className="btn g">Vezi bonul</L></Actions> : null}
     </Sheet>
@@ -573,17 +573,19 @@ function IssuedDetails({ r, hidden, children }: { r: Issued; hidden: boolean; ch
   // Before its due day the person sends the invoice; collection choices wait behind one press.
   const fresh = r.can_mark && !!r.due_date && r.due_date > today;
   const lead = fresh && r.origin === "fiscalm" && !!r.local_id;
-  const [marking, setMarking] = useState(!fresh);
+  const [opened, setOpened] = useState<boolean>();
+  const marking = opened ?? !fresh;
+  const markButton = useSheetButton(marking);
   const canMark = useCan(actionRole("issued-mark")) && r.can_mark;
   // Folded, "Marchează ca încasată…" sits in one group with the downloads.
   const unfold = canMark && !marking
-    ? <Button type="button" className="btn g" aria-expanded={false} onClick={() => setMarking(true)}>Marchează ca încasată…</Button> : null;
+    ? <Button ref={markButton} type="button" className="btn g" aria-expanded={false} onClick={() => setOpened(true)}>Marchează ca încasată…</Button> : null;
   return (
     <div hidden={hidden}>
       {r.rejected ? <StateLine tone="late">Respinsă de ANAF, nu se încasează</StateLine> : <StateLine tone={c}>{phrase(label, detail)}</StateLine>}
       {r.status === "marked" && r.collected_method ? <p className={noteLeftStyle}>{collectedOf(r.collected_method).proof}</p> : null}
       {lead ? <IssuedDownloads r={r}>{unfold}</IssuedDownloads> : unfold ? <Actions className="btns mt-0 mb-5">{unfold}</Actions> : null}
-      {canMark && marking ? <MarkCollected r={r} folded={fresh} /> : null}
+      {canMark && marking ? <MarkCollected r={r} opened={!!opened} onCancel={() => setOpened(false)} /> : null}
       {r.can_unmark ? (
         <Actions><Act action="issued-unmark" body={{ id }} label="Anulează marcarea" cls="btn g" /></Actions>
       ) : null}
@@ -598,10 +600,11 @@ function IssuedDetails({ r, hidden, children }: { r: Issued; hidden: boolean; ch
       </Panel>
       <InvoiceLines />
       <Panel className="my-4">
-        <dl className={`${detailListStyle} py-2`}><dt>Total</dt><dd>{lei(r.total)} {cur}</dd></dl>
-        {Number(r.credited) ? <dl className={`${detailListStyle} py-2`}><dt>Stornat</dt><dd>{lei(r.credited)} {cur}</dd></dl> : null}
-        {Number(r.covered) ? <dl className={`${detailListStyle} py-2`}><dt>Încasat</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
-        <dl className={`${detailListStyle} py-2`}><dt>Rest de încasat</dt><dd>{lei(r.owed)} {cur}</dd></dl>
+        <dl className={`${amountRowStyle} py-2`}><dt>Total</dt><dd>{lei(r.total)} {cur}</dd></dl>
+        {Number(r.credited) ? <dl className={`${amountRowStyle} py-2`}><dt>Stornat</dt><dd>{lei(r.credited)} {cur}</dd></dl> : null}
+        {Number(r.covered) ? <dl className={`${amountRowStyle} py-2`}><dt>Încasat</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
+        <dl className={`${amountRowStyle} py-2`}><dt>{r.status === "marked" ? PAID_AWAITING : "Rest de încasat"}</dt>
+          <dd className="font-semibold">{lei(r.status === "marked" ? r.left : r.owed)} {cur}</dd></dl>
       </Panel>
       <IssuedFiles r={r} links={!lead}>{children}</IssuedFiles>
     </div>
@@ -616,31 +619,34 @@ function collectedHow(r: Issued): string {
 }
 
 /** How an issued invoice was collected outside the statement: OP, Numerar, Card or Altele with a note ("Anulează
- * marcarea" undoes it). `folded` (not yet due): the choices opened behind "Marchează ca încasată…", so they take the
+ * marcarea" undoes it). When opened from "Marchează ca încasată…", the choices take the
  * focus. A marking stays "În curs de confirmare"; it never claims bank proof, and each way says what proof closes it. */
-function MarkCollected({ r, folded }: { r: Issued; folded: boolean }) {
+function MarkCollected({ r, opened, onCancel }: { r: Issued; opened: boolean; onCancel: () => void }) {
   const { busy } = useApp(); // while a mark is sent, the choice it sent can't change under it
   const [method, setMethod] = useState<CollectedMethod | null>(null);
   const [note, setNote] = useState("");
   const group = useRef<HTMLFieldSetElement>(null);
   const ids = useId();
-  useEffect(() => { if (folded) group.current?.focus(); }, [folded]);
+  useEffect(() => { if (opened) group.current?.focus(); }, [opened]);
   const detail = method === "other" ? note.trim() : "";
-  const why = !method ? "Alege cum a fost încasată." : method === "other" && !detail ? "Scrie cum a fost încasată." : "";
+  const why = !method ? "Alege metoda de încasare." : method === "other" && !detail ? "Scrie cum ai încasat factura." : "";
   return (
     <Form className="my-5" onSubmit={(e) => e.preventDefault()}>
       <fieldset ref={group} tabIndex={-1} className="m-0 border-0 p-0 outline-none" disabled={busy}>
-        <legend className={legendStyle}>Cum a fost încasată?</legend>
+        <legend className={legendStyle}>Cum ai încasat factura?</legend>
+        {r.owed !== r.total && <p className={`${noteLeftStyle} pb-2`}>Marchezi doar restul de <b className="font-semibold tabular-nums text-ink">{lei(r.owed)} {curOf(r.currency)}</b>.</p>}
         <MethodList methods={COLLECTED_METHODS} value={method} onChange={setMethod} name={`${ids}-method`} />
         {method === "other" ? <>
-          <Label htmlFor={`${ids}-note`}>Cum a fost încasată</Label>
+          <Label htmlFor={`${ids}-note`}>Metoda de încasare</Label>
           <Input id={`${ids}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" autoFocus />
         </> : null}
       </fieldset>
+      {method ? <p id={`${ids}-proof`} className={actionNote}>{collectedOf(method).proof}</p> : null}
       <Actions>
-        <Act action="issued-mark" body={{ id: r.id, method: method ?? "", detail }} label="Marchează ca încasată" cls="btn w-full!" off={!!why} why={why} />
+        <Act action="issued-mark" body={{ id: r.id, method: method ?? "", detail }} label="Marchează ca încasată" off={!!why} why={why}
+          describedBy={method ? `${ids}-proof` : undefined} />
+        <Button type="button" variant="quiet" disabled={busy} onClick={onCancel}>Renunță</Button>
       </Actions>
-      {method ? <p className="mt-2! text-muted">{collectedOf(method).proof}</p> : null}
     </Form>
   );
 }
