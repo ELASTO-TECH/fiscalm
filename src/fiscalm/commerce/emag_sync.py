@@ -262,24 +262,32 @@ def tick(L: Ledger, today: str | None = None, stamp: int | None = None, factory=
     return dict(orders=done, failed=failed)
 
 
-def tasks(L: Ledger, co: str) -> list[dict]:
+def tasks(L: Ledger, co: str, *, task_id: str | None = None) -> list[dict]:
+    # The same order can have a different return later. Bind the decision to the reason,
+    # return set and invoice version without publishing eMAG's raw context.
     return [
-        dict(row)
+        {
+            **{k: row[k] for k in ("id", "external_id", "reason", "order_id", "draft_id")},
+            "review": hashlib.sha256(json.dumps(tuple(row)).encode()).hexdigest(),
+        }
         for row in L.db.execute(
             """
-        SELECT e.id,e.external_id,e.reason,o.id AS order_id,o.draft_id
+        SELECT e.id,e.external_id,e.reason,o.id AS order_id,
+          CASE WHEN o.status NOT IN ('cancelled','refused') THEN original.id END AS draft_id,
+          c.value,original.status,original.version
         FROM emag_orders e LEFT JOIN commerce_orders o
           ON o.channel=e.channel AND o.company=e.company AND o.external_id=e.external_id
         LEFT JOIN invoices original ON original.id=o.draft_id AND original.company=o.company
-        WHERE e.company=? AND e.external_id!='sync' AND e.reason IS NOT NULL
+        LEFT JOIN emag_context c ON c.id=e.id
+        WHERE e.company=? AND (? IS NULL OR e.id=?) AND e.external_id!='sync' AND e.reason IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM emag_decisions d WHERE d.id=e.id
-            AND d.reason=e.reason || ':' || COALESCE((SELECT value FROM emag_context c WHERE c.id=e.id),''))
+            AND d.reason=e.reason || ':' || COALESCE(c.value,''))
           AND NOT (e.reason='return_review' AND (
             EXISTS (SELECT 1 FROM invoice_refund_drafts r WHERE r.company=e.company AND r.original_id=o.draft_id)
             OR EXISTS (SELECT 1 FROM invoices r WHERE r.company=e.company
               AND json_extract(r.data,'$.billing_ref')=original.series || '-' || original.number)))
         """,
-            (co,),
+            (co, task_id, task_id),
         )
     ]
 

@@ -592,7 +592,7 @@ export type State = {
     tasks: { kind: "cod_returned" | "cod_overdue"; id: string; company: Co; invoice: string; sheet: { co: Co; iss: string }; suggestion: "review_refund_draft" | null }[] };
   settlement_fees?: { report_id: string; amount: string; currency: string; kind: "settlement_fee" }[];
   /** Connector refusals and return decisions, company-bound. */
-  emag_tasks?: { id: string; external_id: string; reason: string; order_id: string | null; draft_id: string | null }[];
+  emag_tasks?: { id: string; external_id: string; reason: string; review: string; order_id: string | null; draft_id: string | null }[];
   /** Evidence-checked reminder text for a human to copy and send. */
   reminder_tasks: ReminderTask[];
   orders?: CommerceOrder[];

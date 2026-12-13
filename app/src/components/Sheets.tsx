@@ -1,12 +1,14 @@
 "use client";
 // Bottom sheets: a received invoice, an issued invoice, a mail to place, a receipt, the success sheet after approve.
-import { formTypography, fadeOut, motion, reveal, revealAfter, ActionColumn, Button, Form, Label, Input, Panel, Actions, Skeleton, SkeletonRows, controlHeight, detailListStyle, sectionHeadingStyle, amountStyle, noteLeftStyle, statePillStyle, statusStyle, statusTextStyle, legendStyle } from "./Controls";
+import { formTypography, fadeOut, motion, reveal, revealAfter, ActionColumn, Button, Form, Label, Input, Panel, Actions, Skeleton, SkeletonRows, controlHeight, detailListStyle, sectionHeadingStyle, amountRowStyle, amountStyle, noteLeftStyle, statePillStyle, statusStyle, statusTextStyle, legendStyle } from "./Controls";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { actionRole, docFile, mailFile } from "@/lib/api";
+import { actionRole, docFile, mailFile, post } from "@/lib/api";
 import { AddToFile, useCanFile } from "./AddToFile";
 import { curOf, dm, dmt, docAmount, docName, isRon, lei, luna, phrase, UNKNOWN_AMOUNT, UNREAD } from "@/lib/format";
 import { PRODUCT } from "@/lib/product";
 import { coName, type CardInvoice, type CollectedMethod, type DetailKind, type Invoice, type Issued, type State } from "@/lib/types";
+import type { Ask } from "./Confirm";
+import { useFirmLabel } from "./FirmScope";
 import { DocumentDetail, DetailPages } from "./DocumentDetail";
 import { useApp, useCan, useCompany } from "./context";
 import { expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
@@ -659,26 +661,55 @@ export function OrderSheet({ id, onClose }: { id: string; onClose: () => void })
 
 function OrderBody({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
-  const task = s.emag_tasks!.find((t) => `${s.co}:${t.id}` === id)!;
+  const task = s.emag_tasks!.find(t => `${s.co}:${t.id}` === id)!;
+  const { busy, run } = useApp();
+  const firm = useFirmLabel();
+  const allowed = useCan(actionRole("emag-refund"));
+  const canClose = useCan(actionRole("emag-resolve"));
+  const issued = task.draft_id ? s.issued.find(r => r.local_id === task.draft_id) : null;
+  const returning = task.reason === "return_review";
+  const review = returning && !issued && task.draft_id ? "Verifică returul înainte de a emite factura. Comanda are o ciornă."
+    : returning && issued && !issued.can_storno ? "Factura nu poate fi stornată acum. Verifică starea facturii inițiale."
+    : emagReason(task.reason, !!(task.order_id || task.draft_id));
+  const send = (action: "emag-refund" | "emag-resolve", question: Ask) => {
+    const at = window.location.href;
+    void run(s.co, () => post(action, { co: s.co, id: task.id, review: task.review }), question, r => {
+      if (window.location.href !== at) return false;
+      if (action === "emag-refund" && r.done?.id) return { co: s.co, tab: "vanzari", new: r.done.id };
+    });
+  };
   return <Sheet onClose={onClose} label="Comandă eMAG">
-      <CloseX onClose={onClose} />
-      <SheetHead title={`Comandă eMAG ${task.external_id}`} />
-      <DetailPages />
-      <Panel><p className="m-0 text-sm leading-relaxed">{emagReason(task.reason, !!(task.order_id || task.draft_id))}</p></Panel>
-      <Actions>
-      {task.reason === "return_review" && task.order_id && <Act action="emag-refund" body={{ id: task.id }} label="Pregătește ciorna de stornare" />}
-      <Act action="emag-resolve" body={{ id: task.id }} label="Marchează ca rezolvată" />
-      {task.draft_id && <L to={s.issued.some((r) => r.local_id === task.draft_id)
-        ? { co: s.co, iss: s.issued.find((r) => r.local_id === task.draft_id)!.id }
-        : { co: s.co, new: task.draft_id }} className="btn">Vezi factura</L>}
-      </Actions>
-    </Sheet>;
+    <CloseX onClose={onClose} />
+    <SheetHead title={`Comandă eMAG ${task.external_id}`} sub={firm} />
+    <DetailPages />
+    <Panel>
+      {issued ? <>
+        <dl className={`${detailListStyle} py-2`}><dt>Client</dt><dd>{issued.client}</dd></dl>
+        <dl className={`${amountRowStyle} py-2`}><dt>Factura {issued.number}</dt>
+          <dd className="font-semibold">{lei(issued.total)} {curOf(issued.currency)}</dd></dl>
+      </> : null}
+      <p className="m-0 text-sm leading-relaxed">{review}</p>
+    </Panel>
+    <Actions>
+      {issued ? <L to={{ co: s.co, iss: issued.id }} className="btn g">Vezi factura {issued.number}</L>
+        : task.draft_id ? allowed && <L to={{ co: s.co, new: task.draft_id }} className="btn g">Vezi ciorna</L>
+        : <L to={{ co: s.co, tab: "vanzari" }} className="btn g">Vezi facturile</L>}
+      {allowed && returning && task.order_id && issued?.can_storno ?
+        <Button type="button" className="btn" disabled={busy} onClick={() => send("emag-refund", {
+          text: `Pregătești stornarea integrală a facturii ${issued.number} de ${lei(issued.total)} ${curOf(issued.currency)} (${firm})? Verifici ciorna înainte de emitere.`,
+          yes: "Pregătește ciorna",
+        })}>Pregătește ciorna de stornare</Button> : null}
+      {canClose && <Button type="button" className="btn g" disabled={busy} onClick={() => send("emag-resolve", {
+        text: `Închizi sarcina pentru comanda eMAG ${task.external_id} (${firm})? Comanda și factura rămân neschimbate.`,
+        yes: "Închide sarcina",
+      })}>Închide sarcina</Button>}
+    </Actions>
+  </Sheet>;
 }
-
 
 export function emagReason(reason: string, imported = false): string {
   if (imported && !["return_review", "attachment_retry", "auto_issue_refused", "awb_retry"].includes(reason)) {
-    return "Comanda are deja o ciornă sau o factură. Verifică factura existentă.";
+    return "Verifică documentele comenzii înainte de a emite o altă factură.";
   }
   const reasons: Record<string, string> = {
     awb_retry: "AWB-ul nu a putut fi preluat. Verifică livrarea din eMAG și factura existentă.",
@@ -692,7 +723,7 @@ export function emagReason(reason: string, imported = false): string {
     county: "Județul adresei de facturare nu poate fi identificat.",
     sector: "Sectorul adresei de facturare nu poate fi identificat.",
     order_review: "Verifică datele comenzii și facturile existente înainte să emiți factura.",
-    auto_issue_refused: "Emitere automată refuzată. Verifică ciorna facturii.",
+    auto_issue_refused: "Factura nu a fost emisă automat. Verifică ciorna.",
   };
   return reasons[reason] ?? "Verifică datele comenzii și facturile existente înainte să emiți factura.";
 }

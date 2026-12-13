@@ -386,11 +386,17 @@ def _emag_resolve(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     try:
         if args.get("co", co) != co:
             return _res(False, BAD)
-        if ctx.action == "emag-resolve":
-            emag_sync.resolve(L, co, ctx.get("id"))
-            return _res(True, "Marcată ca rezolvată.")
-        emag_sync.refund(L, co, ctx.get("id"), date.today().isoformat())
-        return _res(True, "Ciorna de stornare a fost pregătită.")
+        task_id = ctx.get("id")
+        with L.tx():
+            if "review" in args:
+                tasks = emag_sync.tasks(L, co, task_id=task_id)
+                if not tasks or tasks[0]["review"] != args["review"]:
+                    return _res(False, "Sarcina s-a schimbat între timp. Reîncarcă pagina.")
+            if ctx.action == "emag-resolve":
+                emag_sync.resolve(L, co, task_id)
+                return _res(True, "Sarcina a fost închisă.")
+            refund = emag_sync.refund(L, co, task_id, ctx.at.date().isoformat())
+            return _res(True, "Ciorna de stornare a fost pregătită.", done={"id": refund["refund_draft_id"]})
     except (AuthorizationRefused, APIError):
         raise
     except Exception:
@@ -1310,8 +1316,8 @@ ACTIONS = {
     'settlement-format-senders': Action(_settlement_format_senders, 'partner signature senders', role='manage_firms', strings=True, public=False, description="partner, signature: one of the partner's report_formats; senders: newline-separated exact addresses (at most ten, empty to stop). Mailed CSV/XLSX reports in that format from those addresses are imported, read-only."),
     'settlement-confirm': Action(_settlement_confirm, 'id tx confirmed', actor=True, public_description='id: 32-hex report ID; tx: 20-hex exact displayed credit ID; confirmed: yes. Local operation; v1 requires a write key owned by an active person (else 403 person_owned_key_required). Rechecks all evidence under lock.'),
     'order-discard': Action(_order_discard, 'id', public=False, actor=True, description='co, id: company-scoped order sheet ID. App-only local configuration.'),
-    'emag-refund': Action(_emag_resolve, 'id', public_description='id: company-scoped order sheet ID; prepares a refund draft, never sends money.'),
-    'emag-resolve': Action(_emag_resolve, 'id', public_description='id: company-scoped order sheet ID; acknowledges the current review.'),
+    'emag-refund': Action(_emag_resolve, 'id review', public_description='id: company-scoped order sheet ID. Pass review from the task to refuse changed returns or invoices. Omit for the current review. Prepare a reversal draft and return its ID in done.id. Never sends money.'),
+    'emag-resolve': Action(_emag_resolve, 'id review', public_description='id: company-scoped order sheet ID. Pass review from the task to acknowledge only that review. Omit to acknowledge the current review.'),
     'payment_file_restore': Action(_file_restore, 'file_id version', effect='payment_file', public=False, errors=(PaymentFileError, ValueError), schema={'type':'object','properties':{'file_id':{'type':'integer'},'version':{'type':'string'}},'required':['file_id','version']}),
     'payment_file_missing_import': Action(_file_missing_import, 'file_id version', effect='payment_file', public=False, errors=(PaymentFileError, ValueError), schema={'type':'object','properties':{'file_id':{'type':'integer'},'version':{'type':'string'}},'required':['file_id','version']}),
     'payment_file_create': Action(_file_create, 'name invoice_ids accounts amounts', effect='local', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'name': {'type': 'string'}, 'invoice_ids': {'type': 'array', 'items': {'type': ['string', 'integer']}}, 'accounts': ACCOUNT_PICKS, 'amounts': AMOUNTS_SHOWN}, 'required': ['name', 'invoice_ids']}),

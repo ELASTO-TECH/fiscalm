@@ -4561,8 +4561,8 @@
         "x-action-fields": {
           "settlement-withdraw": "id Effect: local; allowed in shadow.",
           "settlement-confirm": "id: 32-hex report ID; tx: 20-hex exact displayed credit ID; confirmed: yes. Local operation; v1 requires a write key owned by an active person (else 403 person_owned_key_required). Rechecks all evidence under lock. Effect: local; allowed in shadow.",
-          "emag-refund": "id: company-scoped order sheet ID; prepares a refund draft, never sends money. Effect: local; allowed in shadow.",
-          "emag-resolve": "id: company-scoped order sheet ID; acknowledges the current review. Effect: local; allowed in shadow.",
+          "emag-refund": "id: company-scoped order sheet ID. Pass review from the task to refuse changed returns or invoices. Omit for the current review. Prepare a reversal draft and return its ID in done.id. Never sends money. Effect: local; allowed in shadow.",
+          "emag-resolve": "id: company-scoped order sheet ID. Pass review from the task to acknowledge only that review. Omit to acknowledge the current review. Effect: local; allowed in shadow.",
           "mark-paid": "id; method: how the person paid, one of bank (the firm's account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method. Effect: local; allowed in shadow.",
           "reopen": "id Effect: local; allowed in shadow.",
           "withdraw": "id, method, detail: as mark-paid. Takes the invoice out of the payment file and marks it paid. Effect: local; allowed in shadow.",
@@ -14947,6 +14947,10 @@
                 "reason": {
                   "type": "string"
                 },
+                "review": {
+                  "type": "string",
+                  "description": "Pass this value back to bind the decision to this eMAG task and invoice version."
+                },
                 "order_id": {
                   "type": [
                     "string",
@@ -14964,6 +14968,7 @@
                 "id",
                 "external_id",
                 "reason",
+                "review",
                 "order_id",
                 "draft_id"
               ]
