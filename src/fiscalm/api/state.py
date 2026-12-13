@@ -1757,7 +1757,7 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
         "system": _system(L, now, co),
         # connected banks only: Home asks for a reconnect before one ends (bank_connect.status)
         "bank_connections": [b for b in bank_connect.status(L, registry[co], today) if b["connection"]],
-        "rules": rules.list_rules(L, co, registry, getattr(L, "shops", None)),
+        "rules": rules.list_rules(L, co, registry, getattr(L, "shops", None), facts),
         "refused": refused,
         "unreadable": [
             {"id": r["message_id"], "listed": _listed_day(r["listed_at"])}

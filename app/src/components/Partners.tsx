@@ -5,7 +5,7 @@ import { Actions, Button, Input, Label, Panel, Textarea, sectionHeadingStyle, de
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { andList, cap, curOf, dm, lei, nOf, nonzero, partnerAddress, phrase, sums } from "@/lib/format";
 import { ApiError, getBrowse, getPartnerPages, post } from "@/lib/api";
-import { coName, isAll, parts, type Co, type InvoicingResult, type Partner, type State, type PartnerPages, type PartnerRows, type PartnerCollection, type Page, type Turnover } from "@/lib/types";
+import { isAll, parts, type Co, type InvoicingResult, type Partner, type State, type PartnerPages, type PartnerRows, type PartnerCollection, type Page, type Turnover } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
 import { ClearFilters, ListTools, PageNav, usePage } from "./Paging";
 import { HistoryRow, IssuedRow, ReceivedRow } from "./Facturi";
@@ -14,7 +14,9 @@ import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
 import { NEW_PARTNER, NO_SHEET } from "@/lib/nav";
 import { NewPartner } from "./NewPartner";
 import { NewInvoice } from "./Tabs";
-import { ChooseFirm } from "./FirmScope";
+import { ChooseFirm, firmLabel } from "./FirmScope";
+import type { Ask } from "./Confirm";
+import { supplierFileQuestion } from "./derive";
 import { TxRow } from "./Tranzactii";
 import { RememberedList } from "./RememberedList";
 import { REPORT_FIELDS } from "./ReportUpload";
@@ -70,7 +72,7 @@ export function PartnerList({ filters }: { filters: ReactNode }) {
         <PageNav page={page} />
         {page.data.map((p) => {
           const source = ss.find((s) => s.co === p.company);
-          return <PartnerRow key={p.id} p={p} tag={ss.length > 1 ? source ? coName(source) : p.company : ""} />;
+          return <PartnerRow key={p.id} p={p} tag={ss.length > 1 ? source ? firmLabel(source) : p.company : ""} />;
         })}
         {!page.loading && !page.error && !page.total ? <Empty action={route.f || query ? <ClearFilters clear={() => setQuery("")} /> : null} /> : null}
       </Panel>
@@ -175,6 +177,10 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
   const pages = initial.pages;
   const received = pages.invoices!.total, issued = pages.issued!.total;
   const tag = parts(view).length > 1;
+  const firm = firmLabel(s);
+  const autopayRule = p.cui
+    ? s.rules.find((r) => r.kind === "supplier_autopay" && !r.enabled && r.id === `${s.co}:supplier_autopay:${p.cui}`)
+    : undefined;
   const done = () => {
     setEditing(false);
     setTimeout(() => edit.current?.focus());
@@ -190,7 +196,7 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
   return (
     <Sheet onClose={onClose} label={partnerName(p)} cls={SHEET_SHAPES.partner.cls}>
       <CloseX onClose={onClose} />
-      <SheetHead title={partnerName(p)} titleRef={name} sub={<span className="font-normal text-muted">{phrase(roles(p), tag ? coName(s) : "")}</span>} />
+      <SheetHead title={partnerName(p)} titleRef={name} sub={<span className="font-normal text-muted">{phrase(roles(p), tag ? firm : "")}</span>} />
       {status}
       {allowed && editing ? <Company s={s}><ClientEdit p={p} onDone={done} /></Company> : <>
         {inactive ? <p className={`banner ${bannerLateStyle} shadow-none`}><I n="warning-circle:fill" />Firma figurează ca inactivă la ANAF.</p> : null}
@@ -210,7 +216,7 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
         </Panel> : null}
         {allowed && (p.roles.includes("client") || p.client_id) ? (
           <Actions>
-            {isAll(view) ? <L to={{ co: s.co, p: p.id }} className="btn">Deschide în {coName(s)}</L> : <>
+            {isAll(view) ? <L to={{ co: s.co, p: p.id }} className="btn">Deschide în {firm}</L> : <>
               <NewInvoice className="btn" partner={p.id}>Factură nouă</NewInvoice>
               {p.client_id ? <Button ref={edit} type="button" className="btn g" onClick={() => setEditing(true)}>Modifică</Button> : null}
             </>}
@@ -247,11 +253,13 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
         {pages.settlements!.total ? <PartnerHistory s={s} partner={p.id} collection="settlements" first={pages.settlements!} cls="">
           {(r) => <Row key={r.id} icon="bank" title={r.reference ? `Decontare ${r.reference}` : `Decontare din ${dm(r.date, s.today)}`} val={`${lei(r.net)} ${curOf(r.currency)}`} to={{ co: s.co, set: r.id }} />}</PartnerHistory> : null}
         {p.autopay !== null && p.autopay !== undefined ? <Tick co={s.co} id={`autopay-${p.id}`} label="Pune automat în fișierul de plăți" on={p.autopay}
-          shown="Se pune automat în fișierul de plăți."
+          shown="Facturile eligibile intră automat în fișierul de plăți."
+          confirm={supplierFileQuestion(firm, partnerName(p), autopayRule?.waiting_queue)}
           can={!!p.can_set_autopay} action="rule-supplier-autopay" body={{ cui: p.cui ?? "" }}
-          about="După verificarea facturii. Fișierul îl imporți tu în bancă." /> : null}
-        {p.not_mailed !== null && p.not_mailed !== undefined ? <Tick co={s.co} id={`not-mailed-${p.id}`} label="Exclude din dosarul contabilului"
-          shown="Exclus din dosarul contabilului." on={p.not_mailed} can={!!p.can_set_not_mailed} action="rule-partner-not-mailed" body={{ partner: p.id }} /> : null}
+          about="Regula se aplică și facturilor deja primite. Plata se face separat, la bancă." /> : null}
+        {p.not_mailed !== null && p.not_mailed !== undefined ? <Tick co={s.co} id={`not-mailed-${p.id}`} label="Exclude documentele din dosarul pentru contabil"
+          confirm={{ text: `Excluzi documentele de la ${partnerName(p)} din dosarul pentru contabil al firmei ${firm}? Regula se aplică și documentelor pe care nu le-ai trimis încă.`, yes: "Exclude documentele" }}
+          shown="Documentele nu intră în dosarul pentru contabil." on={p.not_mailed} can={!!p.can_set_not_mailed} action="rule-partner-not-mailed" body={{ partner: p.id }} /> : null}
         {pages.remembered!.total ? (
           <section aria-labelledby="p-kept">
             <div className={sectionHeadingStyle}><h2 id="p-kept">Reguli salvate</h2></div>
@@ -263,7 +271,7 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
             <p className="m-0 min-w-0 flex-1 basis-56 wrap-anywhere">{Object.entries(f.mapping).map(([k, v]) => `${REPORT_FIELDS.find(([key]) => key === k)?.[1] ?? "Coloană"}: ${v}`).join(", ")}</p>
             <Act action="settlement-format-delete" body={{ partner: p.id, signature: f.signature }} label="Șterge formatul" cls="btn g"
               confirm={{ text: f.senders.length
-                ? `Ștergi formatul pentru ${partnerName(p)} la ${coName(s)}? Se șterg și adresele expeditorilor. Importul prin e-mail se oprește pentru acest format. Rapoartele deja importate rămân.`
+                ? `Ștergi formatul pentru ${partnerName(p)} la ${firm}? Se șterg și adresele expeditorilor. Importul prin e-mail se oprește pentru acest format. Rapoartele deja importate rămân.`
                 : "Ștergi formatul? La următorul raport alegi din nou coloanele.", yes: "Șterge formatul", danger: true }} />
             <FormatSenders key={`${p.id}:${f.signature}:${f.senders.join(",")}`} partner={p.id} signature={f.signature} saved={f.senders} />
           </div>}</PartnerHistory></Company> : null}
@@ -332,14 +340,14 @@ function ClientEdit({ p, onDone }: { p: Partner; onDone: () => void }) {
 }
 
 /** The partner's name in an invoice's sheet: a link to the partner when the engine knows one. */
-/** A tick on the partner's sheet: a setting of this firm, posted at once; the sheet stays open and the tick changes in
+/** A tick on the partner's sheet: a setting of this firm, confirmed before enabling it; the sheet stays open and the tick changes in
  * place with the state the engine sends back. For an administrator, allowed before the install goes live (it prepares, never
  * pays or sends). Anyone else sees only `shown`, when the setting is on. */
-function Tick({ co, id, label, shown, on, can, about, action, body }: { co: Co; id: string; label: string; shown: string; on: boolean;
-  can: boolean; about?: string; action: "rule-supplier-autopay" | "rule-partner-not-mailed"; body: Record<string, string> }) {
+function Tick({ co, id, label, shown, on, can, about, action, body, confirm }: { co: Co; id: string; label: string; shown: string; on: boolean;
+  can: boolean; about?: string; confirm: Ask; action: "rule-supplier-autopay" | "rule-partner-not-mailed"; body: Record<string, string> }) {
   const { run, busy } = useApp();
   const allowed = useCan("manage_rules");
-  const change = (v: boolean) => void run(co, () => post(action, { co, ...body, on: v ? "1" : "0" }), undefined, () => false);
+  const change = (v: boolean) => void run(co, () => post(action, { co, ...body, on: v ? "1" : "0" }), v ? confirm : undefined, () => false);
   if (!can || !allowed) return on ? <p className={`${noteLeftStyle} my-4`}>{shown}</p> : null;
   const note = about ?? "";
   return (

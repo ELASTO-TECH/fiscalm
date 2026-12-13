@@ -16,7 +16,7 @@ from test_api import (
     world as world,
 )
 from test_api_v1 import request
-from test_efactura import OTHER_IBAN, _stored, ubl
+from test_efactura import OTHER_IBAN, _credit_note, _stored, ubl
 
 from fiscalm import companies, pack, rules
 from fiscalm.api import (
@@ -281,11 +281,23 @@ def test_autopay_waiting_queue_uses_stored_validation(ledger, monkeypatch):
             "3003": ubl(number="SYN-3", currency="EUR", supplier="SYNTHETIC SERVICES SRL"),
             "3004": ubl(number="SYN-4", supplier="SYNTHETIC SERVICES SRL"),
             "3005": ubl(number="SYN-5", supplier="SYNTHETIC SERVICES SRL"),
+            "3006": ubl(number="TEST 1"),
+            "3007": _credit_note(),
+            "3008": ubl(number="SYN-8", supplier="SYNTHETIC SERVICES SRL"),
+            "3009": ubl(number="SYN-9", supplier="SYNTHETIC SERVICES SRL"),
         },
     )
-    # A previous refusal and a deliberate removal survive resuming this supplier.
+    # Previous refusal, removal, partial credit, manual mark and partial tx link stay out of automatic selection.
     ledger.set_meta("efactura_autopay_refused:3004", "1")
     ledger.set_meta("payment_file_removed:3005", "1")
+    assert ledger.mark_efactura_paid("3008", "user: paid manually")
+    with ledger.tx() as db:
+        db.execute(
+            "INSERT INTO tx_links(tx_key,id,company,kind,difference,at) VALUES('a' || hex(zeroblob(9)),'l1','NORD','documents','0.00','2026-10-20T10:00:00')"
+        )
+        db.execute(
+            "INSERT INTO tx_link_items(tx_key,item,amount) VALUES('a' || hex(zeroblob(9)),'efactura 3009','50.00')"
+        )
 
     def supplier():
         return next(r for r in rules.list_rules(ledger, "NORD") if r["id"] == ident)
@@ -295,11 +307,55 @@ def test_autopay_waiting_queue_uses_stored_validation(ledger, monkeypatch):
         assert supplier()["waiting_queue"] == 2
         assert all(r["waiting_queue"] == 0 for r in rules.list_rules(ledger, "STUDIO9"))
     assert efactura.autopay_new(ledger) == []
-    rules.set_enabled(ledger, "NORD", ident, True)
+    # Resuming from the partner sheet gives the same count as the paused rule.
+    assert efactura.set_supplier_autopay(ledger, "NORD", "99999999", True)["waiting"] == 2
     assert supplier()["waiting_queue"] == 0
     results = efactura._autopay_new(ledger)
-    assert sum(bool(r.get("item_id")) for r in results) == 2
+    assert {r["message_id"] for r in results if r.get("item_id")} == {"3001", "3002"}
+    assert efactura._autopay_new(ledger) == []
+    assert ledger.efactura("3006")["status"] == "open"
     assert ledger.efactura("3003")["status"] == "open"
+    assert ledger.efactura("3009")["status"] == "open"
+
+
+def test_autopay_preview_shares_facts_across_suppliers_under_all_firms(ledger, monkeypatch):
+    _stored(
+        ledger,
+        monkeypatch,
+        **{
+            "4001": ubl(number="A-1", supplier="SYNTHETIC ONE SRL", supplier_cui="11110001"),
+            "4002": ubl(number="B-1", supplier="SYNTHETIC TWO SRL", supplier_cui="11110002"),
+            "4003": ubl(number="C-1", supplier="SYNTHETIC THREE SRL", supplier_cui="11110003"),
+        },
+    )
+    ledger.db.execute("UPDATE efactura SET company='STUDIO9' WHERE message_id='4003'")
+    ledger.db.commit()
+    for mid, co, cui in (("4001", "NORD", "11110001"), ("4002", "NORD", "11110002"), ("4003", "STUDIO9", "11110003")):
+        efactura.set_autopay(ledger, mid)
+        rules.set_enabled(ledger, co, f"{co}:supplier_autopay:{cui}", False)
+    built = 0
+    original = efactura.PaymentFacts
+
+    def tracked(*args, **kwargs):
+        nonlocal built
+        built += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(efactura, "PaymentFacts", tracked)
+    all_state = api.state(ledger, "ALL")
+    # One PaymentFacts per company (reused from _company into rules.list_rules), never one per supplier.
+    assert built == len(all_state["parts"])
+    waiting = {
+        r["id"]: r["waiting_queue"]
+        for part in all_state["parts"]
+        for r in part["rules"]
+        if r["kind"] == "supplier_autopay"
+    }
+    assert waiting == {
+        "NORD:supplier_autopay:11110001": 1,
+        "NORD:supplier_autopay:11110002": 1,
+        "STUDIO9:supplier_autopay:11110003": 1,
+    }
 
 
 def test_legacy_bearer_configuration_is_documented_as_forbidden():
@@ -325,7 +381,7 @@ def test_autopay_rule_reason_is_the_most_serious_refusal_code(ledger, monkeypatc
     efactura.set_autopay(ledger, "3001")
     refusals = dict(zip(("3001", "3002"), codes, strict=True))
 
-    def check(L, r):
+    def check(L, r, facts):
         raise efactura.ApproveError(
             refusals[r["message_id"]], "supplier IBAN differs from proved history"
         )  # the text never counts
@@ -397,8 +453,7 @@ def test_the_supplier_autopay_action(ledger, server, home, monkeypatch):
     assert (
         r["ok"]
         and r["message"]
-        == actions.AUTOPAY_ON.format(name="SYNTHETIC SERVICES SRL")
-        + " O factură deschisă intră la următoarea verificare."
+        == actions.AUTOPAY_ON.format(name="SYNTHETIC SERVICES SRL") + " O factură poate intra la următoarea verificare."
     )
     assert efactura.autopay_suppliers(ledger, "NORD") == {
         "99999999": "SYNTHETIC SERVICES SRL"

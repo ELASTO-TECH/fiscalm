@@ -1732,6 +1732,7 @@ class PaymentFacts:
         self._unfiled: set[tuple[str, str]] | None = None
         self._payees: dict[tuple[str, str], str] | None = None
         self._credits: dict[str, dict[str, Decimal]] = {}
+        self._linked: dict[str, set[str]] = {}
         self._status: dict[str, dict | None] = {}
         self._proved: dict[tuple[str, str], set[str]] = {}
         self._load(list(rows))
@@ -1783,6 +1784,17 @@ class PaymentFacts:
         if r["company"] not in self._credits:
             self._credits[r["company"]] = credited(self._L, r["company"])
         return self._credits[r["company"]].get(r["message_id"], Decimal(0))
+
+    def requires_manual_approval(self, r) -> bool:
+        # A debit made before a partial credit (gross or net) may already cover the invoice.
+        # The matchers leave it open and only a person can add it to a payment file.
+        return bool(self.credit(r))
+
+    def linked(self, r) -> bool:
+        """An invoice paid in part by the user's transaction explanations (`tx_link_items`)."""
+        if r["company"] not in self._linked:
+            self._linked[r["company"]] = set(covered(self._L, r["company"], "efactura"))
+        return r["message_id"] in self._linked[r["company"]]
 
     def proved(self, r) -> set[str]:
         """The IBANs proved for the invoice's supplier in its company (none without a supplier CUI)."""
@@ -1926,9 +1938,7 @@ def approve(L: Ledger, message_id: str, *, origin: str, unfiled: bool = False, a
     so a pick made before proof narrowed the choice is refused, never paid in place of the proved one."""
     if account is not None and (row := L.efactura(message_id)) and account not in payee_choices(row, PaymentFacts(L)):
         raise ApproveError("several_ibans", "the picked account is no longer one of those offered; check again")
-    if origin == "auto" and (row := L.efactura(message_id)) and PaymentFacts(L).credit(row):
-        # Only a person pays a partly credited invoice: a debit made before the credit (gross or net) may already
-        # cover it, and the matchers leave such an invoice open.
+    if origin == "auto" and (row := L.efactura(message_id)) and PaymentFacts(L).requires_manual_approval(row):
         raise ApproveError("credited", "a credited invoice waits for a person to add it to a payment file")
     item = payment_item(L, message_id, unfiled=unfiled, account=account)
     row = L.efactura(message_id)
@@ -2010,7 +2020,7 @@ def set_supplier_autopay(L: Ledger, company: str, supplier: str, on: bool) -> di
     """The user's tick on a supplier: its invoices in this firm go into the payment file by themselves, or no longer
     do. Only a supplier the firm has received an e-Factura invoice from can be ticked (its CUI comes from that invoice,
     never typed). Turning it on clears a pause; open invoices join at the next check through approve().
-    Returns the firm's suppliers, the supplier's name and how many open invoices will be tried."""
+    Returns the firm's suppliers, the supplier's name and how many open invoices qualify now."""
     with pay.pay_lock(), L.tx():
         rows = [r for r in L.efactura_rows(company=company) if r["supplier_cui"] == supplier]
         if not supplier or not rows:
@@ -2024,14 +2034,7 @@ def set_supplier_autopay(L: Ledger, company: str, supplier: str, on: bool) -> di
             sup.pop(supplier, None)
             L.set_meta(f"efactura_autopay_paused:{company}:{supplier}", "1")
         L.set_meta(f"efactura_autopay:{company}", json.dumps(sup, ensure_ascii=False))
-        waiting = sum(
-            1
-            for r in rows
-            if on
-            and r["status"] == OPEN
-            and not r["parse_error"]
-            and not L.get_meta(f"efactura_autopay_refused:{r['message_id']}")
-        )
+        waiting = autopay_status(L, rows)[0] if on else 0
     return {"suppliers": sup, "name": name, "waiting": waiting}
 
 
@@ -2057,13 +2060,58 @@ def autopay_new(L: Ledger) -> list[dict]:
     return out
 
 
-def autopay_skipped(L: Ledger, row: dict) -> bool:
-    """Open invoices that will not be tried automatically, even after the supplier's rule resumes."""
-    return bool(
-        row["parse_error"]
-        or L.get_meta(f"efactura_autopay_refused:{row['message_id']}")
-        or L.get_meta(f"payment_file_removed:{row['message_id']}")
-    )
+def autopay_markers(L: Ledger, rows: Iterable[dict]) -> set[str]:
+    """Non-empty autopay skip markers for these invoices, read in one query."""
+    keys = [key for row in rows for key in _autopay_markers(row)]
+    if not keys:
+        return set()
+    query = "SELECT key FROM meta WHERE key IN (SELECT value FROM json_each(?)) AND value<>''"
+    return {r[0] for r in L.db.execute(query, (json.dumps(keys),))}
+
+
+def autopay_status(
+    L: Ledger,
+    rows: Iterable[dict],
+    *,
+    facts: PaymentFacts | None = None,
+    marked: set[str] | None = None,
+    count: bool = True,
+) -> tuple[int, set[str]]:
+    """One supplier's current eligible count and invoice validation errors. The next run checks again."""
+    pending = [row for row in rows if row["status"] == OPEN]
+    if not pending:
+        return 0, set()
+    facts = facts or PaymentFacts(L, pending)
+    if count and marked is None:
+        marked = autopay_markers(L, pending)
+    reasons: set[str] = set()
+    eligible = 0
+    for row in pending:
+        try:
+            check_payment(L, row, facts)
+        except ApproveError as exc:
+            reasons.add(exc.code)
+        else:
+            if (
+                count
+                and not facts.requires_manual_approval(row)
+                and not facts.linked(row)
+                and not _autopay_skipped(L, row, marked)
+            ):
+                eligible += 1
+    return eligible, reasons
+
+
+def _autopay_markers(row: dict) -> tuple[str, str]:
+    return f"efactura_autopay_refused:{row['message_id']}", f"payment_file_removed:{row['message_id']}"
+
+
+def _autopay_skipped(L: Ledger, row: dict, marked: set[str] | None = None) -> bool:
+    """The preview reads the markers in bulk. At execution always read them again for this invoice."""
+    if row["parse_error"]:
+        return True
+    keys = _autopay_markers(row)
+    return not marked.isdisjoint(keys) if marked is not None else any(L.get_meta(key) for key in keys)
 
 
 def _autopay_new(L: Ledger) -> list[dict]:
@@ -2076,7 +2124,7 @@ def _autopay_new(L: Ledger) -> list[dict]:
         if (
             r["supplier_cui"] not in sup[r["company"]]
             or autopay_paused(L, r["company"], r["supplier_cui"])
-            or autopay_skipped(L, r)
+            or _autopay_skipped(L, r)
         ):
             continue
         try:

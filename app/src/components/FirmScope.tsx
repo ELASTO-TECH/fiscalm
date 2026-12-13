@@ -4,7 +4,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Input, Label, legendStyle, rowStyle, surfaceStyle } from "./Controls";
-import type { Co, Companies, Coverage, FirmScope, Integration } from "@/lib/types";
+import type { Co, Companies, Coverage, FirmScope, Integration, State } from "@/lib/types";
 import type { Route } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { FirmMark, markOf } from "./CompanyLogo";
@@ -19,10 +19,13 @@ export function choiceName(c: Companies[number], firms: Companies) {
 }
 
 /** Use the same name on the confirmation as on the firm picker, including a key for namesakes. */
-export function useFirmLabel() {
-  const { co, companies } = useCompany();
+export function firmLabel({ co, companies }: Pick<State, "co" | "companies">) {
   const firm = companies.find((c) => c.key === co);
   return firm ? choiceName(firm, companies) : co;
+}
+
+export function useFirmLabel() {
+  return firmLabel(useCompany());
 }
 
 /** Under Toate firmele, an explicit choice scopes just this operation. No company is preselected. */
