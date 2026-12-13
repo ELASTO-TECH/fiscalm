@@ -252,8 +252,10 @@ the amount), checked by the engine and confirmed on the sheet.
 
 ### The user explains what fiscalm can't
 
-On a transaction's sheet (`tx`): **De la cine** (**Către cine** for a debit; a partner) and **Ce acoperă** (one or more of
-that partner's open invoices, or a prepared payment), or a label (Fără document, Avans de trezorerie, Transfer între
+On a transaction's sheet (`tx`): **Plătitor** (**Furnizorul facturii** for a debit) and **Ce acoperă** (one or more of
+that partner's open invoices, or a prepared payment). **Adaugă un furnizor** opens the ANAF lookup over a debit
+and selects the new supplier without posting an explanation. Changing the partner clears the prior choices.
+Changing the documents clears the reason and note for the old difference. The alternative is a label (Fără document, Avans de trezorerie, Transfer între
 conturi). A debit can also be a **Bon / chitanță** (uploaded there; its own matcher links it) or wait for its invoice
 (**Aștept factura**, a note that reserves nothing). The invoice the bank details name at its exact amount is proposed
 first, and a line the bank marks as its fee starts on Fără document, Comision bancar; neither is applied alone. The amounts don't have to agree: fiscalm shows the difference and the

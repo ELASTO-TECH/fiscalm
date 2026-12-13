@@ -1,13 +1,12 @@
 "use client";
-import { Actions, Button, Form, Input, Label, Panel, Select, Textarea, sectionHeadingStyle, surfaceStyle, backLinkStyle, noteLeftStyle, settingsPageStyle } from "./Controls";
+import { Actions, Form, Input, Label, Panel, Select, Textarea, sectionHeadingStyle, surfaceStyle, backLinkStyle, noteLeftStyle, settingsPageStyle } from "./Controls";
 // A role on an existing partner. Bank details stay on supplier invoices and their guarded confirmation flow.
 import { useCallback, useState } from "react";
-import { createPortal } from "react-dom";
 import { getBrowse } from "@/lib/api";
 import type { Partner, State } from "@/lib/types";
 import { useCan, useCompany } from "./context";
 import { PageNav, usePage } from "./Paging";
-import { NewPartner } from "./NewPartner";
+import { AddSupplier } from "./NewPartner";
 import { ChoiceSearch } from "./TransactionChoices";
 import { Act, I, L, Row, Title } from "./ui";
 
@@ -30,7 +29,6 @@ function AccountantForm({ s }: { s: State }) {
   const { senders, recipient } = contacts[cui] ?? { senders: "", recipient: "" };
   const [original] = useState(() => saved.partner ?? s.partners.find((p) => p.cui && p.cui === saved.cui));
   const [chosen, setChosen] = useState(original);
-  const [adding, setAdding] = useState(false);
   // Editing trusted sender addresses requires an explicit administrator capability.
   const admin = useCan("manage_firms") && s.can_manage_companies === true;
   const changed = cui !== saved.cui || senders !== saved.senders.join("\n") || recipient !== saved.recipient;
@@ -40,8 +38,7 @@ function AccountantForm({ s }: { s: State }) {
   return <>
     <Form className={`${surfaceStyle} p-5 sm:p-6`} onSubmit={(e) => e.preventDefault()} aria-label="Datele contabilului">
       <AccountantChoice s={s} value={cui} original={original} selected={chosen} disabled={!admin} onChange={choose} />
-      {admin ? <Button type="button" className="btn g mt-3" aria-haspopup="dialog" onClick={() => setAdding(true)}>
-        <I n="plus" />Adaugă un partener</Button> : null}
+      {admin && <AddSupplier label="Adaugă un partener" select={p => { if (p.cui) choose(p.cui, p); }} />}
       {cui ? <>
         <Label htmlFor="accountant-recipient">E-mail pentru dosarul lunar (opțional)</Label>
         <Input id="accountant-recipient" type="email" value={recipient} maxLength={254} disabled={!admin}
@@ -60,10 +57,6 @@ function AccountantForm({ s }: { s: State }) {
       <div className={sectionHeadingStyle}><h2>Facturi și cont bancar</h2></div>
       <Panel padded={false}><Row icon="user" title={chosen.name || chosen.cui!} sub={`CUI ${chosen.cui}`} to={{ p: chosen.id }} /></Panel>
     </> : null}
-    {admin && adding && createPortal(<NewPartner onClose={() => setAdding(false)} onSupplier={p => {
-      if (p?.cui) choose(p.cui, p);
-      setAdding(false);
-    }} />, document.body)}
   </>;
 }
 
