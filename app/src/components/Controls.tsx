@@ -9,9 +9,9 @@ import { CaretDown, Check } from "@phosphor-icons/react";
  * 44px touch targets. */
 export const controlHeight = "min-h-11 min-[1100px]:min-h-[38px]";
 export const fieldHeight = "min-h-11 min-[1100px]:min-h-[42px]";
-const buttonBaseStyle = "m-0 box-border shadow-none text-center inline-flex flex-none items-center justify-center gap-2 rounded-full border border-solid font-[inherit] text-[13px] font-medium leading-5 no-underline whitespace-normal cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0";
-export const buttonStyle = `${buttonBaseStyle} ${controlHeight} w-auto px-4 py-2`;
-export const iconButtonStyle = `${buttonBaseStyle} size-11 p-0 min-[1100px]:size-[38px]`;
+const buttonBaseStyle = "m-0 box-border shadow-none text-center inline-flex flex-none items-center justify-center gap-2 border border-solid font-[inherit] text-[13px] font-medium leading-5 no-underline whitespace-normal cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0";
+export const buttonStyle = `${buttonBaseStyle} ${controlHeight} w-auto rounded-control px-4 py-2`;
+export const iconButtonStyle = `${buttonBaseStyle} size-11 rounded-full p-0 min-[1100px]:size-[38px]`;
 export const buttonTone = {
   primary: "border-action bg-action text-action-ink hover:opacity-90 active:opacity-80",
   secondary: "border-line bg-surface text-ink hover:bg-inset active:bg-selected",

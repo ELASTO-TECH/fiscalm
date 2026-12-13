@@ -115,7 +115,7 @@ const SIGN_CLS: Record<Sign, string> = { "=": "eq", "≈": "approx", "≠": "ne"
 export const ROW_TINT: Record<string, string> = {
   eq: "bg-muted/12 text-ok", ok: "bg-muted/12 text-ok",
   approx: "bg-wait/16 text-wait", soon: "bg-wait/16 text-wait",
-  ne: "bg-danger/16 text-danger", late: "bg-danger/16 text-danger",
+  ne: "bg-difference/16 text-difference", late: "bg-danger/16 text-danger",
   info: "bg-muted/12 text-info", in: "bg-money-in/10 text-money-in", out: "bg-money-out/10 text-money-out",
   /** Something without a state (an invoice from history): quieter than any row that still asks for something. */
   quiet: "bg-muted/12 text-muted",

@@ -85,7 +85,7 @@ APP_TYPES = {
     ".ico": "image/x-icon",
     ".webmanifest": "application/manifest+json",
 }
-THEME = ("#111516", "#111516")  # the app's dark background, also its status bar (app/src/app/globals.css --bg)
+THEME = ("#061e23", "#061e23")  # the app's dark background, also its status bar (app/src/app/globals.css --bg)
 
 
 def require(user_id: str | None, need: str) -> bool:

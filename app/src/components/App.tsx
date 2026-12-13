@@ -135,7 +135,7 @@ function PageSkeleton() {
       <div className={filterBarStyle}>{Array.from({ length: shape.filters }, (_, i) => <Skeleton key={i} className="h-11 w-14 rounded-field sm:w-20 min-[1100px]:h-[38px]" />)}</div>
       <div className={listFieldsStyle(!!shape.month)}>
         {shape.month ? <Skeleton className={`${control} ${listMonthStyle} rounded-field`} /> : null}
-        <Skeleton className={`${control} ${listSearchStyle} rounded-full`} />
+        <Skeleton className={`${control} ${listSearchStyle} rounded-field`} />
         {shape.count ? <p className={listCountStyle}><Skeleton className="h-3.5 w-24" /></p> : null}
       </div>
     </div> : null}
@@ -147,7 +147,7 @@ function PageSkeleton() {
   return <div className={shape.aside ? "grid min-w-0 grid-cols-1 gap-x-6 xl:grid-cols-[minmax(0,1fr)_300px]" : ""}>
     <div className={`col-span-full flex flex-wrap items-center justify-between ${shape.tight ? "gap-3" : "gap-x-4 gap-y-2"}`}>
       <div className={`${titleStyle} ${shape.tight ? "" : "mb-0!"}`}><Skeleton className="inline-block! h-[0.85em] w-44 align-middle" /></div>
-      {shape.button ? <Skeleton className={`${controlHeight} w-28 rounded-full`} /> : null}
+      {shape.button ? <Skeleton className={`${controlHeight} w-28 rounded-control`} /> : null}
     </div>
     {shape.tabs ? <div className={pageTabsStyle}>{Array.from({ length: shape.tabs }, (_, i) => <span key={i} className="inline-flex min-h-11 items-center min-[1100px]:min-h-[42px]"><Skeleton className="h-3.5 w-20" /></span>)}</div> : null}
     {shape.aside ? <div className="min-w-0">{list}</div> : list}

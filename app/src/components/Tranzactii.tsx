@@ -58,7 +58,7 @@ export function Tranzactii() {
       <div className="col-span-full flex flex-wrap items-center justify-between gap-3">
         <Title>Tranzacții</Title>
         {manage && c ? <UploadMenu key={c.key} c={c} accounts={c.accounts ?? []} reload={companies.reload} statement={upload} />
-          : manage && !companies.data && !companies.failed ? <Skeleton className="h-11 w-52 rounded-full min-[1100px]:h-[38px]" /> : null}
+          : manage && !companies.data && !companies.failed ? <Skeleton className="h-11 w-52 rounded-control min-[1100px]:h-[38px]" /> : null}
       </div>
       <div className="min-w-0">
         <ListTools range={range} monthLabel={range ? "Perioada" : "Luna"} month={month} months={months} onMonth={pick}
