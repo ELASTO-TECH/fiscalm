@@ -28,6 +28,21 @@ it.each([
 });
 
 describe("desktop", () => {
+  it("keeps the file picker alive when the phone navigation takes over", async () => {
+    const layout = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => layout);
+    renderApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă" }));
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    const picker = sheet.querySelector('input[type="file"]');
+    await userEvent.click(within(sheet).getByRole("button", { name: "Încarcă bon sau factură" }));
+    act(() => { layout.matches = false; layout.dispatchEvent(new Event("change")); });
+    expect(document.querySelector(".tabs")).toBeInTheDocument();
+    expect(picker).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Adaugă" })).toHaveFocus();
+  });
+
   it("keeps a search and the selected firm when the navigation changes layout", async () => {
     const layout = Object.assign(new EventTarget(), { matches: true });
     vi.stubGlobal("matchMedia", () => layout);

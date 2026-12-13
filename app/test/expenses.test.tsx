@@ -841,7 +841,7 @@ describe("Încarcă bon sau factură", () => {
     await waitFor(() => expect(window.location.search).toBe(`?co=STUDIO9&tab=cheltuieli&side=bonuri&doc=${sha(1)}`));
   });
 
-  it("continues an upload to the chosen firm when Adaugă closes between batches", async () => {
+  it.each([false, true])("continues a menu upload when the sheet closes between batches (switch company: %s)", async (switchCompany) => {
     at("?co=ALL");
     const first = deferred<Response>();
     const api = renderApp(engine([() => first.promise]));
@@ -851,7 +851,6 @@ describe("Încarcă bon sau factură", () => {
     const chooseFiles = within(sheet).getByRole("button", { name: "Încarcă bon sau factură" });
     await choose(within(sheet).getByRole("combobox"), "NORD");
     await userEvent.click(chooseFiles); // close the picker without choosing a file, then choose another company
-    sheet.querySelector("input[type=file]")!.dispatchEvent(new Event("cancel"));
     await choose(within(sheet).getByRole("combobox"), "STUDIO9");
     await userEvent.click(chooseFiles);
     const files = Array.from({ length: 11 }, (_, i) => photo(`p${i}.jpg`));
@@ -859,12 +858,18 @@ describe("Încarcă bon sau factură", () => {
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
+    if (switchCompany) {
+      const picker = document.querySelector(".comenu")!;
+      await userEvent.click(picker.querySelector("summary")!);
+      await userEvent.click(within(picker as HTMLElement).getByRole("link", { name: /^NORD/ }));
+      await screen.findByLabelText(/^NORD, Atelier Nord SRL, alege firma/);
+    }
     first.resolve(json({ ok: true, files: files.slice(0, 10).map((_, i) => ({ sha: sha(i + 2), duplicate: false })) }));
-    await waitFor(() => expect(toast()).toBe("11 documente încărcate."));
+    await waitFor(() => expect(toast()).toBe(switchCompany ? "11 documente încărcate pentru STUDIO9." : "11 documente încărcate."));
     expect(sent(api)).toEqual([files.slice(0, 10), files.slice(10)].map(group => ({
       url: "/web/api/document-upload?co=STUDIO9", files: group.map(f => f.name),
     })));
-    expect(location.search).toBe("?co=STUDIO9&tab=cheltuieli&side=bonuri");
+    expect(location.search).toBe(switchCompany ? "?co=NORD" : "?co=STUDIO9&tab=cheltuieli&side=bonuri");
   });
 
   it("reports an unreadable file and uploads the remaining receipts", async () => {

@@ -415,7 +415,7 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
 /** Bon / chitanță: one photo, uploaded as this debit's bon, or a file already uploaded with no data of its own yet
  * (`tx-receipt`); either takes the debit's amount, day and card. */
 function Receipt({ t }: { t: Transaction }) {
-  const up = useExpenseUpload(undefined, t.id);
+  const up = useExpenseUpload(t.id);
   const first = useDetail().transaction?.choices.receipts;
   const unread = useChoicePage(t.id, "receipts", first, "", undefined, !first);
   return <>
