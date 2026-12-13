@@ -41,7 +41,7 @@ export function UserAccount({ back }: { back?: string }) {
   const close = async (item?: AccountSession) => {
     if (sending.current) return;
     sending.current = true;
-    const yes = await ask(item ? { text: `Închizi sesiunea de pe „${item.device}”? Va trebui să te conectezi din nou pe acel dispozitiv.`, yes: "Închide sesiunea", danger: true }
+    const yes = await ask(item ? { text: `Închizi sesiunea de pe „${item.device}”, activă ultima dată pe ${dmt(item.last_seen_at, "")}? Va trebui să te conectezi din nou pe acel dispozitiv.`, yes: "Închide sesiunea", danger: true }
       : { text: "Închizi toate celelalte sesiuni? Rămâi conectat aici.", yes: "Închide celelalte sesiuni", danger: true });
     if (!yes) { sending.current = false; return; }
     setBusy(true); setError("");

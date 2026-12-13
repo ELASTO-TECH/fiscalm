@@ -127,7 +127,7 @@ function UserSessions({ user, busy, close, today }: { user: AccountUser; busy: b
     <Panel padded={false}>{!rows && !failed && <Loading rows={1} />}{rows?.length === 0 && <Empty />}
       {rows?.map(item => <div className={`${rowStyle} flex-wrap sm:flex-nowrap`} key={item.id}><SessionInfo item={item} title="Sesiune activă" today={today} />
         <Button variant="secondary" disabled={busy} onClick={async () => {
-          await close("session-close", { id: item.id }, { text: `Închizi sesiunea utilizatorului „${user.username}” de pe „${item.device}”? Va trebui să se conecteze din nou.`, yes: "Închide sesiunea", danger: true }); reload();
+          await close("session-close", { id: item.id }, { text: `Închizi sesiunea utilizatorului „${user.username}” de pe „${item.device}”, activă ultima dată pe ${dmt(item.last_seen_at, today)}? Va trebui să se conecteze din nou.`, yes: "Închide sesiunea", danger: true }); reload();
         }}>Închide sesiunea</Button>
       </div>)}</Panel>
   </section>;
@@ -135,18 +135,27 @@ function UserSessions({ user, busy, close, today }: { user: AccountUser; busy: b
 
 function UserForm({ user, busy, send }: { user?: AccountUser; busy: boolean; send: (action: UserAction, body: Record<string, string>) => Promise<void> }) {
   const [username, setUsername] = useState(""), [name, setName] = useState(user?.display_name ?? ""), [role, setRole] = useState<UserRole>(user?.role ?? "member");
+  // Checking the session after a refusal temporarily hides the form and can drop focus.
+  const origin = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    if (document.activeElement === document.body) origin.current?.focus();
+    origin.current = null;
+  }, [busy]);
   const submit = (event: FormEvent) => {
     event.preventDefault(); if (busy) return;
-    void send(user ? "user-update" : "user-create", { ...(user ? { id: user.id } : { username: username.trim() }), display_name: name.trim(), role });
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && event.currentTarget.contains(active)) origin.current = active;
+    void send(user ? "user-update" : "user-create", { ...(user ? { id: user.id } : { username: username.trim().normalize("NFKC").toLowerCase() }), display_name: name.trim(), role });
   };
   return <Form onSubmit={submit} aria-busy={busy}>
     {user ? <p className={noteLeftStyle}>Nume de utilizator: <b>{user.username}</b>.</p> : <>
       <Label htmlFor="user-username">Nume de utilizator</Label>
-      <Input data-autofocus id="user-username" aria-describedby="username-help" value={username} disabled={busy}
+      <Input data-autofocus id="user-username" aria-describedby="username-help" value={username} readOnly={busy}
         onChange={e => setUsername(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} required />
       <p className={noteLeftStyle} id="username-help">Folosește litere fără diacritice și cifre. După primul caracter poți folosi și punct, cratimă sau linie de subliniere (_).</p>
     </>}
-    <Label htmlFor="user-name">Nume afișat</Label><Input id="user-name" disabled={busy} value={name} onChange={e => setName(e.target.value)} maxLength={100} required />
+    <Label htmlFor="user-name">Nume afișat</Label><Input id="user-name" readOnly={busy} value={name} onChange={e => setName(e.target.value)} maxLength={100} required />
     <Label htmlFor="user-role">Rol</Label><Select id="user-role" disabled={busy} aria-describedby="role-help" value={role} onChange={e => setRole(e.target.value as UserRole)}>{Object.entries(ROLE_NAMES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select>
     <p className={noteLeftStyle} id="role-help" aria-live="polite">{ROLE_HELP[role]} Rolul se aplică tuturor firmelor.</p>
     {!user && <p className={noteLeftStyle}>După ce creezi contul, primești un link de configurare pentru utilizator.</p>}

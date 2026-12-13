@@ -33,13 +33,14 @@ it("creates one account with the selected global role and displays its setup lin
   const user = userEvent.setup(), pending = deferred<Response>();
   const api = renderApp({ users: () => json(fixtureUsers()), onPost: () => pending.promise });
   await user.click(await screen.findByRole("link", { name: "Adaugă un utilizator" }));
-  await user.type(screen.getByLabelText("Nume de utilizator"), "operator2"); await user.type(screen.getByLabelText("Nume afișat"), "Cont nou");
+  await user.type(screen.getByLabelText("Nume de utilizator"), "Operator２"); await user.type(screen.getByLabelText("Nume afișat"), "Cont nou");
   await choose(screen.getByLabelText("Rol"), "readonly");
   expect(screen.getByLabelText("Rol")).toHaveAccessibleDescription(/fără să le modifice.*tuturor firmelor/);
   const button = screen.getByRole("button", { name: "Creează contul" });
   act(() => { button.click(); button.click(); });
   expect(screen.getByLabelText("Rol")).toBeDisabled();
-  expect(screen.getByLabelText("Nume de utilizator")).toBeDisabled();
+  expect(screen.getByLabelText("Nume de utilizator")).toHaveAttribute("readonly");
+  expect(screen.getByLabelText("Nume afișat")).toHaveAttribute("readonly");
   expect(api.posts()).toEqual([{ url: "/web/api/user-create", method: "POST", body: { username: "operator2", display_name: "Cont nou", role: "readonly" } }]);
   await act(async () => pending.resolve(json({ ok: true, message: "", done: { id: "u_new", url: path } })));
   expect(await screen.findByText(link)).toBeVisible();
@@ -54,6 +55,7 @@ it("keeps an administrator-guard refusal beside the unchanged role form", async 
   await user.click(await screen.findByRole("link", { name: /Cont de administrare/ }));
   await choose(screen.getByLabelText("Rol"), "readonly"); await user.click(screen.getByRole("button", { name: "Salvează modificările" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Refuz de test");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Salvează modificările" })).toHaveFocus());
   expect(screen.getByRole("dialog")).toBeVisible(); expect(api.posts()[0].body).toEqual({ id: admin.id, display_name: admin.display_name, role: "readonly" });
 });
 
@@ -65,6 +67,11 @@ it.each([
   const user = userEvent.setup(), target = { ...fixtureUsers()[1], ...change };
   const api = renderApp({ users: () => json([target]), onPost: () => json({ ok: true, message: "", done: { id: target.id, url: action.includes("link") || action.includes("reset") ? path : undefined } }) });
   await user.click(await screen.findByRole("link", { name: /Cont de lucru/ })); await user.click(screen.getByRole("button", { name: label }));
+  if (action === "user-setup-link") {
+    expect(await answer(false)).toContain("Linkul anterior nu va mai funcționa.");
+    expect(api.posts()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: label }));
+  }
   if (action === "user-disable" || action === "user-reset" || action === "user-setup-link") expect(await answer()).toContain(target.username);
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   expect(api.posts()[0]).toEqual({ url: `/web/api/${action}`, method: "POST", body: { id: target.id } });
@@ -131,7 +138,7 @@ it("reads and closes only the selected other account's session", async () => {
   const user = userEvent.setup(); let closed = false;
   const api = renderApp({ users: () => json(fixtureUsers()), userSessions: () => json(closed ? [] : [active]), onPost: () => { closed = true; return json({ ok: true, message: "" }); } });
   await user.click(await screen.findByRole("link", { name: /Cont de lucru/ })); await user.click(await screen.findByRole("button", { name: "Închide sesiunea" }));
-  expect(await answer()).toBe("Închizi sesiunea utilizatorului „example_member” de pe „Dispozitiv de test”? Va trebui să se conecteze din nou.");
+  expect(await answer()).toBe("Închizi sesiunea utilizatorului „example_member” de pe „Dispozitiv de test”, activă ultima dată pe 4 nov, 10:00? Va trebui să se conecteze din nou.");
   expect(await screen.findByText("Niciun element")).toBeVisible();
   expect(api.posts()).toEqual([{ url: "/web/api/session-close", method: "POST", body: { id: active.id } }]);
   expect(api.calls.filter(c => c.url.includes("api/user-sessions?")).map(c => c.url)).toEqual(Array(2).fill(`/web/api/user-sessions?id=${fixtureUsers()[1].id}`));

@@ -1002,7 +1002,7 @@ it("retries failed session metadata and cancels a close without posting", async 
   const api = server({ identity: () => failed ? json({}, 500) : json({ ...fixtureIdentity(), sessions: [sessionMetadata(false)] }) });
   renderSignedIn(<UserAccount back="/" />); await screen.findByRole("alert"); failed = false; await user.click(screen.getByRole("button", { name: "Reîncearcă" }));
   await user.click(await screen.findByRole("button", { name: "Închide sesiunea" }));
-  expect(await answer(false)).toBe("Închizi sesiunea de pe „Navigare de test”? Va trebui să te conectezi din nou pe acel dispozitiv."); expect(api.posts()).toEqual([]);
+  expect(await answer(false)).toBe("Închizi sesiunea de pe „Navigare de test”, activă ultima dată pe 4 nov 2026, 12:30? Va trebui să te conectezi din nou pe acel dispozitiv."); expect(api.posts()).toEqual([]);
 });
 
 it("does not show metadata from another cookie owner", async () => {
