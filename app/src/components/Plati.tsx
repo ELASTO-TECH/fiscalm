@@ -7,7 +7,10 @@ import { cap, curOf, dm, dmt, lei, nOf, type Tone } from "@/lib/format";
 import type { Co, FilePayment, PaymentFile, PaymentFileDetail, PaymentFileQuestion } from "@/lib/types";
 import { Actions, Button, Form, Input, Label, Panel, noteLeftStyle } from "./Controls";
 import { useApp, useCan, useCompany } from "./context";
-import { PAID_AWAITING, linkedState, type Sign } from "./derive";
+import { FILE_LIVE_ONLY, PAID_AWAITING, linkedState, type Sign } from "./derive";
+import { useCanFile } from "./AddToFile";
+import { choiceName } from "./FirmScope";
+import type { Ask } from "./Confirm";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
 import { LoadFailed, useRetryWhenBack } from "./Paging";
 import { Empty, I, L, Row, Spinner, Title } from "./ui";
@@ -34,9 +37,14 @@ export function fileState(f: PaymentFile, today: string): [Tone, string, Sign | 
 
 export function Plati() {
   const s = useCompany();
+  const canFile = useCanFile(s);
   return (
     <div className="min-w-0 max-w-none">
-      <Title>Fișiere de plăți</Title>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <Title className="mb-0!">Fișiere de plăți</Title>
+        {canFile && <L to={{ tab: "cheltuieli", f: "open" }} className="btn primary"><I n="plus" />Alege facturi de plătit</L>}
+      </div>
+      {canFile && !s.live && <p className="mb-4 text-sm text-muted">În Sandbox pregătești fișierele de plăți. Le descarci doar în Live.</p>}
       <Panel padded={false}>
         {s.files.map((f) => {
           const [tone, state, sign] = fileState(f, s.today);
@@ -44,7 +52,7 @@ export function Plati() {
             val={`${lei(f.total)} ${curOf(f.currency)}`} vsub={`${nOf(f.payment_count, "o plată", "plăți")}, ${dm(f.created_at, s.today)}`}
             to={{ tab: "plati", pf: String(f.id) }} />;
         })}
-        {!s.files.length ? <Empty action={<L to={{ tab: "cheltuieli", f: "open" }} className="btn g">Alege facturi de plătit</L>} /> : null}
+        {!s.files.length ? <Empty /> : null}
       </Panel>
     </div>
   );
@@ -77,10 +85,21 @@ function useFile(id: number) {
 /** A file's sheet (`pf`): its payments, what changed since its download, Descarcă and Am importat în bancă while open,
  * the engine's questions about it, and its name. What the person may do is the engine's (`can_*`). */
 export function PaymentFileSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const { co, companies } = useCompany();
   const { file, error, reload } = useFile(Number(id));
   if (!file) {
     return <SheetLoading shape={SHEET_SHAPES.file} loading={!error} failed={error} onClose={onClose}
       status={error === GONE ? <p className={noteLeftStyle} role="alert">{error}</p> : <LoadFailed text={error} retry={reload} />} />;
+  }
+  // A file id is global. A pasted link can pair it with another firm.
+  if (file.co !== co) {
+    const owner = companies.find(c => c.key === file.co);
+    const title = "Fișierul aparține altei firme.";
+    return <Sheet onClose={onClose} label={title} cls="ask">
+      <CloseX onClose={onClose} />
+      <SheetHead title={title} />
+      {owner && <L to={{ co: owner.key, tab: "plati", pf: id }} className="btn primary w-full!">Deschide în {choiceName(owner, companies)}</L>}
+    </Sheet>;
   }
   return <FileBody key={file.id} f={file} reload={reload} onClose={onClose} />;
 }
@@ -105,8 +124,8 @@ type May = ReturnType<typeof useMay>;
 function FileBody({ f, reload, onClose }: { f: PaymentFileDetail; reload: () => void; onClose: () => void }) {
   const s = useCompany(); const { run, busy } = useApp();
   const may = useMay(f, s.live);
-  const send = useCallback(async (body: FileAction, after?: () => void) => {
-    const r = await run(f.co as Co, () => postFile(body), undefined, () => false);
+  const send = useCallback(async (body: FileAction, confirm?: Ask, after?: () => void) => {
+    const r = await run(f.co as Co, () => postFile(body), confirm, () => false);
     if (r?.ok) after?.();
     reload();
     return r;
@@ -119,21 +138,26 @@ function FileBody({ f, reload, onClose }: { f: PaymentFileDetail; reload: () => 
       {" "}{cap(nOf(f.payment_count, "o plată", "plăți"))}, {lei(f.total)} {curOf(f.currency)}. <span className={tone === "ok" ? "text-ok" : tone === "soon" ? "text-wait" : ""}>{state}</span></>} />
     {may.rename ? <Rename f={f} send={send} /> : null}
     {f.changed_since_download && f.downloaded_at ? <p className="mt-0 mb-4 rounded-card bg-wait/10 px-3 py-2.5 text-sm leading-relaxed text-wait" role="note">
-      Modificat după descărcarea din {dmt(f.downloaded_at, s.today)}. Descarcă versiunea nouă înainte de import.</p> : null}
+      Fișierul s-a schimbat după descărcarea din {dmt(f.downloaded_at, s.today)}. {may.download && "Descarcă versiunea nouă înainte de import."}</p> : null}
+    {!s.live && f.status === "open" && !f.question && f.payments.length > 0 && may.remove &&
+      <p className={`${noteLeftStyle} mb-4!`}>Descarci fișierul și confirmi importul în bancă doar în Live.</p>}
     {/* Downloading again never locks the file: the history is shown, and the latest download is the one imported. */}
     {f.downloads.length > 1 ? <p className="mt-0 mb-4 text-sm leading-relaxed text-muted">
       Descărcat de {f.downloads.length} ori: {f.downloads.map((d) => dmt(d.at, s.today)).join("; ")}.</p> : null}
     {f.questions.map((q, i) => <Question key={i} f={f} q={q} may={may} send={send} reload={reload} />)}
     <FileActions f={f} may={may} send={send} reload={reload} onDeleted={onClose} />
     <Panel padded={false}>
-      {f.payments.map((p) => <FilePaymentRow key={p.id} p={p} today={s.today} fresh={fresh} remove={may.remove
-        ? () => void send({ action: "payment_file_remove", file_id: f.id, payment_id: p.id }) : undefined} />)}
+      {f.payments.map((p) => <FilePaymentRow key={p.id} p={p} today={s.today} fresh={fresh} remove={may.remove && p.state !== "paid"
+        ? () => void send({ action: "payment_file_remove", file_id: f.id, payment_id: p.id }, {
+          text: `Scoți plata de ${lei(p.amount)} ${curOf(p.currency)} către ${p.payee} din „${f.name}”?${fresh ? " Fișierul deja descărcat rămâne neschimbat." : ""}`,
+          yes: "Scoate plata", danger: true,
+        }) : undefined} />)}
       {!f.payments.length ? <Empty /> : null}
     </Panel>
   </Sheet>;
 }
 
-type Send = (body: FileAction, after?: () => void) => Promise<unknown>;
+type Send = (body: FileAction, confirm?: Ask, after?: () => void) => Promise<unknown>;
 
 /** Redenumește, while the file is open: the name in place of the title, saved or left as it was. */
 function Rename({ f, send }: { f: PaymentFileDetail; send: Send }) {
@@ -145,17 +169,28 @@ function Rename({ f, send }: { f: PaymentFileDetail; send: Send }) {
     return <Button type="button" variant="quiet" className="btn -mt-3 mb-3 min-h-9! px-0! text-sm text-muted" onClick={() => { setName(f.name); setEditing(true); }}>
       <I n="pencil-simple" />Redenumește</Button>;
   }
-  return <Form className="mb-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void send({ action: "payment_file_rename", file_id: f.id, name: name.trim() }, () => setEditing(false)); }}>
+  const changed = !!name.trim() && name.trim() !== f.name;
+  return <Form className="mb-4" onSubmit={(e) => {
+    e.preventDefault();
+    if (changed && !busy) void send({ action: "payment_file_rename", file_id: f.id, name: name.trim() }, undefined, () => setEditing(false));
+  }}>
     {/* While the name is saved nothing can be typed: the field closes on the answer and would drop it. */}
     <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
-      <Label htmlFor={`${ids}-name`}>Nume</Label>
+      <Label htmlFor={`${ids}-name`}>Numele fișierului</Label>
       <Input id={`${ids}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" autoFocus />
       <Actions>
-        <Button type="submit" className="btn" disabled={busy || !name.trim() || name.trim() === f.name}>Salvează</Button>
+        <Button type="submit" className="btn" disabled={busy || !changed}>Salvează numele</Button>
         <Button type="button" className="btn g" disabled={busy} onClick={() => setEditing(false)}>Renunță</Button>
       </Actions>
     </fieldset>
   </Form>;
+}
+
+// The file total can include skipped payments. Identify the download by its time and id.
+function importCheck(f: PaymentFileDetail, at: string | undefined, today: string): Ask {
+  const version = at ? ` descărcată pe ${dmt(at, today)}` : "";
+  return { text: `Ai importat în ${f.import_in ?? "aplicația băncii"} copia fișierului „${f.name}”${version}? Plățile se confirmă prin extras.`,
+    yes: "Confirmă importul" };
 }
 
 /** Descarcă (the first time, or again after a change) and Am importat în bancă for the download that is the file as it is
@@ -163,17 +198,19 @@ function Rename({ f, send }: { f: PaymentFileDetail; send: Send }) {
  * already be recorded. */
 function FileActions({ f, may, send, reload, onDeleted }: { f: PaymentFileDetail; may: May; send: Send; reload: () => void; onDeleted: () => void }) {
   const { busy } = useApp();
+  const { today } = useCompany();
   const download = useDownload(f, reload);
   const last = f.downloads[0];
   const again = !!last;
   if (!may.download && !may.import && !may.remove_file) return null;
   return <Actions className="mb-4" role="group" aria-label="Fișier de plăți">
     {may.import && last ? <Button type="button" className="btn" disabled={busy}
-      onClick={() => void send({ action: "payment_file_import", file_id: f.id, download_id: last.id })}><I n="check" />Am importat în bancă</Button> : null}
+      onClick={() => void send({ action: "payment_file_import", file_id: f.id, download_id: last.id }, importCheck(f, last.at, today))}><I n="check" />Am importat în bancă</Button> : null}
     {may.download ? <Button type="button" className={may.import ? "btn g" : "btn"} disabled={busy || download.busy} aria-busy={download.busy || undefined}
       onClick={() => void download.start()}>{download.busy ? <Spinner /> : <I n="download-simple" />}{again ? "Descarcă din nou" : "Descarcă fișierul"}</Button> : null}
     {may.remove_file ? <Button type="button" className="btn g" disabled={busy}
-      onClick={() => void send({ action: "payment_file_delete", file_id: f.id }, onDeleted)}>Șterge fișierul</Button> : null}
+      onClick={() => void send({ action: "payment_file_delete", file_id: f.id },
+        { text: `Ștergi fișierul „${f.name}” din fiscalm?`, yes: "Șterge fișierul", danger: true }, onDeleted)}>Șterge fișierul</Button> : null}
   </Actions>;
 }
 
@@ -222,13 +259,13 @@ function Question({ f, q, may, send, reload }: { f: PaymentFileDetail; q: Paymen
   const where = f.import_in ?? "aplicația băncii";
   const box = "mb-4 rounded-card border border-solid border-line p-4 text-sm leading-relaxed";
   if (q.kind === "orphan") {
-    return <p className={`${box} text-danger`} role="note">{q.name} nu e în evidența fiscalm. Verifică-l înainte să-l imporți în {where}.</p>;
+    return <p className={`${box} text-danger`} role="note">„{q.name}” nu are plăți înregistrate în fiscalm. Verifică fișierul înainte de importul în {where}.</p>;
   }
   return <div className={box}>
-    <p className="m-0 font-semibold">Fișierul a fost importat în {where}?</p>
-    <p className="mt-1 mb-0 text-muted">Fișierul ({nOf(q.count, "o plată", "plăți")}) nu mai este în fiscalm.{s.live ? "" : " Răspunzi în Live."}</p>
+    <p className="m-0 font-semibold">Fișierul descărcat lipsește din fiscalm.</p>
+    <p className="mt-1 mb-0 text-muted">{s.live ? `Ai importat fișierul în ${where}?` : FILE_LIVE_ONLY}</p>
     {may.answer ? <Actions>
-      <Button type="button" className="btn g" disabled={busy} onClick={() => void send({ action: "payment_file_missing_import", file_id: f.id, version: q.version })}>Da, l-am importat</Button>
+      <Button type="button" className="btn g" disabled={busy} onClick={() => void send({ action: "payment_file_missing_import", file_id: f.id, version: q.version }, importCheck(f, f.downloads[0]?.at, s.today))}>Da, l-am importat</Button>
       <Button type="button" className="btn" disabled={busy || restore.busy} onClick={() => void restore.start({ action: "payment_file_restore", file_id: f.id, version: q.version })}>Nu, refă fișierul</Button>
     </Actions> : null}
   </div>;
