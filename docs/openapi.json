@@ -23151,6 +23151,15 @@
             ],
             "additionalProperties": false
           },
+          "spv_scope": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_required"
+            ],
+            "description": "Only required drafts qualify for automatic submission after issue."
+          },
           "lines": {
             "type": "array",
             "items": {
@@ -24035,6 +24044,13 @@
             "required": [],
             "additionalProperties": false
           },
+          "spv_environment": {
+            "type": "string",
+            "enum": [
+              "prod",
+              "test"
+            ]
+          },
           "auto_upload": {
             "type": "boolean"
           },
@@ -24497,6 +24513,15 @@
                     "vat_payer"
                   ],
                   "additionalProperties": false
+                },
+                "spv_scope": {
+                  "type": "string",
+                  "enum": [
+                    "required",
+                    "optional",
+                    "not_required"
+                  ],
+                  "description": "Only required drafts qualify for automatic submission after issue."
                 },
                 "lines": {
                   "type": "array",

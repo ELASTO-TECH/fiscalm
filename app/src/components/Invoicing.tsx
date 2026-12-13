@@ -527,6 +527,18 @@ function LogoField({ inv, set }: { inv: Invoicing; set: (d: Invoicing) => void }
   );
 }
 
+const CHECK_DRAFT = "Ciorna s-a schimbat sau nu a putut fi citită. Reîncarc-o și verifică totalul înainte de emitere.";
+
+function issueNotice(inv: Invoicing, draft: Draft) {
+  if (!inv.live) return "Factura primește număr în Sandbox. Nu se trimite automat la ANAF.";
+  if (draft.spv_scope !== "required") return "Factura nu se trimite automat în SPV.";
+  const to = inv.spv_environment === "test" ? "la ANAF Test" : "în SPV";
+  const days = inv.upload_after_days;
+  if (days === null) return `Factura nu se trimite automat ${to}.`;
+  const when = days === 0 ? "" : days === 1 ? " peste o zi" : ` peste ${days} zile`;
+  return `Se trimite automat ${to}${when}.`;
+}
+
 function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, anyClient }: {
   inv: Invoicing; set: (d: Invoicing) => void; draftId: string; unsavedRef: { current: boolean }; onEditSeller: () => void; partner?: Partner;
   /** Opened for no partner in particular: the firm's only client is the one. */
@@ -604,7 +616,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const rev = useRef(0);
   const [version, setVersion] = useState(saved?.version);
   // The engine refused a save, issue or delete because the draft changed elsewhere: its message, until the draft is reloaded.
-  const [stale, setStale] = useState("");
+  const [staleMessage, setStale] = useState("");
   // After a reload that replaced what the user had typed: their version, so nothing they wrote is lost without them seeing it.
   const [reloaded, setReloaded] = useState<{ mine: FormValues; theirs: [string, string][]; changed: string[]; typed: boolean; untouched: boolean } | null>(null);
   const [reloadProblem, setReloadProblem] = useState("");
@@ -633,6 +645,8 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     if (r?.code === "stale_draft") setStale(r.message);
   };
   const draft = inv.drafts.find((d) => d.id === id);
+  // A background refresh must never pair this form's prices with another version's total or preview.
+  const stale = staleMessage || (version !== undefined && draft?.version !== version ? CHECK_DRAFT : "");
   // A draft saved on another day is saved again with today's date before it is issued.
   const redate = !!draft && draft.issue_date !== issueDate;
   const needsDelivery = lines.some((l) => choiceOf(inv, l)?.needs_delivery_date);
@@ -714,8 +728,10 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       if (!(await send("seller-save", { seller }, undefined, () => false))?.ok) return failed;
     }
     const sent = before + (adding ? 1 : 0);
-    const made = creating ? await send("series-create", { code: series, start: Number(start) }, undefined, () => false) : null;
-    if (made && !made.ok) return failed;
+    if (creating) {
+      const made = await send("series-create", { code: series, start: Number(start) }, undefined, () => false);
+      if (!made?.ok) return failed;
+    }
     const r = await send("draft-save", body(client), undefined, () => false);
     const clean = rev.current === sent;
     refused(r);
@@ -735,13 +751,15 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     const r = dirty || !id || adding || redate ? await save() : { ok: true, id, clean: true, invoicing: inv, version };
     if (!r.ok || !r.id) return;
     if (!r.clean) return setNotIssued(true); // an edit made during the save is not on the saved draft: nothing is issued
-    const d = (r.invoicing ?? inv).drafts.find((x) => x.id === r.id);
-    const who = d?.client.name ?? inv.clients.find((c) => c.id === clientId)?.name ?? ""; // the client the draft was saved with
-    const total = d ? `, ${lei(d.totals.total)} ${curOf(d.currency)}` : "";
+    // The workspace read can fail after a successful save, or already show a different session's edit.
+    const d = r.invoicing?.drafts.find((x) => x.id === r.id);
+    if (!r.invoicing || !d || d.version !== r.version) {
+      setDirty(true);
+      unsavedRef.current = true;
+      return setStale(CHECK_DRAFT);
+    }
     // The series, not a number: another issue may take the next number between this question and the answer.
-    const confirmText = `Emiți factura în seria ${series} către ${who}${total}?`
-      + (inv.upload_after_days === null ? "" : inv.upload_after_days === 0 ? " Se trimite automat în SPV."
-        : ` Se trimite automat în SPV peste ${inv.upload_after_days === 1 ? "o zi" : `${inv.upload_after_days} zile`}.`);
+    const confirmText = `Emiți factura în seria ${d.series} către ${d.client.name}, ${lei(d.totals.total)} ${curOf(d.currency)}? ${issueNotice(r.invoicing, d)}`;
     refused(await send("issue", { id: r.id, version: r.version }, { text: confirmText, yes: "Emite factura" },
       (x) => (x.id ? { co: s.co, tab: "vanzari", iss: x.id } : undefined)));
   };
@@ -769,6 +787,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       const changed = differing(mine, now);
       fill(now);
       setVersion(d.version);
+      setRepeat(false);
       setStale("");
       setDirty(false);
       unsavedRef.current = typed && changed.length > 0; // their text is only aside now: closing still asks
@@ -950,7 +969,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       </div>
         <aside className="min-w-0 md:sticky md:top-0 md:self-start min-[1100px]:rounded-panel min-[1100px]:bg-inset min-[1100px]:p-8" aria-label="Totaluri și emitere">
           <Paper inv={inv} series={series} clientId={adding ? "" : clientId} adding={adding} dueDate={dueDate} lines={lines}>
-            <TotalsCard inv={inv} draft={dirty || redate ? undefined : draft} lines={lines} currency={currency} />
+            <TotalsCard inv={inv} draft={dirty || redate || stale ? undefined : draft} lines={lines} currency={currency} />
           </Paper>
           <Actions>
             {/* An unchanged draft saves too: the engine asks for that when the client's details changed since the draft was saved.
@@ -994,7 +1013,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
         <p className={noteLeftStyle} role="alert">Factura nu a fost emisă: s-a modificat în timp ce se salva. Verifică totalurile, apoi emite din nou factura.</p>
       ) : null}
 
-      {id && !dirty ? (
+      {id && !dirty && !stale ? (
         <Actions>
           <a className={`${buttonStyle} ${buttonTone.secondary}`} href={draftPreview(s.co, id)} target="_blank" rel="noopener noreferrer">Previzualizare PDF</a>
           <Button type="button" className="btn g" disabled={busy}
@@ -1007,7 +1026,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
           </Button>
         </Actions>
       ) : null}
-      {repeatDraft ? <RepeatMonthly draft={repeatDraft} onDone={() => setRepeat(false)} /> : null}
+      {repeatDraft && !stale ? <RepeatMonthly draft={repeatDraft} onDone={() => setRepeat(false)} /> : null}
       {!inv.seller ? null : <Button type="button" id="inv-edit-seller" variant="quiet" disabled={busy} onClick={onEditSeller}>Modifică datele firmei de pe factură</Button>}
     </Form>
   );

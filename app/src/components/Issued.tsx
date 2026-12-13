@@ -80,14 +80,16 @@ export function IssuedSpv({ r }: { r: Issued }) {
   const on = st === "none" ? r.spv?.upload_on : null;
   const scheduled = on && on >= s.today ? `Se trimite în SPV pe ${dayMonth(on)}` : "";
   const label = spvTestLabel(r) || scheduled || statusLabel;
-  const upload = st === "none" || st === "not_required" ? "Trimite în SPV" : "Trimite din nou în SPV";
+  const test = r.spv?.environment === "test";
+  const target = test ? "la ANAF Test" : "în SPV";
+  const upload = `${st === "none" || st === "not_required" ? "Trimite" : "Trimite din nou"} ${target}`;
   const byLocal = (lid: string) => s.issued.find((x) => x.local_id === lid);
   const original = r.storno_of ? byLocal(r.storno_of) : undefined;
   const reversals = (r.reversed_by ?? []).map(byLocal).filter((x): x is Issued => !!x);
   return (
     <>
       <Panel className="my-4">
-        <dl className={`${detailListStyle} py-2`}><dt>SPV</dt><dd className={`st whitespace-normal wrap-anywhere ${tone} ${statusTextStyle} ${statusStyle[tone]}`}>{label}</dd></dl>
+        <dl className={`${detailListStyle} py-2`}><dt>{test ? "ANAF Test" : "SPV"}</dt><dd className={`st whitespace-normal wrap-anywhere ${tone} ${statusTextStyle} ${statusStyle[tone]}`}>{label}</dd></dl>
         {r.spv?.errors.slice(0, MAX_ERRORS).map((e, i) => <dl key={i} className={`${detailListStyle} py-2 text-danger`}><dt>Motiv</dt><dd>{e}</dd></dl>)}
         {original ? (
           <dl className={`${detailListStyle} py-2`}><dt>Stornare pentru</dt><dd><L to={{ iss: original.id }} label={`Factura ${original.number}`}>{original.number}</L></dd></dl>
@@ -101,16 +103,16 @@ export function IssuedSpv({ r }: { r: Issued }) {
       {allowed && r.can_upload ? (
         <Actions>
           <Button type="button" className="btn" disabled={busy}
-            onClick={() => send("upload", { id }, { text: `Trimiți factura ${r.number} în SPV?`, yes: upload })}>
+            onClick={() => send("upload", { id }, { text: `Trimiți factura ${r.number} ${target}?`, yes: upload })}>
             {upload}
           </Button>
         </Actions>
       ) : null}
       {allowed && !r.can_upload && ["none", "rejected", "error"].includes(st) && s.system.anaf.status !== "ok" ? (
-        manage ? <Actions><L to={{ tab: "setari", sec: "integrari" }} at="k-anaf" className="btn g">Conectează ANAF pentru a trimite</L></Actions>
-          : <p className={noteLeftStyle}>Conectează ANAF pentru a trimite</p>
+        manage ? <Actions><L to={{ tab: "setari", sec: "integrari" }} at="k-anaf" className="btn g">Conectează ANAF</L></Actions>
+          : <p className={noteLeftStyle}>Cere unui administrator să conecteze ANAF pentru a trimite factura.</p>
       ) : null}
-      {allowed && r.can_resolve ? <Resolve id={id} anaf={s.system.anaf.status === "ok"} /> : null}
+      {allowed && r.can_resolve ? <Resolve id={id} test={test} anaf={s.system.anaf.status === "ok"} /> : null}
     </>
   );
 }
@@ -159,7 +161,8 @@ export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean })
 
 /** An upload whose outcome isn't known: fiscalm looks for it in SPV's list of sent invoices (with ANAF connected), or the
  * user looks and records what is there, so it is never sent twice. */
-function Resolve({ id, anaf }: { id: string; anaf: boolean }) {
+function Resolve({ id, test, anaf }: { id: string; test: boolean; anaf: boolean }) {
+  const where = test ? "la ANAF Test" : "în SPV";
   const { busy } = useApp();
   const send = useSend();
   const [index, setIndex] = useState("");
@@ -167,19 +170,19 @@ function Resolve({ id, anaf }: { id: string; anaf: boolean }) {
   return (
     <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
       <p className={`${noteLeftStyle} mb-3!`}>
-        Nu se știe dacă factura a ajuns în SPV. Verific-o în SPV înainte să o trimiți din nou.
+        Nu se știe dacă factura a ajuns {where}. Verific-o {where} înainte să o trimiți din nou.
       </p>
-      <Label htmlFor="spv-index">Indexul de încărcare din SPV</Label>
-      <p className={noteLeftStyle} id="spv-index-note">Îl găsești în SPV, în lista de mesaje e-Factura, la factura trimisă.</p>
-      <Input id="spv-index" value={index} onChange={(e) => setIndex(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={20}
+      <Label htmlFor="spv-index">Indexul de încărcare din {test ? "ANAF Test" : "SPV"}</Label>
+      <p className={noteLeftStyle} id="spv-index-note">Îl găsești în lista de mesaje e-Factura, la factura trimisă.</p>
+      <Input id="spv-index" disabled={busy} value={index} onChange={(e) => setIndex(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={20}
         aria-describedby="spv-index-note" />
       <Actions>
-        {anaf ? <Button type="button" className="btn" disabled={busy} onClick={() => send("recover-upload", { id })}>Caută în SPV</Button> : null}
+        {anaf ? <Button type="button" className="btn" disabled={busy} onClick={() => send("recover-upload", { id })}>Caută {where}</Button> : null}
         <Button type="button" className={anaf ? "btn g" : "btn"} disabled={busy || !ok}
           onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: index.trim() })}>Salvează indexul</Button>
         <Button type="button" className="btn g" disabled={busy}
           onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: null },
-            { text: "Ai verificat că factura nu apare în SPV? O marchezi ca netrimisă și o poți trimite din nou.", yes: "Marchează ca netrimisă" })}>Marchează ca netrimisă</Button>
+            { text: `Ai verificat că factura nu apare ${where}? O marchezi ca netrimisă și o poți trimite din nou.`, yes: "Marchează ca netrimisă" })}>Marchează ca netrimisă</Button>
       </Actions>
     </Form>
   );

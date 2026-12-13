@@ -185,6 +185,7 @@ describe("Factură nouă", () => {
 
   it("a company's first series is proposed in the invoice form and created by the first issue, before its draft", async () => {
     const after = invoicingData();
+    after.drafts[0].id = "d9";
     const { api, f } = await openInvoice("1", { invoicing: () => json({ ...invoicingData(), series: [], series_new: { code: "NRD", next_number: 43 } }),
       onPost: (c: Call) => answer(after, "Gata.", c.url.endsWith("series-create") ? null : c.url.endsWith("issue") ? "5002" : "d9") });
     expect(f.getByLabelText("Serie")).toHaveValue("NRD");
@@ -636,15 +637,23 @@ describe("Factură nouă", () => {
     expect(await screen.findByText("Scadența e înainte de data emiterii.")).toBeInTheDocument();
   });
 
-  it.each([[2, 2], [3, 2], [8, 7]])("uses the written version from the response (workspace %s, written %s)", async (refreshedVersion, writtenVersion) => {
+  it.each([[2, 2], [3, 2], [8, 7], [null, 2]])("issues only the written version if its total can be checked (workspace %s, written %s)", async (refreshedVersion, writtenVersion) => {
     const newer = invoicingData();
-    newer.drafts[0].version = refreshedVersion;
-    const { api, f } = await openInvoice("d1", { onPost: () => answer(newer, "Ciorna a fost salvată.", "d1", { version: writtenVersion }) });
+    if (refreshedVersion) newer.drafts[0].version = refreshedVersion;
+    const { api, f } = await openInvoice("d1", { onPost: () => answer(newer, "Ciorna a fost salvată.", "d1",
+      { version: writtenVersion, invoicing: refreshedVersion ? newer : null }) });
     await userEvent.type(f.getByLabelText("Mențiuni (opțional)"), "Local");
     await userEvent.click(f.getByRole("button", { name: "Emite factura" }));
+    await waitFor(() => expect(api.posts()[0].body).toMatchObject({ id: "d1", version: 1 }));
+    if (writtenVersion !== refreshedVersion) {
+      expect(await f.findByRole("button", { name: "Reîncarcă ciorna" })).toBeVisible();
+      expect(f.getByLabelText("Mențiuni (opțional)")).toHaveValue("Local");
+      expect(f.getByRole("button", { name: "Emite factura" })).toBeDisabled();
+      expect(api.posts()).toHaveLength(1);
+      return;
+    }
     await decide();
     await waitFor(() => expect(api.posts()).toHaveLength(2));
-    expect(api.posts()[0].body).toMatchObject({ id: "d1", version: 1 });
     expect(api.posts()[1].body).toEqual({ co: "NORD", id: "d1", version: writtenVersion });
   });
 
@@ -667,6 +676,25 @@ describe("Factură nouă", () => {
       issue_date: "2026-10-27", due_date: "2026-11-26", currency: "RON", notes, advance_invoice: false, advance_payment_date: null, iban: "RO00TEST0000000000000001", 
       lines: [{ description: "Servicii de dezvoltare", quantity: "10", unit: "HUR", unit_price: "200.00", vat_category: "S",
         vat_rate: "21", exemption: "" }] });
+
+    it("never shows a newer total or preview against the old lines on returning to a tab", async () => {
+      const { now, invoicing } = workspace();
+      const { f, api } = await openInvoice("d1", { invoicing });
+      now.inv = elsewhere();
+      const other = now.inv.drafts[0];
+      other.lines[0].unit_price = "300.00";
+      Object.assign(other.totals, { net: "3000.00", vat: "630.00", total: "3630.00" });
+      Object.assign(other.totals.by_vat[0], { base: "3000.00", vat: "630.00" });
+      await becomeVisible();
+      const reload = await f.findByRole("button", { name: "Reîncarcă ciorna" });
+      expect(f.getByRole("group", { name: "Totaluri" })).toHaveTextContent("2.420,00 lei");
+      expect(f.queryByRole("link", { name: "Previzualizare PDF" })).toBeNull();
+      expect(f.getByRole("button", { name: "Emite factura" })).toBeDisabled();
+      await userEvent.click(reload);
+      await waitFor(() => expect(f.getByRole("group", { name: "Totaluri" })).toHaveTextContent("3.630,00 lei"));
+      expect(f.getByLabelText("Preț unitar")).toHaveValue("300.00");
+      expect(api.posts()).toEqual([]);
+    });
 
     it("refuses the save, stops further saves, and reloads the draft without losing what the user typed", async () => {
       const { now, invoicing } = workspace();
@@ -849,10 +877,17 @@ describe("Factură nouă", () => {
     });
   });
 
-  it("asks nothing and issues nothing when the confirm is declined", async () => {
-    const { api, f } = await openInvoice("d1");
+  it.each([
+    ["required", false, "Factura primește număr în Sandbox. Nu se trimite automat la ANAF."],
+    ["optional", true, "Factura nu se trimite automat în SPV."],
+    ["not_required", true, "Factura nu se trimite automat în SPV."],
+  ] as const)("says what happens for scope %s and live %s and honours cancellation", async (scope, live, notice) => {
+    const inv = invoicingData();
+    inv.live = live;
+    inv.drafts[0].spv_scope = scope;
+    const { api, f } = await openInvoice("d1", { invoicing: () => json(inv) });
     await userEvent.click(f.getByRole("button", { name: "Emite factura" }));
-    await decide(false);
+    expect(await decide(false)).toContain(notice);
     expect(api.posts()).toHaveLength(0);
   });
 
@@ -883,8 +918,13 @@ describe("Factură nouă", () => {
       address: { street: "", city: "Iași", county: "RO-IS" } }; // what ANAF leaves empty doesn't erase what was typed
     const { api, f } = await openInvoice("1", { invoicing: () => json({ ...invoicingData(), clients: [] }), onPost: (c: Call) => {
       const op = c.url.split("/").pop();
+      if (op === "draft-save") {
+        const saved = invoicingData();
+        saved.drafts[0] = { ...saved.drafts[0], id: "d9", client_id: "c9", client: { name: found.name, cui: found.cui } };
+        return answer(saved, "Gata.", "d9");
+      }
       return op === "client-lookup" ? answer(invoicingData(), "", null, { client: found })
-        : answer(invoicingData(), "Gata.", op === "client-save" ? "c9" : op === "issue" ? "5002" : "d9");
+        : answer(invoicingData(), "Gata.", op === "client-save" ? "c9" : "5002");
     } });
     await userEvent.type(f.getByLabelText("Produs sau serviciu"), "Consultanță");
     await userEvent.type(f.getByLabelText("Preț unitar"), "100");

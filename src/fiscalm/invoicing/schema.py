@@ -232,6 +232,11 @@ def response_schemas() -> dict:
             "version": VERSION,
             "client_id": nullable,
             "client": profile,
+            "spv_scope": {
+                "type": "string",
+                "enum": ["required", "optional", "not_required"],
+                "description": "Only required drafts qualify for automatic submission after issue.",
+            },
             "lines": array(LINE),
             "delivery_date": nullable,
             "iban": {
@@ -297,6 +302,7 @@ def response_schemas() -> dict:
                 "today": TEXT,
                 "seller": {"anyOf": [seller, {"type": "null"}]},
                 "seller_prefill": object_schema(seller["properties"] | {"vat_payer": {"type": ["boolean", "null"]}}),
+                "spv_environment": {"type": "string", "enum": ["prod", "test"]},
                 "auto_upload": BOOL,
                 "upload_after_days": {
                     "type": ["integer", "null"],

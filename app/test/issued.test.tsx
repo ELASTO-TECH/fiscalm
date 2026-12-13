@@ -305,13 +305,22 @@ describe("Issued in fiscalm", () => {
     expect(d.queryByLabelText("Indexul de încărcare din SPV")).toBeNull();
   });
 
+  it("names ANAF Test on the upload control and in the confirmation before any request", async () => {
+    const s = withLocal({ can_upload: true, spv: { environment: "test", state: "none", errors: [], at: null } }, false);
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Trimite la ANAF Test" }));
+    expect(await answer(false)).toBe("Trimiți factura NRD 0044 la ANAF Test?");
+    expect(api.posts()).toEqual([]);
+  });
+
   it("without an ANAF connection, sending isn't offered: the sheet leads to connecting ANAF", async () => {
     const s = withLocal({ can_upload: false, spv: { state: "none", errors: [], at: null } });
     s.system.anaf = { ...s.system.anaf, status: "not_set_up", authorized: false };
     server({ state: () => json(s) });
     const d = await sheetFor(s);
     expect(d.queryByRole("button", { name: /Trimite/ })).toBeNull();
-    expect(d.getByRole("link", { name: "Conectează ANAF pentru a trimite" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
+    expect(d.getByRole("link", { name: "Conectează ANAF" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
   });
 
   it("offers to record what SPV shows only when the engine says it may, never from the state alone", async () => {

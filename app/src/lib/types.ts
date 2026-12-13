@@ -902,6 +902,7 @@ export type Totals = {
 };
 
 export type Draft = SalesOrderFields & {
+  spv_scope: "required" | "optional" | "not_required";
   id: string; series: string; client_id: string; client: Partial<Client> & { name: string }; issue_date: string;
   due_date: string; currency: string; exchange_rate: { rate: string; date: string } | null; lines: InvoiceLine[];
   notes: string; totals: Totals; updated_at: string; version: number; /** The IBAN the draft issues with; a chosen account no longer current comes back as stored, "" for the profile's. */ iban: string;
@@ -952,6 +953,7 @@ export type Recurrence = {
 export type InvoiceAccount = { iban: string; currency: string; bank: string; bank_name: string; pays: boolean };
 
 export type Invoicing = {
+  spv_environment: "prod" | "test";
   recurrences: Recurrence[];
   seller_prefill: Omit<Seller, "vat_payer"> & { vat_payer: boolean | null };
   co: Co; live: boolean; today: string; seller: (Seller & { logo: { sha: string; type: "image/png" | "image/jpeg"; width: number; height: number } | null; logo_unavailable: boolean }) | null; auto_upload: boolean;
