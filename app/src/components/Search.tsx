@@ -43,7 +43,8 @@ function sectionsFor(view: View, words: string[], can: Partial<Capabilities>): H
   const hits: Hit[] = SECTIONS.filter(([title, , sub, need = "read", aliases]) => can[need] && matches(`${title} ${sub}`, aliases))
     .map(([title, to, sub]) => ({ key: `s${title}`, title, sub, to }));
   if (!typed) return hits;
-  if (can.manage_firms && view.can_manage_companies) {
+  // A short prefix like "ex" must not put every firm ahead of actual document matches.
+  if (can.manage_firms && view.can_manage_companies && words.join("").length >= 3) {
     for (const [section, title, aliases] of [["conn", "Bănci și conturi", "bancă cont bancar iban extrase"], ["hist", "Importă facturi", "facturi anterioare istoric smartbill xml"]]) {
       if (!words.some(w => fold(`${title} ${aliases}`).includes(w))) continue;
       for (const c of view.companies) {

@@ -111,7 +111,8 @@ downloads while actions that change money or records are hidden or disabled. Sen
 identitatea** for the same account; cancelling never performs the pending action. A session change in another tab
 rechecks identity and clears the previous owner's forms.
 
-**Caută** opens a firm's accounts by IBAN keyword and history by import keyword, naming each firm under **Toate firmele**.
+**Caută** opens a firm's accounts by IBAN keyword and history by import keyword, naming each firm under **Toate firmele**
+from three characters. Both pages link back to **Setări**, wherever the shortcut was opened.
 Provider names and common terms like SPV also open the relevant **Integrări** section. Both shortcuts check permissions.
 After opening a record, **Caută** recalls the query and highlights the same result if still available.
 Dismissing search or changing the company, page or filters clears the selection.
