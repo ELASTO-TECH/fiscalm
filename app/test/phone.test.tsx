@@ -247,7 +247,7 @@ describe("tab bar", () => {
     await userEvent.click(link);
     expect(window.location.search).toBe("?co=NORD&tab=setari&sec=acces");
     expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
-    expect(await screen.findByRole("heading", { name: "Bondrop" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Bondrop" })).toHaveFocus();
   });
 });
 

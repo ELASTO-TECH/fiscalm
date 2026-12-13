@@ -882,8 +882,11 @@ it("shows Cont on a phone inside the app, with the current session and a count o
   server({ identity: () => json(identity), tokens: () => json(keys) }); renderSignedIn(<App />, { identity });
   expect(await screen.findByText("Sesiunea curentă")).toBeVisible(); expect(screen.getByRole("navigation", { name: "Secțiuni" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Înapoi la Setări" })).toHaveAttribute("href", "?co=NORD&tab=setari");
-  expect(await screen.findByRole("link", { name: /^Chei API.*1 cheie activă/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces");
+  const apiLink = await screen.findByRole("link", { name: /^Chei API.*1 cheie activă/ });
+  expect(apiLink).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces#h-tokens");
   expect(screen.queryByRole("region", { name: "Chei API" })).not.toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Actualizează" })).not.toBeInTheDocument();
+  await userEvent.click(apiLink);
+  expect(await screen.findByRole("heading", { name: "Chei API" })).toHaveFocus();
 });
 
 it.each(["late", "failed, then read again"])("keeps one Cont when the state arrives %s, so recovery codes shown on it stay", async (kind) => {
@@ -999,7 +1002,7 @@ it("retries failed session metadata and cancels a close without posting", async 
   const api = server({ identity: () => failed ? json({}, 500) : json({ ...fixtureIdentity(), sessions: [sessionMetadata(false)] }) });
   renderSignedIn(<UserAccount back="/" />); await screen.findByRole("alert"); failed = false; await user.click(screen.getByRole("button", { name: "Reîncearcă" }));
   await user.click(await screen.findByRole("button", { name: "Închide sesiunea" }));
-  expect(await answer(false)).toBe("Închizi această sesiune? Pe dispozitivul ei trebuie să te conectezi din nou."); expect(api.posts()).toEqual([]);
+  expect(await answer(false)).toBe("Închizi sesiunea de pe „Navigare de test”, activă ultima dată pe 4 nov 2026, 12:30? Va trebui să te conectezi din nou pe acel dispozitiv."); expect(api.posts()).toEqual([]);
 });
 
 it("does not show metadata from another cookie owner", async () => {

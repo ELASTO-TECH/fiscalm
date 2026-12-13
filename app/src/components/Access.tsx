@@ -22,6 +22,10 @@ function useLinks(co: string) {
 
 export function Acces() {
   const receipts = useCan("manage_tokens");
+  const { hash } = useApp();
+  useEffect(() => {
+    if (hash === "#h-tokens" || hash === "#h-links") document.getElementById(hash.slice(1))?.focus();
+  }, [hash]);
   return <div className={settingsPageStyle}>
     <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L><Title>Linkuri și chei API</Title>
     {receipts && <ReceiptLinks />}<Tokens />
@@ -66,7 +70,7 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
   return (
     <section aria-labelledby="h-links">
       <div className={sectionHeadingStyle}>
-        <h2 id="h-links">Bondrop</h2>
+        <h2 id="h-links" tabIndex={-1}>Bondrop</h2>
         {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => setAdding(true)}>Creează un link</Button> : null}
       </div>
       <p className={noteLeftStyle}>Prin link poți primi bonuri și facturi. Persoana care le încarcă nu vede datele din contabilitate.</p>
@@ -196,7 +200,7 @@ function TokenList() {
   return (
     <section aria-labelledby="h-tokens">
       <div className={sectionHeadingStyle}>
-        <h2 id="h-tokens">Chei API</h2>
+        <h2 id="h-tokens" tabIndex={-1}>Chei API</h2>
         {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => { clearError(); setAdding(true); }}>Creează o cheie</Button> : null}
       </div>
       <p className={noteLeftStyle}>Cheia dă acces la toate firmele, în limita drepturilor contului.</p>
