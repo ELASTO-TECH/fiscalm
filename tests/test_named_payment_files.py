@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier
@@ -432,6 +432,14 @@ def test_cli_value_date_cannot_bypass_the_current_statement_hold(ledger, live, m
         "/synthetic/september.xml",
         accounts=[companies.get("NORD").ron_iban],
     )
+    monkeypatch.setattr(state, "clock", lambda: datetime(2026, 11, 18))
+    detail = state.payment_file_detail(ledger, ident)
+    assert not detail["can_download"]
+    assert detail["download_hold"] == {"reason": "statement", "month": "2026-10"}
+    manual = ledger.create_payment_file("NORD", "Selected by a person")
+    assert ledger.attach_payment_file(manual, "NORD", _op(ledger, 92), origin="person")
+    other = state.payment_file_detail(ledger, manual)
+    assert other["can_download"] and other["download_hold"] is None
     assert cli.main(["pay", "build", str(ident), "--value-date", "26/10/2026"]) == 1
     assert not pay.named_path(ledger.payment_file(ident)).exists()
     assert ledger.payment(item)["status"] == "pending"

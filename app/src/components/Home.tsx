@@ -3,7 +3,7 @@ import { UPLOAD_LABEL, useExpenseUpload } from "./ExpenseUpload";
 import { Button, buttonStyle, buttonTone, leadStyle, noteLeftStyle, surfaceStyle } from "./Controls";
 import { CodTasks, SettlementTasks } from "./Settlements";
 import { useCallback, useState, type ReactElement, type ReactNode } from "react";
-import { FIXTURES, actionRole, getCandidates, packFile, post } from "@/lib/api";
+import { FIXTURES, actionRole, allowedInShadow, getCandidates, packFile, post } from "@/lib/api";
 import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, phrase, weekday } from "@/lib/format";
 import { FirmStatementUpload } from "./Accounts";
 import { choiceName } from "./FirmScope";
@@ -223,18 +223,50 @@ export function IntegrationLink({ kind, children }: { kind: "anaf" | "mail"; chi
   return useCan("manage_integrations") ? <L to={{ co, tab: "setari", sec: "integrari" }} at={`k-${kind}`} className="btn g">{children}</L> : null;
 }
 
-export type TaskOpts = { tag?: boolean };
+export type FileTaskAccess = { download: boolean; import: boolean; answer: boolean; delete: boolean };
+const NO_FILE_ACCESS: FileTaskAccess = { download: false, import: false, answer: false, delete: false };
+
+export function useFileTaskAccess(): FileTaskAccess {
+  const download = useCan(actionRole("payment_file_download"));
+  const imp = useCan(actionRole("payment_file_import"));
+  const restore = useCan(actionRole("payment_file_restore"));
+  const imported = useCan(actionRole("payment_file_missing_import"));
+  const del = useCan(actionRole("payment_file_delete"));
+  return { download, import: imp, answer: restore && imported, delete: del };
+}
+
+export type TaskOpts = { tag?: boolean; fileAccess?: FileTaskAccess };
 
 /** A payment file's task, answered on its sheet: a question about it (an unknown file in its folder is urgent), whether
- * its current download was imported, or that it waits to be downloaded (again, after a change). */
-function fileCard(s: State, f: PaymentFile, own?: string): ReactElement {
+ * its current download was imported, or that it waits to be checked or downloaded again after a change. */
+function fileCard(s: State, f: PaymentFile, access: FileTaskAccess, own?: string): ReactElement {
   const where = f.import_in ?? "aplicația băncii";
-  const [title, body, late] = f.question === "orphan" ? [`Verifică fișierul „${f.name}”`, `Fișierul există pe disc, dar nu are plăți înregistrate în fiscalm. Verifică-l înainte de importul în ${where}.`, true]
-    : f.question === "missing" ? [`Lipsește fișierul „${f.name}”`, s.live ? `Verifică dacă l-ai importat în ${where}.` : FILE_LIVE_ONLY, false]
-    : f.downloaded_at && !f.changed_since_download ? [`Ai importat „${f.name}” în ${where}?`, `Descărcat pe ${dmt(f.downloaded_at, s.today)}.`, false]
-    : [f.changed_since_download ? `Descarcă din nou „${f.name}”` : `Descarcă „${f.name}”`, `${cap(nOf(f.payment_count, "o plată", "plăți"))}, ${lei(f.total)} ${curOf(f.currency)}. Importă fișierul în ${where}.`, false];
+  const late = f.question === "orphan";
+  const pending = f.payment_count - f.confirmed_count - f.skipped_count;
+  const total = pending === f.payment_count
+    ? `${cap(nOf(pending, "o plată", "plăți"))}, ${lei(f.total)} ${curOf(f.currency)}.`
+    : `${cap(nOf(pending, "o plată", "plăți"))} de verificat.`;
+  const name = `„${f.name}”`;
+  const answerInMode = s.live || (allowedInShadow("payment_file_restore") && allowedInShadow("payment_file_missing_import"));
+  let title = `Fișier de plăți ${name}`, body = total;
+  if (late) {
+    title = access.delete ? `Verifică fișierul ${name}` : `Fișier fără plăți ${name}`;
+    body = access.delete
+      ? `Fișierul există pe disc, dar nu are plăți înregistrate în fiscalm. Verifică-l înainte de importul în ${where}.`
+      : "Fișierul există pe disc, fără plăți înregistrate în fiscalm.";
+  } else if (f.question === "missing") {
+    title = `Lipsește fișierul ${name}`;
+    body = !access.answer ? "Importul în bancă nu a fost confirmat."
+      : answerInMode ? `Verifică dacă l-ai importat în ${where}.` : FILE_LIVE_ONLY;
+  } else if (f.downloaded_at && !f.changed_since_download) {
+    title = access.import ? `Ai importat ${name} în ${where}?` : `Import neconfirmat pentru ${name}`;
+    body = `Descărcat pe ${dmt(f.downloaded_at, s.today)}.`;
+  } else if (f.changed_since_download) {
+    title = `Fișierul ${name} s-a schimbat după descărcare`;
+    if (access.download) body = `${total} Verifică fișierul înainte de importul în ${where}.`;
+  }
   return <Task co={own} key={`${s.co}pf${f.id}`} icon={late ? "warning-circle" : "tray-arrow-down"} title={title} body={body} late={late}>
-    <L to={{ co: s.co, tab: "plati", pf: String(f.id) }} className="btn g">Vezi fișierul</L>
+    <L to={{ co: f.co, tab: "plati", pf: String(f.id) }} className="btn g">Vezi fișierul</L>
   </Task>;
 }
 
@@ -247,7 +279,7 @@ export type Card = { node: ReactElement; urgent: boolean };
 /** Every task card of a company. tag: Toate firmele,
  * where a company's own card carries its name and is keyed by it (the cards about mail and connections are the same for
  * both). A card is urgent when its Task is `late`, so the red mark and the count can't disagree. */
-export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
+export function taskCards(s: State, { tag = false, fileAccess = NO_FILE_ACCESS }: TaskOpts = {}): Card[] {
   const out: Card[] = [];
   const add = (node: ReactElement) => out.push({ node, urgent: !!(node.props as { late?: boolean }).late });
   const { co, today, live } = s;
@@ -255,7 +287,11 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   for (const node of SettlementTasks({ s, co: own })) add(node);
   for (const node of CodTasks({ s, co: own })) add(node);
   // As the engine's tasks.references: a file with a question, or (Live) an open file with payments to download or import.
-  for (const f of s.files.filter((f) => f.question || (live && f.status === "open" && f.payment_count > 0))) add(fileCard(s, f, own));
+  for (const f of s.files) {
+    if (f.question || (live && f.status === "open" && f.payment_count > f.confirmed_count + f.skipped_count)) {
+      add(fileCard(s, f, fileAccess, own));
+    }
+  }
   for (const r of openInvoices(s).filter((r) => r.due_date && r.due_date < today)) {
     const n = -(daysTo(r.due_date, today) ?? 0);
     add(
@@ -321,8 +357,8 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const { month, count } = s.statement_hold;
     add(
       <Task co={own} key={`${co}stm`} icon="bank" title={`Lipsește extrasul din ${luna(month)}`}
-        body={`${cap(nOf(count, "o plată rămâne", "plăți rămân"))} în afara fișierului până la verificarea extrasului, ca să eviți plata dublă.`}>
-        <FirmStatementUpload co={co} />
+        body={`${cap(nOf(count, "o plată așteaptă", "plăți așteaptă"))} verificarea extrasului, pentru a evita plata dublă.`}>
+        <FirmStatementUpload co={co} month={month} />
       </Task>,
     );
   }
@@ -475,12 +511,12 @@ export const taskAnchor = (key: string) => `task-${encodeURIComponent(key)}`;
 type TaskLine = { key: string; title: string; body: string; late: boolean };
 
 /** Complete server counts and the already-selected three task highlights, each as its card would say it. */
-export function homeTasks(view: View): { total: number; brief: TaskLine[]; urgent: number } {
+export function homeTasks(view: View, fileAccess: FileTaskAccess = NO_FILE_ACCESS): { total: number; brief: TaskLine[]; urgent: number } {
   const ss = parts(view);
   const { total, urgent, highlights } = view.task_summary;
   return { total, urgent, brief: highlights.flatMap((entry) => {
     const source = ss.find((s) => s.co === entry.company);
-    const node = source ? taskCards(cardState(source, entry.patch), { tag: ss.length > 1 }).find((c) => String(c.node.key) === entry.key)?.node : null;
+    const node = source ? taskCards(cardState(source, entry.patch), { tag: ss.length > 1, fileAccess }).find((c) => String(c.node.key) === entry.key)?.node : null;
     if (!node) return [];
     const { title, co, body } = node.props as { title: string; co?: string; body?: string };
     return [{ key: entry.key, title, body: [co, body].filter(Boolean).join(". "), late: entry.urgent }];
@@ -517,7 +553,7 @@ function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urg
 
 export function Home() {
   const { view, route } = useApp();
-  const { total, brief, urgent } = homeTasks(view);
+  const { total, brief, urgent } = homeTasks(view, useFileTaskAccess());
   const admin = useCan("manage_firms");
   const setup = admin && view.co !== "ALL" && "setup" in view && !view.setup?.hidden ? view.setup : null;
   const starting = setup?.empty && !total && !route.per;

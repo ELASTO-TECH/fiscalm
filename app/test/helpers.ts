@@ -43,7 +43,7 @@ export const paymentFile = (over: Partial<PaymentFile> = {}): PaymentFile => ({
 
 /** The file's sheet (GET payment-files/<id>): its payments and what the engine lets the person do. */
 export const paymentFileDetail = (over: Partial<PaymentFileDetail> = {}): PaymentFileDetail => ({
-  ...paymentFile(), downloads: [], questions: [],
+  ...paymentFile(), downloads: [], questions: [], download_hold: null,
   payments: [
     { id: "pay-a", payee: "Telecom Rapid SRL", kind: "efactura", ref: "TR-55", details: null, amount: "120.00", currency: "RON",
       due: "2026-11-04", ef_id: "102", state: "in_file", proved: false, paid_at: null, added_after_download: false },

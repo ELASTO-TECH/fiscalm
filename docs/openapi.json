@@ -25790,6 +25790,44 @@
               ]
             }
           },
+          "download_hold": {
+            "description": "A missing paying account, unsupported bank format or missing month of statements for this file. can_download also checks the file state and Live mode.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "account",
+                      "format"
+                    ]
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "const": "statement"
+                  },
+                  "month": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}$"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "month"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "can_add": {
             "type": "boolean"
           },
@@ -25868,6 +25906,7 @@
           "imported_at",
           "payments",
           "downloads",
+          "download_hold",
           "can_add",
           "can_rename",
           "can_remove",

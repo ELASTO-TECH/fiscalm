@@ -145,11 +145,14 @@ type CsvDraft = { id: number; co: string; file: File; account: string; preview: 
  * the person says which is which, once per account. Several PDFs picked at once are one month's BT
  * statement in parts (one per account, or daily): the engine imports them together or not at all. */
 /** The statement upload on the firm's current accounts, for a person who manages firms; nothing for anyone else. */
-export function FirmStatementUpload({ co }: { co: string }) {
-  const { data, reload } = useCompanies();
-  const manage = useCan("manage_firms");
+export function FirmStatementUpload({ co, month }: { co: string; month?: string }) {
+  const { view } = useApp();
+  const { data, failed, reload } = useCompanies();
+  const manage = useCan("manage_firms") && view.can_manage_companies === true;
+  if (!manage) return null;
   const c = data?.companies.find((c) => c.key === co);
-  return manage && c ? <StatementUpload key={co} co={co} accounts={(c.accounts ?? []).filter((a) => !a.retired)} reload={reload} /> : null;
+  if (c) return <StatementUpload key={co} co={co} accounts={(c.accounts ?? []).filter((a) => !a.retired)} reload={reload} />;
+  return failed ? <L className="btn g" to={{ co, tab: "tranzactii", month }} at="incarca-extras">Încarcă extrasul</L> : null;
 }
 
 export function StatementUpload({ co, accounts, reload, direct }: { co: string; accounts: CompanyAccount[]; reload: () => void; direct?: boolean }) {
