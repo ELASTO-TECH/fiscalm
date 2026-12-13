@@ -26,6 +26,16 @@ it.each([
   expect(document.querySelector(".toast")?.textContent).toBe(message);
 });
 
+it("asks about one firm without suggesting there are others", async () => {
+  at("?co=NORD&tab=setari&sec=mod");
+  const s = fixture();
+  s.companies = s.companies.filter(c => c.key === s.co);
+  renderApp({ state: () => json({ ...s, live: false }) });
+  await userEvent.click(await screen.findByRole("radio", { name: "Live" }));
+  expect(await screen.findByRole("dialog")).toHaveAccessibleName(/^Treci în Live\?/);
+  expect(screen.queryByText(/tuturor firmelor/)).toBeNull();
+});
+
 it("shows the mode in force after a refused switch", async () => {
   at("?co=NORD&tab=setari&sec=mod");
   let now = false; // another session switched to Live meanwhile

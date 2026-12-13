@@ -479,7 +479,7 @@ it("Proton is said calmly, with the forwarding tip, and nothing to test", async 
   renderApp({ onPost: mailEngine({ ...GMAIL, provider: "Proton Mail", app_password_required: false, app_password_url: "", supported: false, method: "imap" }, []) });
   const form = within(await screen.findByRole("dialog", { name: "Adaugă o adresă de e-mail" }));
   await userEvent.type(form.getByLabelText("Adresa de e-mail"), "facturi@proton.me{Enter}");
-  expect(await form.findByRole("status")).toHaveTextContent(/Proton Mail nu se poate conecta direct.*redirecționează spre ea/);
+  expect(await form.findByRole("status")).toHaveTextContent(/Proton Mail nu se poate conecta direct.*Redirecționează facturile și extrasele către ea/);
   expect(form.queryByRole("alert")).toBeNull();
   expect(form.queryByLabelText(/Parola/)).toBeNull();
   expect(form.queryByRole("button", { name: /Testează|Salvează/ })).toBeNull();
