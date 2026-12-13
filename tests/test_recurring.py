@@ -268,7 +268,7 @@ def test_first_period_starts_after_elapsed_schedule(setup_invoice, today, day, f
 @pytest.mark.parametrize("first_period", ["2026-09", "2026-1", 202610])
 def test_explicit_first_period_refuses_past_or_invalid(setup_invoice, first_period):
     L, _ = setup_invoice
-    with pytest.raises(i.InvoiceError, match="Prima perioadă"):
+    with pytest.raises(i.InvoiceError, match="luna de început"):
         r.create(L, "NORD", draft(setup_invoice), 1, 15, "2026-10-15", first_period)
     assert r.list_rules(L, "NORD", "2026-10-27") == []
 
@@ -530,7 +530,10 @@ def test_recurrences_through_v1_the_app_and_mcp(token_owner, setup_invoice, serv
     body = dict(draft_id=draft(setup_invoice), day=1, due_days=15, first_period="2099-01")
     assert request(server, reader, path + "/recurrence-create", "POST", body)[0] == 403
     assert request(server, writer, "/companies/STUDIO9/invoicing/recurrence-create", "POST", body)[0] == 409
-    code, created = request(server, writer, path + "/recurrence-create", "POST", body)
+    stale = _api(server, "invoicing/recurrence-create", dict(co="NORD", **body, version=2))[1]
+    assert not stale["ok"] and stale["code"] == "stale_draft"
+    assert not r.list_rules(L, "NORD", "2026-10-27")
+    code, created = request(server, writer, path + "/recurrence-create", "POST", body | {"version": 1})
     assert code == 200 and created["ok"]
     rid = created["id"]
     rules = request(server, reader, path + "/recurrences")[1]

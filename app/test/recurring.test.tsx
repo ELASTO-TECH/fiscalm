@@ -143,31 +143,42 @@ describe("Repetă lunar under a saved draft", () => {
   const created = () => json({ ok: true, message: "Regula a fost creată.", id: "new-rule", recurrences: [] });
 
   it("starts from the draft's day and due days, and posts recurrence-create with them and the first month", async () => {
-    const api = renderApp({ onPost: created });
+    const held = deferred<Response>();
+    const api = renderApp({ onPost: () => held.promise });
     const g = await open();
     expect(g.getByLabelText("Ziua din lună")).toHaveValue("27"); // the draft is dated 27 oct
     expect(g.getByLabelText("Scadență, în zile")).toHaveValue("30"); // due 26 nov
     await userEvent.clear(g.getByLabelText("Ziua din lună"));
     await userEvent.type(g.getByLabelText("Ziua din lună"), "31");
-    await userEvent.type(g.getByLabelText("Prima lună (opțional)"), "2026-12");
-    await userEvent.click(g.getByRole("button", { name: "Creează regula" }));
+    await userEvent.clear(g.getByLabelText("Luna de început"));
+    await userEvent.type(g.getByLabelText("Luna de început"), "2026-12");
+    await userEvent.click(g.getByRole("button", { name: "Activează emiterea lunară" }));
+    expect(await answer()).toMatch(/Client Alfa SRL.*decembrie 2026.*NORD.*NRD.*31/);
+    await waitFor(() => expect(g.getByLabelText("Ziua din lună")).toBeDisabled());
+    await act(async () => held.resolve(created()));
     await waitFor(() => expect(toast()).toBe("Regula a fost creată."));
     expect(api.posts().map((c: Call) => [c.url, c.body])).toEqual([["/web/api/invoicing/recurrence-create",
-      { co: "NORD", draft_id: "d1", day: 31, due_days: 30, first_period: "2026-12" }]]);
+      { co: "NORD", draft_id: "d1", version: 1, day: 31, due_days: 30, first_period: "2026-12" }]]);
     await waitFor(() => expect(screen.queryByRole("group", { name: "Repetă lunar" })).toBeNull()); // done: the fields close
     expect(screen.getByRole("dialog", { name: "Ciornă de factură" })).toBeInTheDocument(); // the draft stays open
+    expect(screen.getByRole("button", { name: "Repetă lunar" })).toHaveFocus();
   });
 
-  it("without a first month leaves the choice to the engine; Enter creates the rule and doesn't save the invoice", async () => {
+  it("offers next month explicitly and never starts automatic issue on Enter alone", async () => {
     const api = renderApp({ onPost: created });
     const g = await open();
+    expect(g.getByLabelText("Luna de început")).toHaveValue("2026-11");
     await userEvent.type(g.getByLabelText("Scadență, în zile"), "{Enter}");
+    await answer(false);
+    expect(api.posts()).toEqual([]);
+    await userEvent.type(g.getByLabelText("Scadență, în zile"), "{Enter}");
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].url).toBe("/web/api/invoicing/recurrence-create");
-    expect(api.posts()[0].body).toEqual({ co: "NORD", draft_id: "d1", day: 27, due_days: 30 });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", draft_id: "d1", version: 1, day: 27, due_days: 30, first_period: "2026-11" });
   });
 
-  it("Enter on Renunță closes the fields and sends nothing; Enter on Creează regula sends once", async () => {
+  it("Enter on Renunță closes the fields and sends nothing; Enter on Activează emiterea lunară sends once", async () => {
     const api = renderApp({ onPost: created });
     let g = await open();
     g.getByRole("button", { name: "Renunță" }).focus();
@@ -176,30 +187,55 @@ describe("Repetă lunar under a saved draft", () => {
     expect(api.posts()).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "Repetă lunar" }));
     g = within(screen.getByRole("group", { name: "Repetă lunar" }));
-    g.getByRole("button", { name: "Creează regula" }).focus();
+    g.getByRole("button", { name: "Activează emiterea lunară" }).focus();
     await userEvent.keyboard("{Enter}");
+    await answer();
     await waitFor(() => expect(toast()).toBe("Regula a fost creată."));
     expect(api.posts().map((c: Call) => c.url)).toEqual(["/web/api/invoicing/recurrence-create"]);
   });
 
   it("waits for whole numbers, sends once, and keeps the fields open when the engine refuses", async () => {
-    const answer = deferred<Response>();
-    const api = renderApp({ onPost: () => answer.promise });
+    const held = deferred<Response>();
+    const api = renderApp({ onPost: () => held.promise });
     const g = await open();
-    const create = g.getByRole("button", { name: "Creează regula" });
+    const create = g.getByRole("button", { name: "Activează emiterea lunară" });
     await userEvent.clear(g.getByLabelText("Ziua din lună"));
     expect(create).toBeDisabled();
     await userEvent.type(g.getByLabelText("Ziua din lună"), "1,5");
     expect(create).toBeDisabled();
     await userEvent.clear(g.getByLabelText("Ziua din lună"));
-    await userEvent.type(g.getByLabelText("Ziua din lună"), "40"); // the engine says what it accepts
+    await userEvent.type(g.getByLabelText("Ziua din lună"), "40");
+    expect(create).toBeDisabled();
+    await userEvent.clear(g.getByLabelText("Ziua din lună"));
+    await userEvent.type(g.getByLabelText("Ziua din lună"), "15");
     await userEvent.click(create);
+    await answer();
+    await waitFor(() => expect(g.getByLabelText("Ziua din lună")).toBeDisabled());
     await userEvent.click(create);
-    const refusal = "Ziua trebuie să fie între 1 și 31, iar termenul între 0 și 365 de zile.";
-    await act(async () => answer.resolve(json({ ok: false, message: refusal, id: null })));
+    const refusal = "Pentru emiterea lunară, alege o ciornă fără avans și fără dată de livrare.";
+    await act(async () => held.resolve(json({ ok: false, message: refusal, id: null })));
     await waitFor(() => expect(toast()).toBe(refusal));
     expect(api.posts()).toHaveLength(1);
     expect(screen.getByRole("group", { name: "Repetă lunar" })).toBeInTheDocument();
+  });
+
+  it("returns to the reload action when another session changed the template", async () => {
+    renderApp({ onPost: () => json({ ok: false, code: "stale_draft", message: "Ciorna a fost modificată." }) });
+    const g = await open();
+    await userEvent.click(g.getByRole("button", { name: "Activează emiterea lunară" }));
+    await answer();
+    expect(await screen.findByRole("button", { name: "Reîncarcă ciorna" })).toBeVisible();
+    expect(screen.getByText("Ciorna a fost modificată.", { selector: "#inv-stale" })).toHaveFocus();
+    expect(screen.queryByRole("group", { name: "Repetă lunar" })).toBeNull();
+  });
+
+  it("closes the schedule while entering another customer", async () => {
+    const api = renderApp();
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Adaugă un client" }));
+    expect(screen.queryByRole("group", { name: "Repetă lunar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Repetă lunar" })).toBeNull();
+    expect(api.posts()).toEqual([]);
   });
 
   it("isn't offered while the draft has unsaved changes", async () => {

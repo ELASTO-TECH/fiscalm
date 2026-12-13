@@ -13,9 +13,19 @@ from fiscalm import bnr
 from fiscalm.invoicing import engine as i
 from fiscalm.ledger import Ledger
 
+_FIRST_MONTH = "Scrie luna de început în formatul AAAA-LL. Alege luna curentă sau o lună viitoare."
+
 
 def create(
-    L: Ledger, company: str, draft_id: str, day: int, due_days: int, today: str, first_period: str | None = None
+    L: Ledger,
+    company: str,
+    draft_id: str,
+    day: int,
+    due_days: int,
+    today: str,
+    first_period: str | None = None,
+    *,
+    version: int | None = None,
 ) -> str:
     """Copy a company's saved-client draft; later edits cannot change the template."""
     i._company(L, company)
@@ -31,27 +41,29 @@ def create(
             else (current.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         )
     if not isinstance(first_period, str):
-        raise i.InvoiceError("Prima perioadă trebuie scrisă în formatul AAAA-LL și nu poate fi în trecut.")
+        raise i.InvoiceError(_FIRST_MONTH)
     try:
         i._day(first_period + "-01")
         if first_period < today[:7]:
             raise ValueError
     except (ValueError, i.InvoiceError):
-        raise i.InvoiceError("Prima perioadă trebuie scrisă în formatul AAAA-LL și nu poate fi în trecut.") from None
+        raise i.InvoiceError(_FIRST_MONTH) from None
     with L.tx() as db:
+        if version is not None:
+            i._draft_version(L, draft_id, company, version)
         inv = i.invoice(L, draft_id, company=company)
         if default_period and inv["data"]["issue_date"][:7] == today[:7]:
             first_period = (current.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         client_id = L.get_meta("draft_client:" + draft_id)
         if inv["status"] != "draft" or not client_id:
-            raise i.InvoiceError("Regula are nevoie de o ciornă cu un client salvat.")
+            raise i.InvoiceError("Salvează ciorna cu un client înainte să activezi emiterea lunară.")
         # Fixed delivery/advance dates cannot safely repeat into another month.
         if inv["data"].get("delivery_date") or inv["data"].get("advance_invoice"):
-            raise i.InvoiceError("Regula necesită o ciornă fără avans sau dată de livrare.")
+            raise i.InvoiceError("Pentru emiterea lunară, alege o ciornă fără avans și fără dată de livrare.")
         template = {k: inv["data"][k] for k in ("currency", "notes", "supply_country") if k in inv["data"]}
         template["lines"] = [{k: v for k, v in line.items() if k != "net"} for line in inv["lines"]]
         if _dependencies(L, company, client_id, inv["series"]):
-            raise i.InvoiceError("Regula are nevoie de o ciornă cu un client și o serie existente.")
+            raise i.InvoiceError("Verifică dacă firma mai are clientul și seria din ciornă.")
         rid = uuid4().hex
         db.execute(
             "INSERT INTO invoice_recurrences(id,company,client_id,series,template,day,due_days,start_period) VALUES(?,?,?,?,?,?,?,?)",

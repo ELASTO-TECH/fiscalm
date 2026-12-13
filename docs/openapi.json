@@ -5535,6 +5535,11 @@
                   "draft_id": {
                     "type": "string"
                   },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Copy this draft version only. The app always supplies it."
+                  },
                   "first_period": {
                     "type": "string",
                     "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
