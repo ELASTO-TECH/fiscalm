@@ -10,6 +10,12 @@ REFUSALS = {
     "ANAF returned no unambiguous complete taxpayer; verify the CUI and retry.": "ANAF nu a returnat date clare și complete. Verifică CUI-ul, apoi încearcă din nou.",
 }
 
+SPV_UNKNOWN = "Nu se știe dacă factura a ajuns la ANAF. Verifică factura înainte să o trimiți din nou."
+SPV_WAIT = "Nu s-a putut citi răspunsul ANAF. Verifică din nou starea facturii mai târziu."
+SPV_CHANGED = "Trimiterea s-a schimbat între timp. Verifică din nou factura la ANAF."
+SPV_CONFIRM = "Verifică starea facturii. Confirmă manual doar trimiterile cu rezultat necunoscut."
+SPV_SEARCH = "Verifică starea facturii. Căutarea la ANAF e disponibilă doar pentru trimiterile cu rezultat necunoscut."
+
 # Romanian refusals the engine raises itself: shown as they are.
 SHOWN = {
     "Țara clientului diferă de țara din adresă.",
@@ -70,10 +76,11 @@ SHOWN = {
     "Liniile alese trebuie să fie diferite și să existe pe factură.",
     "Unele dintre liniile alese au fost deja stornate.",
     "Trimiterea automată trebuie activată sau dezactivată.",
-    "Factura este salvată. Nu se știe dacă a ajuns în SPV. Verifică în SPV.",
+    SPV_UNKNOWN,
     "Factura se emite înainte de trimiterea în SPV.",
     "Verifică în SPV. Completează indexul valid sau confirmă că factura nu a fost trimisă.",
-    "Poți lămuri doar o trimitere cu rezultat necunoscut.",
+    SPV_CONFIRM,
+    SPV_CHANGED,
     "Cursul BNR nu este disponibil. Încearcă din nou mai târziu.",
     "Cursul BNR nu poate fi căutat pentru o dată viitoare.",
     "Nu există un curs BNR anterior acestei date. Alege altă monedă sau dată.",
@@ -84,11 +91,10 @@ SHOWN = {
     "Factura conține caractere care nu pot fi afișate în PDF.",
     "Trimiterea în SPV nu este disponibilă până la activarea instalării.",
     "ANAF nu a acceptat trimiterea. Răspunsul este în SPV.",
-    "Rezultatul trimiterii este necunoscut. Verifică în SPV înainte să trimiți din nou.",
     "Factura este salvată. Verifică trimiterea în SPV.",
     "ANAF a respins factura. Detaliile sunt în răspunsul semnat.",
     "ANAF a respins XML-ul înainte de prelucrare.",
-    "Starea sau răspunsul SPV nu a putut fi preluat, verificarea se va relua.",
+    SPV_WAIT,
     "Firma sau identificatorul mesajului ANAF nu este valid.",
     "Există deja un alt răspuns semnat pentru acest mesaj.",
     "Răspunsul ANAF nu conține o stare recunoscută.",
@@ -96,7 +102,7 @@ SHOWN = {
     "Răspunsul semnat nu este o arhivă ZIP.",
     "XML-ul semnat diferă de cel trimis.",
     "Factura semnată nu corespunde facturii trimise.",
-    "Poți recupera doar o trimitere cu rezultat necunoscut.",
+    SPV_SEARCH,
     "Nu este clar care este factura trimisă. Verifică în SPV.",
     "Răspunsul BNR nu conține cursuri de schimb.",
     "Cursul sau multiplicatorul din răspunsul BNR nu este pozitiv.",

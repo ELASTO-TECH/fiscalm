@@ -114,7 +114,10 @@ export function IssuedSpv({ r }: { r: Issued }) {
         manage ? <Actions><L to={{ tab: "setari", sec: "integrari" }} at="k-anaf" className="btn g">Conectează ANAF</L></Actions>
           : <p className={noteLeftStyle}>Cere unui administrator să conecteze ANAF pentru a trimite factura.</p>
       ) : null}
-      {allowed && r.can_resolve ? <Resolve id={id} test={test} anaf={s.system.anaf.status === "ok"} /> : null}
+      {allowed && r.can_resolve && r.spv?.attempt ? (
+        <Resolve key={r.spv.attempt} id={id} number={r.number} test={test}
+          attempt={r.spv.attempt} canSearch={!!r.spv.can_search} />
+      ) : null}
     </>
   );
 }
@@ -163,28 +166,41 @@ export function IssuedFiles({ r, links = true, children }: { r: Issued; links?: 
 
 /** An upload whose outcome isn't known: fiscalm looks for it in SPV's list of sent invoices (with ANAF connected), or the
  * user looks and records what is there, so it is never sent twice. */
-function Resolve({ id, test, anaf }: { id: string; test: boolean; anaf: boolean }) {
+function Resolve({ id, number, test, attempt, canSearch }: {
+  id: string; number: string; test: boolean; attempt: string; canSearch: boolean;
+}) {
   const where = test ? "la ANAF Test" : "în SPV";
   const { busy } = useApp();
   const send = useSend();
   const [index, setIndex] = useState("");
-  const ok = /^\d{1,20}$/.test(index.trim());
+  const value = index.trim();
+  // Never truncate a pasted index into a different, valid one. ANAF identifiers have up to 30 digits.
+  const ok = /^[0-9]{1,30}$/.test(value);
+  const invalid = !!value && !ok;
+  const save = () => {
+    if (busy || !ok) return;
+    void send("resolve-upload", { id, attempt, checked_in_spv: true, upload_id: value },
+      { text: `Ai verificat ${where} că indexul ${value} corespunde facturii ${number}?`, yes: "Salvează indexul" });
+  };
   return (
-    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
+    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <p className={`${noteLeftStyle} mb-3!`}>
-        Nu se știe dacă factura a ajuns {where}. Verific-o {where} înainte să o trimiți din nou.
+        Verifică factura {number} {where} înainte să o trimiți din nou.
       </p>
+      {canSearch ? <Actions><Button type="button" className="btn" disabled={busy}
+        onClick={() => send("recover-upload", { id, attempt })}>Caută {where}</Button></Actions> : null}
       <Label htmlFor="spv-index">Indexul de încărcare din {test ? "ANAF Test" : "SPV"}</Label>
-      <p className={noteLeftStyle} id="spv-index-note">Îl găsești în lista de mesaje e-Factura, la factura trimisă.</p>
-      <Input id="spv-index" disabled={busy} value={index} onChange={(e) => setIndex(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={20}
-        aria-describedby="spv-index-note" />
+      <Input id="spv-index" className="tabular-nums aria-invalid:border-danger" disabled={busy} value={index} onChange={(e) => setIndex(e.target.value)} inputMode="numeric"
+        autoComplete="off" aria-invalid={invalid} aria-describedby="spv-index-note" />
+      <p className={`${noteLeftStyle} mt-2!`} id="spv-index-note" role={invalid ? "alert" : undefined}>
+        {invalid ? "Indexul trebuie să aibă între 1 și 30 de cifre." : "Îl găsești în lista de mesaje e-Factura, la factura trimisă."}
+      </p>
       <Actions>
-        {anaf ? <Button type="button" className="btn" disabled={busy} onClick={() => send("recover-upload", { id })}>Caută {where}</Button> : null}
-        <Button type="button" className={anaf ? "btn g" : "btn"} disabled={busy || !ok}
-          onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: index.trim() })}>Salvează indexul</Button>
-        <Button type="button" className="btn g" disabled={busy}
-          onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: null },
-            { text: `Ai verificat că factura nu apare ${where}? O marchezi ca netrimisă și o poți trimite din nou.`, yes: "Marchează ca netrimisă" })}>Marchează ca netrimisă</Button>
+        <Button type="submit" className={canSearch ? "btn g" : "btn"} disabled={busy || !ok}>Salvează indexul</Button>
+        {!value ? <Button type="button" className="btn g" disabled={busy}
+          onClick={() => send("resolve-upload", { id, attempt, checked_in_spv: true, upload_id: null },
+            { text: `Ai verificat că factura ${number} nu apare ${where}? Factura poate fi trimisă din nou, inclusiv automat dacă se aplică regula.`,
+              yes: "Marchează ca netrimisă", danger: true })}>Marchează ca netrimisă</Button> : null}
       </Actions>
     </Form>
   );

@@ -415,6 +415,8 @@ def _completed(
     message = spec.message
     if op == "auto-upload" and not body["on"]:
         message = "Trimiterea automată în SPV a fost oprită."
+    if op == "resolve-upload" and body["upload_id"] is None:
+        message = "Factura a fost marcată ca netrimisă."
     if op == "client-save" and body.get("role") == "supplier":
         message = "Furnizorul a fost salvat."
     if op == "issue":
@@ -460,7 +462,7 @@ APP_BODIES = {
     "series-remove": object_schema({"code": {"type": "string"}}, ["code"]),
     "logo": object_schema({"data": {"type": "bytes"}}),
     "logo-remove": object_schema({}),
-    "recover-upload": object_schema({"id": {"type": "string"}}, ["id"]),
+    "recover-upload": object_schema({"id": {"type": "string"}, "attempt": {"type": "string"}}, ["id"]),
 }
 
 
@@ -503,12 +505,12 @@ ACTIONS = {
         'client-save': (lambda L, co, b, c: c.result.update(id=engine.save_client(L, co, party_in(b['client']), c.result['id'], b.get('role'))), 'Clientul a fost salvat.', "local"),
         'draft-save': (_draft_save, 'Ciorna a fost salvată.', "local"),
         'issued-edit': (_issued_edit, 'Factura a fost modificată.', "local"),
-        'upload': (lambda L, co, b, c: engine.upload(L, b['id'], company=co, authorize=c.authorize_upload), 'Starea trimiterii în SPV a fost actualizată.', "anaf_upload"),
+        'upload': (lambda L, co, b, c: engine.upload(L, b['id'], company=co, authorize=c.authorize_upload), 'Starea trimiterii a fost actualizată.', "anaf_upload"),
         'draft-delete': (lambda L, co, b, c: engine.delete_draft(L, b['id'], company=co, version=b.get('version')), 'Ciorna a fost ștearsă.', "local"),
         'issue': (lambda L, co, b, c: engine.issue(L, b['id'], c.today, company=co, version=b.get('version')), 'Factura a fost emisă.', "local"),
         'storno': (_storno, 'Factura de stornare a fost emisă.', "local"),
-        'resolve-upload': (lambda L, co, b, c: invoice_spv.resolve(L, b['id'], company=co, upload_id=b['upload_id'], checked_in_spv=b['checked_in_spv']), 'Trimiterea în SPV a fost lămurită.', "local"),
-        'recover-upload': (lambda L, co, b, c: invoice_spv.recover_unknown(L, b['id'], company=co, authorize=c.authorize_upload), 'Factura a fost găsită în SPV.', "anaf_upload"),
+        'resolve-upload': (lambda L, co, b, c: invoice_spv.resolve(L, b['id'], company=co, upload_id=b['upload_id'], checked_in_spv=b['checked_in_spv'], claim=b.get('attempt')), 'Indexul de încărcare a fost salvat.', "local"),
+        'recover-upload': (lambda L, co, b, c: invoice_spv.recover_unknown(L, b['id'], company=co, authorize=c.authorize_upload, claim=b.get('attempt')), 'Factura a fost găsită și indexul de încărcare a fost salvat.', "anaf_upload"),
         'auto-upload': (lambda L, co, b, c: invoice_spv.set_auto_upload(L, co, b['on']), 'Trimiterea automată în SPV a fost pornită.', "local"),
     }.items()
 }

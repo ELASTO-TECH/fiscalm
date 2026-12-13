@@ -214,7 +214,7 @@ export type Issued = SalesOrderFields & {
   /** Refused by SPV: not a receivable (owed is zero) until it is sent again and accepted. */
   rejected?: boolean;
   /** Where an invoice issued in fiscalm stands in SPV (one read from SPV is always accepted). */
-  spv?: { environment?: "prod" | "test"; state: SpvState; errors: string[]; at: string | null;
+  spv?: { attempt?: string; can_search?: boolean; environment?: "prod" | "test"; state: SpvState; errors: string[]; at: string | null;
     /** Not yet sent: the day the scheduled run sends it on its own; null when only a person can send it. */
     upload_on?: string | null };
   can_storno?: boolean;

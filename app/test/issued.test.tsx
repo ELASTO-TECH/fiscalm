@@ -288,7 +288,7 @@ describe("Issued in fiscalm", () => {
   });
 
   it("an upload in flight too long reads as unknown, in the list and the sheet, with the form to settle it", async () => {
-    const s = withLocal({ spv: { state: "uploading", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "uploading", errors: [], at: null, attempt: "first" }, can_resolve: true });
     server({ state: () => json(s) });
     at("?co=NORD&tab=vanzari");
     render(<App />);
@@ -393,32 +393,44 @@ describe("Issued in fiscalm", () => {
   });
 
   it("an unknown outcome is settled by what SPV shows, never by sending blindly", async () => {
-    const s = withLocal({ spv: { state: "unknown", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "unknown", errors: [], at: null, attempt: "first" }, can_resolve: true });
+    s.system.anaf.status = "ok"; // no known time for this attempt, so no search window
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Am notat indexul.", state: s }) });
     const d = await sheetFor(s);
     expect(d.getByText("Rezultat necunoscut")).toBeInTheDocument();
-    expect(d.queryByRole("button", { name: /Trimite/ })).toBeNull();
+    expect(d.queryByRole("button", { name: /Trimite|Caută în SPV/ })).toBeNull();
     const save = d.getByRole("button", { name: "Salvează indexul" });
-    await userEvent.type(d.getByLabelText("Indexul de încărcare din SPV"), "12ab");
-    expect(save).toBeDisabled(); // digits only
-    await userEvent.clear(d.getByLabelText("Indexul de încărcare din SPV"));
-    await userEvent.type(d.getByLabelText("Indexul de încărcare din SPV"), " 4200001 ");
+    const field = d.getByLabelText("Indexul de încărcare din SPV");
+    const id = "123456789012345678901234567890";
+    for (const bad of ["12ab", id + "1"]) {
+      await userEvent.clear(field);
+      await userEvent.type(field, bad + "{Enter}");
+      expect(field).toHaveValue(bad);
+      expect(save).toBeDisabled();
+      expect(field).toHaveAccessibleDescription(/30 de cifre/);
+      expect(d.queryByRole("button", { name: "Marchează ca netrimisă" })).toBeNull();
+    }
+    await userEvent.clear(field);
+    await userEvent.type(field, " " + id + " {Enter}");
+    expect(await answer(false)).toContain(id);
+    expect(api.posts()).toEqual([]);
     await userEvent.click(save);
+    expect(await answer()).toContain("NRD 0044");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/resolve-upload", method: "POST",
-      body: { co: "NORD", id: "inv-1", checked_in_spv: true, upload_id: "4200001" } });
+      body: { co: "NORD", id: "inv-1", attempt: "first", checked_in_spv: true, upload_id: id } });
   });
 
   it("with ANAF connected, an unknown outcome is looked up in SPV by fiscalm", async () => {
-    const s = withLocal({ spv: { state: "unknown", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "unknown", errors: [], at: null, attempt: "first", can_search: true }, can_resolve: true });
     s.system.anaf.status = "ok";
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Factura a fost găsită în SPV.", state: s }) });
     await userEvent.click((await sheetFor(s)).getByRole("button", { name: "Caută în SPV" }));
-    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/invoicing/recover-upload", method: "POST", body: { co: "NORD", id: "inv-1" } }]));
+    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/invoicing/recover-upload", method: "POST", body: { co: "NORD", id: "inv-1", attempt: "first" } }]));
   });
 
   it("'marked as not sent' asks first and sends upload_id null", async () => {
-    const s = withLocal({ spv: { state: "unknown", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "unknown", errors: [], at: null, attempt: "first" }, can_resolve: true });
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Gata.", state: s }) });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Marchează ca netrimisă" }));
@@ -427,7 +439,7 @@ describe("Issued in fiscalm", () => {
     await userEvent.click(d.getByRole("button", { name: "Marchează ca netrimisă" }));
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", checked_in_spv: true, upload_id: null });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", attempt: "first", checked_in_spv: true, upload_id: null });
   });
 
   it("a storno takes a reason, asks first, and opens the new invoice, linked both ways", async () => {

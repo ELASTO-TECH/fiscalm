@@ -27,7 +27,7 @@ from xml.etree import ElementTree as ET
 from fiscalm import ledger
 from fiscalm.efactura import client as anaf
 from fiscalm.efactura.inbox import UblError, invoice_from_zip, safe_xml, valid_id
-from fiscalm.invoicing import ubl
+from fiscalm.invoicing import copy as invoice_copy, ubl
 from fiscalm.invoicing.engine import LOCAL, _company, _day, invoice, invoice_number, normalize_vat_id
 from fiscalm.invoicing.errors import InvoiceError
 from fiscalm.ledger import Ledger
@@ -325,15 +325,9 @@ def upload(
             with L.tx() as db:
                 db.execute(
                     "UPDATE invoice_submissions SET status='unknown',errors=? WHERE invoice_id=? AND environment=? AND status='uploading'",
-                    (
-                        json.dumps(
-                            ["Rezultatul trimiterii este necunoscut. Verifică în SPV înainte să trimiți din nou."]
-                        ),
-                        invoice_id,
-                        environment,
-                    ),
+                    (json.dumps([invoice_copy.SPV_UNKNOWN]), invoice_id, environment),
                 )
-            raise InvoiceError("Factura este salvată. Nu se știe dacă a ajuns în SPV. Verifică în SPV.") from None
+            raise InvoiceError(invoice_copy.SPV_UNKNOWN) from None
     if submission(L, invoice_id, environment=environment)["status"] in {"uploaded", "accepted"}:
         with L.tx() as db:
             db.execute("DELETE FROM meta WHERE key=?", ("invoice_upload_error:" + invoice_id,))
@@ -577,7 +571,7 @@ def poll(L: Ledger, transport: Transport = anaf.invoice_request) -> list[dict]:
                 {
                     "invoice_id": iid,
                     "status": "error",
-                    "errors": ["Starea sau răspunsul SPV nu a putut fi preluat, verificarea se va relua."],
+                    "errors": [invoice_copy.SPV_WAIT],
                 }
             )
     return out
@@ -586,6 +580,12 @@ def poll(L: Ledger, transport: Transport = anaf.invoice_request) -> list[dict]:
 def can_resolve(current: dict | None, *, running: bool) -> bool:
     """Resolve an unknown outcome, or a claim whose upload can no longer write one (see `_uploading`)."""
     return bool(current and (current["status"] == "unknown" or current["status"] == "uploading" and not running))
+
+
+def attempt_id(current: dict) -> str:
+    """Identify the exact upload, including a retry of the same XML in the same environment."""
+    fields = (current["invoice_id"], current["environment"], current["xml_sha"], current["claimed_at"])
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
 def resolve(
@@ -597,10 +597,9 @@ def resolve(
     checked_in_spv: bool,
     environment: str | None = None,
     authorize: Callable[[], None] | None = None,
-    claim: tuple | None = None,
+    claim: str | None = None,
 ) -> dict | None:
-    """Explicit operator resolution after checking SPV, guarded against stale poll/upload writes. A lookup made outside
-    the lock passes the (xml_sha, claimed_at) it matched: another attempt since then settles nothing."""
+    """Recheck the attempt seen by the operator or the search under the same lock as the write."""
     environment = environment or anaf.env()
     invoice(L, invoice_id, company=company)
     if checked_in_spv is not True or (upload_id is not None and not valid_id(upload_id)):
@@ -613,12 +612,12 @@ def resolve(
         if authorize is not None:
             authorize()
         current = submission(L, invoice_id, environment=environment)
-        if claim and current and (current["xml_sha"], current["claimed_at"]) != claim:
-            raise InvoiceError("Nu este clar care este factura trimisă. Verifică în SPV.")
+        if claim is not None and current and attempt_id(current) != claim:
+            raise InvoiceError(invoice_copy.SPV_CHANGED)
         if not can_resolve(current, running=upload_running()):
             if current and current["status"] == "uploading":
                 raise InvoiceError("Trimiterea este încă în curs. Verifică în SPV după ce se termină.")
-            raise InvoiceError("Poți lămuri doar o trimitere cu rezultat necunoscut.")
+            raise InvoiceError(invoice_copy.SPV_CONFIRM)
         if upload_id is None:
             changed = db.execute(
                 "DELETE FROM invoice_submissions WHERE invoice_id=? AND environment=? AND status IN ('unknown','uploading')",
@@ -630,19 +629,25 @@ def resolve(
                 (upload_id, invoice_id, environment),
             ).rowcount
         if not changed:
-            raise InvoiceError("Poți lămuri doar o trimitere cu rezultat necunoscut.")
+            raise InvoiceError(invoice_copy.SPV_CONFIRM)
         db.execute("DELETE FROM meta WHERE key=?", ("invoice_upload_error:" + invoice_id,))
     return submission(L, invoice_id, environment=environment)
 
 
 def recover_unknown(
-    L: Ledger, invoice_id: str, *, company: str, authorize: Callable[[], None] | None = None, list_sent=None
+    L: Ledger,
+    invoice_id: str,
+    *,
+    company: str,
+    authorize: Callable[[], None] | None = None,
+    list_sent=None,
+    claim: str | None = None,
 ) -> dict | None:
     """recover_sent over the week from the unknown attempt, so the person never copies an index from SPV."""
     invoice(L, invoice_id, company=company)
     current = submission(L, invoice_id)
     if not current or not current.get("claimed_at"):
-        raise InvoiceError("Poți recupera doar o trimitere cu rezultat necunoscut.")
+        raise InvoiceError(invoice_copy.SPV_SEARCH)
     start = datetime.fromtimestamp(current["claimed_at"]) - timedelta(hours=1)
     end = min(start + timedelta(days=7), datetime.now())
     return recover_sent(
@@ -653,7 +658,7 @@ def recover_unknown(
         end=end,
         list_sent=list_sent or anaf.list_sent,
         authorize=authorize,
-        claim=(current["xml_sha"], current["claimed_at"]),
+        claim=attempt_id(current) if claim is None else claim,
     )
 
 
@@ -661,17 +666,17 @@ def recover_sent(
     L: Ledger, invoice_id: str, *, company: str, start, end, list_sent=anaf.list_sent, authorize=None, claim=None
 ) -> dict | None:
     """Match downloaded sent invoices, never free-form ANAF details or just an amount. ANAF is asked outside any ledger
-    transaction; the resolution then re-checks, under the lock, that it is still the attempt that was matched. `claim`:
-    the (xml_sha, claimed_at) the caller chose the window for; another attempt since then is refused."""
+    transaction. Only the attempt that was matched can be resolved under the write lock."""
     anaf.require_configured(L)
     environment = anaf.env()
     _live(environment)
     inv = invoice(L, invoice_id, company=company)
     current = submission(L, invoice_id, environment=environment)
     if not current or current["status"] not in {"unknown", "uploading"}:
-        raise InvoiceError("Poți recupera doar o trimitere cu rezultat necunoscut.")
-    if claim and (current["xml_sha"], current["claimed_at"]) != claim:
-        raise InvoiceError("Nu este clar care este factura trimisă. Verifică în SPV.")
+        raise InvoiceError(invoice_copy.SPV_SEARCH)
+    matched = attempt_id(current)
+    if claim is not None and matched != claim:
+        raise InvoiceError(invoice_copy.SPV_CHANGED)
     token = anaf.access_token(L=L, company=company)
     matches = []
     for message in list_sent(
@@ -699,7 +704,6 @@ def recover_sent(
             matches.append(uid)
     if len(set(matches)) != 1:
         raise InvoiceError("Nu este clar care este factura trimisă. Verifică în SPV.")
-    claim = (current["xml_sha"], current["claimed_at"])  # the same snapshot guards the write
     return resolve(
         L,
         invoice_id,
@@ -708,5 +712,5 @@ def recover_sent(
         checked_in_spv=True,
         environment=environment,
         authorize=authorize,
-        claim=claim,
+        claim=matched,
     )

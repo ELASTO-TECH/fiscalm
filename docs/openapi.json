@@ -7695,6 +7695,10 @@
                   "id": {
                     "type": "string"
                   },
+                  "attempt": {
+                    "type": "string",
+                    "description": "Pass spv.attempt to refuse a newer retry. If omitted, resolve the current attempt."
+                  },
                   "checked_in_spv": {
                     "type": "boolean"
                   },
@@ -7702,7 +7706,9 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[0-9]{1,30}$",
+                    "description": "Exact ANAF upload index, or null after confirming the invoice is absent."
                   },
                   "co": {
                     "type": "string"
@@ -11300,6 +11306,14 @@
                 ],
                 "description": "Effective ANAF environment; TEST has no fiscal value."
               },
+              "attempt": {
+                "type": "string",
+                "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+              },
+              "can_search": {
+                "type": "boolean",
+                "description": "This attempt has a search window and ANAF is available for this firm and mode."
+              },
               "upload_on": {
                 "type": [
                   "string",
@@ -13777,6 +13791,14 @@
                         "test"
                       ],
                       "description": "Effective ANAF environment; TEST has no fiscal value."
+                    },
+                    "attempt": {
+                      "type": "string",
+                      "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                    },
+                    "can_search": {
+                      "type": "boolean",
+                      "description": "This attempt has a search window and ANAF is available for this firm and mode."
                     },
                     "upload_on": {
                       "type": [
@@ -17354,6 +17376,14 @@
                           ],
                           "description": "Effective ANAF environment; TEST has no fiscal value."
                         },
+                        "attempt": {
+                          "type": "string",
+                          "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                        },
+                        "can_search": {
+                          "type": "boolean",
+                          "description": "This attempt has a search window and ANAF is available for this firm and mode."
+                        },
                         "upload_on": {
                           "type": [
                             "string",
@@ -19013,6 +19043,14 @@
                                     "test"
                                   ],
                                   "description": "Effective ANAF environment; TEST has no fiscal value."
+                                },
+                                "attempt": {
+                                  "type": "string",
+                                  "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                                },
+                                "can_search": {
+                                  "type": "boolean",
+                                  "description": "This attempt has a search window and ANAF is available for this firm and mode."
                                 },
                                 "upload_on": {
                                   "type": [
@@ -22083,6 +22121,14 @@
                                 "test"
                               ],
                               "description": "Effective ANAF environment; TEST has no fiscal value."
+                            },
+                            "attempt": {
+                              "type": "string",
+                              "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                            },
+                            "can_search": {
+                              "type": "boolean",
+                              "description": "This attempt has a search window and ANAF is available for this firm and mode."
                             },
                             "upload_on": {
                               "type": [

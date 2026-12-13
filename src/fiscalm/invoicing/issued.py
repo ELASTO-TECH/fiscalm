@@ -1030,6 +1030,8 @@ def merge_local_rows(
             storno_of=original,
             reversed_by=reversed_by,
         )
+        if extra["can_resolve"]:
+            extra["spv"].update(attempt=invoice_spv.attempt_id(sub), can_search=bool(sendable and sub["claimed_at"]))
         local[sid] = extra
         if sid in beside:
             out.append(
