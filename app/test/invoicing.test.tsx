@@ -1040,10 +1040,15 @@ describe("Factură nouă", () => {
 
   it("ANAF's answer about a CUI since changed fills in nothing", async () => {
     const late = deferred<Response>();
-    const { f } = await openInvoice("1", { onPost: (c: Call) => (c.url.endsWith("/client-lookup") ? late.promise : answer(invoicingData(), "", null)) });
+    const { api, f } = await openInvoice("1", { onPost: (c: Call) => (c.url.endsWith("/client-lookup") ? late.promise : answer(invoicingData(), "", null)) });
     await userEvent.click(f.getByRole("button", { name: "Adaugă un client" }));
     await userEvent.type(f.getByLabelText("CUI"), "7777");
-    await lookUp(f.getByLabelText("CUI"));
+    const lookup = f.getByRole("button", { name: "Caută la ANAF" });
+    await userEvent.tab();
+    expect(lookup).toHaveFocus();
+    expect(lookup).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(lookup);
+    expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "7777" }]);
     await userEvent.type(f.getByLabelText("CUI"), "8");
     await act(async () => late.resolve(answer(invoicingData(), "", null, { client: { name: "Firma 7777 SRL", cui: "7777", address: {} } })));
     expect(f.getByLabelText("CUI")).toHaveValue("77778");
@@ -1056,7 +1061,12 @@ describe("Factură nouă", () => {
     await userEvent.click(f.getByRole("button", { name: "Adaugă un client" }));
     await userEvent.type(f.getByLabelText("CUI"), "6666");
     await lookUp(f.getByLabelText("CUI"));
-    expect(await f.findByText("Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.")).toBeInTheDocument();
+    const warning = /Firma figurează ca inactivă/;
+    expect(await f.findByText(warning)).toBeInTheDocument();
+    await userEvent.clear(f.getByLabelText("CUI"));
+    expect(f.queryByText(warning)).toBeNull();
+    await userEvent.type(f.getByLabelText("CUI"), "6666");
+    expect(f.getByText(warning)).toBeInTheDocument();
     await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
     expect(api.posts()).toHaveLength(1); // only the lookup
   });

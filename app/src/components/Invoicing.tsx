@@ -1244,13 +1244,13 @@ function useClientEntry(initial: NewClient, co: string) {
   const pending = useRef<Promise<void> | null>(null);
   const last = useRef(lookupCui(initial.cui));
   useLayoutEffect(() => () => { pending.current = null; }, []);
+  const matches = (x: NewClient) => !!profile && !x.private && x.country === "RO"
+    && lookupCui(x.cui).replace(/^RO/, "") === lookupCui(profile.found.cui).replace(/^RO/, "");
   const changeIdentity = (next: NewClient) => {
     pending.current = null;
     setFeedback("");
     setLooking(false);
     setLooked(null);
-    // Retyping the same CUI restores the visible details only. Hidden flags need a fresh lookup.
-    const matches = (x: NewClient) => !x.private && x.country === "RO" && lookupCui(x.cui) === last.current;
     if (profile && matches(c) !== matches(next)) {
       const { found, before } = profile;
       next = matches(next) ? profileFields(next, before, found) : profileFields(next, found, before);
@@ -1291,7 +1291,9 @@ function useClientEntry(initial: NewClient, co: string) {
       return true;
     });
   };
-  return { c, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback };
+  // Keep the registry warning for a retyped CUI without sending hidden fields after an identity edit.
+  const status = profile && matches(c) ? profile.found : c;
+  return { c, status, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback };
 }
 
 /** A client's details: a new one, by CUI from ANAF's public data or by hand (a private person has no CUI), or with `id` a
@@ -1306,7 +1308,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   const s = useCompany();
   const { busy } = useApp();
   const send = useInvoicingRun(s.co, set);
-  const { c, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback } = useClientEntry(initial, s.co);
+  const { c, status, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback } = useClientEntry(initial, s.co);
   const countries = useMemo(() => countryNames(inv.countries), [inv.countries]);
   const opened = useRef(c);
   useEffect(() => {
@@ -1325,7 +1327,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   const save = async (): Promise<string | null> => {
     const waiting = waitForLookup();
     if (waiting) return await waiting ? latest.current() : null;
-    if (!complete() || c.inactive) return null;
+    if (!complete() || status.inactive) return null;
     // A private person has no CUI or VAT id, and nothing ANAF said about a firm goes with them.
     // What the form hides doesn't go: a private person has no codes, a Romanian client no local foreign tax code.
     // The Romanian VAT registration only exists for a foreign firm; a hidden "not registered" must never skip SPV.
@@ -1367,14 +1369,14 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
             }}>
             <Field id="client-cui" label="CUI" req={need.has("cui")} lacking={lacking} value={c.cui}
               onChange={(v) => changeIdentity({ ...c, cui: v })} onBlur={() => { if (!busy) lookup(); }} />
-            {c.country === "RO" && <Button type="button" variant="secondary" disabled={busy || looking || !lookupCui(c.cui)}
-              aria-busy={looking} onClick={() => lookup(true)}>{looking ? "Se caută…" : "Caută la ANAF"}</Button>}
+            {c.country === "RO" && <Button type="button" variant="secondary" disabled={busy || !lookupCui(c.cui)}
+              aria-disabled={looking || undefined} aria-busy={looking} onClick={() => lookup(true)}>{looking ? "Se caută…" : "Caută la ANAF"}</Button>}
           </div>
           {feedback && <p className={noteLeftStyle} role="status">{feedback}</p>}
         </>
       ) : null}
       {!c.private ? (
-        <Field id="client-vat" label={c.country === "RO" ? "Cod de TVA (RO…)" : "Cod de TVA (de exemplu DE123456789)"} opt={c.country === "RO" && !c.vat_payer}
+        <Field id="client-vat" label={c.country === "RO" ? "Cod de TVA (RO…)" : "Cod de TVA (de exemplu DE123456789)"} opt={c.country === "RO" && !status.vat_payer}
           req={need.has("vat_id")} lacking={lacking} value={c.vat_id} onChange={(v) => setC({ ...c, vat_id: v.toUpperCase().replace(/\s+/g, "") })} />
       ) : null}
       {!c.private && c.country !== "RO" ? (
@@ -1406,11 +1408,11 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
       </Select>
       <Err lacking={lacking} id="client-country" />
       <Field id="client-email" label="E-mail" opt req={need.has("email")} value={c.email} onChange={(v) => setC({ ...c, email: v })} />
-      {c.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
+      {status.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
       <Actions>
         {/* Enabled with fields missing: a press says which, by each of them, and goes to the first. The engine checks again. */}
-        {bind ? null : <Button type="button" className="btn" disabled={busy || !!c.inactive} onClick={save}
-          aria-describedby={[c.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
+        {bind ? null : <Button type="button" className="btn" disabled={busy || !!status.inactive} onClick={save}
+          aria-describedby={[status.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
           Salvează clientul</Button>}
         {onCancel ? <Button type="button" className="btn g" onClick={onCancel}>Renunță</Button> : null}
       </Actions>
