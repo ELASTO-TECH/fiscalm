@@ -55,7 +55,7 @@ function InvoiceCompany({ inv, set }: BillingProps) {
     {member && editing && createPortal(
       <Sheet label={action} onClose={close} busy={busy}>
         <CloseX onClose={close} />
-        <SellerForm key={inv.accounts.length} inv={inv} set={set} editing unsaved={unsaved} onDone={() => setEditing(false)} />
+        <SellerForm key={inv.accounts.length} inv={inv} set={set} editing unsavedRef={unsaved} onDone={() => setEditing(false)} />
         {dialog}
       </Sheet>, document.body)}
   </section>;

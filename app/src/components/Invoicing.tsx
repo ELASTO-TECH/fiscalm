@@ -256,7 +256,7 @@ export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => vo
       <SheetHead title={label} sub={<span className="font-normal text-muted">{s.companies.find((c) => c.key === s.co)?.name ?? s.co}</span>} />
       {failed && !data ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
       {(!data && !failed) || source.loading ? <SheetSkeleton shape={SHEET_SHAPES.form} /> : source.error ? <PageNav page={source} /> : null}
-      {data && (!ready || editSeller) ? <SellerForm key={data.accounts.length} inv={data} set={set} editing={editSeller} unsaved={sellerUnsaved} onDone={() => setEditSeller(false)} /> : null}
+      {data && (!ready || editSeller) ? <SellerForm key={data.accounts.length} inv={data} set={set} editing={editSeller} unsavedRef={sellerUnsaved} onDone={() => setEditSeller(false)} /> : null}
       {data && ready && !editSeller ? <SeriesBehind inv={data} set={set} /> : null}
       {/* Switching to company details must leave the unsaved invoice and any client being added intact. */}
       {data && ready && !source.loading && !source.error ? (
@@ -364,8 +364,8 @@ const differing = (a: FormValues, b: FormValues) =>
   FIELDS.filter(([, v]) => JSON.stringify(v(a)) !== JSON.stringify(v(b))).map(([label]) => label);
 
 /** What invoicing needs once per company: its details on the invoice (address, IBAN, VAT status). */
-export function SellerForm({ inv, set, editing = false, unsaved, onDone }: {
-  inv: Invoicing; set: (d: Invoicing) => void; editing?: boolean; unsaved: { current: boolean }; onDone: () => void;
+export function SellerForm({ inv, set, editing = false, unsavedRef, onDone }: {
+  inv: Invoicing; set: (d: Invoicing) => void; editing?: boolean; unsavedRef: { current: boolean }; onDone: () => void;
 }) {
   const s = useCompany();
   const send = useInvoicingRun(s.co, set);
@@ -378,9 +378,9 @@ export function SellerForm({ inv, set, editing = false, unsaved, onDone }: {
   const original = useRef(seller);
   const saveButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    unsaved.current = JSON.stringify(seller) !== JSON.stringify(original.current);
-    return () => { unsaved.current = false; };
-  }, [seller, unsaved]);
+    unsavedRef.current = JSON.stringify(seller) !== JSON.stringify(original.current);
+    return () => { unsavedRef.current = false; };
+  }, [seller, unsavedRef]);
   useEffect(() => {
     if (editing) (document.getElementById("seller-legal_name") ?? document.getElementById(`co-${s.co}-iban`))?.focus();
   }, [editing, s.co]);
@@ -408,13 +408,13 @@ export function SellerForm({ inv, set, editing = false, unsaved, onDone }: {
     if (busy || !complete()) return;
     const r = await send("seller-save", { seller: sellerOut(seller) }, undefined, () => false);
     if (r?.ok) {
-      unsaved.current = false;
+      unsavedRef.current = false;
       onDone();
     } else requestAnimationFrame(() => saveButton.current?.focus());
   };
   if (!inv.accounts.length && canAddAccount) return <BankAccountForm
     c={{ key: s.co, name: s.companies.find((c) => c.key === s.co)?.name ?? s.co }}
-    busy={busy} send={sendCompany} unsaved={unsaved} title="Contul pe factură" />;
+    busy={busy} send={sendCompany} unsavedRef={unsavedRef} title="Contul pe factură" />;
   return (
     <>
       {editing && inv.seller ? <LogoField inv={inv} set={set} /> : null}
