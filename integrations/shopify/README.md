@@ -68,9 +68,9 @@ fails. `read_all_orders` governs historical access. Large backfills span ticks.
 Auto issue applies only on first intake of orders placed today, in Live and
 opted in. Enabling it never issues existing drafts or older backfilled orders. The Docker
 `scheduler` service runs a tick every `FISCALM_TICK_INTERVAL` seconds (six hours by
-default) and when someone presses "Verifică acum" in the app; orders processed after
+default) and when someone presses "Sincronizează acum" in the app; orders processed after
 midnight remain drafts for manual issue. For quicker intake, lower the interval or
-press "Verifică acum".
+press "Sincronizează acum".
 
 Invoices use **shopMoney in the shop currency**, never presentmentMoney. Shopify
 records the merchant's sale in that currency; the shopper's converted display price

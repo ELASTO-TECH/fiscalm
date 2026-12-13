@@ -45,7 +45,9 @@ covers firms, integrations and users. **Cont și acces** and **Sistem** follow. 
 
 The Setări overview lists these pages first; a connection that needs a person (ANAF, mail reading) shows on the
 Integrări row. It ends with **Sistem**: the version and, for administrators only, the release check ("Verifică versiunile noi"),
-the last check with "Verifică acum", backups and the check log, collapsed. Signing out is in Cont.
+the last sync, backups and the sync log, collapsed. "Sincronizează acum" asks for confirmation because
+the scheduler runs active automations for all firms, including recurring invoices. The request acknowledges
+queuing only. The backup download also covers all firms. Signing out is in Cont.
 Create the first series in Setări › Facturare or when saving an invoice for the first time. Both forms suggest the same series and next number. Add more series from settings or the invoice form’s Adaugă o serie… option.
 
 ## 2. Relations
@@ -140,7 +142,7 @@ Firma
   Automatizări
 ──────────────
 Setări                         a dot when a new release exists; under it, once a check has run,
-  Verificat 27 oct, 09:10      the last check
+  Sincronizat 27 oct, 09:10    the last sync
 ```
 
 The column is navigation only: no amounts. Amounts live on Acasă and on each section.

@@ -829,7 +829,7 @@ describe("navigation", () => {
     await userEvent.click(screen.getByRole("link", { name: "Setări" }));
     expect(window.location.search).toBe("?co=NORD&tab=setari");
     expect(await screen.findByRole("heading", { name: "Sistem" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Verifică acum" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sincronizează acum" })).toBeEnabled();
   });
 });
 

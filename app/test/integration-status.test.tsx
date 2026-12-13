@@ -52,7 +52,7 @@ async function sarcini(s: State) {
 async function setari(s: State) {
   at(`?co=${s.co}&tab=setari`);
   renderApp({ state: () => json(s) });
-  await screen.findByText("Ultima verificare");
+  await screen.findByRole("heading", { name: "Sistem" });
 }
 
 const integrari = () => screen.getByRole("link", { name: /^Integrări/ });

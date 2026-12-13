@@ -1,6 +1,6 @@
 "use client";
 // Setări's configuration pages: Integrări (any number of outside connections, keys write-only); Acces is in Access.tsx.
-import { Button, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, rowIconStyle, rowStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
+import { Button, CopyButton, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, rowIconStyle, rowStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Section } from "@/lib/nav";
 import { useLoaded } from "./Paging";
@@ -113,6 +113,8 @@ function Setting({ sec, icon, title, sub, tone }: {
   return <Row icon={icon} title={title} sub={sub} badge={tone} subcls={tone} to={{ tab: "setari", sec }} chevron />;
 }
 
+const settingsGroup = "card divide-x-0 divide-y divide-solid divide-line/60";
+
 export function ConfigCard() {
   const { data, failed } = useIntegrations();
   const firms = useCan("manage_firms"), integrations = useCan("manage_integrations"), users = useCan("manage_users");
@@ -120,11 +122,10 @@ export function ConfigCard() {
   const links = useCan("manage_tokens");
   const [intSub, intTone] = integrationsLine(s, data ? data.items.length : null);
   const accountant = s.accountant;
-  const group = "card divide-x-0 divide-y divide-solid divide-line/60";
   return (
     <div className="min-w-0">
       <div className={sectionHeadingStyle}><h2 className="wrap-anywhere">{coName(s)}</h2></div>
-      <Panel padded={false} className={group}>
+      <Panel padded={false} className={settingsGroup}>
         {firms && s.can_manage_companies && <>
           <Row icon="bank" title="Bănci și conturi" sub="IBAN, extrase și conexiuni bancare" to={{ tab: "setari", sec: "firme" }} at={`conn-${s.co}`} chevron />
           <Row icon="tray-arrow-down" title="Importă facturi" sub="Facturi emise și primite în alt program" to={{ tab: "setari", sec: "firme" }} at={`hist-${s.co}`} chevron />
@@ -135,7 +136,7 @@ export function ConfigCard() {
       </Panel>
       {(firms || integrations || users) && <>
         <div className={sectionHeadingStyle}><h2>Administrare</h2></div>
-        <Panel padded={false} className={group}>
+        <Panel padded={false} className={settingsGroup}>
           {firms && <Setting sec="firme" icon="buildings" title="Firme" sub={cap(nOf(s.companies.length, "o firmă", "firme"))} />}
           {integrations && <Setting sec="integrari" icon="plugs" title="Integrări" tone={intTone}
             sub={intSub || (data || failed ? "" : <Skeleton className="my-1 h-3 w-24" />)} />}
@@ -143,7 +144,7 @@ export function ConfigCard() {
         </Panel>
       </>}
       <div className={sectionHeadingStyle}><h2>Cont și acces</h2></div>
-      <Panel padded={false} className={group}>
+      <Panel padded={false} className={settingsGroup}>
         <Setting sec="cont" icon="fingerprint" title="Cont" sub="Autentificare și sesiuni" />
         <Setting sec="acces" icon="link-simple" title="Linkuri și chei API" sub={links ? "Bondrop și alte aplicații" : "Acces pentru alte aplicații"} />
       </Panel>
@@ -151,12 +152,32 @@ export function ConfigCard() {
   );
 }
 
+const systemDetail = "pr-4 pb-4 pl-13.5 sm:pl-15";
+
+function SyncNow() {
+  const { view } = useApp();
+  const s = useCompany();
+  const last = s.system.last_run;
+  const scope = view.companies.length > 1 ? " pentru toate firmele" : "";
+  const effect = view.live
+    ? "Automatizările active pot emite facturi și le pot trimite în SPV."
+    : "În Sandbox, automatizările pot emite facturi lunare, dar nu le trimit la ANAF.";
+  return <div>
+    <Row icon="clock" title={last ? "Ultima sincronizare" : "Nicio sincronizare până acum"} sub={last && dmt(last, s.today)} />
+    <div className={`${systemDetail} flex flex-col items-start gap-3`}>
+      <p id="sync-scope" className="text-sm text-muted">Sincronizarea include automatizările active{scope}.</p>
+      <Act action="check" body={{}} label="Sincronizează acum" cls="btn g" describedBy="sync-scope"
+        confirm={{ text: `Pornești sincronizarea${scope}? ${effect}`, yes: "Sincronizează" }} />
+    </div>
+  </div>;
+}
+
 /** Setări's last group: the version; for administrators also the release check, the last check, backups and the log. */
 export function SystemCard() {
   const s = useCompany();
   const { run, busy, view } = useApp();
   const firms = useCan("manage_firms");
-  const update = s.system.updates;
+  const { updates: update, telemetry } = s.system;
   return (
     <section className="min-w-0" aria-labelledby="sistem">
       <div className={sectionHeadingStyle}><h2 id="sistem">Sistem</h2></div>
@@ -165,28 +186,33 @@ export function SystemCard() {
         <p>fiscalm {update.release.tag_name}. Actualizarea se pornește manual, pe server.</p>
         <a href={update.release.html_url} target="_blank" rel="noopener noreferrer">Noutățile versiunii</a>
         <p className="[overflow-wrap:anywhere]"><code>{update.command}</code></p>
+        <CopyButton value={update.command} label="Copiază comanda" />
       </div>}
-      <Panel padded={false}>
+      <Panel padded={false} className={settingsGroup}>
         {firms && <Setting sec="mod" icon="sliders" title="Mod" sub={view.live ? "Live" : "Sandbox"} />}
-        <Row icon="gear-six" title="Versiune" sub={`fiscalm ${s.system.version}`} />
-        {update && firms && <div className="-mt-1 pr-5 pb-3 pl-16">
-          <Label><Input type="checkbox" role="switch" checked={update.enabled} disabled={busy}
-            onChange={(e) => void run(s.co, () => post("update-checks", { co: s.co, on: e.target.checked ? "1" : "0" }), undefined, () => false)} />
-            Verifică versiunile noi</Label>
-        </div>}
-        {firms && s.system.telemetry && <div className="pr-5 pb-3 pl-16">
-          <Label><Input type="checkbox" role="switch" checked={s.system.telemetry.enabled} disabled={busy || s.system.telemetry.forced_off}
-            onChange={(e) => void run(s.co, () => post("telemetry-settings", { co: s.co, on: e.target.checked ? "1" : "0" }), undefined, () => false)} />
-            Statistici anonime</Label>
-          <p className="mt-1 text-xs text-muted">În Live, trimite zilnic un ID aleatoriu, numărul de firme, versiunea și versiunea schemei bazei de date. Nu trimite alte date.</p>
-          {s.system.telemetry.forced_off && <p className="mt-1 text-xs text-muted">Oprite pe server prin FISCALM_TELEMETRY=0.</p>}
-        </div>}
-        {firms && <Row icon="clock" title="Ultima verificare" sub={s.system.last_run ? dmt(s.system.last_run, s.today) : "Nicio verificare încă"} />}
-        {firms && <div className="-mt-1 pr-5 pb-4 pl-16"><Act action="check" body={{}} label="Verifică acum" cls="btn g" /></div>}
+        <div>
+          <Row icon="gear-six" title="Versiune" sub={`fiscalm ${s.system.version}`} />
+          {firms && update && <div className={systemDetail}>
+            <Label><Input type="checkbox" role="switch" checked={update.enabled} disabled={busy} aria-describedby="update-scope"
+              onChange={(e) => void run(s.co, () => post("update-checks", { co: s.co, on: e.target.checked ? "1" : "0" }), undefined, () => false)} />
+              Verifică versiunile noi</Label>
+            <p id="update-scope" className="text-xs text-muted">Verificare zilnică pe GitHub, inclusiv în Sandbox.</p>
+          </div>}
+          {firms && telemetry && <div className={systemDetail}>
+            <Label><Input type="checkbox" role="switch" checked={telemetry.enabled} disabled={busy || telemetry.forced_off} aria-describedby="telemetry-scope"
+              onChange={(e) => void run(s.co, () => post("telemetry-settings", { co: s.co, on: e.target.checked ? "1" : "0" }), undefined, () => false)} />
+              Statistici anonime</Label>
+            <div id="telemetry-scope" className="text-xs text-muted">
+              <p>În Live, fiscalm trimite zilnic un ID aleatoriu, numărul de firme, versiunea aplicației și versiunea schemei bazei de date.</p>
+              {telemetry.forced_off && <p>Oprite pe server prin FISCALM_TELEMETRY=0.</p>}
+            </div>
+          </div>}
+        </div>
+        {firms && <SyncNow />}
       </Panel>
       {firms && <Backup />}
       {firms && <details className={`${surfaceStyle} mt-3 mb-6 p-5`}>
-        <Summary>Jurnalul verificărilor</Summary>
+        <Summary>Jurnalul sincronizărilor</Summary>
         <pre className="mt-3 mb-0 font-mono text-muted max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed">{s.system.log.join("\n")}</pre>
       </details>}
     </section>

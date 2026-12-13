@@ -168,7 +168,7 @@ export function Spine({ menu }: MenuProps) {
     sarcini: String(n.sarcini || ""), tranzactii: String(n.tranzactii || ""),
     cheltuieli: view.payable.late ? overdueLabel(view.payable.late) : "",
   };
-  const checked = ss.map((s) => s.system.last_check).filter(Boolean).sort().pop();
+  const synced = ss.map((s) => s.system.last_run).filter(Boolean).sort().pop();
   const on = route.tab === "setari";
   const { box, mark } = useMarker<HTMLElement>("nav [aria-current=page], .sys[aria-current=page]", route.tab);
   return (
@@ -196,7 +196,7 @@ export function Spine({ menu }: MenuProps) {
         <I n="gear-six" />
         Setări
         {ss.some((s) => s.system.updates?.release) && <span className={`update-dot ${updateDot}`} role="img" aria-label="Versiune nouă disponibilă" />}
-        {checked ? <small className="w-full pl-7 text-xs font-normal text-muted">Verificat {dmt(checked, view.today)}</small> : null}
+        {synced ? <small className="w-full pl-7 text-xs font-normal text-muted">Sincronizat {dmt(synced, view.today)}</small> : null}
       </L>
     </aside>
   );

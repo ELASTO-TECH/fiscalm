@@ -146,7 +146,9 @@ describe("desktop", () => {
 
   it("lists the sections in the column, grouped, with the open tasks and the late invoices counted", async () => {
     at("?co=NORD&tab=cheltuieli");
-    server({ state: () => json(fixture()) });
+    const s = fixture();
+    s.system.last_check = "2026-10-27T09:55:00"; // Mail was read again, but the rest of the sync failed.
+    server({ state: () => json(s) });
     const { container } = render(<App />);
     const nav = within(await screen.findByRole("navigation", { name: "Secțiuni" }));
     const groups = nav.getAllByRole("group").map((g) => [g.getAttribute("aria-label"),
@@ -165,7 +167,7 @@ describe("desktop", () => {
     expect(wm).toHaveTextContent(/^fiscalm$/);
     expect(wm.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(wm.querySelector("path")).toHaveAttribute("d", "M3 10.95C5.6 5.75 9.6 5.75 12 10.95H21M3 16.95H21");
-    expect(spine.getByRole("link", { name: /^Setări/ })).toHaveTextContent("SetăriVerificat 27 oct, 09:10");
+    expect(spine.getByRole("link", { name: /^Setări/ })).toHaveTextContent("SetăriSincronizat 27 oct, 09:10");
     const nou = spine.getByRole("button", { name: "Adaugă" });
     expect(nou).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(nou);
