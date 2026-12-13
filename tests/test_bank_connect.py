@@ -135,7 +135,7 @@ def test_checks_walk_the_guide_and_stop_at_the_first_gap(ledger, sec):
     assert bc.checks(ledger, client(other))[-1] == {
         "key": "return",
         "ok": False,
-        "message": "Lipsește adresa de întoarcere a acestui fiscalm din aplicația Enable Banking.",
+        "message": "Înregistrează în Enable Banking toate adresele de redirecționare din fiscalm.",
     }
     good = Fake({("GET", "/application"): (200, APP)})
     assert (

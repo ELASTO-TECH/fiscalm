@@ -89,7 +89,7 @@ def editing(L: Ledger | None = None):
 
 
 def _banks_status(L: Ledger, c, inboxes: bool) -> list[dict]:
-    """Each bank as Firme › Bănci shows it; a bank with password-protected PDF statements also says whether the firm's
+    """Each bank as Bănci și conturi shows it; a bank with password-protected PDF statements also says whether the firm's
     statement password is set (never the password). The inboxes reading its statement mail are named (by integration
     id) only to whoever may read the integrations (`inboxes`); anyone else only learns whether mail is a source."""
     from fiscalm.bank import connections as bank_connect
@@ -492,7 +492,9 @@ def set_dates(
         if retired and retired > today.isoformat() and retired != account.retired:
             raise CompanyError("Contul se închide doar cu o zi care a trecut sau azi.")
         if retired and account.pays:
-            raise CompanyError("Plățile pleacă din acest cont: alege întâi alt cont pentru plăți, apoi închide-l.")
+            raise CompanyError(
+                "Fișierele de plăți folosesc acest cont. Alege alt cont din linia de comandă înainte să îl închizi."
+            )
         try:
             updated = dataclasses.replace(
                 own,

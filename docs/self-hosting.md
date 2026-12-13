@@ -963,7 +963,7 @@ a few days late, so the feed covers an account up to five days before its last r
 of that account.
 
 The primary return address is the install's origin followed by `/bank/return`. Additional addresses can be
-entered in “Alte adrese de întoarcere”, separated by whitespace, for example a domain and a Tailscale name.
+entered in “Alte adrese de redirecționare”, separated by whitespace, for example a domain and a Tailscale name.
 All must also be registered in Enable Banking. `fiscalm bank check` checks all registrations. A connection
 selects the configured address matching the browser's Origin; an unknown origin is refused before the
 bank call. No action body can supply a return address. Use HTTPS, or HTTP only on localhost, 127.0.0.1 or ::1.

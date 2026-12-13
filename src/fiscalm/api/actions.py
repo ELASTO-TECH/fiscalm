@@ -932,7 +932,7 @@ def company_action(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 def _statement_password(L: Ledger, args: dict, ctx: Context) -> dict:
-    """A firm's statement password at one of its banks (Setări › Firme › Bănci). Write-only: the log names the firm and
+    """A firm's statement password at one of its banks (Setări › Bănci și conturi). Write-only: the log names the firm and
     the bank, never the value."""
     if set(args) != {"key", "bank", "password"} or args["key"] not in companies.all(L):
         raise cc.CompanyError(cc.BAD)

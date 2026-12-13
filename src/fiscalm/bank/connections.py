@@ -29,13 +29,16 @@ CONSENT_DAYS = 90  # what Romanian banks give; Enable Banking caps it per bank
 _STATE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
 _ID = re.compile(r"^bc-[a-f0-9]{16}$")
 
-NOT_SET_UP = "Open banking nu este configurat. Se configurează în Setări, la Integrări."
-NOT_SUPPORTED = "Banca aceasta nu se poate conecta prin aplicația ei. Tranzacțiile vin din extrase."
-STATE_BAD = "Legătura cu banca a expirat sau a fost deja folosită. Conectarea se pornește din nou din fiscalm."
-DENIED = "Conectarea a fost anulată în bancă. Nu s-a schimbat nimic."
+NOT_SET_UP = "Configurează Enable Banking în Setări › Integrări."
+NOT_SUPPORTED = "Banca nu acceptă conectarea directă. Încarcă extrasele în Tranzacții."
+STATE_BAD = "Cererea de conectare nu mai este valabilă. Reia conectarea din Setări › Bănci și conturi."
+DENIED = "Banca nu a autorizat conectarea."
 
 
-NOT_HTTPS = "Adresa de întoarcere trebuie să fie https (sau localhost, pe calculatorul pe care rulează fiscalm)."
+NOT_HTTPS = (
+    "Folosește o adresă HTTPS cu calea /bank/return "
+    "(sau http://localhost/bank/return, doar pe calculatorul pe care rulează fiscalm)."
+)
 
 
 def safe_return(url: str) -> bool:
@@ -77,8 +80,8 @@ def choose_return(inst: integrations.Instance, origin: str | None) -> str:
         if origin == f"{u.scheme}://{u.netloc}":
             return address  # return the stored value, never a URL composed from the request
     raise eb.BankError(
-        "Adresa folosită pentru fiscalm nu are o adresă de întoarcere configurată. "
-        "Administratorul o poate adăuga în Setări › Integrări › Enable Banking.",
+        "Adresa curentă nu este configurată pentru redirecționare. "
+        "Verifică adresele în Setări › Integrări › Enable Banking, la Datele aplicației.",
         "return_url",
     )
 
@@ -108,7 +111,7 @@ def checks(L: Ledger, api: eb.Client | None = None) -> list[dict]:
         secrets.has_secret(eb.KEY),
         "Cheia aplicației este pe server."
         if secrets.has_secret(eb.KEY)
-        else "Lipsește cheia aplicației. Se pregătește din Setări › Integrări › Enable Banking.",
+        else "Lipsește cheia aplicației. Alege „Pregătește certificatul” în Setări › Integrări › Enable Banking.",
     ):
         return out
     inst = settings(L)
@@ -123,7 +126,7 @@ def checks(L: Ledger, api: eb.Client | None = None) -> list[dict]:
     try:
         app = (api or client(L)).application()
     except eb.BankError as e:
-        add("recognised", False, "Enable Banking nu recunoaște aplicația: " + e.message)
+        add("recognised", False, "Verificarea aplicației nu a reușit. " + e.message)
         return out
     add("recognised", True, f"Enable Banking recunoaște aplicația „{str(app.get('name') or '')[:60]}”.")
     if not add(
@@ -131,7 +134,7 @@ def checks(L: Ledger, api: eb.Client | None = None) -> list[dict]:
         app.get("environment") == "PRODUCTION",
         "Aplicația este în producție."
         if app.get("environment") == "PRODUCTION"
-        else "Aplicația este în sandbox: în Enable Banking trebuie aleasă varianta Production.",
+        else "În Enable Banking, alege Production pentru aplicație.",
     ):
         return out
     if not add(
@@ -139,22 +142,22 @@ def checks(L: Ledger, api: eb.Client | None = None) -> list[dict]:
         bool(app.get("active")),
         "Aplicația este activă."
         if app.get("active")
-        else "Aplicația nu este încă activă: accesul la conturile firmei se dă o dată, în panoul Enable Banking.",
+        else "Aplicația nu este activă. Autorizează accesul la conturile firmei în Enable Banking.",
     ):
         return out
     addresses = return_addresses(inst) if inst else []
     if not add(
         "https",
         all(safe_return(u) for u in addresses),
-        "Adresa de întoarcere este sigură." if all(safe_return(u) for u in addresses) else NOT_HTTPS,
+        "Adresele de redirecționare sunt valide." if all(safe_return(u) for u in addresses) else NOT_HTTPS,
     ):
         return out
     add(
         "return",
         all(u in (app.get("redirect_urls") or []) for u in addresses),
-        "Adresa de întoarcere este trecută în aplicație."
+        "Adresele de redirecționare sunt înregistrate în Enable Banking."
         if all(u in (app.get("redirect_urls") or []) for u in addresses)
-        else "Lipsește adresa de întoarcere a acestui fiscalm din aplicația Enable Banking.",
+        else "Înregistrează în Enable Banking toate adresele de redirecționare din fiscalm.",
     )
     return out
 
@@ -249,7 +252,7 @@ def _take_state(L: Ledger, state: str, may_connect: Callable[[str], bool]) -> tu
     return row["company"], row["bank"], row["created_by"]
 
 
-ACCOUNT_BAD = "Banca nu a comunicat IBAN-ul, moneda și identificatorul fiecărui cont. Conectarea se poate relua."
+ACCOUNT_BAD = "Banca nu a trimis date valide despre conturi. Reia conectarea."
 
 
 def _choice(company: companies.Company, bank: str, account: object, api: eb.Client) -> dict:
@@ -315,7 +318,7 @@ def finish(L: Ledger, query: dict, api: eb.Client | None = None, *, may_connect:
     session = api.create_session(code)
     sid = session.get("session_id")
     if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,80}", sid):
-        raise eb.BankError("Banca nu a deschis accesul. Conectarea se poate porni din nou.", "session")
+        raise eb.BankError("Banca nu a acordat acces. Reia conectarea.", "session")
     choices = _choices(companies.get(company, L=L), bank, session.get("accounts"), api)
     until = str((session.get("access") or {}).get("valid_until") or "")[:10]
     try:
@@ -368,7 +371,7 @@ def pending(L: Ledger, company: str, creator: str) -> list[dict]:
 def _selected(L: Ledger, row, selected: list[str]) -> tuple[companies.Company, companies.Company, list[dict]]:
     choices = {a["id"]: a for a in json.loads(row["accounts"])}
     if not selected or len(selected) != len(set(selected)) or any(x not in choices for x in selected):
-        raise eb.BankError("Se aleg doar conturile oferite de bancă, fără repetări.")
+        raise eb.BankError("Alege cel puțin un cont din listă, fără dubluri.")
     own = companies.get(row["company"], L=L)
     read, additions = [], []
     for key in selected:
