@@ -2057,6 +2057,15 @@ def autopay_new(L: Ledger) -> list[dict]:
     return out
 
 
+def autopay_skipped(L: Ledger, row: dict) -> bool:
+    """Open invoices that will not be tried automatically, even after the supplier's rule resumes."""
+    return bool(
+        row["parse_error"]
+        or L.get_meta(f"efactura_autopay_refused:{row['message_id']}")
+        or L.get_meta(f"payment_file_removed:{row['message_id']}")
+    )
+
+
 def _autopay_new(L: Ledger) -> list[dict]:
     """Open invoices of auto-pay suppliers go into the next payment file, with every approve() check (IBAN
     from the XML, RON, no issues). A refusal leaves the
@@ -2066,12 +2075,8 @@ def _autopay_new(L: Ledger) -> list[dict]:
     for r in L.efactura_rows(status=OPEN):
         if (
             r["supplier_cui"] not in sup[r["company"]]
-            or r["parse_error"]
             or autopay_paused(L, r["company"], r["supplier_cui"])
-        ):
-            continue
-        if L.get_meta(f"efactura_autopay_refused:{r['message_id']}") or L.get_meta(
-            f"payment_file_removed:{r['message_id']}"
+            or autopay_skipped(L, r)
         ):
             continue
         try:

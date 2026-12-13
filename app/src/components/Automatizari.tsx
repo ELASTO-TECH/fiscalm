@@ -66,11 +66,11 @@ function status(r: Rule, today: string): string {
   const xs: string[] = [];
   if (r.kind === "receipt_upload") {
     if (r.enabled) xs.push("Link activ");
-  } else if (r.kind !== "accountant_pack" && !WAITS.includes(r.reason)) {
+  } else if (r.kind !== "accountant_pack" && (!r.enabled || !WAITS.includes(r.reason))) {
     xs.push(r.enabled ? "Regulă activă" : "Regulă oprită");
   }
   if (r.waiting_manual) xs.push(`${nOf(r.waiting_manual, "O factură așteaptă", "facturi așteaptă")} trimiterea manuală`);
-  if (r.waiting_queue) xs.push(`La pornire, ${nOf(r.waiting_queue, "o factură intră", "facturi intră")} în fișierul de plăți`);
+  if (r.waiting_queue) xs.push(`La următoarea verificare după pornire, ${nOf(r.waiting_queue, "o factură poate intra", "facturi pot intra")} în fișierul de plăți`);
   if (r.settings && "upload_after_days" in r.settings) xs.push(`Se trimit ${sendDay(r.settings.upload_after_days)}`);
   const last = r.last;
   if (last?.count && (r.kind === "accountant_pack" || r.kind === "receipt_upload")) {
@@ -90,15 +90,15 @@ const sendDay = (n: number) => n === 0 ? "la prima verificare după emitere" : n
 function ruleQuestion(r: Rule, firm: string): Ask | undefined {
   if (r.kind === "spv_auto_upload") return r.can_pause
     ? { text: `Oprești trimiterea automată în SPV pentru ${firm}? Facturile emise în pauză vor trebui trimise manual, chiar dacă repornești regula.`, yes: "Oprește trimiterea" }
-    : { text: `Activezi trimiterea automată în SPV pentru ${firm}? Facturile emise în pauză rămân de trimis manual.`, yes: "Activează trimiterea" };
+    : { text: `Activezi trimiterea automată în SPV pentru ${firm}? Facturile de dinaintea pauzei se pot trimite la următoarea verificare în Live. Pe cele emise în pauză le trimiți manual.`, yes: "Activează trimiterea" };
   if (r.can_pause) return;
   if (r.kind === "shop_auto_issue") return {
     text: `Activezi emiterea automată pentru ${firm}? În Live, comenzile din ${r.label || "magazin"} devin facturi.`, yes: "Activează emiterea",
   };
   if (r.kind === "supplier_autopay") return {
     text: `Adaugi automat în fișierul de plăți al firmei ${firm} facturile eligibile de la ${r.label || "acest furnizor"}? `
-      + (r.waiting_queue ? `${nOf(r.waiting_queue, "O factură este deja eligibilă", "facturi sunt deja eligibile")}. ` : "")
-      + "Plata se face separat, la bancă.",
+      + (r.waiting_queue ? `${nOf(r.waiting_queue, "O factură poate intra", "facturi pot intra")} la următoarea verificare. ` : "")
+      + "Poți descărca fișierul doar în Live. Plata se face separat, la bancă.",
     yes: "Activează regula",
   };
 }
@@ -114,7 +114,9 @@ function RuleRow({ r, today, firm }: { r: Rule; today: string; firm: string }) {
   const allowed = useCan("manage_rules"), integrate = useCan("manage_integrations"), mode = useCan("manage_firms");
   const links = useCan("manage_tokens");
   const days = r.settings && "upload_after_days" in r.settings ? r.settings.upload_after_days : null;
-  const edit = allowed && !!r.can_edit && days !== null && !editing;
+  const editable = allowed && !!r.can_edit && days !== null;
+  if (editing && !editable) setEditing(false); // another administrator may have paused the rule
+  const edit = editable && !editing;
   const change = allowed && (r.can_pause || r.can_resume);
   const verb = r.can_pause ? "Oprește" : "Pornește";
   const inner = (

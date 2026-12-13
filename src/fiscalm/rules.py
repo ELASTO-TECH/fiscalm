@@ -138,7 +138,7 @@ def list_rules(
             if r["supplier_cui"] == cui and r["status"] == efactura.OPEN:
                 try:
                     efactura.check_payment(L, r)
-                    waiting += int(paused)
+                    waiting += int(paused and not efactura.autopay_skipped(L, r))
                 except efactura.ApproveError as exc:
                     why = exc.code if exc.code in efactura.SHOWN_REFUSALS else "invoice_refused"
                     reason = max(reason, why, key=lambda x: AUTOPAY_REASONS.index(x) if x else -1)

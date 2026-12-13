@@ -41,7 +41,7 @@ describe("Automatizări for one firm", () => {
           + "Mesajul apare la 7 zile după scadență.Modifică",
       ]],
       ["Plăți", [
-        "Telecom Rapid SRLFacturile eligibile intră în fișierul de plăți.Regulă oprită. La pornire, o factură intră în fișierul de plăți.Pornește",
+        "Telecom Rapid SRLFacturile eligibile intră în fișierul de plăți.Regulă oprită. La următoarea verificare după pornire, o factură poate intra în fișierul de plăți.Pornește",
         "Paza Obiectiv SRLFacturile eligibile intră în fișierul de plăți.Regulă activăOprește",
       ]],
       ["Documente", [
@@ -131,6 +131,18 @@ describe("Automatizări for one firm", () => {
     expect(api.posts()[0]).toMatchObject({ url: "/web/api/rule-pause", body: { co: "NORD", id: "NORD:shop_auto_issue:shop-0000abcd" } });
   });
 
+  it("keeps a paused shop paused on cancel", async () => {
+    at("?co=NORD&tab=automatizari");
+    const s = fixture();
+    s.rules = [{ ...s.rules[0], kind: "shop_auto_issue", id: "NORD:shop_auto_issue:shop-2", label: "Magazin Exemplu",
+      enabled: false, reason: "paused", settings: null, can_pause: false, can_resume: true, can_edit: false }];
+    const api = renderApp({ state: () => json(s) });
+    await page();
+    await userEvent.click(main().getByRole("button", { name: /Pornește regula Emitere automată/ }));
+    expect(await confirmRule(false)).toMatch(/NORD.*În Live.*Magazin Exemplu/);
+    expect(api.posts()).toEqual([]);
+  });
+
   it("Pornește posts rule-resume once, even when pressed twice, and a refusal keeps the rule as it was", async () => {
     at("?co=NORD&tab=automatizari");
     const answer = deferred<Response>();
@@ -138,7 +150,10 @@ describe("Automatizări for one firm", () => {
     await page();
     const btn = main().getByRole("button", { name: "Pornește regula Telecom Rapid SRL" });
     await userEvent.click(btn);
-    expect(await confirmRule()).toMatch(/NORD.*Telecom Rapid SRL.*O factură este deja eligibilă.*separat/);
+    expect(await confirmRule(false)).toMatch(/NORD.*Telecom Rapid SRL.*O factură poate intra.*doar în Live.*separat/);
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(btn);
+    await confirmRule();
     await waitFor(() => expect(btn).toBeDisabled());
     await userEvent.click(btn);
     await act(async () => answer.resolve(json({ ok: false, message: "IBAN-ul furnizorului s-a schimbat. După verificarea lui, regula se poate porni din nou." })));
@@ -205,14 +220,18 @@ describe("Automatizări for one firm", () => {
     expect(api.posts()[0].body).toEqual({ co: "NORD", id: "NORD:spv_auto_upload" });
   });
 
-  it("asks for ANAF before the SPV rule can send anything, and never calls it active meanwhile", async () => {
+  it.each([true, false])("shows a missing ANAF connection without hiding a paused rule (enabled %s)", async enabled => {
     at("?co=NORD&tab=automatizari");
     const s = fixture();
-    s.rules = s.rules.map((r) => (r.kind === "spv_auto_upload" ? { ...r, reason: "anaf_not_connected" } : r));
+    s.rules = s.rules.map((r) => (r.kind === "spv_auto_upload" ? {
+      ...r, enabled, can_pause: enabled, can_resume: !enabled, settings: enabled ? r.settings : null, reason: "anaf_not_connected",
+    } : r));
     renderApp({ state: () => json(s) });
     await page();
     const rule = main().getByText("Trimitere automată în SPV").closest("div") as HTMLElement;
-    expect(rule).toHaveTextContent("Doar pentru facturile cu transmitere obligatorie.Se trimit la 4 zile după emitere.Lipsește conexiunea la ANAF. Conectează ANAF");
+    expect(rule).toHaveTextContent(enabled
+      ? "Doar pentru facturile cu transmitere obligatorie.Se trimit la 4 zile după emitere.Lipsește conexiunea la ANAF. Conectează ANAF"
+      : "Regulă oprităLipsește conexiunea la ANAF. Conectează ANAF");
     expect(rule).not.toHaveTextContent("Regulă activă");
     expect(within(rule).getByRole("link", { name: "Conectează ANAF" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-anaf");
   });
@@ -248,7 +267,7 @@ describe("Automatizări under Toate firmele", () => {
       .toHaveTextContent("Furnizorul figurează inactiv la ANAF. Verifică situația cu contabilul înainte de plată.");
     expect(studio.getByRole("link", { name: /^Creează un link Bondrop/ })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=acces#h-links");
     await userEvent.click(studio.getByRole("button", { name: "Pornește regula Trimitere automată în SPV" }));
-    expect(await confirmRule()).toMatch(/STUDIO9.*manual/);
+    expect(await confirmRule()).toMatch(/STUDIO9.*se pot trimite la următoarea verificare în Live.*manual/);
     await waitFor(() => expect(toast()).toBe("Regula a fost pornită."));
     expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/rule-resume", { co: "STUDIO9", id: "STUDIO9:spv_auto_upload" }]]);
     expect(window.location.search).toBe("?co=ALL&tab=automatizari");
