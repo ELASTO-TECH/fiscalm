@@ -13,7 +13,7 @@ import { useApp, useCan, useCompany } from "./context";
 import { AddSupplier } from "./NewPartner";
 import { partnerName } from "./Partners";
 import { KEPT_BY } from "./RememberedList";
-import { CloseX, DetailSheet, SHEET_SHAPES, Sheet, SheetHead } from "./Sheets";
+import { CloseX, DetailSheet, DocFiles, SHEET_SHAPES, Sheet, SheetHead } from "./Sheets";
 import { DetailPages, useDetail } from "./DocumentDetail";
 import { PageNav } from "./Paging";
 import { ChoiceSearch, useChoicePage, useSelected } from "./TransactionChoices";
@@ -125,16 +125,26 @@ function Linked({ t, link, onChange }: { t: Transaction; link: TxLink; onChange:
         <Actions>
           {/* a transfer is changed where it is recorded (its documents would be the other direction's) */}
           {link.tx === t.id && link.kind !== "receipt" ? <Button type="button" className="btn g" onClick={onChange}>Schimbă explicația</Button> : null}
-          <Act action="tx-unlink" body={{ tx: link.tx, was: link.id }} label="Anulează asocierea" cls="btn g" confirm={{ text: "Anulezi asocierea? Tranzacția și ce acoperea revin la starea de dinainte.", yes: "Anulează asocierea", danger: true }} />
+          <Act action="tx-unlink" body={{ tx: link.tx, was: link.id }} label="Anulează asocierea" cls="btn g" confirm={{
+            text: `Anulezi asocierea tranzacției de ${lei(t.amount)} ${curOf(t.currency)} din ${dm(t.date, s.today)}? ${unlinkEffect(link.kind)}`,
+            yes: "Anulează asocierea", danger: true,
+          }} />
         </Actions>
       ) : null}
     </section>
   );
 }
 
+function unlinkEffect(kind: TxLink["kind"]) {
+  if (kind === "documents") return "Facturile și plățile asociate revin la starea anterioară.";
+  if (kind === "transfer") return "Ambele tranzacții revin în lista „De explicat”.";
+  const back = "Tranzacția revine în lista „De explicat”.";
+  return kind === "receipt" ? `${back} Bonul rămâne în „Bonuri și chitanțe”.` : back;
+}
+
 /** Who made an explanation no person made (links.apply_rules). */
-const BY_RULE = { saved: "după regula salvată", bank: "după extrasul băncii", transfer: "după ambele capete ale transferului",
-  ai: "după asistentul AI" };
+const BY_RULE = { saved: "prin regula salvată", bank: "conform extrasului", transfer: "transfer identificat în ambele conturi",
+  ai: "prin serviciul AI" };
 
 /** What a label, an advance, a transfer or a bon says; a transfer's other end and a bon open their own sheets. */
 function Marked({ t }: { t: Transaction }) {
@@ -145,8 +155,8 @@ function Marked({ t }: { t: Transaction }) {
   const rows: [string, ReactNode][] = e?.kind === "label" ? [["Tip", LABEL_NAME[e.label]], ["Notă", e.note ?? ""]]
     : e?.kind === "receipt" ? [["Bon", bon?.to ? <L to={bon.to}>{bon.text}</L> : bon?.text ?? ""]]
     : e?.kind === "advance" ? [["Administratorul sau asociatul", e.who]]
-    : [["Cealaltă parte", other ? <L to={{ tx: other.id }}>{[other.account ? `cont ${other.account}` : "", dm(other.date, s.today)]
-      .filter(Boolean).join(", ")}</L> : "Nu apare în conturile firmei"]];
+    : [["Celălalt cont", other ? <L to={{ tx: other.id }}>{[other.account ? `cont ${other.account}` : "", dm(other.date, s.today)]
+      .filter(Boolean).join(", ")}</L> : "Nu s-a găsit o singură tranzacție pentru acest transfer."]];
   return (
     <Panel className="my-4">
       {rows.filter(([, v]) => v).map(([k, v]) => <dl key={k} className={`${detailListStyle} py-2`}><dt>{k}</dt><dd>{v}</dd></dl>)}
@@ -175,11 +185,13 @@ function Covered({ t, link }: { t: Transaction; link: TxLink }) {
   </>;
 }
 
+type PartyLabel = Pick<Partner, "name" | "cui">;
+
 /** Options are replaced page by page; the parent retains only explicitly selected records. */
 function Covers({ initial, initialPartner, picked, payment, partner, t, currency, disabled, fresh, onPick, onPay, onTracked }: {
   initial: TransactionChoices["pages"]; initialPartner: string; picked: TransactionInvoiceChoice[]; payment: TransactionChoiceRows["payments"] | null; partner: string;
   t: Transaction; currency?: string; disabled: boolean; fresh: boolean; onPick: (row: TransactionInvoiceChoice) => void;
-  onPay: (row: TransactionChoiceRows["payments"]) => void; onTracked: (partner?: string) => void;
+  onPay: (row: TransactionChoiceRows["payments"]) => void; onTracked: (partner: string | null | undefined, party: PartyLabel) => void;
 }) {
   const s = useCompany();
   const [q, setQ] = useState(""), [payQ, setPayQ] = useState("");
@@ -234,9 +246,8 @@ function Missing({ t }: { t: Transaction }) {
   if (t.direction !== "credit") return <p className={noteLeftStyle}>{`Partenerul nu are facturi deschise în ${curOf(t.currency)}.`}</p>;
   return <p className={`${noteLeftStyle} [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
     {`Clientul nu are facturi de încasat în ${curOf(t.currency)}. `}
-    {manage ? <>Importă facturi emise înainte de fiscalm (XML sau PDF) în{" "}
-      <L to={{ co: s.co, tab: "setari", sec: "firme" }} at={`hist-${s.co}`}>Facturi anterioare</L>.</>
-      : "Facturile emise înainte de fiscalm le importă un administrator."}
+    {manage ? <L to={{ co: s.co, tab: "setari", sec: "firme" }} at={`hist-${s.co}`}>Importă facturi din alt program</L>
+      : "Un administrator poate importa facturile emise în alt program."}
   </p>;
 }
 
@@ -244,7 +255,7 @@ function Missing({ t }: { t: Transaction }) {
  * A person who manages firms opens one for its full total (`history-track`); it then shows above, like any open
  * invoice, and the payments already received are linked to it one by one. */
 function Earlier({ t, partner, first, onTracked }: {
-  t: Transaction; partner: string; first?: TransactionChoices["pages"]["history"]; onTracked: (partner?: string) => void;
+  t: Transaction; partner: string; first?: TransactionChoices["pages"]["history"]; onTracked: (partner: string | null | undefined, party: PartyLabel) => void;
 }) {
   const s = useCompany();
   const { run, busy } = useApp();
@@ -253,14 +264,17 @@ function Earlier({ t, partner, first, onTracked }: {
   if (!rows.total) return null;
   return <section aria-labelledby="tx-history" className="mt-5">
     <p id="tx-history" className="mb-1 text-base font-semibold">Facturi din istoric</p>
-    <p className={`${noteLeftStyle} mb-3`}>{manage ? "Nu se încasează până nu le urmărești. Devin de încasat pentru suma integrală."
-      : "Nu se încasează. Doar un administrator poate urmări încasarea."}</p>
+    <p className={`${noteLeftStyle} mb-3`}>{manage ? "Ca să asociezi o încasare, alege factura pe care vrei să o urmărești."
+      : "Un administrator poate trece aceste facturi la „De încasat”."}</p>
     <PageNav page={rows} label="Facturi din istoric" />
     <div className="grid gap-2">{rows.data.map((r) => <div key={r.id} className="flex items-center justify-between gap-3 rounded-control bg-inset px-3 py-2">
       <div className="min-w-0"><p className="wrap-anywhere">{`Factura ${r.number}`}</p>
         <p className="text-xs text-muted tabular-nums">{`${dm(r.issue_date, s.today)}, ${lei(r.total)} ${curOf(r.currency)}`}</p></div>
       {manage ? <Button type="button" className="btn g shrink-0" disabled={busy} onClick={() => void run(s.co, () => post("history-track",
-        { co: s.co, sha: r.id.replace(/^history:/, "") }), undefined, (res) => { if (res.ok) onTracked(res.done?.partner ?? undefined); return false; })}>Urmărește încasarea</Button> : null}
+        { co: s.co, sha: r.id.replace(/^history:/, "") }), {
+          text: `Treci factura ${r.number} la „De încasat” cu suma integrală de ${lei(r.total)} ${curOf(r.currency)}? Apoi asociezi încasările din extras.`,
+          yes: "Urmărește încasarea",
+        }, (res) => { if (res.ok) onTracked(res.done?.partner, { name: r.party_name, cui: r.party_cui }); return false; })}>Urmărește încasarea</Button> : null}
     </div>)}</div>
   </section>;
 }
@@ -302,7 +316,7 @@ function Difference({ t, money, docs, cur, what, reasons, reason, note, onReason
 }
 
 function TransactionPartner({ t, value, selected, disabled, choose }: {
-  t: Transaction; value: string; selected?: Partner; disabled: boolean; choose: (value: string, partner?: Partner) => void;
+  t: Transaction; value: string; selected?: PartyLabel; disabled: boolean; choose: (value: string, partner?: PartyLabel) => void;
 }) {
   const initial = useDetail().transaction!.choices;
   const [q, setQ] = useState("");
@@ -315,7 +329,7 @@ function TransactionPartner({ t, value, selected, disabled, choose }: {
     <Select id="tx-partner" aria-label={label} value={value} disabled={disabled}
       onChange={(e) => choose(e.target.value, partners.data.find((p) => p.id === e.target.value))}>
       <option value="">Alege partenerul</option>
-      {value && !partners.data.some((p) => p.id === value) ? <option value={value}>{selected ? partnerName(selected) : value}</option> : null}
+      {value && !partners.data.some((p) => p.id === value) ? <option value={value}>{selected?.name || selected?.cui ? partnerName(selected) : "Partener fără nume"}</option> : null}
       {partners.data.map((p) => <option key={p.id} value={p.id}>{partnerName(p)}</option>)}
     </Select>
     {!credit && <AddSupplier label="Adaugă un furnizor" select={p => { setQ(""); choose(p.id, p); }} />}
@@ -331,7 +345,7 @@ function useCoverage(t: Transaction, link?: TxLink) {
   const offer = offers[0];
   const [initialPartner] = useState(link?.partner ?? offer?.partner ?? t.partner ?? "");
   const [partner, setPartner] = useState(initialPartner);
-  const [partnerChoice, setPartnerChoice] = useState(s.partners.find((p) => p.id === initialPartner));
+  const [partnerChoice, setPartnerChoice] = useState<PartyLabel | undefined>(s.partners.find((p) => p.id === initialPartner));
   const restored = useSelected(t.id, initial.selected!);
   const [ready, setReady] = useState(!initial.selected!.next_cursor);
   const [chosen, setChosen] = useState(initial.selected!.data.length || offer?.partner !== initialPartner ? initial.selected!.data : offers);
@@ -345,7 +359,7 @@ function useCoverage(t: Transaction, link?: TxLink) {
   const change = (rows: TransactionInvoiceChoice[], pay: typeof payment = null) => {
     setPayment(pay); setChosen(rows); setReason(""); setNote("");
   };
-  const choose = (value: string, p?: Partner) => {
+  const choose = (value: string, p?: PartyLabel) => {
     if (value !== partner) { change([]); setKeep(false); }
     setPartner(value); setPartnerChoice(p);
   };
@@ -391,8 +405,8 @@ function LinkForm({ t, link, onDone, onCancel }: {
     </Actions>}
     <TransactionPartner t={t} value={partner} selected={partnerChoice} disabled={!ready || busy} choose={choose} />
     {!ready ? <PageNav page={restored} /> : null}
-    <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={(p) => {
-      if (p && p !== partner) choose(p);
+    <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={(p, party) => {
+      if (p && p !== partner) choose(p, party);
       setTracked((n) => n + 1);
     }} initial={initial} initialPartner={initialPartner} picked={chosen} payment={payment}
       partner={partner} t={t} currency={chosen[0]?.currency} disabled={!ready || busy} onPick={onPick} onPay={onPay} />
@@ -455,9 +469,13 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
  * (`tx-receipt`); either takes the debit's amount, day and card. */
 function Receipt({ t }: { t: Transaction }) {
   const up = useExpenseUpload(t.id);
+  const { today } = useCompany();
+  const amount = t.orig ?? t;
+  const payment = `${lei(amount.amount.replace("-", ""))} ${curOf(amount.currency)} din ${dm(t.date, today)}`;
   const first = useDetail().transaction?.choices.receipts;
   const unread = useChoicePage(t.id, "receipts", first, "", undefined, !first);
   return <>
+    <p className={noteLeftStyle}>Bonul preia data și suma plății.</p>
     {up ? <Actions>
       {up.input}
       <Button type="button" className="btn" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
@@ -467,10 +485,12 @@ function Receipt({ t }: { t: Transaction }) {
     {unread.total ? <section aria-label="Bonuri încărcate fără date" className="grid gap-2">
       <h3 className={sectionHeadingStyle}>Sau alege un bon deja încărcat</h3>
       <PageNav page={unread} label="Bonuri încărcate" />
-      {unread.data.map((d) => <div key={d.id} className="flex flex-wrap items-center justify-between gap-2">
+      {unread.data.map((d) => <Panel key={d.id}>
         <L to={{ doc: d.id }}>{`Bon încărcat în ${lunaName(d.month)}`}</L>
-        <Act action="tx-receipt" body={{ tx: t.id, id: d.id }} label="Este bonul acestei plăți" cls="btn g" />
-      </div>)}
+        {d.files.length ? <DocFiles d={d} small /> : null}
+        <Act action="tx-receipt" body={{ tx: t.id, id: d.id }} label="Asociază bonul" cls="btn g"
+          confirm={{ text: `Asociezi acest bon cu plata de ${payment}?`, yes: "Asociază bonul" }} />
+      </Panel>)}
     </section> : null}
   </>;
 }
@@ -482,6 +502,7 @@ function Awaiting({ t }: { t: Transaction }) {
     <Act action="tx-await" body={{ tx: t.id, on: "0" }} label="Nu mai aștept factura" cls="btn g" />
   </Actions>;
   return <div className={transactionFormStyle}>
+    <p className={noteLeftStyle}>Tranzacția rămâne la sfârșitul listei „De explicat” până când o asociezi.</p>
     <Label htmlFor="tx-await">Ce factură aștepți (opțional)</Label>
     <Input id="tx-await" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" />
     <Actions><Act action="tx-await" body={{ tx: t.id, on: "1", note: note.trim() }} label="Aștept factura" /></Actions>
@@ -506,6 +527,10 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
   const [keep, setKeep] = useState(!t.bank_says);
   const by = kind === "transfer" ? undefined : keyFor(t, kind, label);
   const words = text.trim();
+  const why = kind === "advance" && !words ? "Scrie numele administratorului sau al asociatului."
+    : kind === "label" && !label ? "Alege tipul tranzacției."
+      : kind === "label" && label === "other" && !words ? "Descrie tranzacția în nota pentru contabil." : "";
+  const hint = useReason(why);
   const send = () => void run(s.co, () => post("tx-link", {
     co: s.co, tx: link?.tx ?? t.id, kind, reason: kind === "label" ? label : "", note: kind === "label" ? words : "",
     who: kind === "advance" ? words : "", was, remember: keep && by ? by : "",
@@ -516,21 +541,22 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
   return (
     <Form className={transactionFormStyle} onSubmit={(e) => e.preventDefault()}>
       {kind === "label" ? (
-        <fieldset>
+        <fieldset disabled={busy}>
           <legend>Fără document</legend>
           <ChoiceGrid name="tx-label" labels={LABEL_NAME} value={label} onChange={setLabel} />
           <Label htmlFor="tx-mark">Notă pentru contabil</Label>
-          <Input id="tx-mark" value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoComplete="off" />
+          <Input id="tx-mark" disabled={busy} value={text} onChange={(e) => setText(e.target.value)} maxLength={200} autoComplete="off" />
         </fieldset>
       ) : kind === "advance" ? (
         <>
           <Label htmlFor="tx-mark">Administratorul sau asociatul</Label>
-          <Input id="tx-mark" value={text} onChange={(e) => setText(e.target.value)} maxLength={100} autoComplete="off" />
+          <Input id="tx-mark" disabled={busy} value={text} onChange={(e) => setText(e.target.value)} maxLength={100} autoComplete="off" />
         </>
-      ) : <p className={noteLeftStyle}>Cealaltă parte se marchează doar dacă se găsește fără ambiguitate în alt cont al firmei.</p>}
+      ) : <p className={noteLeftStyle}>Dacă în alt cont al firmei există o singură tranzacție care se potrivește, ambele apar ca transfer.</p>}
       {by ? <Keep t={t} by={by} on={keep} onChange={setKeep} auto /> : null}
       <Actions>
-        <Button type="button" className="btn" disabled={busy} onClick={send}>{MARK[kind]}</Button>
+        <Button type="button" className="btn" disabled={busy || !!why} aria-describedby={hint.id} onClick={send}>{MARK[kind]}</Button>
+        {hint.line}
         {onCancel ? <Button type="button" className="btn g" disabled={busy} onClick={onCancel}>Renunță</Button> : null}
       </Actions>
     </Form>
@@ -548,13 +574,16 @@ function keyFor(t: Transaction, kind: LinkKind, label: TransactionLabel | ""): M
  * (`auto`: Fără document, Avans; also the ones still to explain) or as a proposal (an invoice: picking it stays a person's). */
 function Keep({ t, by, on, onChange, auto = false }: { t: Transaction; by: MemoryKey; on: boolean; onChange: (on: boolean) => void; auto?: boolean }) {
   const { busy } = useApp();
+  const target = by === "name" && t.card && t.direction === "debit" ? "comerciantul" : KEPT_BY[by].toLowerCase();
   return (
     <div className="my-5 border-0 border-t border-solid border-line pt-4">
       <Label className={transactionChoiceStyle} htmlFor="tx-keep">
         <Input id="tx-keep" type="checkbox" disabled={busy} checked={on} onChange={(e) => onChange(e.target.checked)} aria-describedby="tx-keep-about" />
         Salvează regula
       </Label>
-      <p className={noteLeftStyle} id="tx-keep-about">{`${by === "name" && t.card && t.direction === "debit" ? "Comerciantul" : KEPT_BY[by]} ${t.remember[by]}: regula ${auto ? "explică automat tranzacțiile următoare și pe cele încă neexplicate" : "se propune la tranzacțiile următoare"}.`}</p>
+      <p className={noteLeftStyle} id="tx-keep-about">{auto
+        ? `Pentru ${target} ${t.remember[by]}, regula se aplică automat tranzacțiilor viitoare și celor încă neexplicate.`
+        : `Pentru ${target} ${t.remember[by]}, vei primi o propunere la următoarele tranzacții. Alegi factura de fiecare dată.`}</p>
     </div>
   );
 }

@@ -440,7 +440,7 @@ export function DocSheet({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 /** A receipt's files, each opening the file itself: large on its own sheet, `small` under the invoice of the same purchase. */
-function DocFiles({ d, small }: { d: CardInvoice; small?: boolean }) {
+export function DocFiles({ d, small }: { d: CardInvoice; small?: boolean }) {
   const s = useCompany();
   return (
     <div className={`my-5 grid items-start gap-3 ${small ? "grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))]" : "grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]"}`}>

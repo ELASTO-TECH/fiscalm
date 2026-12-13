@@ -119,9 +119,11 @@ def test_an_invoice_the_details_name_at_its_exact_amount_is_proposed_never_appli
     (key,) = _record(ledger, "NORD", _tx(31, amount=amount, description=details, counterparty="Altcineva"))
     _sale(ledger, "7031")
     _sale(ledger, "7032", client="Alt Client SRL", cui="5002")
-    full = api.state(ledger, "NORD")
-    tx = next(t for t in full["transactions"]["rows"] if t["id"] == key)
-    pages = transaction_choices.project(full, {"id": key})["pages"]
+    detail = lists.detail(ledger, api.ALL, {"kind": "transaction", "id": key})
+    (tx,) = detail["state"]["transactions"]["rows"]
+    pages = detail["transaction"]["choices"]
+    assert tx["partner"] is None
+    assert [(p["id"], p["name"]) for p in detail["state"]["partners"]] == ([("NORD.5001", CLIENT)] if proposed else [])
     assert [r["id"] for r in pages["proposed"]["data"]] == proposed and tx["explanation"] is None
     assert [r["id"] for r in pages["invoices"]["data"]] == proposed  # its client is the form's partner
     assert ledger.issued("7031")["status"] == "open"
