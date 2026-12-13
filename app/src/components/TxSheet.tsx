@@ -1,5 +1,5 @@
 "use client";
-import { Button, Input, Select, Label, Form, Actions, Panel, detailListStyle, noteLeftStyle, sectionHeadingStyle } from "./Controls";
+import { Button, Input, Select, Label, Form, Actions, Panel, useReason, detailListStyle, noteLeftStyle, sectionHeadingStyle } from "./Controls";
 // A transaction's sheet (`tx`): what moved, what explains it, and for a row De explicat (or the user's own explanation)
 // the form that explains it: De la cine (Către cine for a debit), Ce acoperă and, when the amounts differ, what the difference is
 // (docs/information-architecture.md section 4). The engine decides what can be linked, what closes and what stays owed
@@ -10,7 +10,7 @@ import { cents, fromCents, curOf, dm, lei, lunaName, phrase } from "@/lib/format
 import { type Label as TransactionLabel, type LinkKind, type MemoryKey, type Partner, type Reason, type Transaction,
   type TxLink, type CoveredRow, type TransactionChoices, type TransactionInvoiceChoice, type TransactionChoiceRows } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
-import { NEW_PARTNER } from "@/lib/nav";
+import { AddSupplier } from "./NewPartner";
 import { partnerName } from "./Partners";
 import { KEPT_BY } from "./RememberedList";
 import { CloseX, DetailSheet, SHEET_SHAPES, Sheet, SheetHead } from "./Sheets";
@@ -18,7 +18,7 @@ import { DetailPages, useDetail } from "./DocumentDetail";
 import { PageNav } from "./Paging";
 import { ChoiceSearch, useChoicePage, useSelected } from "./TransactionChoices";
 import { useExpenseUpload } from "./ExpenseUpload";
-import { Act, I, L, Row } from "./ui";
+import { Act, I, L, Row, Summary } from "./ui";
 
 const transactionFormStyle = "mt-5 min-w-0 [&_fieldset]:m-0 [&_fieldset]:mb-5 [&_fieldset]:min-w-0 [&_fieldset]:border-0 [&_fieldset]:p-0 [&_legend]:mb-3 [&_legend]:text-base [&_legend]:font-semibold";
 const transactionChoiceStyle = "min-h-11 cursor-pointer rounded-control bg-inset px-3 py-3 has-[:checked]:bg-selected";
@@ -177,7 +177,7 @@ function Covered({ t, link }: { t: Transaction; link: TxLink }) {
 
 /** Options are replaced page by page; the parent retains only explicitly selected records. */
 function Covers({ initial, initialPartner, picked, payment, partner, t, currency, disabled, fresh, onPick, onPay, onTracked }: {
-  initial: TransactionChoices["pages"]; initialPartner: string; picked: string[]; payment: string; partner: string;
+  initial: TransactionChoices["pages"]; initialPartner: string; picked: TransactionInvoiceChoice[]; payment: TransactionChoiceRows["payments"] | null; partner: string;
   t: Transaction; currency?: string; disabled: boolean; fresh: boolean; onPick: (row: TransactionInvoiceChoice) => void;
   onPay: (row: TransactionChoiceRows["payments"]) => void; onTracked: (partner?: string) => void;
 }) {
@@ -189,15 +189,22 @@ function Covers({ initial, initialPartner, picked, payment, partner, t, currency
   const prepared = useChoicePage(t.id, "payments", !payQ ? initial.payments : undefined, payQ);
   // none of exactly this amount: the section stays hidden, a search over the whole file finds one paid with a fee
   const [look, setLook] = useState(false);
+  const hidden = picked.filter(r => !offered.data.some(item => item.id === r.id));
   const searchable = t.direction === "debit" && (t.currency === "RON" || t.orig?.currency === "RON");
   return <fieldset disabled={disabled}>
     <legend>Ce acoperă</legend>
     <ChoiceSearch id="tx-invoice-search" label="Caută facturile" total={offered.total} value={q} onChange={setQ} />
     <PageNav page={offered} label="Facturi" />
-    {!partner ? <p className={noteLeftStyle}>Alege partenerul.</p>
-      : !offered.loading && !offered.error && !offered.total && !q ? <Missing t={t} /> : null}
+    {partner && !payment && !offered.loading && !offered.error && !offered.total && !q ? <Missing t={t} /> : null}
+    {hidden.length > 0 && <details>
+      <Summary>Facturi alese în afara listei ({hidden.length})</Summary>
+      {hidden.map(r => <Button type="button" className="btn g mb-1 w-full! justify-between!" key={r.id} onClick={() => onPick(r)}
+        aria-label={`Scoate factura ${r.number} din selecție`}>
+        <span className="min-w-0 wrap-anywhere">{r.number}</span>
+        <span className="ml-auto tabular-nums">{lei(r.left)} {curOf(r.currency)}</span><I n="x" /></Button>)}
+    </details>}
     {offered.data.map((r) => <Label key={r.id} className={transactionChoiceStyle} htmlFor={`tx-i-${r.id}`}>
-      <Input id={`tx-i-${r.id}`} type="checkbox" checked={picked.includes(r.id) && !payment} onChange={() => onPick(r)}
+      <Input id={`tx-i-${r.id}`} type="checkbox" checked={picked.some(item => item.id === r.id)} onChange={() => onPick(r)}
         disabled={!!currency && currency !== r.currency} />
       <span className="min-w-0 flex-1 wrap-anywhere">{`Factura ${r.number}${r.date ? `, ${dm(r.date, s.today)}` : ""}`}</span>{" "}
       <span className="ml-auto shrink-0 text-xs text-muted tabular-nums">{`${cents(r.left) !== cents(r.total) ? "rest " : ""}${lei(r.left)} ${curOf(r.currency)}`}</span>
@@ -205,11 +212,14 @@ function Covers({ initial, initialPartner, picked, payment, partner, t, currency
     {t.direction === "credit" && partner ? <Earlier t={t} partner={partner} first={first ? initial.history : undefined} onTracked={onTracked} /> : null}
     {!prepared.total && !payQ && !look && searchable && !prepared.loading
       ? <p className="mt-3"><Button type="button" className="btn g" onClick={() => setLook(true)}>Caută o plată pregătită</Button></p> : null}
-    {prepared.total || payQ || look ? <><p className="mt-5 mb-3 text-base font-semibold">Plăți pregătite</p>
+    {prepared.total || payQ || look || payment ? <><p className="mt-5 mb-1 text-base font-semibold">Plăți pregătite</p>
+      <p className={noteLeftStyle}>Dacă alegi o plată, se debifează facturile.</p>
       <ChoiceSearch id="tx-payment-search" label="Caută plățile pregătite" total={prepared.total} value={payQ} onChange={setPayQ} always focus={look} />
       <PageNav page={prepared} label="Plăți pregătite" />
+      {payment && !prepared.data.some(p => p.id === payment.id) && <Button type="button" className="btn g" onClick={() => onPay(payment)}>
+        <I n="x" />Renunță la plata către {payment.payment.payee}</Button>}
       {prepared.data.map((row) => <Label key={row.id} className={transactionChoiceStyle} htmlFor={`tx-p-${row.id}`}>
-        <Input id={`tx-p-${row.id}`} type="checkbox" checked={payment === row.id} onChange={() => onPay(row)} />
+        <Input id={`tx-p-${row.id}`} type="checkbox" checked={payment?.id === row.id} onChange={() => onPay(row)} />
         <span className="min-w-0 flex-1 wrap-anywhere">{row.payment.payee}{row.payment.details || row.payment.ref ? `, ${row.payment.details || row.payment.ref}` : ""}</span>{" "}
         <span className="ml-auto shrink-0 text-xs text-muted tabular-nums">{`${lei(row.payment.amount)} lei`}</span>
       </Label>)}</> : null}
@@ -261,6 +271,7 @@ function Difference({ t, money, docs, cur, what, reasons, reason, note, onReason
   note: string; onReason: (r: Reason) => void; onNote: (n: string) => void;
 }) {
   const diff = cents(money) - docs;
+  const { busy } = useApp();
   return (
     <>
       <Panel className="my-4">
@@ -270,8 +281,8 @@ function Difference({ t, money, docs, cur, what, reasons, reason, note, onReason
           <dd>{`${lei(fromCents(diff < 0n ? -diff : diff))} ${cur} ${diff < 0n ? "mai puțin" : "mai mult"}`}</dd></dl> : null}
       </Panel>
       {diff !== 0n ? (
-        <fieldset>
-          <legend>Motiv diferență</legend>
+        <fieldset disabled={busy}>
+          <legend>Motivul diferenței</legend>
           {reasons.map((r) => (
             <Label key={r} className={transactionChoiceStyle} htmlFor={`tx-r-${r}`}>
               <Input id={`tx-r-${r}`} type="radio" name="tx-reason" checked={reason === r} onChange={() => onReason(r)} />
@@ -290,11 +301,30 @@ function Difference({ t, money, docs, cur, what, reasons, reason, note, onReason
   );
 }
 
-function LinkForm({ t, link, onDone, onCancel }: {
-  t: Transaction; link?: TxLink; onDone: () => void; onCancel?: () => void;
+function TransactionPartner({ t, value, selected, disabled, choose }: {
+  t: Transaction; value: string; selected?: Partner; disabled: boolean; choose: (value: string, partner?: Partner) => void;
 }) {
+  const initial = useDetail().transaction!.choices;
+  const [q, setQ] = useState("");
+  const partners = useChoicePage(t.id, "partners", !q ? initial.partners : undefined, q);
+  const credit = t.direction === "credit", label = credit ? "Plătitor" : "Furnizorul facturii";
+  return <fieldset disabled={disabled}>
+    <legend>{label}</legend>
+    <ChoiceSearch id="tx-partner-search" label="Caută partenerul" total={partners.total} value={q} onChange={setQ} />
+    <PageNav page={partners} label="Parteneri" />
+    <Select id="tx-partner" aria-label={label} value={value} disabled={disabled}
+      onChange={(e) => choose(e.target.value, partners.data.find((p) => p.id === e.target.value))}>
+      <option value="">Alege partenerul</option>
+      {value && !partners.data.some((p) => p.id === value) ? <option value={value}>{selected ? partnerName(selected) : value}</option> : null}
+      {partners.data.map((p) => <option key={p.id} value={p.id}>{partnerName(p)}</option>)}
+    </Select>
+    {!credit && <AddSupplier label="Adaugă un furnizor" select={p => { setQ(""); choose(p.id, p); }} />}
+  </fieldset>;
+}
+
+/** Changing the beneficiary or the documents invalidates the old payment and difference. */
+function useCoverage(t: Transaction, link?: TxLink) {
   const s = useCompany();
-  const { run, busy } = useApp();
   const initial = useDetail().transaction!.choices;
   const [was] = useState(link?.id ?? "");
   const offers = link ? [] : initial.proposed?.data ?? [];
@@ -302,18 +332,37 @@ function LinkForm({ t, link, onDone, onCancel }: {
   const [initialPartner] = useState(link?.partner ?? offer?.partner ?? t.partner ?? "");
   const [partner, setPartner] = useState(initialPartner);
   const [partnerChoice, setPartnerChoice] = useState(s.partners.find((p) => p.id === initialPartner));
-  const [q, setQ] = useState("");
-  const partners = useChoicePage(t.id, "partners", !q ? initial.partners : undefined, q);
   const restored = useSelected(t.id, initial.selected!);
-  const [readySelection, setReadySelection] = useState(!initial.selected!.next_cursor);
+  const [ready, setReady] = useState(!initial.selected!.next_cursor);
   const [chosen, setChosen] = useState(initial.selected!.data.length || offer?.partner !== initialPartner ? initial.selected!.data : offers);
-  if (!readySelection && !restored.loading && !restored.error) {
-    setChosen(restored.data[0]); setReadySelection(true);
+  if (!ready && !restored.loading && !restored.error) {
+    setChosen(restored.data[0]); setReady(true);
   }
   const [payment, setPayment] = useState<TransactionChoiceRows["payments"] | null>(null);
   const [reason, setReason] = useState<Reason | "">(link?.kind === "documents" ? (link.reason as Reason | null) ?? "" : "");
   const [note, setNote] = useState(link?.kind === "documents" ? link.note : "");
   const [keep, setKeep] = useState(false);
+  const change = (rows: TransactionInvoiceChoice[], pay: typeof payment = null) => {
+    setPayment(pay); setChosen(rows); setReason(""); setNote("");
+  };
+  const choose = (value: string, p?: Partner) => {
+    if (value !== partner) { change([]); setKeep(false); }
+    setPartner(value); setPartnerChoice(p);
+  };
+  const onPick = (row: TransactionInvoiceChoice) => change(chosen.some(r => r.id === row.id)
+    ? chosen.filter(r => r.id !== row.id) : [...chosen, row].sort((a, b) => a.position - b.position));
+  const onPay = (row: TransactionChoiceRows["payments"]) => change([], payment?.id === row.id ? null : row);
+  return { was, initial, initialPartner, partner, partnerChoice, choose, ready, restored, chosen, payment, onPick, onPay,
+    reason, note, keep, setReason, setNote, setKeep };
+}
+
+function LinkForm({ t, link, onDone, onCancel }: {
+  t: Transaction; link?: TxLink; onDone: () => void; onCancel?: () => void;
+}) {
+  const s = useCompany();
+  const { run, busy } = useApp();
+  const { was, initial, initialPartner, partner, partnerChoice, choose, ready, restored, chosen, payment, onPick, onPay,
+    reason, note, keep, setReason, setNote, setKeep } = useCoverage(t, link);
   const [tracked, setTracked] = useState(0); // invoices from history tracked from this form: its lists are read again
   const credit = t.direction === "credit", by = keyFor(t, "documents", "");
   // a card's original amount by its size, as the engine reads it (links.plan)
@@ -323,40 +372,37 @@ function LinkForm({ t, link, onDone, onCancel }: {
   const docs = payment ? cents(payment.payment.amount) : chosen.reduce((n, r) => n + cents(r.left), 0n);
   const diff = one ? cents(money) - docs : 0n;
   const reasons = diff !== 0n ? s.transactions.reasons[t.direction][diff < 0n ? "less" : "more"].filter((r) => !(payment && r === "rest")) : [];
+  const why = !ready ? "" : !one ? (credit ? "Alege o factură emisă." : "Alege o factură sau o plată pregătită.")
+    : diff !== 0n && (!reason || !reasons.includes(reason)) ? "Alege motivul diferenței."
+      : diff !== 0n && reason === "other" && !note.trim() ? "Descrie diferența." : "";
+  const hint = useReason(why);
+  const proposal = !link && initial.proposed?.data.length === 1 ? initial.proposed.data[0] : null;
+  const quick = proposal && partner === proposal.partner && ready && !keep && !diff && chosen.length === 1 && chosen[0].id === proposal.id;
   const send = () => void run(s.co, () => post("tx-link", {
     co: s.co, tx: link?.tx ?? t.id, invoices: payment ? "" : chosen.map((r) => r.id).join(","), payment: payment?.payment.item_id ?? "",
     ...(credit && chosen.some((r) => r.partner !== partner) ? { holder: partner } : {}),
     reason: diff !== 0n ? reason : "", note: diff !== 0n && reason === "other" ? note.trim() : "", was, remember: keep && by ? by : "",
   }), undefined, (r) => { if (r.ok) onDone(); return false; });
   return <Form className={transactionFormStyle} onSubmit={(e) => e.preventDefault()}>
-    <fieldset><legend>{credit ? "Plătitor" : "Beneficiar"}</legend>
-      <ChoiceSearch id="tx-partner-search" label="Caută partenerul" total={partners.total} value={q} onChange={setQ} />
-      <PageNav page={partners} label="Parteneri" />
-      <Select id="tx-partner" aria-label={credit ? "Plătitor" : "Beneficiar"} value={partner} disabled={!readySelection || busy} onChange={(e) => {
-        setPartner(e.target.value); setPartnerChoice(partners.data.find((p) => p.id === e.target.value)); setChosen([]);
-      }}>
-        <option value="">Alege partenerul</option>
-        {partner && !partners.data.some((p) => p.id === partner) ? <option value={partner}>{partnerChoice ? partnerName(partnerChoice) : partner}</option> : null}
-        {partners.data.map((p) => <option key={p.id} value={p.id}>{partnerName(p)}</option>)}
-      </Select>
-      {credit ? null : <p className="mt-3"><L to={{ p: NEW_PARTNER }}>Furnizor nou</L></p>}
-    </fieldset>
-    {!readySelection ? <PageNav page={restored} /> : null}
+    {quick && <Actions>
+      <Button type="button" className="btn" disabled={busy} onClick={() => void run(s.co,
+        () => post("tx-link", { co: s.co, tx: t.id, invoices: proposal.id }), undefined, () => { onDone(); return false; })}>
+        Asociază factura {proposal.number}</Button>
+    </Actions>}
+    <TransactionPartner t={t} value={partner} selected={partnerChoice} disabled={!ready || busy} choose={choose} />
+    {!ready ? <PageNav page={restored} /> : null}
     <Covers key={`${partner}:${tracked}`} fresh={tracked > 0} onTracked={(p) => {
-      // a private client's partner follows the invoice's new row: select it, keeping the name shown
-      if (p && p !== partner) { setPartner(p); setChosen([]); }
+      if (p && p !== partner) choose(p);
       setTracked((n) => n + 1);
-    }} initial={initial} initialPartner={initialPartner} picked={chosen.map((r) => r.id)} payment={payment?.id ?? ""}
-      partner={partner} t={t} currency={chosen[0]?.currency} disabled={!readySelection}
-      onPick={(row) => { setPayment(null); setChosen((old) => (old.some((r) => r.id === row.id) ? old.filter((r) => r.id !== row.id) : [...old, row]).sort((a, b) => a.position - b.position)); }}
-      onPay={(row) => { setChosen([]); setPayment(payment?.id === row.id ? null : row); }} />
-    {readySelection && one ? <Difference t={t} money={money} docs={docs} cur={curOf(one)} reasons={reasons} reason={reason} note={note}
+    }} initial={initial} initialPartner={initialPartner} picked={chosen} payment={payment}
+      partner={partner} t={t} currency={chosen[0]?.currency} disabled={!ready || busy} onPick={onPick} onPay={onPay} />
+    {ready && one ? <Difference t={t} money={money} docs={docs} cur={curOf(one)} reasons={reasons} reason={reason} note={note}
       what={payment ? "Plata pregătită" : chosen.length > 1 ? "Facturile alese" : "Factura aleasă"} onReason={setReason} onNote={setNote} /> : null}
     {by ? <Keep t={t} by={by} on={keep} onChange={setKeep} /> : null}
     <Actions>
-      {/* a missing choice is named by the engine's refusal (links.REFUSED), not by a silent disabled button */}
-      <Button type="button" className="btn" disabled={busy || !readySelection} onClick={send}>Asociază tranzacția</Button>
-      {onCancel ? <Button type="button" className="btn g" onClick={onCancel}>Renunță</Button> : null}
+      {hint.line}
+      <Button type="button" className="btn" disabled={busy || !ready || !!why} aria-describedby={hint.id} onClick={send}>Asociază tranzacția</Button>
+      {onCancel ? <Button type="button" className="btn g" disabled={busy} onClick={onCancel}>Renunță</Button> : null}
     </Actions>
   </Form>;
 }
@@ -390,18 +436,11 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
   const [kind, setKind] = useState<Kind>(link?.kind ?? (debit && t.awaiting ? "await" : kept?.kind
     ?? (t.bank_says && !offer ? "label" : debit && t.card && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
   const first = useTakeFocus<HTMLInputElement>();
-  const s = useCompany();
-  const { run, busy } = useApp();
-  // applied only by this tap; the sheet stays and shows the explanation, as after the forms below
-  const confirm = (id: string) => void run(s.co, () => post("tx-link", { co: s.co, tx: t.id, invoices: id }), undefined,
-    (r) => { if (r.ok) onDone(); return false; });
+  const { busy } = useApp();
   return (
     <>
-      {offer ? <Actions>
-        <Button type="button" className="btn" disabled={busy} onClick={() => confirm(offer.id)}>{`Confirmă: factura ${offer.number}`}</Button>
-      </Actions> : null}
-      <div className={transactionFormStyle}><fieldset>
-        <legend>Tip tranzacție</legend>
+      <div className={transactionFormStyle}><fieldset disabled={busy}>
+        <legend>Cum explici tranzacția?</legend>
         <ChoiceGrid name="tx-kind" labels={labels} value={kind} onChange={setKind} selectedRef={first} />
       </fieldset></div>
       {kind === "documents" ? <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
@@ -492,7 +531,7 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
       {by ? <Keep t={t} by={by} on={keep} onChange={setKeep} auto /> : null}
       <Actions>
         <Button type="button" className="btn" disabled={busy} onClick={send}>{MARK[kind]}</Button>
-        {onCancel ? <Button type="button" className="btn g" onClick={onCancel}>Renunță</Button> : null}
+        {onCancel ? <Button type="button" className="btn g" disabled={busy} onClick={onCancel}>Renunță</Button> : null}
       </Actions>
     </Form>
   );
@@ -508,10 +547,11 @@ function keyFor(t: Transaction, kind: LinkKind, label: TransactionLabel | ""): M
 /** Ține minte: the next transactions of this account, card or merchant get the same explanation on their own
  * (`auto`: Fără document, Avans; also the ones still to explain) or as a proposal (an invoice: picking it stays a person's). */
 function Keep({ t, by, on, onChange, auto = false }: { t: Transaction; by: MemoryKey; on: boolean; onChange: (on: boolean) => void; auto?: boolean }) {
+  const { busy } = useApp();
   return (
     <div className="my-5 border-0 border-t border-solid border-line pt-4">
       <Label className={transactionChoiceStyle} htmlFor="tx-keep">
-        <Input id="tx-keep" type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} aria-describedby="tx-keep-about" />
+        <Input id="tx-keep" type="checkbox" disabled={busy} checked={on} onChange={(e) => onChange(e.target.checked)} aria-describedby="tx-keep-about" />
         Salvează regula
       </Label>
       <p className={noteLeftStyle} id="tx-keep-about">{`${by === "name" && t.card && t.direction === "debit" ? "Comerciantul" : KEPT_BY[by]} ${t.remember[by]}: regula ${auto ? "explică automat tranzacțiile următoare și pe cele încă neexplicate" : "se propune la tranzacțiile următoare"}.`}</p>

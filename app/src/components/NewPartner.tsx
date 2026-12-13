@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { postInvoicing } from "@/lib/api";
 import { lookupCui, partnerAddress, phrase } from "@/lib/format";
 import { NEW_PARTNER } from "@/lib/nav";
@@ -8,6 +9,7 @@ import { useApp } from "./context";
 import { Actions, Button, Input, Label, Panel, noteLeftStyle } from "./Controls";
 import { FirmChoices } from "./FirmScope";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
+import { I } from "./ui";
 
 /** Only the profile the user has seen for the current CUI can be added. Closing or changing
  * the sheet makes outstanding lookups obsolete. */
@@ -39,6 +41,20 @@ function usePartnerLookup(co: Co) {
     else setProblem(r?.message || "ANAF nu a răspuns. Încearcă din nou.");
   };
   return { cui, change, lookup, pending, client, problem };
+}
+
+/** A supplier can be added without leaving the transaction or accountant form that needs it. */
+export function AddSupplier({ label, select }: { label: string; select: (partner: Partner) => void }) {
+  const { busy } = useApp();
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button type="button" className="btn g mt-3" aria-haspopup="dialog" disabled={busy} onClick={() => setOpen(true)}>
+      <I n="plus" />{label}</Button>
+    {open && createPortal(<NewPartner onClose={() => setOpen(false)} onSupplier={p => {
+      if (p) select(p);
+      setOpen(false);
+    }} />, document.body)}
+  </>;
 }
 
 export function NewPartner({ onClose, onSupplier }: { onClose: () => void; onSupplier?: (partner?: Partner) => void }) {

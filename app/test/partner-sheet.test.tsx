@@ -390,6 +390,21 @@ describe("Partener nou", () => {
       expect(window.location.search).toBe("?co=NORD&tab=parteneri&p=NORD.5009");
     });
 
+  it("selects a newly created supplier in the original debit without linking anything", async () => {
+    const s = saved("supplier"), t = s.transactions.rows.find(r => r.counterparty === "NIMBUS HOSTING INC")!;
+    at(`?co=NORD&tab=tranzactii&tx=${t.id}`);
+    const api = renderApp({ onPost: ({ url }) => url.endsWith("/client-lookup")
+      ? json({ ok: true, client: FOUND }) : json({ ok: true, id: "c9", state: s }) });
+    await userEvent.click(await screen.findByRole("radio", { name: "Factură" }));
+    await userEvent.click(screen.getByRole("button", { name: "Adaugă un furnizor" }));
+    const d = within(await screen.findByRole("dialog", { name: "Partener nou" }));
+    await userEvent.type(d.getByLabelText("CUI"), "5009{Enter}");
+    await userEvent.click(await d.findByRole("button", { name: "Adaugă furnizor" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Furnizorul facturii" })).toHaveValue("NORD.5009"));
+    expect(new URLSearchParams(location.search).get("tx")).toBe(t.id);
+    expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "5009" }, { co: "NORD", client: FOUND, role: "supplier" }]);
+  });
+
   it("adds a supplier from the empty accountant page, then waits for a separate decision to assign it", async () => {
     const s = saved("supplier");
     s.can_manage_companies = true;
