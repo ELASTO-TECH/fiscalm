@@ -57,7 +57,12 @@ describe("the ANAF integration's connection", () => {
     expect((dialog.getByLabelText("Adresa de redirecționare (Callback URL)") as HTMLInputElement).value).toBe(CALLBACK);
     expect(dialog.queryByRole("button", { name: /onectează ANAF/ })).toBeNull();
     const user = userEvent.setup();
-    await user.click(dialog.getByRole("button", { name: "Copiază adresa" }));
+    const copy = dialog.getByRole("button", { name: "Copiază adresa" });
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    await user.click(copy);
+    expect(await dialog.findByText(/Selectează textul și copiază-l manual/)).toBeVisible();
+    await user.click(copy);
+    expect(dialog.queryByText(/Selectează textul și copiază-l manual/)).toBeNull();
     expect(await navigator.clipboard.readText()).toBe(CALLBACK);
     const portal = dialog.getByRole("link", { name: "Deschide portalul ANAF" });
     expect(portal).toHaveAttribute("href", "https://pfinternet.anaf.ro");
@@ -102,7 +107,7 @@ describe("the ANAF integration's connection", () => {
     ["connected", "2027-11-03", "Conectat", "Conexiunea expiră pe 3 nov 2027.", "Reconectează ANAF"],
     ["expiring", "2026-11-16", "Expiră curând", "Conexiunea expiră pe 16 nov.", "Reconectează ANAF"],
     ["expired", "2026-10-20", "Conexiunea a expirat", "Facturile noi din e-Factura nu se mai citesc până la reconectare.", "Reconectează ANAF"],
-    ["error", null, "Eroare de conectare la ANAF", "Reconectează ANAF pentru a primi facturile din SPV.", "Reconectează ANAF"],
+    ["error", null, "Datele de conectare salvate nu pot fi citite", "Reconectează ANAF pentru a primi facturile din SPV.", "Reconectează ANAF"],
   ] as const)("reads %s as the engine says it", async (state, expires, title, line, button) => {
     const { dialog } = await sheet(withConnection({ state, expires }));
     expect(document.body.textContent).not.toMatch(/fixture-access|fixture-refresh|fixture-not-a-secret/);
