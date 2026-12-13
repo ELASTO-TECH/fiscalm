@@ -5,7 +5,6 @@ import { PRODUCT } from "@/lib/product";
 import "../globals.css";
 
 export const metadata: Metadata = {
-  title: PRODUCT,
   robots: { index: false, follow: false },
 };
 
@@ -25,6 +24,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="ro" data-pal="amber" suppressHydrationWarning>
       <head>
+        {/* Streamed metadata can arrive after the app has named the page and company. */}
+        <title>{PRODUCT}</title>
         {/* The status bar is the page's background (globals.css --bg). */}
         <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#061e23" />
         <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6ec" />
