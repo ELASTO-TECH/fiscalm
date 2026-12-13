@@ -886,6 +886,6 @@ describe("Custom financial controls follow the session", () => {
     await page.findByRole("heading", { name: "Automatizări" });
     expect(!!page.queryByRole("button", { name: /Oprește regula Trimitere automată/ })).toBe(role === "admin");
     expect(!!page.queryByRole("button", { name: /Modifică regula Reamintiri/ })).toBe(role === "admin");
-    expect(page.queryAllByRole("button", { name: /factura lunară/ }).length > 0).toBe(role !== "readonly");
+    expect(page.queryAllByRole("button", { name: /^(Oprește|Pornește) emiterea lunară/ }).length > 0).toBe(role !== "readonly");
   });
 });

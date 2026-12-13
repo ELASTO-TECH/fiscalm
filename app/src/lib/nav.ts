@@ -193,6 +193,7 @@ export type GoOpts = { at?: string; replace?: boolean; focus?: boolean };
 /** Keep the same page mounted while a sheet opens and closes, including its focus target. */
 export function sheetAnchor(was: Route, to: To, hash: string): string {
   if (!hash || was.co !== to.co || was.tab !== to.tab || !SHEETS.some((k) => was[k] || to[k])) return "";
+  if (was.tab === "vanzari" && hash === "#drafts-h") return "drafts-h";
   if (was.tab === "sarcini" && hash.startsWith("#task-")) return hash.slice(1);
   if (was.tab !== "setari" || was.sec !== to.sec) return "";
   if (was.sec === "firme" && (hash === `#conn-${was.co}` || hash === `#hist-${was.co}`)) return hash.slice(1);

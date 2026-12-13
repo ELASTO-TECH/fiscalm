@@ -9,21 +9,21 @@ import { cap, curOf, daysAfter, daysTo, dm, lei, luna, nOf, type Tone } from "@/
 import { coName, type Draft, type InvoicingResult, type Recurrence } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
 import type { Ask } from "./Confirm";
-import { I, ROW_TINT, TONE_TEXT, ICON_TINT } from "./ui";
+import { I, L, ROW_TINT, TONE_TEXT, ICON_TINT } from "./ui";
 
 /** Why the engine holds a rule; `manual` (stopped by someone) needs none. */
 const WHY: Record<NonNullable<Recurrence["reason"]>, [Tone, string] | null> = {
   manual: null,
-  missing_client: ["late", "Clientul regulii lipsește. Pentru o regulă nouă, alege un client existent."],
-  missing_series: ["late", "Seria regulii nu mai există. După ce administratorul instalării reface aceeași serie, pornește regula."],
-  invalid_template: ["late", "Ciorna regulii nu mai poate fi folosită. Creează o regulă nouă dintr-o ciornă salvată."],
+  missing_client: ["late", "Clientul nu mai există. Creează o regulă nouă dintr-o ciornă cu alt client."],
+  missing_series: ["late", "Seria nu mai există. Adaugă din nou seria în Setări › Facturare, apoi pornește regula."],
+  invalid_template: ["late", "Datele facturii nu mai sunt valide. Creează o regulă nouă dintr-o ciornă actualizată."],
   rate_unavailable: ["soon", "Cursul BNR nu a putut fi citit. Verificarea se reia automat."],
   unsupported_currency: ["late", "BNR nu publică un curs pentru această monedă. Pentru o regulă nouă, alege altă monedă."],
 };
 
 /** One recurring invoice: its client, amount and due days, its state and next draft, and Oprește / Pornește / Șterge when
  * The engine accepts them (`can_pause`, `can_resume`, `can_delete`). */
-export function RecurrenceRow({ x, today }: { x: Recurrence; today: string }) {
+export function RecurrenceRow({ x, today, firm }: { x: Recurrence; today: string; firm: string }) {
   const { run, busy } = useApp();
   const allowed = useCan("member");
   const why = x.reason ? WHY[x.reason] : null;
@@ -33,13 +33,18 @@ export function RecurrenceRow({ x, today }: { x: Recurrence; today: string }) {
   const due = x.due_days ? `scadența la ${nOf(x.due_days, "o zi", "zile")}` : "scadența în ziua emiterii";
   const toggle = x.can_pause ? "Oprește" : x.can_resume ? "Pornește" : null;
   const state = [x.paused ? "Oprită" : "Pornită"];
-  if (x.next_date) state.push(`Următoarea factură pe ${dm(x.next_date, today)}`);
-  if (x.last_period) state.push(`Ultima pentru ${luna(x.last_period)}${x.last_invoice?.at.startsWith(x.last_period) ? `: ${x.last_invoice.number}` : ""}`);
+  if (x.next_date) state.push(`Următoarea emitere este programată pe ${dm(x.next_date, today)}`);
+  const last = x.last_period && x.last_invoice?.at.startsWith(x.last_period) ? x.last_invoice : null;
+  if (x.last_period && !last) state.push(`În ${luna(x.last_period)} s-a pregătit o ciornă`);
   if (x.last_skipped) state.push(`${cap(nOf(x.last_skipped.count, "o lună", "luni"))} fără factură, până în ${luna(x.last_skipped.through_period)}`);
   const send = (op: "recurrence-pause" | "recurrence-resume" | "recurrence-delete", confirm?: Ask) =>
     run(x.company, () => postInvoicing(op, { co: x.company, id: x.id }), confirm, () => false);
+  const change = () => x.can_pause ? send("recurrence-pause") : send("recurrence-resume", {
+    text: `Reiei emiterea lunară pentru ${name} la ${firm}? Dacă a trecut ziua stabilită, factura lunii curente se poate emite la următoarea verificare.`,
+    yes: "Reia emiterea",
+  });
   const remove = async () => {
-    const r = await send("recurrence-delete", { text: `Ștergi factura lunară pentru ${name}? Facturile emise și ciornele rămân.`, yes: "Șterge factura lunară", danger: true });
+    const r = await send("recurrence-delete", { text: `Ștergi regula de emitere lunară pentru ${name}? Facturile emise și ciornele rămân.`, yes: "Șterge regula", danger: true });
     if (r?.ok) document.querySelector<HTMLElement>("h1")?.focus();
   };
   return (
@@ -49,17 +54,19 @@ export function RecurrenceRow({ x, today }: { x: Recurrence; today: string }) {
         <b>{name}</b>
         <small className="text-muted">{amount}, {due}.</small>
         <small className={tone === "ok" ? `ok ${TONE_TEXT.ok}` : TONE_TEXT[""]}>{state.length > 1 ? `${state.join(". ")}.` : state[0]}</small>
+        {last && x.last_period ? <small className="text-muted">În {luna(x.last_period)} s-a emis factura{" "}
+          <L to={{ co: x.company, tab: "vanzari", iss: last.id }} className="font-semibold text-ink underline">{last.number}</L>.</small> : null}
         {why ? <small className={`${why[0]} ${TONE_TEXT[why[0]]}`}>{why[1]}</small> : null}
       </span>
       <span className="ml-12 flex flex-wrap gap-2 sm:ml-auto sm:shrink-0">
         {allowed && toggle ? (
-          <Button type="button" variant="secondary" disabled={busy} aria-label={`${toggle} factura lunară pentru ${name}`}
-            onClick={() => send(x.can_pause ? "recurrence-pause" : "recurrence-resume")}>
+          <Button type="button" variant="secondary" disabled={busy} aria-label={`${toggle} emiterea lunară pentru ${name}`}
+            onClick={change}>
             {toggle}
           </Button>
         ) : null}
         {allowed && x.can_delete ? (
-          <Button type="button" variant="danger" disabled={busy} aria-label={`Șterge factura lunară pentru ${name}`} onClick={remove}>
+          <Button type="button" variant="danger" disabled={busy} aria-label={`Șterge regula de emitere lunară pentru ${name}`} onClick={remove}>
             Șterge
           </Button>
         ) : null}

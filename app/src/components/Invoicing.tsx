@@ -16,7 +16,7 @@ import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton, useSheetButton }
 import { RepeatMonthly } from "./Recurring";
 import { ProductField, ProductSheet, lineFrom, productFrom } from "./ProductForm";
 import { PageNav, usePage } from "./Paging";
-import { I, Row, Summary } from "./ui";
+import { I, L, Row, Summary } from "./ui";
 
 /** The invoice form's series choice that opens the new series' fields instead of choosing one. */
 const NEW_SERIES = "+new";
@@ -1534,18 +1534,28 @@ function Field({ id, label, value, onChange, onBlur, opt = false, req = !opt, nu
 export function DraftList() {
   const allowed = useCan("member");
   const s = useCompany();
-  const { data } = useInvoicing(s.co);
+  const { hash } = useApp();
+  const { data, failed, retry, retrying } = useInvoicing(s.co);
   const drafts = data?.drafts ?? [];
-  if (!allowed || !drafts.length) return null;
+  const target = hash === "#drafts-h";
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (target && (document.activeElement === document.body || document.activeElement?.matches("h1"))) heading.current?.focus();
+  }, [target]);
+  if (!allowed || (!target && !drafts.length && !failed)) return null;
   return (
     <section aria-labelledby="drafts-h">
-      <div className={sectionHeadingStyle}><h2 id="drafts-h">Ciorne</h2></div>
-      <Panel padded={false} className="my-4">
+      <div className={sectionHeadingStyle}><h2 id="drafts-h" ref={heading} tabIndex={-1}>Ciorne</h2></div>
+      {failed ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
+      {target && data && !failed ? <p className={noteLeftStyle}>{drafts.length
+        ? "Deschide o ciornă și alege „Repetă lunar”."
+        : <><L to={{ new: "1" }} className="font-semibold text-ink underline">Creează o factură</L>, salveaz-o ca ciornă și alege „Repetă lunar”.</>}</p> : null}
+      {drafts.length ? <Panel padded={false} className="my-4">
         {drafts.map((d) => (
           <Row key={d.id} icon="file-text" title={d.client.name || "Fără client"} to={{ new: d.id }}
             sub={`Ciornă, seria ${d.series}`} val={`${lei(d.totals.total)} ${curOf(d.currency)}`} vsub={dm(d.updated_at, s.today)} />
         ))}
-      </Panel>
+      </Panel> : null}
     </section>
   );
 }

@@ -168,7 +168,7 @@ function NewRecurring({ co }: { co: string }) {
   return (
     <L to={{ co, tab: "vanzari" }} at="drafts-h" className={linkRow}>
       <span className={`${rowIconStyle} ${ICON_TINT}`}><I n="plus" /></span>
-      <span className={rowTextStyle}><b>Factură lunară nouă</b><small className="text-muted">Dintr-o ciornă, cu Repetă lunar</small></span>
+      <span className={rowTextStyle}><b>Configurează emiterea lunară</b><small className="text-muted">Alege o ciornă sau creează una în Vânzări.</small></span>
     </L>
   );
 }
@@ -196,7 +196,7 @@ function Groups({ s, head }: { s: State; head: (name: string, id: string) => Rea
           {rules.map((r) => (r.kind === "client_reminders"
             ? <ReminderRule key={r.id} r={r} today={s.today} why={r.reason ? WHY[r.reason] : undefined} />
             : <RuleRow key={r.id} r={r} today={s.today} />))}
-          {invoicing ? s.recurrences.map((x) => <RecurrenceRow key={x.id} x={x} today={s.today} />) : null}
+          {invoicing ? s.recurrences.map((x) => <RecurrenceRow key={x.id} x={x} today={s.today} firm={coName(s)} />) : null}
           {invoicing ? <NewRecurring co={s.co} /> : null}
           {bondrop ? <NoLinks co={s.co} /> : null}
         </Panel>
