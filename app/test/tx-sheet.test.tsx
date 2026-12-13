@@ -545,7 +545,7 @@ describe("a transaction's sheet", () => {
     expect(s.getByRole("link", { name: "cont 0001, 21 oct" })).toHaveAttribute("href", `?co=NORD&tab=tranzactii&tx=${NIMBUS}`);
     expect(s.queryByRole("button", { name: "Schimbă explicația" })).toBeNull(); // changed where it is recorded
     await userEvent.click(s.getByRole("button", { name: "Anulează asocierea" }));
-    await answer();
+    expect(await answer()).toContain("Ambele tranzacții revin în lista „De explicat”.");
     await waitFor(() => expect(fake.posts()).toHaveLength(1));
     expect(fake.posts()[0].body).toEqual({ tx: NIMBUS, was: "b1b2c3d4e5f60718", co: "NORD" });
   });

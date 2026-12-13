@@ -126,14 +126,20 @@ function Linked({ t, link, onChange }: { t: Transaction; link: TxLink; onChange:
           {/* a transfer is changed where it is recorded (its documents would be the other direction's) */}
           {link.tx === t.id && link.kind !== "receipt" ? <Button type="button" className="btn g" onClick={onChange}>Schimbă explicația</Button> : null}
           <Act action="tx-unlink" body={{ tx: link.tx, was: link.id }} label="Anulează asocierea" cls="btn g" confirm={{
-            text: `Anulezi asocierea tranzacției de ${lei(t.amount)} ${curOf(t.currency)} din ${dm(t.date, s.today)}? ${link.kind === "documents"
-              ? "Facturile și plățile asociate revin la starea anterioară." : "Tranzacția revine în lista „De explicat”."}`,
+            text: `Anulezi asocierea tranzacției de ${lei(t.amount)} ${curOf(t.currency)} din ${dm(t.date, s.today)}? ${unlinkEffect(link.kind)}`,
             yes: "Anulează asocierea", danger: true,
           }} />
         </Actions>
       ) : null}
     </section>
   );
+}
+
+function unlinkEffect(kind: TxLink["kind"]) {
+  if (kind === "documents") return "Facturile și plățile asociate revin la starea anterioară.";
+  if (kind === "transfer") return "Ambele tranzacții revin în lista „De explicat”.";
+  const back = "Tranzacția revine în lista „De explicat”.";
+  return kind === "receipt" ? `${back} Bonul rămâne în „Bonuri și chitanțe”.` : back;
 }
 
 /** Who made an explanation no person made (links.apply_rules). */
