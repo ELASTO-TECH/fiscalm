@@ -970,10 +970,11 @@ bank call. No action body can supply a return address. Use HTTPS, or HTTP only o
 A flow started on a computer at localhost returns to that computer. Starting on a phone requires an HTTPS
 address the phone can reach.
 
-The bank callback only prepares an account choice, valid for 15 minutes. The administrator who started
-the connection reopens fiscalm at the same firm and explicitly selects the firm's accounts before reading
-starts. No account is selected automatically; new accounts use the same firm/partner and IBAN checks as
-manual entry and do not become payment accounts. Only opaque choice IDs are accepted, never IBANs or
+The bank callback only prepares an account choice, valid for 15 minutes. Its public link to Bănci și conturi
+contains no company identifier. After signing in, the administrator who started the connection chooses
+the firm if there are several and explicitly selects the firm's accounts before reading starts. No account
+is selected automatically. New accounts use the same firm/partner and IBAN checks as manual entry and
+do not become payment accounts. Only opaque choice IDs are accepted, never IBANs or
 provider account IDs from the request. On phones, the bank may return to a different browser than the
 installed web app: no callback cookie is required, and returning alone never activates access. Reconnecting
 keeps the old connection until the selected accounts and new session commit together.

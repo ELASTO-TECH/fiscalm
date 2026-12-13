@@ -360,11 +360,13 @@ def test_the_return_page_says_what_happened_and_nothing_more(setup, sec, server,
         headers={"Cookie": "fiscalm_bank=synthetic-browser-123456789"},
     )
     page = raw.decode()
-    assert code == 200 and "Conturile se pot alege în fiscalm" in page and "15 minute" in page
+    assert code == 200 and "Alege conturile în fiscalm" in page and "15 minute" in page
+    assert 'href="/?tab=setari#banci"' in page and "NORD" not in page
     assert NORD_RON not in page and "sess-" not in page and "/c/" not in page  # no IBAN, session or app token
     assert headers["x-frame-options"] == "DENY" and headers["cache-control"] == "no-store"
     code, _, raw = _req(server, "GET", f"/bank/return?state={state}&code=code-12345")  # used once
     assert code == 400 and bc.STATE_BAD in raw.decode()
+    assert 'href="/?tab=setari#banci"' in raw.decode() and "NORD" not in raw.decode()
 
 
 def test_two_setups_at_once_never_replace_a_key(ledger, sec):

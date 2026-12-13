@@ -363,13 +363,13 @@ export default function App() {
     const c = companies.find((x) => x.key === route.co);
     const p = pal((c ?? companies[0]).palette);
     document.documentElement.dataset.pal = p;
-    if (frame !== "bare") document.title = pageTitle(route, c?.name, canManageLinks);
+    if (frame !== "bare") document.title = pageTitle(route, c?.name, canManageLinks, hash);
     try {
       localStorage.setItem(PAL_KEY, p);
     } catch {
       // private mode: the first paint uses the default colours
     }
-  }, [route, companies, canManageLinks, frame]);
+  }, [route, hash, companies, canManageLinks, frame]);
 
   // A saved link with a section (?tab=plati#fisier): scroll there once the first state is on screen.
   const ready = !!view;
@@ -377,7 +377,7 @@ export default function App() {
   // Another page the user asked for (a tab, a Setări page, a report, a search result): focus moves to its h1, so a keyboard or
   // screen reader starts at the top of what changed instead of on a link that is gone. Never on the first page, never on back
   // or forward or an action's redirect (its toast speaks), never from under a sheet or out of a field the user is typing in.
-  const pageNow = route ? pageKey(route) : "";
+  const pageNow = route ? pageKey(route, hash) : "";
   const shownPage = useRef("");
   const sheetOpen = !!(route && openSheet(route));
   useEffect(() => {

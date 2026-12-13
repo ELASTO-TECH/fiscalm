@@ -112,8 +112,8 @@ def test_the_whole_connection_from_the_sheet_to_anafs_return(ledger, sec, admins
     code, headers, raw = _back(admins, "code=one-time-code-123&state=ignored&next=https://elsewhere.invalid", browser)
     body = raw.decode()
     assert code == 303 and "ANAF este conectat" in body and "Conexiunea expiră pe 3 noiembrie 2027." in body
-    assert '<a href="/?tab=setari&amp;sec=integrari">Revino în fiscalm</a>' in body
-    assert headers["location"] == "/?tab=setari&sec=integrari"
+    assert '<a href="/?tab=setari&amp;sec=integrari#k-anaf">ANAF e-Factura</a>' in body
+    assert headers["location"] == "/?tab=setari&sec=integrari#k-anaf"
     assert headers["referrer-policy"] == "no-referrer"
     assert endpoint.forms == [
         {
@@ -320,7 +320,7 @@ def test_anaf_refusing_or_the_person_cancelling_changes_nothing(ledger, sec, adm
     body = raw.decode()
     reason = error if error in anaf.OAUTH_ERRORS else "unknown"
     message = anaf.OAUTH_ERRORS.get(error, anaf.OAUTH_REFUSED)
-    assert code == 303 and headers["location"] == f"/?tab=setari&sec=integrari&int={iid}" and message in body
+    assert code == 303 and headers["location"] == f"/?tab=setari&sec=integrari&int={iid}#k-anaf" and message in body
     assert "<script>alert" not in body and "untrusted-secret-value" not in body + _log()
     assert "anaf-callback: refused oauth_" + reason in _log()
     assert not endpoint.forms and anaf_fake.tokens(ledger)["access_token"] == "kept"

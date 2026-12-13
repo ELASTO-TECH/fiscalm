@@ -281,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
     def _bank_return(self) -> None:
         """The bank sends the browser back here after the person confirmed (or cancelled). Public: what proves it is
         the single-use state fiscalm issued (bank_connect.finish). The page says what happened and nothing else: no
-        token, no account beyond its last four digits."""
+        token, company, account or bank data."""
 
         query = {
             k: v[0]
@@ -291,8 +291,11 @@ class Handler(BaseHTTPRequestHandler):
         with contextlib.closing(Ledger()) as L:
             try:
                 r = bank_connect.finish(L, query, may_connect=lambda name: require(name, "connect_integrations"))
-                title = "Conturile se pot alege în fiscalm"
-                text = "Conturile se aleg în fiscalm, la firma pentru care a început conectarea, în cel mult 15 minute. Niciun cont nu se citește până atunci."
+                title = "Alege conturile în fiscalm"
+                text = (
+                    "Ai 15 minute să alegi conturile firmei pentru care ai început conectarea. "
+                    "Citirea tranzacțiilor începe doar după ce confirmi conturile."
+                )
                 log(f"bank-return {r['company']} {r['bank']}: prepared {r['count']} accounts")
                 code = 200
             except enablebanking.BankError as e:
@@ -305,17 +308,22 @@ class Handler(BaseHTTPRequestHandler):
                     500,
                 )
                 log(f"bank-return: failed {type(exc).__name__}")
-        self._outcome(code, title, text)
+        self._outcome(code, title, text, bank=True)
 
-    def _outcome(self, code: int, title: str, text: str, extra: dict | None = None) -> None:
-        """The page a browser lands on after an outside service sent it back: what happened, nothing else."""
+    def _outcome(self, code: int, title: str, text: str, extra: dict | None = None, *, bank: bool = False) -> None:
+        """The public return link names no company. Only the signed-in app can offer the choice."""
+        link = (
+            '<a href="/?tab=setari#banci">Bănci și conturi</a>'
+            if bank
+            else '<a href="/?tab=setari&amp;sec=integrari#k-anaf">ANAF e-Factura</a>'
+        )
         body = (
             f'<!doctype html><html lang="ro"><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta name="color-scheme" content="light dark"><title>{html.escape(title)}</title>'
-            f'<body style="background:Canvas;color:CanvasText;font:17px/1.5 system-ui;max-width:32rem;margin:3rem auto;'
-            f'padding:0 1rem"><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>'
-            f'<p><a href="/?tab=setari&amp;sec=integrari">Revino în {PRODUCT}</a></p></body></html>'
+            '<link rel="stylesheet" href="/fiscalm/return.css">'
+            f'<body><header><img src="/fiscalm/icon.svg" width="32" height="32" alt="">{PRODUCT}</header>'
+            f"<main><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>{link}</main></body></html>"
         )
         self._send(code, body.encode(), "text/html; charset=utf-8", extra)
 
@@ -382,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                 title, text, code = "ANAF nu a fost conectat", anaf.EXCHANGE, 500
                 log(f"anaf-callback: failed {type(exc).__name__}")
         if code == 303:
-            clear["Location"] = back
+            clear["Location"] = back + "#k-anaf"
         self._outcome(code, title, text, clear)
 
     def _invoice_error(self, code: int, message: str) -> None:
