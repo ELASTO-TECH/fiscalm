@@ -257,6 +257,11 @@ def response_schemas() -> dict:
             "version": VERSION,
             "client_id": nullable,
             "client": profile,
+            "billing_ref": nullable
+            | {
+                "description": "Original invoice number for a read-only reversal draft. Preview, issue or delete it. "
+                "It cannot be edited or used for recurring invoices. Null on ordinary drafts."
+            },
             "spv_scope": {
                 "type": "string",
                 "enum": ["required", "optional", "not_required"],

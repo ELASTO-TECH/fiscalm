@@ -106,6 +106,21 @@ def test_reversal_race(setup_invoice):
     assert next_number(L) == 44
 
 
+@pytest.mark.parametrize("price", ["0.02", "0.03"])
+def test_a_second_return_cannot_change_the_vat_of_a_confirmed_draft(setup_invoice, price, monkeypatch):
+    L, _ = setup_invoice
+    iid = issue(setup_invoice, DATA | dict(lines=[LINE | dict(unit_price=price)] * 2))
+    day = "2026-11-01"
+    refund = i.storno(L, iid, day, "Retur", [1], company="NORD", draft=True)
+    i.storno(L, iid, day, "Alt retur", [2], company="NORD")
+    number = next_number(L)
+    monkeypatch.setattr(workspace.ledger, "now", lambda: day + "T12:00:00+00:00")
+    result = workspace.act(L, "issue", "NORD", dict(id=refund["id"], version=refund["version"]))
+    assert not result["ok"] and result["code"] == "stale_refund"
+    assert next_number(L) == number and i.invoice(L, refund["id"], company="NORD") == refund
+    assert i.storno(L, iid, day, "Retur", [1], company="NORD", draft=True)["id"] == refund["id"]
+
+
 def test_partial_rounding_sums_to_original(setup_invoice):
     """Ten lines whose own VAT rounds up: the reversals never return more VAT than the original charged."""
     L, _ = setup_invoice

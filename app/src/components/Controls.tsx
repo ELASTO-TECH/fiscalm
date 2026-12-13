@@ -330,6 +330,8 @@ export const filterLinkStyle = "inline-flex min-h-11 min-[1100px]:min-h-[38px] i
 /** A table of figures: header in muted text, rows ruled, numbers in `numCellStyle` cells. */
 export const dataTableStyle = "m-0 w-full border-collapse text-sm leading-relaxed [&_th]:px-2 [&_td]:px-2 [&_th:first-child]:pl-0 [&_td:first-child]:pl-0 [&_th:last-child]:pr-0 [&_td:last-child]:pr-0 [&_th]:py-2.5 [&_td]:py-2.5 [&_thead_th]:pt-0 [&_thead_th]:pb-2 [&_th]:align-top [&_td]:align-top [&_th]:text-left [&_thead_th]:text-[13px] [&_thead_th]:font-medium [&_thead_th]:text-muted [&_tbody_tr]:border-0 [&_tbody_tr]:border-t [&_tbody_tr]:border-solid [&_tbody_tr]:border-line";
 export const numCellStyle = "text-right! tabular-nums whitespace-nowrap";
+/** A label and amount share a baseline when they fit. Even a wrapped amount stays flush right. */
+export const amountRowStyle = "m-0 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm leading-relaxed [&_dt]:text-muted [&_dt]:wrap-anywhere [&_dd]:my-0 [&_dd]:mr-0 [&_dd]:ml-auto [&_dd]:max-w-full [&_dd]:text-right [&_dd]:tabular-nums [&_dd]:wrap-anywhere";
 export const detailListStyle = "m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-3 text-sm leading-relaxed [&_dt]:text-muted [&_dd]:m-0 [&_dd]:min-w-0 [&_dd]:break-words";
 
 /** Calm motion (globals.css): a dialog or the page fades in, a menu grows from its trigger, a dialog rises a few pixels, a

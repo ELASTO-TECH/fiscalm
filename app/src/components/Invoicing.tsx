@@ -1,5 +1,5 @@
 "use client";
-import { Button, Input, Select, Label, Form, Textarea, Actions, Panel, formTypography, surfaceStyle, sectionHeadingStyle, detailListStyle, buttonStyle, buttonTone, bannerStyle, noteLeftStyle } from "./Controls";
+import { Button, Input, Select, Label, Form, Textarea, Actions, Panel, formTypography, surfaceStyle, sectionHeadingStyle, amountRowStyle, detailListStyle, buttonStyle, buttonTone, bannerStyle, noteLeftStyle } from "./Controls";
 // Factură nouă: the sheet that drafts and issues an invoice (POST api/invoicing/<op>). The engine decides everything that
 // matters (numbers, VAT, totals, rates, what SPV gets); the form collects the fields, saves the draft and shows the
 // totals the engine computed for it.
@@ -8,10 +8,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ApiError, LOGO_MAX, draftPreview, getInvoicing, getPartnerPages, logoUrl, postCompany, postInvoicing, postLogo, type InvoicingOp } from "@/lib/api";
 import { BankAccountForm, PAYMENT_ACCOUNT_NOTE, useSend } from "./Companies";
 import { imageKind } from "@/lib/logo";
-import { curOf, dayMonth, daysAfter, dm, lei, lookupCui } from "@/lib/format";
+import { curOf, dayMonth, daysAfter, decimal, dm, lei, lookupCui } from "@/lib/format";
 import { linePrice, liveTotals } from "@/lib/invoice-totals";
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
+import { useFirmLabel } from "./FirmScope";
 import { useConfirm, type Ask } from "./Confirm";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton, useSheetButton } from "./Sheets";
 import { RepeatMonthly } from "./Recurring";
@@ -189,8 +190,16 @@ function emptyLine(inv: Invoicing): InvoiceLine {
 /** A request through the app's one-at-a-time flow, keeping the invoicing data it returns. */
 export function useInvoicingRun(co: string, set: (d: Invoicing) => void) {
   const { run } = useApp();
+  // Back can close a sheet mid-request. Keep the global refresh, but leave the new view and its form alone.
+  const owner = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    owner.current = co;
+    return () => { owner.current = null; };
+  }, [co]);
   return useCallback(async (op: InvoicingOp, body: Record<string, unknown>, confirm?: Ask, after?: After<InvoicingResult>) => {
-    const r = await run(co, () => postInvoicing(op, { ...body, co }), confirm, after);
+    const r = await run(co, () => postInvoicing(op, { ...body, co }), confirm,
+      reply => owner.current === co ? after?.(reply) : false);
+    if (owner.current !== co) return null;
     if (r?.invoicing) set(r.invoicing);
     return r;
   }, [co, run, set]);
@@ -200,6 +209,7 @@ export function useInvoicingRun(co: string, set: (d: Invoicing) => void) {
 export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
   const { route, busy } = useApp();
+  const firm = useFirmLabel();
   const identity = id === "1" ? route.for : "";
   const readPartner = useCallback(async (_cursor: string, signal?: AbortSignal) => {
     try {
@@ -233,11 +243,15 @@ export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => vo
   const partner = source.data[0];
   const unsaved = useRef(false);
   const sellerUnsaved = useRef(false);
-  const label = id === "1" ? "Factură nouă" : "Ciornă de factură";
+  const draft = data?.drafts.find(d => d.id === id);
+  // Keep the editable form if another tab removes its draft while the user is typing.
+  const [opened, setOpened] = useState("");
+  if (draft && !draft.billing_ref && opened !== id) setOpened(id);
+  const label = id === "1" ? "Factură nouă" : draft?.billing_ref ? "Ciornă de stornare" : "Ciornă de factură";
   const { ask, dialog } = useConfirm();
   // Escape, the backdrop and the close button all come here: unsaved edits are not dropped without asking.
   const close = async () => {
-    if (busy && (!ready || editSeller)) return;
+    if (busy && (!ready || editSeller || draft?.billing_ref)) return;
     if ((unsaved.current || sellerUnsaved.current) && !(await ask({ text: "Închizi fără să salvezi? Modificările nu se păstrează.", yes: "Închide fără salvare", danger: true }))) return;
     onClose();
   };
@@ -249,10 +263,21 @@ export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => vo
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
+  if (data && draft?.billing_ref) return <Sheet onClose={close} label={label} busy={busy}>
+    <CloseX onClose={close} />
+    <SheetHead title={label} sub={`${firm}, factura ${draft.billing_ref}`} />
+    <RefundDraft key={draft.id} firm={firm} inv={data} set={set} draft={draft} />
+  </Sheet>;
+  if (data && id !== "1" && !draft && opened !== id) return <Sheet onClose={onClose} label={label}>
+    <CloseX onClose={onClose} />
+    <SheetHead title="Ciorna nu mai există" />
+    <p className={noteLeftStyle}>Verifică în Vânzări dacă factura a fost emisă.</p>
+    <Actions><L to={{ tab: "vanzari" }} className="btn">Vezi facturile</L></Actions>
+  </Sheet>;
   return (
     <Sheet onClose={close} label={label} cls="page">
       <CloseX onClose={close} />
-      <SheetHead title={label} sub={<span className="font-normal text-muted">{s.companies.find((c) => c.key === s.co)?.name ?? s.co}</span>} />
+      <SheetHead title={label} sub={<span className="font-normal text-muted">{firm}</span>} />
       {failed && !data ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
       {(!data && !failed) || source.loading ? <SheetSkeleton shape={SHEET_SHAPES.form} /> : source.error ? <PageNav page={source} /> : null}
       {data && (!ready || editSeller) ? <SellerForm key={data.accounts.length} inv={data} set={set} editing={editSeller} unsavedRef={sellerUnsaved} onDone={() => setEditSeller(false)} /> : null}
@@ -342,6 +367,8 @@ function formOf(inv: Invoicing, d: Draft | undefined): FormValues {
     iban: d?.iban ?? "" };
 }
 
+const invoiceUnit = (inv: Invoicing, code: string) => inv.units.find((u) => u.code === code)?.label ?? code;
+
 /** The form's fields by their label: the value compared after a reload, and how the user's own value reads. */
 const FIELDS: [string, (f: FormValues) => unknown, (f: FormValues, inv: Invoicing) => string][] = [
   ["Client", (f) => f.clientId, (f, inv) => inv.clients.find((c) => c.id === f.clientId)?.name ?? ""],
@@ -349,7 +376,7 @@ const FIELDS: [string, (f: FormValues) => unknown, (f: FormValues, inv: Invoicin
   ["Monedă", (f) => f.currency, (f) => f.currency],
   ["Scadență", (f) => f.dueDate, (f, inv) => (f.dueDate ? dm(f.dueDate, inv.today) : "")],
   ["Produse și servicii", (f) => f.lines.map(lineOut), (f, inv) => f.lines.map((l) => [l.description,
-    `${l.quantity} ${inv.units.find((u) => u.code === l.unit)?.label ?? l.unit} × ${priceText(l)}`, choiceOf(inv, l)?.label ?? ""]
+    `${l.quantity} ${invoiceUnit(inv, l.unit)} × ${priceText(l)}`, choiceOf(inv, l)?.label ?? ""]
     .filter(Boolean).join(", ")).join("; ")],
   ["Data livrării", (f) => f.delivery, (f, inv) => (f.delivery ? dm(f.delivery, inv.today) : "")],
   ["Factură de avans", (f) => [f.advance, f.advance ? f.advanceDate : ""],
@@ -536,6 +563,48 @@ function issueNotice(inv: Invoicing, draft: Draft) {
   if (days === null) return `Factura nu se trimite automat ${to}.`;
   const when = days === 0 ? "" : days === 1 ? " peste o zi" : ` peste ${days} zile`;
   return `Se trimite automat ${to}${when}.`;
+}
+
+/** A shop return reserves specific lines. Issue that version directly, even on a later day. */
+function RefundDraft({ inv, draft, set, firm }: { inv: Invoicing; draft: Draft; set: (d: Invoicing) => void; firm: string }) {
+  const { busy } = useApp();
+  const send = useInvoicingRun(inv.co, set);
+  const [conflict, setConflict] = useState("");
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (conflict) alert.current?.focus(); }, [conflict]);
+  const { id, version, client, billing_ref: original, currency } = draft;
+  const total = `${lei(draft.totals.total)} ${curOf(currency)}`;
+  const issue = "Emite factura de stornare";
+  return <>
+    <Panel>
+      <dl className={`${detailListStyle} py-2`}><dt>Client</dt><dd>{client.name}</dd></dl>
+      {draft.order_number ? <dl className={`${detailListStyle} py-2`}><dt>Comandă</dt><dd>{draft.order_number}</dd></dl> : null}
+      {draft.lines.map((l, i) => <dl key={i} className={`${amountRowStyle} py-2`}>
+        <dt>{l.description}</dt>
+        <dd>{decimal(l.quantity)} × {decimal(linePrice(l), 2)} {curOf(currency)}/{invoiceUnit(inv, l.unit)}
+          <small className="block text-muted">{l.gross_unit_price !== undefined ? "cu TVA" : "fără TVA"}</small>
+        </dd>
+      </dl>)}
+      <dl className={`${amountRowStyle} py-2`}><dt>TVA</dt><dd>{lei(draft.totals.vat)} {curOf(currency)}</dd></dl>
+      <dl className={`${amountRowStyle} py-2`}><dt>Totalul stornării</dt><dd className="font-semibold">{total}</dd></dl>
+    </Panel>
+    {conflict ? <p ref={alert} role="alert" tabIndex={-1} className={`${noteLeftStyle} mt-3!`}>{conflict}</p>
+      : <p className={`${noteLeftStyle} mt-3!`}>{draft.issue_date === inv.today
+        ? "Verifică totalul înainte de emitere. Nu poți modifica liniile din retur."
+        : "Factura se emite cu data curentă. În PDF vezi data ciornei."}</p>}
+    <Actions>
+      <a className={`${buttonStyle} ${buttonTone.secondary}`} href={draftPreview(inv.co, id)} target="_blank" rel="noopener noreferrer">Previzualizare PDF</a>
+      <Button type="button" className="btn" disabled={busy || !!conflict} onClick={async () => {
+        const result = await send("issue", { id, version },
+          { text: `Emiți factura de stornare de ${total} pentru ${client.name} (factura ${original}, ${firm})? ${issueNotice(inv, draft)}`, yes: issue, danger: true },
+          x => x.id ? { co: inv.co, tab: "vanzari", iss: x.id } : undefined);
+        if (result?.code === "stale_refund") setConflict(result.message);
+      }}>{issue}</Button>
+      <Button type="button" variant="quiet" disabled={busy} onClick={() => void send("draft-delete", { id, version },
+        { text: `Ștergi ciorna de stornare pentru ${original} (${firm})? Factura inițială rămâne neschimbată.`, yes: "Șterge ciorna", danger: true },
+        () => ({ co: inv.co, tab: "vanzari" }))}>Șterge ciorna</Button>
+    </Actions>
+  </>;
 }
 
 function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, anyClient }: {
@@ -1051,7 +1120,6 @@ function Paper({ inv, series, clientId, adding, dueDate, lines, children }: {
 }) {
   // While a new client is being added, the invoice goes to that one, not to the one picked before.
   const client = adding ? "Client nou" : inv.clients.find((c) => c.id === clientId)?.name;
-  const unit = (code: string) => inv.units.find((u) => u.code === code)?.label ?? code;
   const filled = lines.filter((l) => l.description || linePrice(l));
   return (
     <div className="paper min-w-0 min-[1100px]:mb-4 min-[1100px]:rounded-card min-[1100px]:border min-[1100px]:border-solid min-[1100px]:border-line min-[1100px]:bg-surface min-[1100px]:p-8">
@@ -1064,7 +1132,7 @@ function Paper({ inv, series, clientId, adding, dueDate, lines, children }: {
         </dl>
         {filled.length ? <ul className="m-0 mb-4 list-none divide-x-0 divide-y divide-solid divide-line/60 border-0 border-y border-solid border-line p-0 text-[13px]">
           {filled.map((l, i) => <li key={i} className="flex justify-between gap-4 py-2.5"><span className="min-w-0 wrap-anywhere">{l.description || "Fără descriere"}</span>
-            <span className="shrink-0 text-muted tabular-nums">{l.quantity} {unit(l.unit)} × {priceText(l)}</span></li>)}
+            <span className="shrink-0 text-muted tabular-nums">{l.quantity} {invoiceUnit(inv, l.unit)} × {priceText(l)}</span></li>)}
         </ul> : null}
       </div>
       {children}
@@ -1501,13 +1569,14 @@ export function DraftList() {
     <section aria-labelledby="drafts-h">
       <div className={sectionHeadingStyle}><h2 id="drafts-h" ref={heading} tabIndex={-1}>Ciorne</h2></div>
       {failed ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
-      {target && data && !failed ? <p className={noteLeftStyle}>{drafts.length
+      {target && data && !failed ? <p className={noteLeftStyle}>{drafts.some(d => !d.billing_ref)
         ? "Deschide o ciornă și alege „Repetă lunar”."
         : <><L to={{ new: "1" }} className="font-semibold text-ink underline">Creează o factură</L>, salveaz-o ca ciornă și alege „Repetă lunar”.</>}</p> : null}
       {drafts.length ? <Panel padded={false} className="my-4">
         {drafts.map((d) => (
           <Row key={d.id} icon="file-text" title={d.client.name || "Fără client"} to={{ new: d.id }}
-            sub={`Ciornă, seria ${d.series}`} val={`${lei(d.totals.total)} ${curOf(d.currency)}`} vsub={dm(d.updated_at, s.today)} />
+            sub={d.billing_ref ? `Stornare pentru ${d.billing_ref}` : `Ciornă, seria ${d.series}`}
+            val={`${lei(d.totals.total)} ${curOf(d.currency)}`} vsub={dm(d.updated_at, s.today)} />
         ))}
       </Panel> : null}
     </section>

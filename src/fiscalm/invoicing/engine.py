@@ -1533,6 +1533,12 @@ def storno(
         chosen = [dict(original["lines"][n - 1]) for n in positions]
         groups, taxes = _storno_taxes(L, original, chosen, positions, previous, company)
         data = _storno_data(original, chosen, groups, taxes, today, reason)
+        # Another return can shift the last cent of VAT even though this draft still owns its lines.
+        if draft_id and invoice(L, draft_id, company=company)["data"]["totals"] != data["totals"]:
+            raise DraftConflict(
+                "stale_refund",
+                "O altă stornare a schimbat TVA-ul rămas. Verifică suma returului în magazin înainte să refaci ciorna.",
+            )
         data["issued_live"] = ledger.is_live()
         data["logo_sha"] = logo_sha
         validate_text([data, chosen])

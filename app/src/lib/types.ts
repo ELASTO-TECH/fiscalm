@@ -905,6 +905,8 @@ export type Totals = {
 };
 
 export type Draft = SalesOrderFields & {
+  /** Original invoice number. A reversal can be reviewed, issued or deleted, never edited or repeated. */
+  billing_ref?: string | null;
   spv_scope: "required" | "optional" | "not_required";
   id: string; series: string; client_id: string; client: Partial<Client> & { name: string }; issue_date: string;
   due_date: string; currency: string; exchange_rate: { rate: string; date: string } | null; lines: InvoiceLine[];
