@@ -1554,7 +1554,7 @@ export function DraftList() {
       {failed ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
       {target && data && !failed ? <p className={noteLeftStyle}>{drafts.some(d => !d.billing_ref)
         ? "Deschide o ciornă și alege „Repetă lunar”."
-        : <><L to={{ new: "1" }} className="font-semibold text-ink underline">Creează o factură</L>, salveaz-o ca ciornă și alege „Repetă lunar”.</>}</p> : null}
+        : <><L to={{ new: "1" }} className="font-semibold text-ink underline">Creează o factură</L>, apoi alege „Salvează ciorna” și „Repetă lunar”.</>}</p> : null}
       {drafts.length ? <Panel padded={false} className="my-4">
         {drafts.map((d) => (
           <Row key={d.id} icon="file-text" title={d.client.name || "Fără client"} to={{ new: d.id }}

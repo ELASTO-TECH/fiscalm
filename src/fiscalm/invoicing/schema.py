@@ -111,7 +111,15 @@ BODIES = {
     "recurrence-create": object_schema(
         {
             "draft_id": TEXT,
-            "version": VERSION | {"description": "Copy this draft version only. The app always supplies it."},
+            "version": VERSION
+            | {
+                "description": (
+                    "Copy this draft version only; stale_draft (409) if changed. Omit to copy the current draft. "
+                    "Whether supplied or omitted, repeating the same draft version, effective first month, day "
+                    "and payment term while a rule exists (active or paused) returns duplicate_recurrence (409). "
+                    "The app always supplies it."
+                )
+            },
             "first_period": {"type": "string", "pattern": r"^[0-9]{4}-(0[1-9]|1[0-2])$"},
             "day": {"type": "integer", "minimum": 1, "maximum": 31},
             "due_days": {"type": "integer", "minimum": 0, "maximum": 365},
