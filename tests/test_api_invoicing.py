@@ -34,6 +34,7 @@ from fiscalm.api import (
 )
 from fiscalm.efactura import client as anaf, public as anaf_public
 from fiscalm.invoicing import branding, engine as i, spv, workspace as api_invoicing, workspace as invoicing_api
+from fiscalm.invoicing.copy import refusal
 from fiscalm.ledger import Ledger
 from fiscalm.mail import invoices as mail_invoices
 
@@ -620,13 +621,65 @@ def test_every_action_refuses_a_non_text_identifier(context, op, key, bad):
     result = invoicing_api.act(L, op, "NORD", body)
     assert result["ok"] is False
     assert result["message"] == (
-        actions.BAD if key == "id" else "Identificatorul trebuie să fie un text nevid de cel mult 128 de caractere."
+        actions.BAD if key == "id" else "Folosește între 1 și 128 de caractere pentru identificator."
     )
 
 
 @pytest.mark.parametrize("op,body", [("auto-upload", {"on": []}), ("series-create", {"code": "NEXT", "start": []})])
 def test_configuration_values_of_the_wrong_type_are_refused(context, op, body):
     assert invoicing_api.act(context[0], op, "NORD", body)["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ({"quantity": "0"}, "Cantitatea nu poate fi zero."),
+        (
+            {"quantity": "1.250,50"},
+            "Scrie cantitățile și sumele fără separatori de mii, cu cel mult 12 zecimale. De exemplu, 1250,50.",
+        ),
+        ({"unit_price": "-1"}, "Prețul nu poate fi negativ."),
+        (
+            {"product_id": "unavailable"},
+            "Produsul nu mai este disponibil pentru această firmă. Alege alt produs din catalog.",
+        ),
+    ],
+)
+def test_draft_refusal_tells_the_user_what_to_fix_without_storing_a_draft(setup_invoice, change, reason):
+    L, cid = setup_invoice
+    body = DATA | dict(series="TEST", client_id=cid, lines=[LINE | change])
+    result = invoicing_api.act(L, "draft-save", "NORD", body)
+    assert not result["ok"] and result["message"] == reason
+    assert not invoicing_api.workspace(L, "NORD")["drafts"]
+
+
+@pytest.mark.parametrize(
+    "code,start,reason",
+    [
+        (
+            "1-AB",
+            1,
+            "Începe seria cu o literă mare. Folosește cel mult 20 de caractere, doar litere A-Z, cifre și cratime.",
+        ),
+        ("ABC", 10**12, "Scrie un număr pozitiv de cel mult 12 cifre."),
+    ],
+)
+def test_series_refusals_distinguish_the_code_from_the_number(setup_invoice, code, start, reason):
+    L, _ = setup_invoice
+    result = invoicing_api.act(L, "series-create", "NORD", dict(code=code, start=start))
+    assert not result["ok"] and result["message"] == reason
+
+
+def test_foreign_tax_id_refusal_names_the_field_in_the_form(setup_invoice):
+    ledger, _ = setup_invoice
+    client = invoicing_api.party_out(PARTY | dict(country="US", cui="", vat_id="US12345"))
+    result = invoicing_api.act(ledger, "client-save", "NORD", dict(client=client))
+    assert not result["ok"] and "„Cod fiscal local”" in result["message"]
+
+
+def test_a_known_reason_with_an_untrusted_suffix_is_not_shown():
+    reason = "Produsul nu mai este disponibil pentru această firmă. Alege alt produs din catalog."
+    assert refusal(reason + " Extra") == ("Factura nu poate fi procesată. Verifică datele, apoi încearcă din nou.")
 
 
 @pytest.mark.parametrize("change", [{"name": ""}, {"county": "bad"}])
