@@ -65,7 +65,7 @@ export type Route = {
   side: "" | "bonuri";
   /** Cheltuieli, Vânzări and Parteneri: the filter (all, still to pay or collect, overdue). Tranzacții: De explicat (""),
    * Toate (all), Intrări (in), Ieșiri (out). Produse: active ("") or archived. */
-  f: "" | "open" | "late" | "all" | "in" | "out" | "archived";
+  f: "" | "open" | "late" | "urgent" | "all" | "in" | "out" | "archived";
   /** Acasă: the period its numbers cover, this month (""), the last three months or this year. */
   per: "" | (typeof PERS)[number];
   /** Tranzacții: the days a number on Acasă counts (ISO, both included), with `f` for money in or out. */
@@ -172,7 +172,7 @@ export function parse(search: string): Route {
     prod: /^[\w.-]{1,64}$/.test(q.get("prod") || "") ? q.get("prod")! : "", new: q.get("new") || "", for: q.get("new") === "1" ? q.get("for") || "" : "",
     month: q.get("month") || "", side: tab === "cheltuieli" && q.get("side") === "bonuri" ? "bonuri" : "",
     f: tab === "tranzactii" ? (f === "all" || f === "in" || f === "out" ? f : "") : tab === "produse" ? (f === "archived" ? f : "")
-      : f === "open" || f === "late" ? f : "",
+      : tab === "sarcini" ? (f === "urgent" ? f : "") : f === "open" || f === "late" ? f : "",
     per: tab === "home" ? PERS.find((p) => p === q.get("per")) ?? "" : "",
     from: tab === "tranzactii" ? isoDay(q.get("from")) : "", to: tab === "tranzactii" ? isoDay(q.get("to")) : "",
   };

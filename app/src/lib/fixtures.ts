@@ -310,10 +310,16 @@ export async function fixtureDashboardPage<C extends DashboardCollection>(co: Co
   return fixtureDashboardData(await fixtureState(co), collection, cursor);
 }
 
-export async function fixtureTasks(co: CoView, cursor: string): Promise<TaskPage> {
+export async function fixtureTasks(co: CoView, cursor: string, group: TaskPage["group"] = ""): Promise<TaskPage> {
   const data = co === "ALL" ? await import("../../fixtures/tasks-ALL.json")
     : co === "STUDIO9" ? await import("../../fixtures/tasks-STUDIO9.json") : await import("../../fixtures/tasks-NORD.json");
   const page = structuredClone(data.default) as TaskPage;
+  if (group === "urgent") {
+    page.data = page.data.filter((t) => t.urgent);
+    page.total = page.urgent;
+    page.highlights = page.data.slice(0, 3);
+    page.group = group;
+  }
   const start = Number(cursor || 0), end = start + 50;
   return { ...page, data: page.data.slice(start, end), next_cursor: end < page.total ? String(end) : null };
 }

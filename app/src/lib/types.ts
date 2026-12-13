@@ -1106,7 +1106,7 @@ export type MailQuestion = {
 
 export type Page<T> = { data: T[]; total: number; next_cursor: string | null; months?: string[] };
 export type TaskEntry = { key: string; company: Co; urgent: boolean; patch: Partial<State> };
-export type TaskPage = Page<TaskEntry> & { urgent: number; highlights: TaskEntry[] };
+export type TaskPage = Page<TaskEntry> & { group: "" | "urgent"; urgent: number; highlights: TaskEntry[] };
 
 
 export type SearchResults = {

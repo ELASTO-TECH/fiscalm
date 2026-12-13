@@ -207,10 +207,11 @@ export async function postAuth<T = { ok: boolean }>(path: PasskeyPath | "passwor
 }
 
 /** One current page of tasks, with complete counts; the cursor belongs to this company's current read. */
-export async function getTasks(co: CoView, cursor = ""): Promise<TaskPage> {
-  if (FIXTURES) return (await fx()).fixtureTasks(co, cursor);
+export async function getTasks(co: CoView, cursor = "", group: TaskPage["group"] = "", signal?: AbortSignal): Promise<TaskPage> {
+  if (FIXTURES) return (await fx()).fixtureTasks(co, cursor, group);
   const q = new URLSearchParams({ co, cursor, limit: "50" });
-  const r = await call(`${base()}api/tasks?${q}`);
+  if (group) q.set("group", group);
+  const r = await call(`${base()}api/tasks?${q}`, { signal });
   if (!r.ok) throw new ApiError(r.status, `tasks ${r.status}`);
   return r.json();
 }

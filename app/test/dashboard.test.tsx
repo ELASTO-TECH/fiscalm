@@ -549,7 +549,8 @@ describe("Pending amounts and urgent tasks", () => {
     renderApp();
     await loaded();
     expect(document.querySelector(".home .lead")).toBeNull(); // no day line: the tasks and the numbers say it
-    expect(screen.getByRole("heading", { name: /^Necesită atenție\s*7 urgente$/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Necesită atenție" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Urgente (7)" })).toHaveAttribute("href", "?co=NORD&tab=sarcini&f=urgent");
     expect([...document.querySelectorAll(".home .task .h b")].map((b) => b.textContent)).toEqual(
       ["Energie Furnizare SA: plată restantă", "Furnizor Grafic 1: plată restantă", "Furnizor Grafic 2: plată restantă"]);
     expect(document.querySelectorAll(".home .task .ic.late")).toHaveLength(3);

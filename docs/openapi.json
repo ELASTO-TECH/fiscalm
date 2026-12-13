@@ -2628,7 +2628,11 @@
             "name": "group",
             "in": "query",
             "schema": {
-              "const": ""
+              "type": "string",
+              "enum": [
+                "",
+                "urgent"
+              ]
             }
           }
         ],
@@ -20416,7 +20420,11 @@
             "type": "integer"
           },
           "group": {
-            "const": ""
+            "type": "string",
+            "enum": [
+              "",
+              "urgent"
+            ]
           },
           "data": {
             "type": "array",
@@ -20447,7 +20455,7 @@
           "highlights",
           "next_cursor"
         ],
-        "description": "Complete deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). The cursor is a nonnegative offset; reads are current, so refresh after writes. File questions are per-file Home tasks linking to their detail."
+        "description": "Deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). Set group=urgent to limit counts, highlights and paging to urgent tasks. The default group includes all tasks. The cursor is a nonnegative offset; reads are current, so refresh after writes. File questions are per-file Home tasks linking to their detail."
       },
       "StateSummary": {
         "type": "object",

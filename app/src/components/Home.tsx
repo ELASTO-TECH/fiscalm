@@ -212,7 +212,8 @@ function DraftLink({ co, id }: { co: string; id: string }) {
 
 /** A connection's task: Setări › Integrări at that kind's section, for whoever can change integrations. */
 export function IntegrationLink({ kind, children }: { kind: "anaf" | "mail"; children: ReactNode }) {
-  return useCan("manage_integrations") ? <L to={{ tab: "setari", sec: "integrari" }} at={`k-${kind}`} className="btn g">{children}</L> : null;
+  const { co } = useCompany();
+  return useCan("manage_integrations") ? <L to={{ co, tab: "setari", sec: "integrari" }} at={`k-${kind}`} className="btn g">{children}</L> : null;
 }
 
 export type TaskOpts = { tag?: boolean };
@@ -361,13 +362,13 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   for (const node of bankTasks(s, own)) add(node);
   const a = s.system.anaf;
   if (anafExpiringSoon(a)) {
-    add(<Task key="anaf-exp" icon="link-simple" title={`Conexiunea ANAF expiră pe ${dm(a.expires, today)}`}
+    add(<Task co={own} key={`anaf-exp-${co}`} icon="link-simple" title={`Conexiunea ANAF expiră pe ${dm(a.expires, today)}`}
       body="Fără ea nu se mai citesc facturile din e-Factura. Autorizează din nou cu certificatul digital.">
       <IntegrationLink kind="anaf">Reconectează ANAF</IntegrationLink>
     </Task>);
   }
   if (a.status === "error") {
-    add(<Task key="anaf-err" icon="link-simple" title="Eroare la citirea facturilor din ANAF" late={a.reconnect}
+    add(<Task co={own} key={`anaf-err-${co}`} icon="link-simple" title="Eroare la citirea facturilor din ANAF" late={a.reconnect}
       body={a.reconnect ? "Pot lipsi facturi noi. Reconectează ANAF cu certificatul digital."
         : (a.last_sync ? `Ultima citire a facturilor: ${dmt(a.last_sync, today)}. ` : "")
         + "Pot lipsi facturi noi. Citirea se reia la următoarea verificare."}>
@@ -375,7 +376,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     </Task>);
   }
   if (a.status === "expired") {
-    add(<Task key="anaf-off" icon="link-simple" title="Conexiunea ANAF a expirat" late
+    add(<Task co={own} key={`anaf-off-${co}`} icon="link-simple" title="Conexiunea ANAF a expirat" late
       body="Facturile noi din e-Factura nu se mai citesc până la o nouă autorizare cu certificatul digital.">
       <IntegrationLink kind="anaf">Reconectează ANAF</IntegrationLink>
     </Task>);
@@ -482,10 +483,12 @@ function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urg
   if (!all) return null;
   return (
     <section className={`${surfaceStyle} @container flex flex-1 flex-col overflow-hidden`} aria-labelledby="atentie">
-      <div className="flex items-center justify-between gap-1 px-3 py-1 @min-[340px]:px-4 min-[1100px]:py-2">
-        <h2 id="atentie" className="m-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-semibold @min-[340px]:text-base">Necesită atenție
-          {urgent ? <span className="rounded-full bg-danger/8 px-2 text-xs font-medium leading-5 text-danger">{nOf(urgent, "una urgentă", "urgente")}</span> : null}</h2>
-        <L to={{ tab: "sarcini" }} className="flex min-h-11 shrink-0 items-center gap-1 font-medium text-muted no-underline hover:text-ink min-[1100px]:min-h-9 [&_svg]:hidden @min-[340px]:[&_svg]:block [&_svg]:size-4">{`Toate (${all})`}<I n="arrow-right" /></L>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 px-3 py-1 @min-[340px]:px-4 min-[1100px]:py-2">
+        <h2 id="atentie" className="m-0 py-1 text-sm font-semibold @min-[340px]:text-base">Necesită atenție</h2>
+        <div className="ml-auto flex flex-wrap items-center gap-x-4 text-[13px] font-medium">
+          {urgent ? <L to={{ tab: "sarcini", f: "urgent" }} className="inline-flex min-h-11 items-center text-danger underline underline-offset-4 min-[1100px]:min-h-9">Urgente ({urgent})</L> : null}
+          <L to={{ tab: "sarcini" }} className="flex min-h-11 items-center gap-1 text-muted no-underline hover:text-ink min-[1100px]:min-h-9 [&_svg]:hidden @min-[340px]:[&_svg]:block [&_svg]:size-4">{`Toate (${all})`}<I n="arrow-right" /></L>
+        </div>
       </div>
       <ul className="asks m-0 grid flex-1 list-none p-0">
         {brief.map((t) => <li key={t.key} className="task border-0 border-t border-solid border-line">
