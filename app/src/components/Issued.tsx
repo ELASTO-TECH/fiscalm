@@ -2,9 +2,10 @@
 import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
 // An invoice issued in fiscalm, in its sheet: where it stands in SPV, its files, sending it again, storno.
 // What can be done comes from the engine (can_upload, can_resolve, can_storno); the app only shows it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getDetail, invoiceFile, postInvoicing, type InvoicingOp } from "@/lib/api";
 import { andList, curOf, dayMonth, lei, nOf, type Tone } from "@/lib/format";
+import { editedTotal, invoiceDecimal, linePrice } from "@/lib/invoice-totals";
 import { choiceName } from "./FirmScope";
 import type { InvoiceLine, InvoicingResult, Issued, SpvState } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
@@ -135,7 +136,7 @@ export function IssuedDownloads({ r, children }: { r: Issued; children?: ReactNo
 }
 
 /** The invoice's files (unless `IssuedDownloads` already leads with them) and its storno. */
-export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean }) {
+export function IssuedFiles({ r, links = true, children }: { r: Issued; links?: boolean; children: ReactNode }) {
   const allowed = useCan("member");
   const s = useCompany();
   const id = r.local_id;
@@ -154,7 +155,7 @@ export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean })
           <span className={rowTextStyle}><b>XML e-Factura</b><small>Descarcă</small></span>
         </a>
       </Panel> : null}
-      {allowed && r.edit ? <EditUnsent key={id} r={r} id={id} edit={r.edit} /> : null}
+      {children}
       {allowed && r.can_storno && r.storno ? <Storno key={`storno-${id}`} r={r} id={id} preview={r.storno} /> : null}
     </>
   );
@@ -192,88 +193,101 @@ function Resolve({ id, test, anaf }: { id: string; test: boolean; anaf: boolean 
 /** An invoice SPV has no copy of yet (never sent, or rejected) changes in place: its note, due date and lines' text,
  * quantity and price (with VAT for a line priced that way). Lines go only when one changed, and only when the sheet has
  * them all; what isn't sent the engine keeps as issued, as it keeps number, issue date, client, VAT and currency. */
-function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<Issued["edit"]> }) {
+export function EditUnsent({ r, id, base, close }: {
+  r: Issued; id: string; base: NonNullable<Issued["edit"]>; close: () => void;
+}) {
   const { busy } = useApp();
   const send = useSend();
-  const [open, setOpen] = useState(false);
-  const [notes, setNotes] = useState(edit.notes);
-  const [due, setDue] = useState(edit.due_date);
-  const [lines, setLines] = useState<InvoiceLine[]>(edit.lines);
-  const [sending, setSending] = useState(false);
-  // The version and lines the form opened on: a save always goes against them, so a newer version read meanwhile is
-  // refused as stale (reopen to start from it), never overwritten with lines typed over an older one.
-  const [base, setBase] = useState(edit);
-  const opener = useRef<HTMLButtonElement>(null);
+  const [notes, setNotes] = useState(base.notes);
+  const [due, setDue] = useState(base.due_date);
+  const [lines, setLines] = useState(base.lines);
+  const [conflict, setConflict] = useState(false);
   const first = useRef<HTMLInputElement>(null);
-  const wasOpen = useRef(false);
+  const save = useRef<HTMLButtonElement>(null);
+  const notice = useRef<HTMLParagraphElement>(null);
+  const stale = conflict || r.edit?.version !== base.version;
+  useEffect(() => { first.current?.focus(); }, []);
   useEffect(() => {
-    if (open) first.current?.focus();
-    else if (wasOpen.current) opener.current?.focus();
-    wasOpen.current = open;
-  }, [open]);
+    if (!busy && document.activeElement === document.body) (notice.current ?? save.current)?.focus();
+  }, [busy, stale]);
   const allLines = base.lines.length === base.line_count;
   const changed = JSON.stringify(lines) !== JSON.stringify(base.lines);
   const setLine = (i: number, patch: Partial<InvoiceLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const price = (l: InvoiceLine) => l.gross_unit_price ?? l.unit_price;
-  const complete = !!due && lines.every((l) => l.description.trim() && l.quantity.trim() && price(l).trim());
-  const start = () => { // what the engine holds now, not what was typed before a cancel
-    setBase(edit);
-    setNotes(edit.notes);
-    setDue(edit.due_date);
-    setLines(edit.lines);
-    setOpen(true);
-  };
+  const errors = allLines ? lines.map(editIssue) : [];
+  const dateError = !due ? "Alege data scadenței."
+    : r.issue_date && due < r.issue_date ? `Scadența nu poate fi înainte de ${dayMonth(r.issue_date)} ${r.issue_date.slice(0, 4)}.` : "";
+  const invalid = stale || !!dateError || errors.some(Boolean);
+  const updated = changed && !invalid ? editedTotal(lines) : null;
+  const total = updated ? `${lei(updated)} ${curOf(r.currency)}` : "";
+  const disabled = invalid || (!changed && due === base.due_date && notes === base.notes);
   const submit = async () => {
-    setSending(true);
-    try {
-      const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
-        { text: `Modifici factura ${r.number}? Numărul și data emiterii rămân aceleași.`, yes: "Salvează factura" });
-      if (res?.ok) setOpen(false); // refused: what was typed stays, to fix or save again
-    } finally {
-      setSending(false);
-    }
+    if (busy || disabled) return;
+    const text = `Modifici factura ${r.number} pentru ${r.client}? ${total ? `Noul total estimat este ${total}. ` : ""}Numărul și data emiterii rămân aceleași.`;
+    const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
+      { text, yes: "Salvează factura" });
+    if (res?.ok) close();
+    else if (res?.code === "stale_draft") setConflict(true);
   };
-  if (!open) {
-    return (
-      <Actions>
-        <Button ref={opener} type="button" className="btn" onClick={start}>Modifică factura</Button>
-      </Actions>
-    );
-  }
   return (
-    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
-      <fieldset disabled={sending || busy}>
-        <p className={`${noteLeftStyle} mb-3!`}>Factura nu a ajuns în SPV, așa că o poți modifica. Numărul și data emiterii rămân.</p>
-        {allLines ? lines.map((l, i) => (
-          <fieldset key={i} className="mb-3">
-            <legend className="font-semibold">Linia {i + 1}</legend>
-            <Label htmlFor={`edit-l${i}-d`}>Descriere</Label>
-            <Input id={`edit-l${i}-d`} ref={i === 0 ? first : undefined} value={l.description} autoComplete="off"
-              onChange={(e) => setLine(i, { description: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
-                <Input id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
-                  onChange={(e) => setLine(i, { quantity: e.target.value })} />
-              </div>
-              <div>
-                <Label htmlFor={`edit-l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț unitar, cu TVA" : "Preț unitar, fără TVA"}</Label>
-                <Input id={`edit-l${i}-p`} value={price(l)} inputMode="decimal" autoComplete="off"
-                  onChange={(e) => setLine(i, l.gross_unit_price !== undefined ? { gross_unit_price: e.target.value } : { unit_price: e.target.value })} />
-              </div>
-            </div>
-          </fieldset>
-        )) : <p className={noteLeftStyle}>Factura are {base.line_count} linii; aici se modifică doar scadența și mențiunile.</p>}
+    <Form className="my-5 [&_[aria-invalid=true]]:border-danger" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <fieldset disabled={busy}>
+        <p className={`${noteLeftStyle} mb-3!`}>Numărul și data emiterii rămân aceleași.</p>
+        {allLines ? lines.map((l, i) => <EditLine key={i} l={l} i={i} error={errors[i]} first={first} change={patch => setLine(i, patch)} />)
+          : <p className={noteLeftStyle}>Factura are {nOf(base.line_count, "o linie", "linii")}. Poți modifica doar scadența și mențiunile.</p>}
         <Label htmlFor="edit-due">Scadența</Label>
-        <Input id="edit-due" ref={allLines ? undefined : first} type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+        <Input id="edit-due" ref={allLines ? undefined : first} type="date" min={r.issue_date ?? undefined} value={due}
+          aria-invalid={!!dateError || undefined} aria-describedby={dateError ? "edit-due-error" : undefined} onChange={(e) => setDue(e.target.value)} />
+        {dateError && <p id="edit-due-error" role="status" className="mt-2! text-sm text-danger">{dateError}</p>}
         <Label htmlFor="edit-notes">Mențiuni</Label>
         <Textarea id="edit-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} rows={3} />
+        {total ? <dl className={`${detailListStyle} py-3`}><dt>Total estimat</dt><dd className="tabular-nums">{total}</dd></dl> : null}
+        {stale && <p ref={notice} tabIndex={-1} role="status" className="my-2! text-sm text-danger">
+          Factura s-a schimbat între timp. Revino la factură ca să vezi ce s-a salvat.
+        </p>}
         <Actions>
-          <Button type="button" className="btn" disabled={!complete} onClick={submit}>Salvează factura</Button>
-          <Button type="button" className="btn g" onClick={() => setOpen(false)}>Renunță</Button>
+          <Button ref={save} type="submit" className="btn" disabled={disabled}>Salvează factura</Button>
+          <Button type="button" className="btn g" onClick={close}>Renunță</Button>
         </Actions>
       </fieldset>
     </Form>
+  );
+}
+
+function editIssue(l: InvoiceLine) {
+  if (!l.description.trim()) return { field: "description", text: "Completează descrierea." };
+  const qty = invoiceDecimal(l.quantity), price = invoiceDecimal(linePrice(l));
+  if (!qty) return { field: "quantity", text: "Scrie cantitatea ca număr, de exemplu 1,5." };
+  if (!qty.n) return { field: "quantity", text: "Cantitatea nu poate fi zero." };
+  if (!price) return { field: "price", text: "Scrie prețul ca număr, de exemplu 12,50." };
+  if (price.n < 0n) return { field: "price", text: "Prețul nu poate fi negativ." };
+}
+
+function EditLine({ l, i, error, first, change }: {
+  error: ReturnType<typeof editIssue>;
+  l: InvoiceLine; i: number; first: Ref<HTMLInputElement>; change: (patch: Partial<InvoiceLine>) => void;
+}) {
+  const errorId = `edit-l${i}-error`;
+  const mark = (field: string) => error?.field === field ? { "aria-invalid": true, "aria-describedby": errorId } : {};
+  return (
+    <fieldset className="mb-3">
+      <legend className="font-semibold">Linia {i + 1}</legend>
+      <Label htmlFor={`edit-l${i}-d`}>Descriere</Label>
+      <Input id={`edit-l${i}-d`} ref={i === 0 ? first : undefined} value={l.description} autoComplete="off"
+        {...mark("description")} onChange={(e) => change({ description: e.target.value })} />
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
+          <Input id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
+            {...mark("quantity")} onChange={(e) => change({ quantity: e.target.value.trim() })} />
+        </div>
+        <div>
+          <Label htmlFor={`edit-l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț unitar, cu TVA" : "Preț unitar, fără TVA"}</Label>
+          <Input id={`edit-l${i}-p`} value={linePrice(l)} inputMode="decimal" autoComplete="off"
+            {...mark("price")} onChange={(e) => change(l.gross_unit_price !== undefined ? { gross_unit_price: e.target.value.trim() } : { unit_price: e.target.value.trim() })} />
+        </div>
+      </div>
+      {error && <p id={errorId} role="status" className="mt-2! text-sm text-danger">{error.text}</p>}
+    </fieldset>
   );
 }
 
