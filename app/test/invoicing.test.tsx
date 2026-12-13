@@ -1209,27 +1209,58 @@ describe("Factură nouă", () => {
     expect(totals).not.toHaveTextContent("TVA TVA");
   });
 
-  it("an intra-community supply to a client without a region says so before issuing, and only then", async () => {
+  it("asks for the new client's region before issuing an intra-community supply, but still saves a draft", async () => {
     at("?co=NORD&tab=vanzari&new=d1");
-    const NOTE = "Pentru o livrare intracomunitară, completează și regiunea din adresa clientului. Adaugă din nou clientul, cu regiunea completată.";
+    const inv = { ...invoicingData(), required: REQUIRED() };
+    const { api, f } = await foreignClient(inv);
+    await choose(f.getByLabelText("Țara"), "DE");
+    await userEvent.type(f.getByLabelText("Cod de TVA (de exemplu DE123456789)"), "DE999999999");
+    await choose(f.getByLabelText("TVA"), "K");
+    await userEvent.type(f.getByLabelText("Data livrării"), "2026-10-20");
+    await userEvent.click(f.getByRole("button", { name: "Emite factura" }));
+    await waitFor(() => expect(f.getByLabelText("Regiune")).toHaveFocus());
+    expect(f.getByLabelText("Regiune")).toBeInvalid();
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
+    expect(api.posts().map((p) => p.url.split("/").pop())).toEqual(["client-save", "draft-save"]);
+  });
+
+  it("keeps the typed region with the original client when another tab replaces it", async () => {
+    at("?co=NORD&tab=vanzari&new=d1");
+    const NOTE = "Pentru o livrare intracomunitară, completează regiunea clientului înainte de emitere.";
     const inv = invoicingData();
     const de = { street: "Musterstraße 1", city: "Berlin", county: "", postal_code: "10115", country: "DE" };
-    inv.required = { seller: [], seller_if_ro: [], seller_if_vat_payer: [], client: { RO: ["name"], other: ["name"] },
-      client_identity_any_of: ["cui", "vat_id"], client_if_k: ["address.county"] };
-    inv.clients = [...inv.clients, { id: "c2", name: "Kunde GmbH", cui: "", vat_id: "DE999999999", private: false, country: "DE",
-      address: de, email: "", last_used: "2026-10-20" }];
+    inv.required = REQUIRED();
+    const client = { name: "Kunde GmbH", cui: "", vat_id: "DE999999999", private: false, country: "DE", address: de, email: "" };
+    inv.clients = [...inv.clients, { ...client, id: "c2", last_used: "2026-10-20" }];
     inv.drafts[0] = { ...inv.drafts[0], client_id: "c2", delivery_date: "2026-10-20",
       lines: [{ ...inv.drafts[0].lines[0], vat_category: "K", vat_rate: "0", exemption: "VATEX-EU-IC" }] };
-    server({ invoicing: () => json(inv) });
+    const api = server({ invoicing: () => json(inv), onPost: () => json({ ok: false, message: "Clientul nu a putut fi salvat." }) });
     const { unmount } = render(<App />);
     let f = await form();
     expect(f.getByText(NOTE)).toBeInTheDocument();
     expect(f.getByRole("button", { name: "Emite factura" })).toBeDisabled();
     expect(f.getByRole("button", { name: "Emite factura" })).toHaveAccessibleDescription(NOTE);
+    const region = () => f.getByLabelText("Regiune (Kunde GmbH)");
+    expect(region()).toHaveAccessibleDescription(NOTE);
+    await userEvent.type(region(), "Berlin");
+    expect(f.getByRole("button", { name: "Emite factura" })).toBeEnabled();
+    inv.drafts[0] = { ...inv.drafts[0], client_id: "c1", version: 2 };
+    await becomeVisible();
+    await userEvent.click(await f.findByRole("button", { name: "Reîncarcă ciorna" }));
+    expect(f.queryByLabelText(/^Regiune/)).toBeNull();
+    await userEvent.click(f.getByRole("button", { name: "Folosește varianta din formular" }));
+    expect(region()).toHaveValue("Berlin");
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
+    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/client-save", method: "POST",
+      body: { co: "NORD", id: "c2", client: { ...client, address: { ...de, county: "Berlin" } } } }]);
+    expect(region()).toHaveValue("Berlin");
     await choose(f.getByLabelText("TVA"), "S21"); // not K: nothing to say
     expect(f.queryByText(NOTE)).toBeNull();
     unmount();
 
+    inv.drafts[0].client_id = "c2";
     inv.clients[1] = { ...inv.clients[1], address: { ...de, county: "Berlin" } };
     render(<App />);
     f = await form();

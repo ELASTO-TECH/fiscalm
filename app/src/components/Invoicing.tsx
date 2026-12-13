@@ -353,14 +353,14 @@ function SeriesBehind({ inv, set }: { inv: Invoicing; set: (d: Invoicing) => voi
 }
 
 /** What the invoice form holds, by field. */
-type FormValues = { clientId: string; series: string; currency: string; dueDate: string; lines: InvoiceLine[];
+type FormValues = { clientId: string; region: string; series: string; currency: string; dueDate: string; lines: InvoiceLine[];
   delivery: string; advance: boolean; advanceDate: string; notes: string; iban: string };
 
 /** The form for a saved draft (or a new invoice). A client no longer on the list (deleted, or added again under a new
  * id) is left unpicked: the user picks it again and the rest of the draft stays. The engine refuses the old id; the app
  * never guesses the new one. */
 function formOf(inv: Invoicing, d: Draft | undefined): FormValues {
-  return { clientId: d && inv.clients.some((c) => c.id === d.client_id) ? d.client_id : "",
+  return { clientId: d && inv.clients.some((c) => c.id === d.client_id) ? d.client_id : "", region: "",
     series: d?.series ?? (inv.series.find((x) => x.default) ?? inv.series[0])?.code ?? inv.series_new?.code ?? "", currency: d?.currency ?? "RON",
     dueDate: d?.due_date ?? "", lines: d?.lines.length ? d.lines : [emptyLine(inv)], delivery: d?.delivery_date ?? "",
     advance: !!d?.advance_invoice, advanceDate: d?.advance_payment_date ?? "", notes: d?.notes ?? "",
@@ -372,6 +372,7 @@ const invoiceUnit = (inv: Invoicing, code: string) => inv.units.find((u) => u.co
 /** The form's fields by their label: the value compared after a reload, and how the user's own value reads. */
 const FIELDS: [string, (f: FormValues) => unknown, (f: FormValues, inv: Invoicing) => string][] = [
   ["Client", (f) => f.clientId, (f, inv) => inv.clients.find((c) => c.id === f.clientId)?.name ?? ""],
+  ["Regiune", (f) => f.region, (f) => f.region],
   ["Serie", (f) => f.series, (f) => f.series],
   ["Monedă", (f) => f.currency, (f) => f.currency],
   ["Scadență", (f) => f.dueDate, (f, inv) => (f.dueDate ? dm(f.dueDate, inv.today) : "")],
@@ -579,7 +580,8 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const [clientId, setClientId] = useState(saved ? init.clientId : forClient);
   // The new client's form, while open, stands for the client: the invoice's own buttons save it first.
   const [adding, setAdding] = useState(!inv.clients.length || (!!partner && !forClient));
-  const saveClient = useRef<(() => Promise<string | null>) | null>(null);
+  const [region, setRegion] = useState("");
+  const saveClient = useRef<SaveClient | null>(null);
   // A new invoice proposes the due date after the usual term and the lines of the client's latest invoice, until the
   // user changes them; the engine says what is usual, the form never sends a proposal the user hasn't seen.
   const [proposing, setProposing] = useState({ due: !saved, lines: !saved });
@@ -635,7 +637,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   // One reload at a time: a second click, or a second answer, can't replace what the first one set aside.
   const [reloading, setReloading] = useState(false);
   const reloadingRef = useRef(false);
-  const values = (): FormValues => ({ clientId, series, currency, dueDate, lines, delivery, advance, advanceDate, notes, iban: account });
+  const values = (): FormValues => ({ clientId, region, series, currency, dueDate, lines, delivery, advance, advanceDate, notes, iban: account });
   // The form as it is on screen now, for a reload's answer: the fields stay editable while it is on its way.
   const latest = useRef({ values: values(), dirty });
   useLayoutEffect(() => {
@@ -643,6 +645,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   });
   const fill = (f: FormValues) => {
     setClientId(f.clientId);
+    setRegion(f.region);
     setSeries(f.series);
     setCurrency(f.currency);
     setDueDate(f.dueDate);
@@ -664,8 +667,9 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const needsDelivery = lines.some((l) => choiceOf(inv, l)?.needs_delivery_date);
   // An intra-community supply (K) needs fields of the client's that the engine checks only at issue: said here, before that.
   const picked = inv.clients.find((x) => x.id === clientId);
-  const clientLacksForK = !!picked && lines.some((l) => l.vat_category === "K")
-    && (inv.required?.client_if_k ?? []).some((p) => !given(picked, p));
+  const needsRegion = lines.some((l) => l.vat_category === "K") && !!inv.required?.client_if_k?.includes("address.county");
+  const showRegion = !adding && picked && needsRegion && !given(picked, "address.county");
+  const clientLacksForK = showRegion && !region.trim();
   const change = <T,>(f: (v: T) => void) => (v: T) => {
     f(v);
     rev.current += 1;
@@ -677,8 +681,12 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     setProposing((p) => ({ ...p, lines: false }));
     change(setLines)(next);
   };
-  const pickClient = (cid: string) => {
+  const selectClient = (cid: string) => {
+    setRegion("");
     change(setClientId)(cid);
+  };
+  const pickClient = (cid: string) => {
+    selectClient(cid);
     if (proposing.due) setDueDate(dueAfter(cid, issueDate));
     if (proposing.lines) {
       setLines(linesOf(cid));
@@ -719,12 +727,18 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     advance_invoice: advance, advance_payment_date: advance && advanceDate ? advanceDate : null,
     ...(saved?.supply_country ? { supply_country: saved.supply_country } : {}), ...(account ? { iban: account } : {}) });
   /** Save; `clean` says nothing changed while the save was on its way (only then is what's saved what's on screen). */
-  const save = async () => {
+  const save = async (issuing = false) => {
     const failed = { ok: false, id: null, clean: false, invoicing: null, version };
     // What is on screen now is what goes: an edit from here on stays unsaved. Choosing the client just saved is one edit.
     const before = rev.current;
-    const client = adding ? await saveClient.current?.() : clientId;
+    const client = adding ? await saveClient.current?.(issuing) : clientId;
     if ((adding && !client) || !complete() || !client) return failed;
+    if (showRegion && region.trim()) {
+      const updated = { ...editable(picked), address: { ...picked.address, county: region.trim() } };
+      const r = await send("client-save", { id: picked.id, client: updated }, undefined, () => false);
+      if (!r?.ok || r.id !== client) return failed;
+      setRegion("");
+    }
     if (needsAccount) {
       const a = await run("ALL", () => postCompany("company-bank", { key: s.co, iban: iban.replace(/\s+/g, "").toUpperCase() }), undefined, () => false);
       if (!a?.ok) return failed;
@@ -761,7 +775,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const issue = async () => {
     setNotIssued(false);
     if (!adding && !complete()) return;
-    const r = dirty || !id || adding || redate ? await save() : { ok: true, id, clean: true, invoicing: inv, version };
+    const r = dirty || !id || adding || redate ? await save(true) : { ok: true, id, clean: true, invoicing: inv, version };
     if (!r.ok || !r.id) return;
     if (!r.clean) return setNotIssued(true); // an edit made during the save is not on the saved draft: nothing is issued
     // The workspace read can fail after a successful save, or already show a different session's edit.
@@ -825,7 +839,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     <Form className={invoiceFormStyle} onSubmit={(e) => e.preventDefault()} noValidate>
       <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(240px,0.65fr)] min-[1100px]:mx-auto min-[1100px]:max-w-[1280px] min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] min-[1100px]:gap-10">
         <div className="min-w-0">
-          <ClientPicker inv={inv} set={set} value={clientId} onChange={pickClient} onSaved={change(setClientId)} lacking={lacking} adding={adding}
+          <ClientPicker inv={inv} set={set} value={clientId} onChange={pickClient} onSaved={selectClient} lacking={lacking} adding={adding} needsRegion={needsRegion}
             onEdit={() => { unsavedRef.current = true; }}
             setAdding={(on) => { setRepeat(null); setAdding(on); }} bind={(f) => { saveClient.current = f; }} prefill={partner && !forClient ? asClient(partner) : undefined} notice={gone === null ? undefined
             : `Clientul ciornei${gone ? `, ${gone},` : ""} nu mai este în lista de clienți. Alege-l din nou sau adaugă-l. Restul ciornei rămâne neschimbat.`} />
@@ -981,13 +995,23 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       <Textarea id="inv-notes" value={notes} maxLength={300} rows={2} onChange={(e) => change(setNotes)(e.target.value)} />
       </div>
         <aside className="min-w-0 md:sticky md:top-0 md:self-start min-[1100px]:rounded-panel min-[1100px]:bg-inset min-[1100px]:p-8" aria-label="Totaluri și emitere">
-          <Paper inv={inv} series={series} clientId={adding ? "" : clientId} adding={adding} dueDate={dueDate} lines={lines}>
+          <Paper inv={inv} series={series} clientId={clientId} adding={adding} dueDate={dueDate} lines={lines}>
             <TotalsCard inv={inv} draft={dirty || redate || stale ? undefined : draft} lines={lines} currency={currency} />
           </Paper>
+          {showRegion ? (
+            <div className="mt-4">
+              <Label htmlFor="client-county">Regiune <span className="font-normal text-muted wrap-anywhere">({picked.name})</span></Label>
+              <Input id="client-county" value={region} readOnly={busy} onChange={(e) => change(setRegion)(e.target.value)}
+                autoComplete="off" aria-describedby="inv-k-region" />
+              <p id="inv-k-region" className={noteLeftStyle}>{clientLacksForK
+                ? "Pentru o livrare intracomunitară, completează regiunea clientului înainte de emitere."
+                : "Regiunea se salvează și în Parteneri."}</p>
+            </div>
+          ) : null}
           <Actions>
             {/* An unchanged draft saves too: the engine asks for that when the client's details changed since the draft was saved.
               With fields missing both stay enabled: a press says which, by each of them, and goes to the first. */}
-            <Button type="button" className="btn g" disabled={busy || !!stale} onClick={save}
+            <Button type="button" className="btn g" disabled={busy || !!stale} onClick={() => void save()}
               aria-describedby={[stale ? "inv-stale" : "", unshown ? "inv-unshown" : ""].filter(Boolean).join(" ") || undefined}>Salvează ciorna</Button>
             <Button type="button" className="btn" disabled={busy || clientLacksForK || !!stale} onClick={issue}
               aria-describedby={[stale ? "inv-stale" : "", clientLacksForK ? "inv-k-region" : "",
@@ -996,9 +1020,6 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
           <Unshown id="inv-unshown" on={unshown} />
         </aside>
       </div>
-      {clientLacksForK ? (
-        <p id="inv-k-region" className={noteLeftStyle} role="status">Pentru o livrare intracomunitară, completează și regiunea din adresa clientului. Adaugă din nou clientul, cu regiunea completată.</p>
-      ) : null}
       {stale ? (
         <div className={noteLeftStyle} role="alert">
           <p id="inv-stale" tabIndex={-1}>{stale}</p>
@@ -1134,8 +1155,8 @@ function shown(c: NewClient): NewClient {
 /** A client's fiscal identity as one comparable value. */
 const who = (c: Partial<Client>): string => JSON.stringify(IDENTITY.map((k) => c[k] ?? ""));
 
-/** Hands the invoice form the save of the new client's form it holds: it gives the client's id, or null when not saved. */
-type ClientSave = (save: () => Promise<string | null>) => void;
+/** The invoice can still be saved as a draft without details needed only at issue. */
+type SaveClient = (issuing: boolean) => Promise<string | null>;
 type NewClient = Omit<Client, "id" | "last_used" | "last_invoice">;
 /** What a partner found only on invoices brings to a new client: its name, a Romanian CUI, the address on its invoices. */
 const asClient = (p: Partner): Partial<NewClient> => ({ name: p.name, ...(p.cui && /^\d{2,10}$/.test(p.cui) ? { cui: p.cui } : {}),
@@ -1149,11 +1170,11 @@ const blankClient = (): NewClient => ({ name: "", cui: "", vat_id: "", private: 
 
 /** Choose a known client, or add one; `prefill` opens the new client's form already filled in, `notice` says why the
  * client has to be chosen again. */
-function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, notice, lacking, adding, setAdding, bind }: {
+function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, notice, lacking, adding, needsRegion, setAdding, bind }: {
   inv: Invoicing; set: (d: Invoicing) => void; value: string; onChange: (v: string) => void;
   /** The new client, saved by the invoice's own press: chosen as it is, the invoice keeps what is on screen. */
   onSaved: (v: string) => void; prefill?: Partial<NewClient>;
-  notice?: string; lacking: Lacking; adding: boolean; setAdding: (on: boolean) => void; bind: ClientSave; onEdit: () => void;
+  notice?: string; lacking: Lacking; adding: boolean; needsRegion: boolean; setAdding: (on: boolean) => void; bind: (save: SaveClient) => void; onEdit: () => void;
 }) {
   // Opening the new client's form removes its button, and Renunță removes the form: focus follows to what replaced them.
   const box = useRef<HTMLFieldSetElement>(null);
@@ -1191,6 +1212,7 @@ function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, not
       {notice ? <p id="inv-client-gone" className={noteLeftStyle} role="status">{notice}</p> : null}
       {!adding ? <Button type="button" id="inv-client-add" variant="quiet" onClick={() => toggle(true)}>Adaugă un client</Button> : (
         <ClientForm inv={inv} set={set} initial={{ ...blankClient(), ...prefill }} onSaved={added} bind={bind} onEdit={onEdit}
+          needsRegion={needsRegion}
           onCancel={inv.clients.length ? () => toggle(false) : undefined} />
       )}
     </fieldset>
@@ -1273,10 +1295,10 @@ function useClientEntry(initial: NewClient, co: string) {
 
 /** A client's details: a new one, by CUI from ANAF's public data or by hand (a private person has no CUI), or with `id` a
  * saved one, changed. The engine checks what it accepts; the form only leaves out what it hides. */
-export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onEdit }: {
+export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onEdit, needsRegion = false }: {
   inv: Invoicing; set: (d: Invoicing) => void; initial: NewClient; id?: string; onSaved: (id: string, r: InvoicingResult) => void; onCancel?: () => void;
   /** Inside the invoice form: the invoice's buttons save the client through this, and the form has no save button. */
-  bind?: ClientSave;
+  bind?: (save: SaveClient) => void; needsRegion?: boolean;
   /** Called whenever the client's details differ from what the form opened with. */
   onEdit?: () => void;
 }) {
@@ -1297,12 +1319,20 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
     : [CLIENT_FIELD[p] ?? `client-${p.split(".").pop()}`, FILL]);
   const { tried, unshown, complete } = useRefusal(missing.map(([k]) => k));
   const lacking: Lacking = new Map(tried ? [...missing].reverse() : []); // the identity's message wins at the CUI
-  const latest = useRef<() => Promise<string | null>>(async () => null);
+  const [checkedRegion, setCheckedRegion] = useState(false);
+  const lacksRegion = needsRegion && !given(c, "address.county");
+  if (checkedRegion && lacksRegion) lacking.set("client-county", "Completează regiunea înainte de emitere.");
+  const latest = useRef<SaveClient>(async () => null);
   const [saving, setSaving] = useState(false);
-  const save = async (): Promise<string | null> => {
+  const save: SaveClient = async (issuing) => {
     const waiting = waitForLookup();
-    if (waiting) return await waiting ? latest.current() : null;
+    if (waiting) return await waiting ? latest.current(issuing) : null;
     if (!complete() || status.inactive) return null;
+    if (issuing && lacksRegion) {
+      setCheckedRegion(true);
+      focusFirst(["client-county"]);
+      return null;
+    }
     // A private person has no CUI or VAT id, and nothing ANAF said about a firm goes with them.
     // What the form hides doesn't go: a private person has no codes, a Romanian client no local foreign tax code.
     // The Romanian VAT registration only exists for a foreign firm; a hidden "not registered" must never skip SPV.
@@ -1373,7 +1403,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
       <Field id="client-name" label="Nume" req={need.has("name")} lacking={lacking} value={c.name} onChange={(v) => setC({ ...c, name: v })} />
       {addr("street", "Adresă")}
       {bySector(c.address) ? null : addr("city", "Localitate")}
-      {c.country !== "RO" ? addr("county", "Regiune", true) : <CountyField inv={inv} id="client-county" req={need.has("address.county")}
+      {c.country !== "RO" ? addr("county", "Regiune", !needsRegion) : <CountyField inv={inv} id="client-county" req={need.has("address.county")}
         lacking={lacking} address={c.address} onChange={(address) => setC({ ...c, address })} />}
       <Label htmlFor="client-country">Țara</Label>
       <Select id="client-country" value={c.country} aria-required={need.has("country") || undefined} {...marked(lacking, "client-country")}
@@ -1386,7 +1416,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
       {status.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
       <Actions>
         {/* Enabled with fields missing: a press says which, by each of them, and goes to the first. The engine checks again. */}
-        {bind ? null : <Button type="button" className="btn" disabled={busy || !!status.inactive} onClick={save}
+        {bind ? null : <Button type="button" className="btn" disabled={busy || !!status.inactive} onClick={() => void save(false)}
           aria-describedby={[status.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
           Salvează clientul</Button>}
         {onCancel ? <Button type="button" className="btn g" onClick={onCancel}>Renunță</Button> : null}
