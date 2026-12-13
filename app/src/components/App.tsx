@@ -23,7 +23,7 @@ import { listCountStyle, listFieldsStyle, listMonthStyle, listSearchStyle, listT
 import { TxSheet } from "./TxSheet";
 import { NewInvoiceSheet } from "./Invoicing";
 import { IntegrationSheet } from "./Settings";
-import { SearchButton } from "./Search";
+import { SearchButton, SearchScope } from "./Search";
 import { Setup } from "./Setup";
 import { Automatizari } from "./Automatizari";
 import { MORE_TABS, MaiMult, NewMenu, Sarcini, Setari } from "./Tabs";
@@ -516,10 +516,11 @@ export default function App() {
   const page = <main id="main-content" tabIndex={-1} className={`min-w-0 scroll-mt-4 ${motion.fade}`}>{route.tab === "setari" && route.sec === "cont" ? <UserAccount /> : <Body />}</main>;
   const notes = (
     <>
-      {!view.live ? (
-        <p className={bannerStyle}>
-          <strong>Sandbox:</strong> facturile se trimit doar la ANAF Test.
-          {canManageCompanies ? <> <L to={{ tab: "setari", sec: "mod" }} className="whitespace-nowrap font-semibold text-ink">Treci în Live</L></> : null}
+      {!view.live && !(canManageCompanies && route.tab === "setari" && route.sec === "mod") ? (
+        <p className={`${bannerStyle} flex items-center justify-between gap-3 py-1.5!`}>
+          <span><strong className="block">Sandbox</strong>Facturile se trimit doar la ANAF Test.</span>
+          {canManageCompanies && <L to={{ tab: "setari", sec: "mod" }} label="Mod, Live sau Sandbox"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 font-semibold text-action underline underline-offset-2">Mod<I n="caret-right" /></L>}
         </p>
       ) : null}
       {error ? (
@@ -532,7 +533,7 @@ export default function App() {
     </>
   );
   return (
-    <AppCtx.Provider value={ctx}>
+    <AppCtx.Provider value={ctx}><SearchScope>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-surface focus:p-3">Mergi la conținut</a>
       <div className={spine} role="status" aria-live="polite">{toast ? <Toast key={toast.n} text={toast.text} /> : null}</div>
       {lost ? <NoAnswer reload={() => load(lost).then((v) => { if (v) setLost(null); })} /> : null}
@@ -557,6 +558,6 @@ export default function App() {
                     : route.int && canIntegrate && route.tab === "setari" && !isAll(view)
                       ? <Company s={view}><IntegrationSheet id={route.int} onClose={close} /></Company> : null}
       {dialog}
-    </AppCtx.Provider>
+    </SearchScope></AppCtx.Provider>
   );
 }

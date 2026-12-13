@@ -77,9 +77,13 @@ describe("integrations not set up", () => {
   });
 
   it("shows no connection warning on Setări when no connection is set up, and still links to Integrări", async () => {
-    await setari(withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL));
+    const s = withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL);
+    s.can_manage_companies = true;
+    await setari(s);
     expect(screen.getByRole("heading", { name: "Setări", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Configurare", "Cont și acces", "Sistem"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["NORD", "Administrare", "Cont și acces", "Sistem"]);
+    expect(screen.getByRole("link", { name: /^Bănci și conturi/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#conn-NORD");
+    expect(screen.getByRole("link", { name: /^Importă facturi/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#hist-NORD");
     expect(integrari()).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
     expect(integrari()).not.toHaveTextContent(/ANAF|e-mail/);
   });

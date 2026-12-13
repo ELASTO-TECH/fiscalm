@@ -1,12 +1,13 @@
 "use client";
 // Setări's configuration pages: Integrări (any number of outside connections, keys write-only); Acces is in Access.tsx.
 import { Button, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, rowIconStyle, rowStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Section } from "@/lib/nav";
 import { useLoaded } from "./Paging";
 import { getIntegrations, post } from "@/lib/api";
 import { cap, dm, dmt, nOf, type Tone } from "@/lib/format";
 import type { Companies, Integration, IntegrationField, IntegrationKind, Integrations, State } from "@/lib/types";
+import { coName } from "@/lib/types";
 import { OpenBankingSetup } from "./OpenBankingSetup";
 import { MailSheet, mailLine } from "./MailSetup";
 import { FirmScopeField, anafWarnings, scopeBody, scopeLine, scopeReason } from "./FirmScope";
@@ -110,24 +111,34 @@ function Setting({ sec, icon, title, sub, tone }: {
 export function ConfigCard() {
   const { data, failed } = useIntegrations();
   const firms = useCan("manage_firms"), integrations = useCan("manage_integrations"), users = useCan("manage_users");
-  const { view } = useApp();
-  const [intSub, intTone] = integrationsLine(useCompany(), data ? data.items.length : null);
-  const count = view.companies.length;
+  const s = useCompany();
+  const [intSub, intTone] = integrationsLine(s, data ? data.items.length : null);
+  const accountant = s.accountant;
+  const group = "card divide-x-0 divide-y divide-solid divide-line/60";
   return (
     <div className="min-w-0">
-      <div className={sectionHeadingStyle}><h2>Configurare</h2></div>
-      <Panel padded={false} className="card divide-x-0 divide-y divide-solid divide-line/60">
-        {firms && <Setting sec="firme" icon="bank" title="Firme"
-          sub={count ? `${cap(nOf(count, "o firmă", "firme"))}, bănci și conturi` : "Bănci și conturi"} />}
+      <div className={sectionHeadingStyle}><h2 className="wrap-anywhere">{coName(s)}</h2></div>
+      <Panel padded={false} className={group}>
+        {firms && s.can_manage_companies && <>
+          <Row icon="bank" title="Bănci și conturi" sub="IBAN, extrase și conexiuni bancare" to={{ tab: "setari", sec: "firme" }} at={`conn-${s.co}`} chevron />
+          <Row icon="tray-arrow-down" title="Importă facturi" sub="Facturi emise și primite în alt program" to={{ tab: "setari", sec: "firme" }} at={`hist-${s.co}`} chevron />
+        </>}
         <Setting sec="facturare" icon="receipt" title="Facturare" sub="Serii de facturi" />
-        <Setting sec="contabil" icon="calculator" title="Contabil" sub="Partener și adrese de e-mail" />
-        {integrations && <Setting sec="integrari" icon="plugs" title="Integrări" tone={intTone}
-          sub={intSub || (data || failed ? "" : <Skeleton className="my-1 h-3 w-24" />)} />}
+        <Setting sec="contabil" icon="calculator" title="Contabil"
+          sub={accountant.partner?.name || (accountant.cui ? `CUI ${accountant.cui}` : "Date de contact și dosarul lunar")} />
       </Panel>
+      {(firms || integrations || users) && <>
+        <div className={sectionHeadingStyle}><h2>Administrare</h2></div>
+        <Panel padded={false} className={group}>
+          {firms && <Setting sec="firme" icon="buildings" title="Firme" sub={cap(nOf(s.companies.length, "o firmă", "firme"))} />}
+          {integrations && <Setting sec="integrari" icon="plugs" title="Integrări" tone={intTone}
+            sub={intSub || (data || failed ? "" : <Skeleton className="my-1 h-3 w-24" />)} />}
+          {users && <Setting sec="utilizatori" icon="user" title="Utilizatori" sub="Roluri pentru toate firmele" />}
+        </Panel>
+      </>}
       <div className={sectionHeadingStyle}><h2>Cont și acces</h2></div>
-      <Panel padded={false} className="card divide-x-0 divide-y divide-solid divide-line/60">
+      <Panel padded={false} className={group}>
         <Setting sec="cont" icon="fingerprint" title="Cont" sub="Autentificare și sesiuni" />
-        {users && <Setting sec="utilizatori" icon="user" title="Utilizatori" sub="Roluri pentru toate firmele" />}
         <Setting sec="acces" icon="link-simple" title="Linkuri și chei API" sub="Bondrop și alte aplicații" />
       </Panel>
     </div>
@@ -178,7 +189,15 @@ export function SystemCard() {
 
 export function Integrari() {
   const { data, failed, reload } = useIntegrations();
-  const { view } = useApp();
+  const { view, hash } = useApp();
+  // The anchors don't exist when navigation starts, until the integration catalogue has arrived.
+  const target = data && hash.startsWith("#k-") ? hash.slice(1) : "";
+  useEffect(() => {
+    if (!target || document.querySelector("[role=dialog]")) return;
+    const heading = document.getElementById(target);
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [target]);
   const groups = data?.kinds.map((kind) => ({ kind, items: data.items.filter((i) => i.kind === kind.key) }))
     .sort((a, b) => Number(!a.items.length) - Number(!b.items.length));
   return (
@@ -204,7 +223,7 @@ export function Integrari() {
             <section key={k.key} aria-labelledby={`k-${k.key}`} className={empty ? surfaceStyle : "col-span-full min-w-0"}>
               <div className={empty ? rowStyle : sectionHeadingStyle}>
                 {empty && <span className={`${rowIconStyle} ${ICON_TINT}`}><I n={icon} /></span>}
-                <h2 id={`k-${k.key}`} className={empty ? "m-0 min-w-0 flex-1 text-sm! leading-5! [overflow-wrap:anywhere]" : undefined}>{k.label}</h2>
+                <h2 id={`k-${k.key}`} tabIndex={-1} className={empty ? "m-0 min-w-0 flex-1 text-sm! leading-5! [overflow-wrap:anywhere]" : undefined}>{k.label}</h2>
                 {(!k.single || empty) && !restricted
                   ? <L to={{ int: `new:${k.key}` }} label={`Adaugă: ${k.label}`} className="btn g !text-ink">
                     {k.key === "mail" && !empty ? "Adaugă încă o adresă" : "Adaugă"}</L> : null}

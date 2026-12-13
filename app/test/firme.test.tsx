@@ -18,7 +18,7 @@ async function page(options: Parameters<typeof renderApp>[0] = {}) {
 }
 
 describe("Firme", () => {
-  it("is the first thing in Setări › Configurare", async () => {
+  it("is available under Setări › Administrare with the configured firms count", async () => {
     at("?co=NORD&tab=setari");
     renderApp({ companies: () => json(config()) });
     expect(await screen.findByText(`fiscalm ${fixture().system.version}`)).toBeInTheDocument();
@@ -181,9 +181,9 @@ describe("Firme", () => {
     const s = fixture();
     s.live = false; // the company shown is in shadow mode
     const { api, p } = await page({ companies: () => json(config()), state: () => json(s), onPost: () => answer(found) });
-    // the shadow banner says Sandbox in one line, with the way to Setări › Mod
-    expect(screen.getByText("Sandbox:").parentElement).toHaveTextContent("Sandbox: facturile se trimit doar la ANAF Test. Treci în Live");
-    expect(screen.getByRole("link", { name: "Treci în Live" })).toHaveAttribute("href", expect.stringContaining("sec=mod"));
+    // The banner opens mode settings without suggesting an immediate switch to Live.
+    expect(screen.getByText("Sandbox").parentElement).toHaveTextContent("Facturile se trimit doar la ANAF Test.");
+    expect(screen.getByRole("link", { name: "Mod, Live sau Sandbox" })).toHaveAttribute("href", expect.stringContaining("sec=mod"));
     await userEvent.click(p.getByRole("button", { name: "Adaugă o firmă" }));
     await userEvent.type(p.getByLabelText("CUI"), "33333330{Enter}");
     await waitFor(() => expect(api.posts()).toHaveLength(1));

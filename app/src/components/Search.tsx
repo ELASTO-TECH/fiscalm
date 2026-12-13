@@ -1,7 +1,7 @@
 "use client";
 // Caută: bounded API matches for the company on screen or all companies; sections stay local.
 import { Button, noteStyle } from "./Controls";
-import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase } from "@/lib/format";
 import { getSearch } from "@/lib/api";
@@ -9,31 +9,67 @@ import { href, NO_SHEET, type Route } from "@/lib/nav";
 import { parts, type Capabilities, type SearchResults, type View } from "@/lib/types";
 import { IdentityContext, useApp } from "./context";
 import { fold } from "./derive";
+import { choiceName } from "./FirmScope";
 import { partnerName, roles } from "./Partners";
 import { CloseButton, Sheet } from "./Sheets";
 import { EMPTY, I, targetOf, typing } from "./ui";
 
-export type Hit = { key: string; title: string; sub: string; to: Partial<Route> };
+export type Hit = { key: string; title: string; sub: string; to: Partial<Route>; at?: string };
 export type Group = { title: string; hits: Hit[] };
 type LastHit = { query: string; key: string };
 
-const SECTIONS: [string, Partial<Route>, string, (keyof Capabilities)?][] = [
+const SECTIONS: [string, Partial<Route>, string, (keyof Capabilities)?, string?][] = [
   ["Acasă", { tab: "home" }, ""], ["Sarcini", { tab: "sarcini" }, ""], ["Vânzări", { tab: "vanzari" }, ""],
   ["Cheltuieli", { tab: "cheltuieli" }, ""], ["Bonuri și chitanțe", { tab: "cheltuieli", side: "bonuri" }, "Cheltuieli"],
   ["Fișiere de plăți", { tab: "plati" }, ""], ["Tranzacții", { tab: "tranzactii" }, ""], ["Parteneri", { tab: "parteneri" }, ""],
-  ["Produse", { tab: "produse" }, ""],   ["Rapoarte", { tab: "rapoarte" }, ""], ["Automatizări", { tab: "automatizari" }, ""], ["Setări", { tab: "setari" }, ""],
+  ["Produse", { tab: "produse" }, "", "read", "servicii catalog"], ["Rapoarte", { tab: "rapoarte" }, "", "read", "dosar lunar"], ["Automatizări", { tab: "automatizari" }, "", "read", "reguli"], ["Setări", { tab: "setari" }, ""],
   ["Firme", { tab: "setari", sec: "firme" }, "Setări", "manage_firms"], ["Integrări", { tab: "setari", sec: "integrari" }, "Setări", "manage_integrations"],
   ["Linkuri și chei API", { tab: "setari", sec: "acces" }, "Setări", "own_tokens"], ["Bondrop", { tab: "setari", sec: "acces" }, "Setări", "member"],
-  ["Serii de facturi", { tab: "setari", sec: "facturare" }, "Setări"],
-  ["Cont", { tab: "setari", sec: "cont" }, "Setări"], ["Utilizatori", { tab: "setari", sec: "utilizatori" }, "Setări", "manage_users"],
+  ["Serii de facturi", { tab: "setari", sec: "facturare" }, "Setări", "read", "facturare serie număr"],
+  ["Contabil", { tab: "setari", sec: "contabil" }, "Setări"],
+  ["Live sau Sandbox", { tab: "setari", sec: "mod" }, "Setări", "manage_firms", "mod"],
+  ["Cont", { tab: "setari", sec: "cont" }, "Setări", "read", "autentificare parolă passkey chei de acces coduri de recuperare sesiuni"],
+  ["Utilizatori", { tab: "setari", sec: "utilizatori" }, "Setări", "manage_users", "roluri"],
 ];
 const wordsOf = (query: string) => fold(query.trim()).replace(/\bro\s*(?=\d)/g, "").split(/\s+/).filter(Boolean);
+
+/** Bank and history links name an actual firm, even from Toate firmele. Keep the unfiltered list to pages. */
+function sectionsFor(view: View, words: string[], can: Partial<Capabilities>): Hit[] {
+  const typed = words.join("").length >= 2;
+  const matches = (label: string, aliases = "") => {
+    const text = fold(typed ? `${label} ${aliases}` : label);
+    return words.every(w => text.includes(w));
+  };
+  const hits: Hit[] = SECTIONS.filter(([title, , sub, need = "read", aliases]) => can[need] && matches(`${title} ${sub}`, aliases))
+    .map(([title, to, sub]) => ({ key: `s${title}`, title, sub, to }));
+  if (!typed) return hits;
+  if (can.manage_firms && view.can_manage_companies) {
+    for (const [section, title, aliases] of [["conn", "Bănci și conturi", "bancă cont bancar iban extrase"], ["hist", "Importă facturi", "facturi anterioare istoric smartbill xml"]]) {
+      if (!words.some(w => fold(`${title} ${aliases}`).includes(w))) continue;
+      for (const c of view.companies) {
+        if (view.co !== "ALL" && view.co !== c.key) continue;
+        if (!matches(`${title} ${aliases} ${c.name}`)) continue;
+        const at = `${section}-${c.key}`;
+        hits.push({ key: at, title, sub: choiceName(c, view.companies), to: { co: c.key, tab: "setari", sec: "firme" }, at });
+      }
+    }
+  }
+  if (can.manage_integrations) {
+    for (const [kind, title, aliases] of [
+      ["anaf", "ANAF e-Factura", "spv efactura certificat"], ["mail", "Cont de e-mail", "email gmail outlook imap"],
+      ["shop", "Magazin online", "comenzi shopify woocommerce prestashop emag"], ["storage", "Arhivă Google Drive", ""],
+      ["openbanking", "Enable Banking", "open banking"],
+    ]) {
+      if (matches(title, aliases)) hits.push({ key: kind, title, sub: "Integrări", to: { tab: "setari", sec: "integrari" }, at: `k-${kind}` });
+    }
+  }
+  return hits;
+}
 
 /** Format bounded API matches with the same labels and sheet targets; sections stay local. */
 export function search(view: View, query: string, can: Partial<Capabilities>, found?: SearchResults): Group[] {
   const words = wordsOf(query);
-  const sections: Group = { title: "Secțiuni", hits: SECTIONS.filter(([t, , sub, need = "read"]) => can[need] === true && words.every((w) => fold(`${t} ${sub}`).includes(w)))
-    .map(([title, to, sub]) => ({ key: `s${title}`, title, sub, to })) };
+  const sections: Group = { title: "Secțiuni", hits: sectionsFor(view, words, can) };
   if (!found || words.join("").length < 2) return sections.hits.length ? [sections] : [];
   const tag = (co: string) => parts(view).length > 1 ? view.companies.find((c) => c.key === co)?.name ?? co : "";
   const money = (a: string, c: string | null) => `${lei(a)} ${curOf(c)}`;
@@ -56,10 +92,14 @@ export function search(view: View, query: string, can: Partial<Capabilities>, fo
 /** "⌘K" on a Mac, "Ctrl K" elsewhere. */
 const shortcut = () => (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K");
 
-/** The button that opens Caută; with `keys` (the desktop column), ⌘K or Ctrl+K opens it too, unless the user is typing or
- * a dialog is already open. */
-export function SearchButton({ className, keys = false, children }: { className: string; keys?: boolean; children: ReactNode }) {
-  // Authentication remounts on account changes. A sheet keeps its page, firm and filters.
+const SearchContext = createContext<{
+  open: boolean; setOpen: (open: boolean) => void; button: RefObject<HTMLButtonElement | null>;
+} | null>(null);
+
+/** Phone and desktop replace the trigger. Keep the dialog, query and keyboard selection across that change. */
+export function SearchScope({ children }: { children: ReactNode }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
   const { route } = useApp();
   const page = href({ ...route, ...NO_SHEET });
   const [open, setOpen] = useState(false);
@@ -69,6 +109,20 @@ export function SearchButton({ className, keys = false, children }: { className:
     setLast(selection && { ...selection, page });
     setOpen(false);
   };
+  useLayoutEffect(() => {
+    // Sheet restores the opener unless the other navigation replaced it.
+    if (!open && wasOpen.current && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    wasOpen.current = open;
+  }, [open]);
+  return <SearchContext.Provider value={{ open, setOpen, button }}>
+    {children}
+    {open && createPortal(<Finder key={route.co} last={last} onClose={close} />, document.body)}
+  </SearchContext.Provider>;
+}
+
+/** The desktop shortcut only applies outside other dialogs and text fields. */
+export function SearchButton({ className, keys = false, children }: { className: string; keys?: boolean; children: ReactNode }) {
+  const { open, setOpen, button } = useContext(SearchContext)!;
   useEffect(() => {
     if (!keys) return;
     const f = (e: globalThis.KeyboardEvent) => {
@@ -79,16 +133,13 @@ export function SearchButton({ className, keys = false, children }: { className:
     };
     document.addEventListener("keydown", f);
     return () => document.removeEventListener("keydown", f);
-  }, [keys]);
+  }, [keys, setOpen]);
   return (
-    <>
-      <button type="button" className={className} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-        aria-keyshortcuts={keys ? "Meta+K Control+K" : undefined}>
-        {children}
-        {keys ? <kbd aria-hidden="true">{shortcut()}</kbd> : null}
-      </button>
-      {open ? createPortal(<Finder key={route.co} last={last} onClose={close} />, document.body) : null}
-    </>
+    <button ref={button} type="button" className={className} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+      aria-keyshortcuts={keys ? "Meta+K Control+K" : undefined}>
+      {children}
+      {keys ? <kbd aria-hidden="true">{shortcut()}</kbd> : null}
+    </button>
   );
 }
 
@@ -128,7 +179,7 @@ function Finder({ last, onClose }: { last?: LastHit; onClose: (selection?: LastH
   });
   const open = (h: Hit) => {
     onClose(h.to.tab ? undefined : { query, key: h.key });
-    go(targetOf(route, h.to), { focus: true });
+    go(targetOf(route, h.to), { focus: true, at: h.at });
   };
   const key = (e: KeyboardEvent) => {
     // An Enter or an arrow that an input method (IME) is still composing belongs to it, not to the list.
@@ -160,7 +211,7 @@ function Finder({ last, onClose }: { last?: LastHit; onClose: (selection?: LastH
               setQuery(e.target.value);
               setSelected(undefined);
             }}
-            onKeyDown={key} placeholder="Parteneri, facturi, sume, bonuri…" autoComplete="off" spellCheck={false} enterKeyHint="go" />
+            onKeyDown={key} placeholder="Parteneri, facturi, sume, setări…" autoComplete="off" spellCheck={false} enterKeyHint="go" />
         </label>
         <CloseButton onClose={dismiss} />
       </div>
@@ -172,7 +223,7 @@ function Finder({ last, onClose }: { last?: LastHit; onClose: (selection?: LastH
               const i = n++;
               return (
                 <li key={h.key} role="presentation">
-                  <a className="flex min-h-14 flex-col justify-center gap-1 rounded-control px-3 py-2 text-ink no-underline hover:bg-inset aria-selected:bg-selected [&_b]:text-sm [&_b]:font-medium [&_small]:text-xs [&_small]:text-muted [&_small]:break-words" role="option" id={opt(i)} aria-selected={i === active} tabIndex={-1} href={href(targetOf(route, h.to))}
+                  <a className="flex min-h-14 flex-col justify-center gap-1 rounded-control px-3 py-2 text-ink no-underline hover:bg-inset aria-selected:bg-selected [&_b]:text-sm [&_b]:font-medium [&_small]:text-xs [&_small]:text-muted [&_small]:break-words" role="option" id={opt(i)} aria-selected={i === active} tabIndex={-1} href={href(targetOf(route, h.to), h.at)}
                     aria-label={h.sub ? `${h.title}, ${h.sub}` : undefined}
                     onClick={(e) => click(e, h)} onMouseMove={() => i !== active && setSelected(h.key)}>
                     <b>{h.title}</b>

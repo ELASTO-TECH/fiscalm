@@ -73,8 +73,18 @@ describe("search", () => {
 
   it("shows only sections below two characters, and every section with no query", () => {
     expect(titles("a")).toEqual([["Secțiuni", ["Acasă", "Sarcini", "Vânzări", "Bonuri și chitanțe", "Fișiere de plăți", "Tranzacții", "Parteneri",
-      "Rapoarte", "Automatizări", "Setări", "Firme", "Integrări", "Linkuri și chei API", "Bondrop", "Serii de facturi", "Cont", "Utilizatori"]]]);
-    expect(find(fixture(), "")[0].hits).toHaveLength(19);
+      "Rapoarte", "Automatizări", "Setări", "Firme", "Integrări", "Linkuri și chei API", "Bondrop", "Serii de facturi", "Contabil", "Live sau Sandbox", "Cont", "Utilizatori"]]]);
+    expect(find(fixture(), "")[0].hits).toHaveLength(21);
+  });
+
+  it("uses explicit firm destinations and requires the right capabilities for settings shortcuts", () => {
+    const view = fixtureAll();
+    view.can_manage_companies = true;
+    const admin = fixtureIdentity().me.can;
+    expect(search(view, "iban", admin)[0].hits.map(h => [h.to.co, h.at])).toEqual([["NORD", "conn-NORD"], ["STUDIO9", "conn-STUDIO9"]]);
+    expect(search(view, "import studio9", admin)[0].hits.map(h => h.at)).toEqual(["hist-STUDIO9"]);
+    for (const q of ["iban", "gmail", "sandbox", "spv"]) expect(search(view, q, { read: true })).toEqual([]);
+    expect(search(view, "gmail", { manage_integrations: true })[0].hits[0].at).toBe("k-mail");
   });
 
   it("finds Bondrop as a section, opening Setări › Linkuri și chei API", () => {
@@ -116,6 +126,17 @@ describe("Search account capabilities", () => {
 });
 
 describe("Caută on a phone", () => {
+  it("opens the same integration heading with Enter as the link promises", async () => {
+    renderApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Caută" }));
+    await typeQuery(screen.getByRole("combobox", { name: "Caută" }), "spv");
+    const url = "?co=NORD&tab=setari&sec=integrari#k-anaf";
+    expect(screen.getByRole("option", { name: /ANAF e-Factura/ })).toHaveAttribute("href", url);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(document.getElementById("k-anaf")).toHaveFocus());
+    expect(location.search + location.hash).toBe(url);
+  });
+
   it("opens from the header, moves with the arrows, opens a result with Enter and gives focus back on Escape", async () => {
     renderApp();
     await screen.findByRole("region", { name: "De plătit" });
