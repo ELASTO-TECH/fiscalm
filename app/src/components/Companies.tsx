@@ -131,10 +131,10 @@ export function Firme() {
 }
 
 /** The palettes as radio buttons, each shown in its colour and named: only those the engine offers that the app can show. */
-function PalettePicker({ value, onChange, palettes, optional = false }: {
-  value: string; onChange: (p: string) => void; palettes: string[]; optional?: boolean;
+function PalettePicker({ value, onChange, palettes, disabled, optional = false }: {
+  value: string; onChange: (p: string) => void; palettes: string[]; disabled: boolean; optional?: boolean;
 }) {
-  return <fieldset className="m-0 mt-5 border-0 p-0">
+  return <fieldset disabled={disabled} className="m-0 mt-5 border-0 p-0">
     <legend className={legendStyle}>{optional ? "Culoare (opțional)" : "Culoarea firmei"}</legend>
     <div className="flex flex-wrap gap-1">{palettes.filter(p => Object.hasOwn(PALETTES, p)).map(p => <label key={p} title={PALETTE_NAME[p]} className="m-0! relative grid size-11 cursor-pointer place-items-center rounded-control border border-solid border-transparent has-[:checked]:border-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus has-[:focus-visible]:outline-offset-2">
       <input type="radio" name="palette" value={p} checked={value === p} onChange={() => onChange(p)} aria-label={PALETTE_NAME[p]} className="absolute inset-0 m-0 size-full cursor-pointer opacity-0" />
@@ -257,9 +257,7 @@ export function AddCompanyForm({ config, busy, send, onDone, onCancel }: {
               <Label htmlFor="co-name">Nume în aplicație (opțional)</Label>
               <Input id="co-name" disabled={saving || !!created} value={name} onChange={(e) => setName(e.target.value)} maxLength={config.limits.name_max}
                 autoComplete="off" placeholder={found.legal_name} />
-              <fieldset disabled={saving || !!created} className="m-0 min-w-0 border-0 p-0">
-                <PalettePicker value={palette} onChange={setPalette} palettes={config.palettes} optional />
-              </fieldset>
+              <PalettePicker value={palette} onChange={setPalette} palettes={config.palettes} disabled={saving || !!created} optional />
               <div className="mt-4"><LogoPicker key={found.cui} value={logo} onChange={setLogo} onBusy={setReadingLogo} disabled={saving} /></div>
             </details>
           )}
@@ -280,7 +278,9 @@ export function AddCompanyForm({ config, busy, send, onDone, onCancel }: {
 export function EditCompany({ c, config, reload, onDone, only }: {
   c: CompanyEntry; config: CompaniesConfig; reload: () => void; onDone: () => void; only?: "conn" | "hist";
 }) {
-  const { busy } = useApp();
+  const { busy: sending, view } = useApp();
+  const [readingLogo, setReadingLogo] = useState(false);
+  const busy = sending || readingLogo;
   const send = useSend(reload);
   const [name, setName] = useState(c.name);
   const [palette, setPalette] = useState(c.palette);
@@ -315,16 +315,19 @@ export function EditCompany({ c, config, reload, onDone, only }: {
         {accounts && shortcut("conn", true)}
         {history && shortcut("hist", !accounts)}
       </div> : null}
-      <CompanyLogoEditor company={c.key} />
       <Label htmlFor={`co-${c.key}-name`}>Nume în aplicație</Label>
-      <Input id={`co-${c.key}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={config.limits.name_max}
+      <Input id={`co-${c.key}-name`} readOnly={busy} value={name} onChange={(e) => setName(e.target.value)} maxLength={config.limits.name_max}
         autoComplete="off" autoFocus={!accounts && !history} />
-      <PalettePicker value={palette} onChange={setPalette} palettes={config.palettes} />
+      <PalettePicker value={palette} onChange={setPalette} palettes={config.palettes} disabled={busy} />
       <Actions>
-        <Button type="submit" disabled={busy || !changed || !name.trim()}>Salvează</Button>
+        <Button type="submit" disabled={busy || !changed || !name.trim()}>Salvează numele și culoarea</Button>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => { setName(c.name); setPalette(c.palette); onDone(); }}>Renunță</Button>
       </Actions>
     </Form>
+    <div className="px-5 sm:px-6">
+      <CompanyLogoEditor company={c.key} logo={view.companies.find(firm => firm.key === c.key)?.logo}
+        disabled={busy} onReading={setReadingLogo} />
+    </div>
     {c.aliases ? <CompanyNames c={c} config={config} reload={reload} /> : null}
     <FirmIntegrations co={c.key} />
     {bank}
@@ -395,7 +398,7 @@ function banksLine(accounts: CompanyAccount[]): string {
 }
 
 /** The password a bank's PDF statements open with: write-only (typed, sent, cleared; never shown). Missing, its field
- * is open; saved, a row with its state and Schimbă, which opens the field with Anulează and Salvează. */
+ * is open; saved, a row with its state and Schimbă, which opens the field with Renunță and Salvează. */
 function StatementPassword({ co, bank, name, set, reload }: { co: string; bank: string; name: string; set: boolean; reload: () => void }) {
   const { busy } = useApp();
   const send = useSend(reload);
@@ -406,7 +409,7 @@ function StatementPassword({ co, bank, name, set, reload }: { co: string; bank: 
   const field = useRef<HTMLInputElement>(null);
   const id = `pw-${co}-${bank}`;
   const open = !set || editing;
-  // after Salvează or Anulează, focus goes to what stands in the form's place: Schimbă, or the field while still missing
+  // after Salvează or Renunță, focus goes to what stands in the form's place: Schimbă, or the field while still missing
   useEffect(() => { if (done) (change.current ?? field.current)?.focus(); }, [done, set]);
   const typed = useRef(""); // what the field holds now, read when a save answers
   const type = (value: string) => { typed.current = value; setPassword(value); };
@@ -431,7 +434,7 @@ function StatementPassword({ co, bank, name, set, reload }: { co: string; bank: 
         required maxLength={4096} aria-describedby={`${id}-state`} autoFocus={editing} data-1p-ignore data-lpignore="true" data-bwignore="true" />
       <div className="mt-2">{state}</div>
       <Actions className="btns mt-3">
-        {editing ? <Button type="button" variant="secondary" disabled={busy} onClick={close}>Anulează</Button> : null}
+        {editing ? <Button type="button" variant="secondary" disabled={busy} onClick={close}>Renunță</Button> : null}
         <Button type="submit" disabled={busy}>Salvează</Button>
       </Actions>
     </Form>

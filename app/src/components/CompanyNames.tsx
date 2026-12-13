@@ -49,7 +49,7 @@ export function CompanyNames({ c, config, reload }: { c: CompanyEntry; config: C
     <section className="border-0 border-t border-solid border-line p-5 sm:p-6" aria-labelledby={id}>
       <h3 className="m-0 text-base font-semibold focus:outline-none" id={id} tabIndex={-1}>Alte nume ale firmei</h3>
       <p className={noteLeftStyle} id={`${id}-note`}>
-        Un document este al firmei când are pe el CUI-ul ei, denumirea de la ANAF sau unul dintre aceste nume.
+        Adaugă alte nume sub care apare firma în documente. CUI-ul și denumirea de la ANAF sunt deja incluse.
       </p>
       {aliases.length ? (
         <ul className="my-4 list-none p-0 [&>li]:flex [&>li]:min-h-11 [&>li]:border-0 [&>li]:border-b [&>li]:border-solid [&>li]:border-line [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&_span]:min-w-0 [&_span]:break-words">
@@ -64,8 +64,8 @@ export function CompanyNames({ c, config, reload }: { c: CompanyEntry; config: C
       ) : null}
       {full ? null : (
         <Form className="m-0" onSubmit={add} aria-label={`Adaugă un nume pentru ${c.name}`}>
-          <Label htmlFor={`${id}-new`}>Nume nou</Label>
-          <Input id={`${id}-new`} value={alias} onChange={(e) => setAlias(e.target.value)} autoComplete="off"
+          <Label htmlFor={`${id}-new`}>Nume din documente</Label>
+          <Input id={`${id}-new`} value={alias} readOnly={busy} onChange={(e) => setAlias(e.target.value)} autoComplete="off"
             maxLength={config.limits.alias_max ?? 100} aria-describedby={`${id}-note`} />
           <Actions>
             <Button type="submit" variant="secondary" disabled={busy || !clean}>Adaugă numele</Button>
