@@ -26,7 +26,7 @@ import { IntegrationSheet } from "./Settings";
 import { SearchButton, SearchScope } from "./Search";
 import { Setup } from "./Setup";
 import { Automatizari } from "./Automatizari";
-import { MORE_TABS, MaiMult, NewMenu, Sarcini, Setari, useNewMenu, type MenuProps } from "./Tabs";
+import { MORE_TABS, MaiMult, NewChoices, NewMenu, Sarcini, Setari, useNewMenu, type MenuProps } from "./Tabs";
 import { Tranzactii } from "./Tranzactii";
 import { I, L, Spinner, titleStyle, typing } from "./ui";
 
@@ -546,6 +546,7 @@ export default function App() {
         </div>
       </div>
       {!wide && <TabBar menu={menu} />}
+      {menu?.open && <NewChoices key={view.co} close={menu.close} upload={menu.upload} />}
       {route.ord ? <OrderSheet id={route.ord} onClose={close} />
         : route.set ? <SettlementSheet id={route.set} onClose={close} />
         : route.tx ? <TxSheet key={route.tx} id={route.tx} onClose={close} />

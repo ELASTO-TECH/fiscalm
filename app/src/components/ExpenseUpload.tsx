@@ -42,14 +42,14 @@ function useUploadSession(route: Ctx["route"] | undefined) {
     current.mounted = true;
     return () => { current.mounted = false; };
   }, []);
-  const pickedFirm = useRef<{ co: Co; account: string } | null>(null); // the firm picked under Toate firmele, by whom
+  const pickedFirmRef = useRef<{ co: Co; account: string } | null>(null); // the firm picked under Toate firmele, by whom
   useEffect(() => { // a session change here or in another tab forgets the pick, even before this tab reads the new account
-    const forget = (e: Event) => { if (!(e instanceof StorageEvent) || e.key === SESSION_CHANGED || e.key === null) pickedFirm.current = null; };
+    const forget = (e: Event) => { if (!(e instanceof StorageEvent) || e.key === SESSION_CHANGED || e.key === null) pickedFirmRef.current = null; };
     window.addEventListener("storage", forget);
     window.addEventListener(SESSION_ENDED, forget);
     return () => { window.removeEventListener("storage", forget); window.removeEventListener(SESSION_ENDED, forget); };
   }, []);
-  return { now, account, pickedFirm };
+  return { now, account, pickedFirmRef };
 }
 
 async function sendBatches(co: Co, chosen: File[], over: () => boolean, tx?: string) {
@@ -77,7 +77,7 @@ export function useExpenseUpload(tx?: string) {
 /** A transfer keeps the firm chosen at the start. Only navigate if the person stayed on the same page. */
 export function useDocumentUpload(ctx: Ctx | null, done?: () => void, tx?: string) {
   const allowed = useCan("member");
-  const { now, account, pickedFirm } = useUploadSession(ctx?.route);
+  const { now, account, pickedFirmRef } = useUploadSession(ctx?.route);
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   if (!allowed || !ctx) return null;
@@ -86,8 +86,8 @@ export function useDocumentUpload(ctx: Ctx | null, done?: () => void, tx?: strin
 
   async function send(chosen: File[]) {
     // Under a firm always that firm; under Toate firmele the one just picked, used once and only by the account that picked it.
-    const picked = pickedFirm.current;
-    pickedFirm.current = null;
+    const picked = pickedFirmRef.current;
+    pickedFirmRef.current = null;
     const co = own ?? (picked?.account === now.current.account ? picked.co : null);
     if (!co || !chosen.length) return;
     const start = now.current.account;
@@ -105,14 +105,16 @@ export function useDocumentUpload(ctx: Ctx | null, done?: () => void, tx?: strin
       if (added.length || linked) await refresh();
       if (over()) return;
       done?.();
-      if (tx || !added.length) return say(note);
-      const stay = !now.current.route || href(now.current.route) !== href(route);
-      if (!stay) {
+      if (tx) return say(note);
+      const moved = !now.current.route || href(now.current.route) !== href(route);
+      const firm = view.companies.find(c => c.key === co);
+      const name = firm ? choiceName(firm, view.companies) : co;
+      if (!added.length) return say(moved ? `${name} · ${note}` : note);
+      if (!moved) {
         if (added.length === 1 && !note) go(own ? targetOf(route, { doc: added[0] }) : { co, tab: "cheltuieli", side: "bonuri", doc: added[0] }, { focus: true });
         else go({ co, tab: "cheltuieli", side: "bonuri" }, { focus: true });
       }
-      const firm = view.companies.find(c => c.key === co);
-      const destination = stay ? ` pentru ${firm ? choiceName(firm, view.companies) : co}` : "";
+      const destination = moved ? ` pentru ${name}` : "";
       say(added.length === 1 && !note ? `Documentul a fost încărcat${destination}.`
         : `${nOf(added.length, "Un document încărcat", "documente încărcate")}${destination}.${note ? ` ${note}` : ""}`);
     } finally {
@@ -126,7 +128,7 @@ export function useDocumentUpload(ctx: Ctx | null, done?: () => void, tx?: strin
     busy,
     company: !!own,
     pick: () => { if (own && !busy) ref.current?.click(); },
-    pickFor: (co: Co) => { if (!busy) { pickedFirm.current = { co, account }; ref.current?.click(); } },
+    pickFor: (co: Co) => { if (!busy) { pickedFirmRef.current = { co, account }; ref.current?.click(); } },
     input: (
       <input ref={ref} type="file" multiple={!tx} accept="image/*,application/pdf" hidden tabIndex={-1} aria-hidden="true"
         onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; void send(files); }} />

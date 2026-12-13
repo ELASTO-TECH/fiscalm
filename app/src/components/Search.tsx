@@ -1,7 +1,7 @@
 "use client";
 // Caută: bounded API matches for the company on screen or all companies; sections stay local.
 import { Button, noteStyle } from "./Controls";
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase } from "@/lib/format";
 import { getSearch } from "@/lib/api";
@@ -11,7 +11,7 @@ import { IdentityContext, useApp } from "./context";
 import { fold } from "./derive";
 import { choiceName } from "./FirmScope";
 import { partnerName, roles } from "./Partners";
-import { CloseButton, Sheet } from "./Sheets";
+import { CloseButton, Sheet, useSheetButton } from "./Sheets";
 import { EMPTY, I, targetOf, typing } from "./ui";
 
 export type Hit = { key: string; title: string; sub: string; to: Partial<Route>; at?: string };
@@ -99,22 +99,16 @@ const SearchContext = createContext<{
 
 /** Phone and desktop replace the trigger. Keep the dialog, query and keyboard selection across that change. */
 export function SearchScope({ children }: { children: ReactNode }) {
-  const button = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef(false);
   const { route } = useApp();
   const page = href({ ...route, ...NO_SHEET });
   const [open, setOpen] = useState(false);
+  const button = useSheetButton(open);
   const [last, setLast] = useState<LastHit & { page: string }>();
   if (last && last.page !== page) setLast(undefined);
   const close = (selection?: LastHit) => {
     setLast(selection && { ...selection, page });
     setOpen(false);
   };
-  useLayoutEffect(() => {
-    // Sheet restores the opener unless the other navigation replaced it.
-    if (!open && wasOpen.current && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
-    wasOpen.current = open;
-  }, [open]);
   return <SearchContext.Provider value={{ open, setOpen, button }}>
     {children}
     {open && createPortal(<Finder key={route.co} last={last} onClose={close} />, document.body)}

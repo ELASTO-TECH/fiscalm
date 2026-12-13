@@ -74,6 +74,17 @@ function inertBackground(sheet: HTMLElement): () => void {
 const leaving = new Set<HTMLElement>();
 let opened = 0;
 
+/** Sheet restores its opener unless switching between the two navigation layouts replaced the button. */
+export function useSheetButton(open: boolean) {
+  const button = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (!open && wasOpen.current && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    wasOpen.current = open;
+  }, [open]);
+  return button;
+}
+
 /** Scrim and dialog. It enters (Controls.tsx `motion`) and fades out as it closes (`fadeOut`). Focus moves in on open (to its `data-autofocus` element if it has one) and back to the opener on close; Tab and Shift+Tab stay inside; the rest
  * of the page is inert (the toast region stays live); Escape closes. The layout effect captures the opener before child
  * passive effects can move focus. Runs once per sheet: a new onClose is read

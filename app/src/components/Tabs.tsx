@@ -4,7 +4,6 @@ import { Mod } from "./Mode";
 // The quieter tabs: Sarcini, Setări and the phone's Mai mult (its link is in the top bar); the answers to a mailed document in doubt;
 // the Adaugă menu.
 import { useCallback, useId, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { curOf, dm, lei } from "@/lib/format";
 import { NEW_PARTNER, NEW_PRODUCT, type Route, type Tab } from "@/lib/nav";
 import { pal } from "@/lib/palette";
@@ -20,7 +19,7 @@ import { Facturare } from "./InvoiceSeries";
 export { Tasks as Sarcini } from "./Tasks";
 import { Contabil } from "./Accountant";
 import { ConfigCard, Integrari, SystemCard } from "./Settings";
-import { CloseX, Sheet, SheetHead } from "./Sheets";
+import { CloseX, Sheet, SheetHead, useSheetButton } from "./Sheets";
 import { PageNav, usePage } from "./Paging";
 import { Act, I, L, Row, Spinner, Title } from "./ui";
 import { UPLOAD_LABEL, useDocumentUpload } from "./ExpenseUpload";
@@ -39,29 +38,26 @@ export function NewInvoice({ className, partner = "", children }: {
 /** The app owns the transfer. Switching company or changing between phone and desktop replaces the navigation. */
 export function useNewMenu(ctx: Ctx | null) {
   const [open, setOpen] = useState(false);
+  const button = useSheetButton(open);
   const close = () => setOpen(false);
   const upload = useDocumentUpload(ctx, close);
-  return upload ? { open, setOpen, close, upload } : null;
+  return upload ? { open, setOpen, close, upload, button } : null;
 }
 
 export type MenuProps = { menu: ReturnType<typeof useNewMenu> };
 
 export function NewMenu({ menu, className, children }: MenuProps & { className: string; children: ReactNode }) {
-  const { view } = useApp();
   if (!menu) return null;
-  const { open, setOpen, close, upload } = menu;
-  return <>
-    <button type="button" className={className} aria-label={upload.busy ? "Se încarcă documentele…" : "Adaugă"}
-      aria-haspopup="dialog" aria-expanded={open} aria-disabled={upload.busy} aria-busy={upload.busy} onClick={() => !upload.busy && setOpen(true)}>
-      {upload.busy ? <Spinner /> : children}
-    </button>
-    {open && createPortal(<NewChoices key={view.co} close={close} upload={upload} />, document.body)}
-  </>;
+  const { open, setOpen, upload, button } = menu;
+  return <button ref={button} type="button" className={className} aria-label={upload.busy ? "Se încarcă documentele…" : "Adaugă"}
+    aria-haspopup="dialog" aria-expanded={open} aria-disabled={upload.busy} aria-busy={upload.busy} onClick={() => !upload.busy && setOpen(true)}>
+    {upload.busy ? <Spinner /> : children}
+  </button>;
 }
 
 const choice = `${rowStyle} w-full cursor-pointer rounded-field border-0 bg-transparent text-left font-medium text-ink hover:bg-inset focus-visible:-outline-offset-2 disabled:cursor-default disabled:text-muted disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:text-muted [&>svg]:size-5 [&>svg]:shrink-0`;
 
-function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useDocumentUpload>> }) {
+export function NewChoices({ close, upload }: { close: () => void; upload: NonNullable<ReturnType<typeof useDocumentUpload>> }) {
   const { view } = useApp();
   const [picked, setPicked] = useState("");
   const all = isAll(view);
