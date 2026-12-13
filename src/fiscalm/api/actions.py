@@ -622,7 +622,7 @@ def memory_forget(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     """Forget what was remembered for an account, a card or a merchant: its next transactions propose nothing from it.
     Available in both modes."""
     ok = L.forget(co, ctx.get("id"))
-    return _res(ok, "Asocierea a fost ștearsă." if ok else "Asocierea nu mai există.")
+    return _res(ok, "Regula a fost ștearsă." if ok else "Regula nu mai există.")
 
 
 def tx_receipt(L: Ledger, co: str, args: dict, ctx: Context) -> dict:

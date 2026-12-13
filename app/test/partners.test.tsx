@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { fixtureBrowseData, fixturePartnerPagesData } from "@/lib/fixtures";
 import { PARTNER_COLLECTIONS } from "@/lib/types";
 import { beforeEach, describe, expect, it } from "vitest";
-import { listLoaded, at, fixture, fixtureAll, json, savedClientState, renderApp, summaryResult, partnerResult, detailResult } from "./helpers";
+import { answer, listLoaded, at, fixture, fixtureAll, json, savedClientState, renderApp, summaryResult, partnerResult, detailResult } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -84,9 +84,10 @@ it("pages every company memory with an empty root history and forgets the exact 
     await userEvent.click(within(section).getByRole("button", { name: "Pagina următoare" }));
     await waitFor(() => expect(within(section).getByRole("navigation")).toHaveAttribute("aria-busy", "false"));
   }
-  expect(within(section).getAllByRole("button", { name: "Șterge asocierea" })).toHaveLength(3);
+  expect(within(section).getAllByRole("button", { name: "Șterge regula" })).toHaveLength(3);
   const row = within(section).getByText("Partenerul Cheie 150").closest("div")!;
-  await userEvent.click(within(row as HTMLElement).getByRole("button", { name: "Șterge asocierea" }));
+  await userEvent.click(within(row as HTMLElement).getByRole("button", { name: "Șterge regula" }));
+  expect(await answer()).toContain("partenerul Cheie 150");
   expect(api.posts()[0].url).toBe("/web/api/memory-forget");
   expect(api.posts()[0].body).toEqual({ co: "NORD", id: "memory-150" });
 });

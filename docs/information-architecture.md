@@ -256,7 +256,7 @@ On a transaction's sheet (`tx`): **Plătitor** (**Furnizorul facturii** for a de
 that partner's open invoices, or a prepared payment). **Adaugă un furnizor** opens the ANAF lookup over a debit
 and selects the new supplier without posting an explanation. Changing the partner clears the prior choices.
 Changing the documents clears the reason and note for the old difference. The alternative is a label (Fără document, Avans de trezorerie, Transfer între
-conturi). A debit can also be a **Bon / chitanță** (uploaded there; its own matcher links it) or wait for its invoice
+conturi). A debit can also be a **Bon / chitanță** (upload a photo or review an existing upload and confirm the payment it belongs to) or wait for its invoice
 (**Aștept factura**, a note that reserves nothing). The invoice the bank details name at its exact amount is proposed
 first, and a line the bank marks as its fee starts on Fără document, Comision bancar; neither is applied alone. The amounts don't have to agree: fiscalm shows the difference and the
 user names it (Comision curier sau procesator, Rest de încasat, Comision bancar, Diferență de curs). A part still owed keeps the invoice open for
@@ -265,7 +265,8 @@ to it. Every link the user makes can be undone from the same sheet, and the part
 
 From a link the user makes, fiscalm can offer to remember it: "transfers from this IBAN are Client Exemplu SRL",
 "this card is personal" (Card personal). These are associations the user owns and sees on the partner's sheet, the
-transaction's sheet and in Automatizări, removed with `memory-forget`; never regexes or lists in a config file. A
+transaction's sheet and in Automatizări. **Șterge regula** asks which rule to remove (`memory-forget`) and leaves
+existing explanations in place. **Anulează asocierea** on a transaction undoes its explanation, keeping the rule. A
 Fără document or Avans association explains on its own the lines of that account, card or merchant still to explain,
 older ones too, unless a person undid that line's explanation. The
 explanations are the `tx-link` and `tx-unlink` actions ([openapi.json](openapi.json)).

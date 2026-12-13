@@ -128,14 +128,15 @@ function fixtureTransactionDetail(view: View, id: string, cursor: string): State
       return { ...p, kind: "invoice" as const, number: invoice?.number ?? p.id, left: invoice?.left ?? "0.00", currency: invoice?.currency ?? tx.currency }; }),
     ...(link?.payments ?? []).map((payment, i) => ({ kind: "payment" as const, id: String(i), payment })),
   ];
-  const start = Number(cursor || 0), ids = [link?.partner, tx.partner];
+  const choices = tx.can_link ? fixtureTransactionChoicesData(s, { id }).pages : undefined;
+  const start = Number(cursor || 0), ids = [link?.partner, tx.partner, ...(choices?.proposed?.data.map(r => r.partner) ?? [])];
   const state = { ...fixtureShell(s), transactions: { ...s.transactions, remembered: [],
     rows: [boundedRecord(tx) as Transaction, ...s.transactions.rows.filter((t) => e?.kind === "transfer" && t.id === e.other).map((t) => boundedRecord(t) as Transaction)] },
     partners: s.partners.filter((p) => ids.includes(p.id)).map((p) => ({ ...p, held: [], report_formats: [] })),
     settlements: (s.settlements ?? []).filter((r) => e?.kind === "collection" && r.id === e.settlement).map((r) => boundedRecord(r) as Settlement) };
   return { state, related: { data: rows.slice(start, start + 50), total: rows.length, next_cursor: start + 50 < rows.length ? String(start + 50) : null },
     transaction: { said: transactionDescription(tx, s), parts_count: link?.parts.length ?? 0, payments_count: link?.payments.length ?? 0,
-      choices: tx.can_link ? fixtureTransactionChoicesData(s, { id }).pages : {} } };
+      choices: choices ?? {} } };
 }
 
 /** The former form's complete selectors; only their requested option page reaches the app. */
