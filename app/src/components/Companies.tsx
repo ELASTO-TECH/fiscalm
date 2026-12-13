@@ -361,11 +361,12 @@ function FirmIntegrations({ co }: { co: string }) {
 /** A company's first RON account (the engine sets it once; a change is the administrator's, from the command line). */
 export const PAYMENT_ACCOUNT_NOTE = "Fișierele de plăți vor folosi acest cont în lei. După salvare, îl schimbi doar din linia de comandă.";
 
-export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți" }: {
-  c: { key: string; name: string }; busy: boolean; send: SendCompany; title?: string;
+export function BankAccountForm({ c, busy, send, title = "Cont pentru plăți", unsaved }: {
+  c: { key: string; name: string }; busy: boolean; send: SendCompany; title?: string; unsaved?: { current: boolean };
 }) {
   const [iban, setIban] = useState("");
   const clean = iban.replace(/\s+/g, "").toUpperCase();
+  useEffect(() => { if (unsaved) unsaved.current = !!clean; }, [clean, unsaved]);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (busy || !clean) return;

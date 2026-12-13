@@ -1156,14 +1156,17 @@ describe("Factură nouă", () => {
     await edit();
     await userEvent.click(f.getByRole("button", { name: "Renunță" }));
     expect(notes()).toHaveValue("De păstrat");
+    await userEvent.click(f.getByRole("button", { name: /^Adaugă un client/ }));
+    await userEvent.type(f.getByLabelText("Nume"), "Client Exemplu");
     await edit();
-    expect(f.getByLabelText("CUI")).toHaveValue("11111111");
+    expect(within(f.getByRole("form", { name: "Datele firmei pe factură" })).getByLabelText("CUI")).toHaveValue("11111111");
     expect(f.getByLabelText("Plătitor de TVA")).toBeChecked();
-    await userEvent.type(f.getByLabelText("E-mail (opțional)"), "x");
+    await userEvent.type(within(f.getByRole("form", { name: "Datele firmei pe factură" })).getByLabelText("E-mail (opțional)"), "x");
     await userEvent.click(f.getByRole("button", { name: /Salvează datele firmei|Continuă/ }));
     await waitFor(() => expect(api.posts()[0].url).toContain("seller-save"));
     expect(await f.findByRole("button", { name: "Emite factura" })).toBeInTheDocument(); // back to the invoice
     expect(notes()).toHaveValue("De păstrat");
+    expect(f.getByLabelText("Nume")).toHaveValue("Client Exemplu");
   });
 
   it("a saved IBAN written with spaces or lower case reopens on its account and is sent as the account is", async () => {
@@ -1615,6 +1618,26 @@ describe("Serii de facturi", () => {
     await waitFor(() => expect(edit).toHaveFocus());
   });
 
+  it("keeps the edited seller after refusal and asks before dismissing the settings sheet", async () => {
+    const { api } = await openPage(() => json({ ok: false, message: "Verifică adresa." }));
+    const edit = screen.getByRole("button", { name: "Modifică datele firmei" });
+    await userEvent.click(edit);
+    const f = within(sheet());
+    const address = f.getByLabelText("Adresă");
+    await userEvent.clear(address);
+    await userEvent.type(address, "Exemplu{Enter}");
+    await waitFor(() => expect(f.getByRole("button", { name: "Salvează datele firmei" })).toHaveFocus());
+    await userEvent.keyboard("{Escape}");
+    expect(await decide(false)).toBe("Închizi fără să salvezi datele firmei?");
+    expect(address).toHaveValue("Exemplu");
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Închide fără salvare" }));
+    expect(edit).toHaveFocus();
+    const seller = lacksAccount().known;
+    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/seller-save", method: "POST",
+      body: { co: "NORD", seller: { ...seller, address: { ...seller.address, street: "Exemplu" } } } }]);
+  });
+
   it("keeps invoice settings read only for a viewer", async () => {
     at("?co=NORD&tab=setari&sec=facturare");
     renderApp({ principal: fixtureIdentity("readonly"), invoicing: () => json(twoSeries()) });
@@ -1645,7 +1668,7 @@ describe("Serii de facturi", () => {
     const held = deferred<Response>();
     const { api, list } = await openPage(() => held.promise);
     await userEvent.click(list.getByRole("button", { name: "Adaugă o serie" }));
-    await userEvent.type(list.getByLabelText("Serie"), "av");
+    await userEvent.type(list.getByLabelText("Serie"), " av ");
     await userEvent.clear(list.getByLabelText("Primul număr"));
     await userEvent.type(list.getByLabelText("Primul număr"), "1e3");
     expect(list.getByRole("button", { name: "Adaugă seria" })).toBeDisabled();
@@ -1709,6 +1732,9 @@ describe("Contul de pe factură", () => {
       drafts: inv.drafts.map((d) => ({ ...d, iban: EUR })) }; // EUR retired since the draft was saved
     const { api, f } = await openInvoice("d1", { invoicing: () => json(one), onPost: () => answer(one, "Gata.", "d1") });
     expect(f.getByLabelText("Cont")).toHaveTextContent("Alege contul");
+    await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
+    await waitFor(() => expect(f.getByLabelText("Cont")).toHaveFocus());
+    expect(api.posts()).toEqual([]);
     await choose(f.getByLabelText("Cont"), RON);
     await settled(api, () => userEvent.click(f.getByRole("button", { name: "Salvează ciorna" })));
     expect(api.posts()[0].body).toMatchObject({ id: "d1", iban: RON });

@@ -200,7 +200,7 @@ export function useInvoicingRun(co: string, set: (d: Invoicing) => void) {
 /** The sheet: the company's details first if it has none on its invoices, else the invoice form. */
 export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
-  const { route } = useApp();
+  const { route, busy } = useApp();
   const identity = id === "1" ? route.for : "";
   const readPartner = useCallback(async (_cursor: string, signal?: AbortSignal) => {
     try {
@@ -233,17 +233,19 @@ export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => vo
   // Only a client of this company: a supplier, another company's partner or an unknown id chooses nothing.
   const partner = source.data[0];
   const unsaved = useRef(false);
+  const sellerUnsaved = useRef(false);
   const label = id === "1" ? "Factură nouă" : "Ciornă de factură";
   const { ask, dialog } = useConfirm();
   // Escape, the backdrop and the close button all come here: unsaved edits are not dropped without asking.
   const close = async () => {
-    if (unsaved.current && !(await ask({ text: "Închizi fără să salvezi? Modificările nu se păstrează.", yes: "Închide fără salvare", danger: true }))) return;
+    if (busy && (!ready || editSeller)) return;
+    if ((unsaved.current || sellerUnsaved.current) && !(await ask({ text: "Închizi fără să salvezi? Modificările nu se păstrează.", yes: "Închide fără salvare", danger: true }))) return;
     onClose();
   };
   // A reload or leaving the page asks too, through the browser's own question.
   useEffect(() => {
     const leaving = (e: BeforeUnloadEvent) => {
-      if (unsaved.current) e.preventDefault();
+      if (unsaved.current || sellerUnsaved.current) e.preventDefault();
     };
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
@@ -254,7 +256,7 @@ export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => vo
       <SheetHead title={label} sub={<span className="font-normal text-muted">{s.companies.find((c) => c.key === s.co)?.name ?? s.co}</span>} />
       {failed && !data ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
       {(!data && !failed) || source.loading ? <SheetSkeleton shape={SHEET_SHAPES.form} /> : source.error ? <PageNav page={source} /> : null}
-      {data && (!ready || editSeller) ? <SellerForm key={data.accounts.length} inv={data} set={set} editing={editSeller} onDone={() => setEditSeller(false)} /> : null}
+      {data && (!ready || editSeller) ? <SellerForm key={data.accounts.length} inv={data} set={set} editing={editSeller} unsaved={sellerUnsaved} onDone={() => setEditSeller(false)} /> : null}
       {data && ready && !editSeller ? <SeriesBehind inv={data} set={set} /> : null}
       {/* Switching to company details must leave the unsaved invoice and any client being added intact. */}
       {data && ready && !source.loading && !source.error ? (
@@ -277,8 +279,8 @@ export function SeriesForm({ inv, set, onDone }: { inv: Invoicing; set: (d: Invo
   const [start, setStart] = useState(String(inv.series_new?.next_number ?? 1));
   const invalid = !firstNumber(start);
   const add = async () => {
-    const r = await send("series-create", { code, start: Number(start) }, undefined, () => false);
-    if (r?.ok) onDone(code);
+    const r = await send("series-create", { code: code.trim(), start: Number(start) }, undefined, () => false);
+    if (r?.ok) onDone(code.trim());
   };
   return <div role="group" aria-labelledby={`${id}-h`} className="col-span-full mt-4 rounded-card border border-solid border-line bg-inset p-4 sm:p-5">
     <h3 id={`${id}-h`} className="mt-0 mb-3">Adaugă o serie</h3>
@@ -362,7 +364,9 @@ const differing = (a: FormValues, b: FormValues) =>
   FIELDS.filter(([, v]) => JSON.stringify(v(a)) !== JSON.stringify(v(b))).map(([label]) => label);
 
 /** What invoicing needs once per company: its details on the invoice (address, IBAN, VAT status). */
-export function SellerForm({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d: Invoicing) => void; editing?: boolean; onDone?: () => void }) {
+export function SellerForm({ inv, set, editing = false, unsaved, onDone }: {
+  inv: Invoicing; set: (d: Invoicing) => void; editing?: boolean; unsaved: { current: boolean }; onDone: () => void;
+}) {
   const s = useCompany();
   const send = useInvoicingRun(s.co, set);
   const { busy } = useApp();
@@ -371,6 +375,12 @@ export function SellerForm({ inv, set, editing = false, onDone }: { inv: Invoici
   const [seller, setSeller] = useState<Omit<Seller, "vat_payer"> & { vat_payer: boolean | null }>(() => inv.seller ? {
     ...inv.seller, iban: accountOf(inv, inv.seller.iban)?.iban ?? "" } : structuredClone(inv.seller_prefill));
   const [showAll, setShowAll] = useState(editing);
+  const original = useRef(seller);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    unsaved.current = JSON.stringify(seller) !== JSON.stringify(original.current);
+    return () => { unsaved.current = false; };
+  }, [seller, unsaved]);
   useEffect(() => {
     if (editing) (document.getElementById("seller-legal_name") ?? document.getElementById(`co-${s.co}-iban`))?.focus();
   }, [editing, s.co]);
@@ -395,18 +405,21 @@ export function SellerForm({ inv, set, editing = false, onDone }: { inv: Invoici
   );
   const vat = marked(lacking, "seller-vat");
   const saveSeller = async () => {
-    if (!complete()) return;
+    if (busy || !complete()) return;
     const r = await send("seller-save", { seller: sellerOut(seller) }, undefined, () => false);
-    if (r?.ok) onDone?.();
+    if (r?.ok) {
+      unsaved.current = false;
+      onDone();
+    } else requestAnimationFrame(() => saveButton.current?.focus());
   };
   if (!inv.accounts.length && canAddAccount) return <BankAccountForm
     c={{ key: s.co, name: s.companies.find((c) => c.key === s.co)?.name ?? s.co }}
-    busy={busy} send={sendCompany} title="Contul pe factură" />;
+    busy={busy} send={sendCompany} unsaved={unsaved} title="Contul pe factură" />;
   return (
     <>
       {editing && inv.seller ? <LogoField inv={inv} set={set} /> : null}
       {!inv.seller || editing ? (
-        <Form className={invoiceFormStyle} onSubmit={(e) => e.preventDefault()} aria-labelledby="setup-seller" noValidate>
+        <Form className={invoiceFormStyle} onSubmit={(e) => { e.preventDefault(); void saveSeller(); }} aria-labelledby="setup-seller" noValidate>
           <h3 id="setup-seller" className="mt-0 mb-4 text-base font-semibold">{showAll ? "Datele firmei pe factură" : "Completează datele firmei"}</h3>
           <fieldset className="m-0 grid gap-x-4 sm:grid-cols-2" disabled={busy}>
             {field("legal_name", "Denumire", false, "organization")}
@@ -440,7 +453,7 @@ export function SellerForm({ inv, set, editing = false, onDone }: { inv: Invoici
           </fieldset>
           <Actions>
             {/* Enabled with fields missing: a press says which, by each of them, and goes to the first. The engine checks again. */}
-            <Button type="button" className="btn" disabled={busy} onClick={saveSeller}
+            <Button ref={saveButton} type="submit" className="btn" disabled={busy}
               aria-describedby={unshown ? "seller-unshown" : undefined}>{showAll ? "Salvează datele firmei" : "Continuă"}</Button>
             {!showAll ? <Button type="button" className="btn g" disabled={busy} onClick={() => setShowAll(true)}>Modifică datele firmei</Button> : null}
             {editing ? <Button type="button" className="btn g" disabled={busy} onClick={onDone}>Renunță</Button> : null}
@@ -663,6 +676,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     ...(clientId || adding ? [] : [["inv-client", "Lipsește clientul."] as [string, string]]),
     ...(series ? [] : [["inv-series", "Lipsește seria."] as [string, string]]),
     ...(creating && !firstNumber(start) ? [["inv-start", NUMBER_NOTE] as [string, string]] : []),
+    ...(inv.invoice_accounts && account && !accountKnown ? [["inv-account", "Alege contul pentru factură."] as [string, string]] : []),
     ...(needsAccount && !iban.trim() ? [["inv-iban", FILL] as [string, string]] : []),
     ...(needsBank && !bank.trim() ? [["inv-bank", FILL] as [string, string]] : []),
     ...(dueDate ? [] : [["inv-due", PICK_DATE] as [string, string]]),
@@ -826,10 +840,11 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
             {inv.invoice_accounts && (choosable.length > 1 || !accountKnown) ? (
               <div className="col-span-full">
                 <Label htmlFor="inv-account">Cont</Label>
-                <Select id="inv-account" value={accountKnown ? account : ""} onChange={(e) => change(setChosenIban)(e.target.value)}>
+                <Select id="inv-account" {...req("inv-account")} value={accountKnown ? account : ""} onChange={(e) => change(setChosenIban)(e.target.value)}>
                   {!accountKnown ? <option value="">Alege contul</option> : null}
                   {choosable.map((a) => <option key={a.iban} value={a.iban}>{accountLabel(a)}</option>)}
                 </Select>
+                <Err lacking={lacking} id="inv-account" />
               </div>
             ) : null}
             <div>

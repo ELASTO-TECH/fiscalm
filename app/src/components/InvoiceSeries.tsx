@@ -2,12 +2,13 @@
 import { Actions, Button, Panel, Skeleton, SkeletonRows, backLinkStyle, rowStyle, rowTextStyle, sectionHeadingStyle, settingsPageStyle } from "./Controls";
 // Setări › Facturare: the company's invoice details and series. The engine decides which series is the default and whether one can be
 // removed (`remove_refusal`); the app lists them and posts the choice.
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { coName, type Invoicing } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
 import { InvoicingFailed, SellerForm, SeriesForm, useInvoicing, useInvoicingRun } from "./Invoicing";
 import { CloseX, Sheet, useSheetButton } from "./Sheets";
+import { useConfirm } from "./Confirm";
 import { Empty, I, L, Title } from "./ui";
 
 export function Facturare() {
@@ -31,7 +32,13 @@ function InvoiceCompany({ inv, set }: BillingProps) {
   const member = useCan("member");
   const [editing, setEditing] = useState(false);
   const opener = useSheetButton(editing);
-  const close = () => { if (!busy) setEditing(false); };
+  const unsaved = useRef(false);
+  const { ask, dialog } = useConfirm();
+  const close = async () => {
+    if (busy) return;
+    if (unsaved.current && !await ask({ text: "Închizi fără să salvezi datele firmei?", yes: "Închide fără salvare", danger: true })) return;
+    setEditing(false);
+  };
   const action = inv.seller ? "Modifică datele firmei" : "Completează datele firmei";
   return <section aria-labelledby="invoice-company">
     <div className={sectionHeadingStyle}><h2 id="invoice-company">Datele firmei pe factură</h2></div>
@@ -48,7 +55,8 @@ function InvoiceCompany({ inv, set }: BillingProps) {
     {member && editing && createPortal(
       <Sheet label={action} onClose={close} busy={busy}>
         <CloseX onClose={close} />
-        <SellerForm key={inv.accounts.length} inv={inv} set={set} editing onDone={() => setEditing(false)} />
+        <SellerForm key={inv.accounts.length} inv={inv} set={set} editing unsaved={unsaved} onDone={() => setEditing(false)} />
+        {dialog}
       </Sheet>, document.body)}
   </section>;
 }
