@@ -224,6 +224,8 @@ export type Issued = SalesOrderFields & {
   pdf?: boolean;
   storno_of?: string | null;
   reversed_by?: string[];
+  /** Reversal of this version. After a partial return, remaining is the full count and lines lists short sets. */
+  storno?: { version: number; total: string; remaining: number | null; lines: number[] } | null;
   /** The engine would accept resolve-upload now: the outcome is unknown, or the upload has been in flight too long. */
   can_resolve: boolean;
 };

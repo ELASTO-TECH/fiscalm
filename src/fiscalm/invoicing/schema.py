@@ -169,7 +169,19 @@ BODIES = {
     "draft-delete": object_schema({"id": TEXT, "version": VERSION}, ["id"]),
     "issue": object_schema({"id": TEXT, "version": VERSION}, ["id", "version"]),
     "storno": object_schema(
-        {"id": TEXT, "reason": TEXT, "lines": {"type": "array", "items": {"type": "integer"}}}, ["id", "reason"]
+        {
+            "id": TEXT,
+            "reason": TEXT,
+            "lines": {"type": "array", "items": {"type": "integer"}},
+            "version": VERSION | {"description": "Refuse if the original invoice changed since the user reviewed it."},
+            "remaining": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "After a partial reversal, reverse all remaining lines if their count still matches. "
+                "Pass the original version and omit lines.",
+            },
+        },
+        ["id", "reason"],
     ),
     "resolve-upload": object_schema(
         {"id": TEXT, "checked_in_spv": BOOL, "upload_id": {"type": ["string", "null"]}},

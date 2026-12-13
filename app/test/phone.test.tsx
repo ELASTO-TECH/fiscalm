@@ -202,11 +202,12 @@ describe("tab bar", () => {
     const days = ["01", "07", "02", "06", "03", "05", "04"];
     full.issued = Array.from({ length: 151 }, (_, i) => ({ ...base, id: `late-storno-${i}`, local_id: `local-${i}`, number: `ST${i}`, can_storno: i >= 144,
       issue_date: i >= 144 ? `2026-10-${days[i - 144]}` : base.issue_date }));
+    full.issued[149].storno = { version: 3, total: "35.50", remaining: 1, lines: [2] };
     const api = renderApp({ state: () => json(full) });
     await loaded();
     await userEvent.click(dock().getByRole("button", { name: "Adaugă" }));
     await userEvent.click(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("button", { name: "Factură de stornare" }));
-    await screen.findByRole("link", { name: /ST149/ });
+    expect(await screen.findByRole("link", { name: /ST149/ })).toHaveTextContent(/rest de stornat.*35,50 lei/);
     const list = within(screen.getByRole("group", { name: "Alege factura de stornat" }));
     expect(list.getAllByRole("link")).toHaveLength(7);
     expect(list.getAllByRole("link").slice(0, 6).map((a) => new URL((a as HTMLAnchorElement).href).searchParams.get("iss")))

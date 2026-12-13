@@ -4,7 +4,8 @@ import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonSty
 // What can be done comes from the engine (can_upload, can_resolve, can_storno); the app only shows it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getDetail, invoiceFile, postInvoicing, type InvoicingOp } from "@/lib/api";
-import { dayMonth, type Tone } from "@/lib/format";
+import { andList, curOf, dayMonth, lei, nOf, type Tone } from "@/lib/format";
+import { choiceName } from "./FirmScope";
 import type { InvoiceLine, InvoicingResult, Issued, SpvState } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import type { Ask } from "./Confirm";
@@ -154,7 +155,7 @@ export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean })
         </a>
       </Panel> : null}
       {allowed && r.edit ? <EditUnsent key={id} r={r} id={id} edit={r.edit} /> : null}
-      {allowed && r.can_storno ? <Storno r={r} id={id} /> : null}
+      {allowed && r.can_storno && r.storno ? <Storno key={`storno-${id}`} r={r} id={id} preview={r.storno} /> : null}
     </>
   );
 }
@@ -278,8 +279,15 @@ function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<
 
 /** Resolve the canonical storno identity from its response context or bounded detail. A failed ALL refresh keeps the
  * existing fallback to its company; navigation while the write/read is pending is never pulled back. */
-function Storno({ r, id }: { r: Issued; id: string }) {
+function Storno({ r, id, preview }: { r: Issued; id: string; preview: NonNullable<Issued["storno"]> }) {
   const s = useCompany();
+  const firm = s.companies.find((c) => c.key === s.co);
+  const name = firm ? choiceName(firm, s.companies) : s.co;
+  const { version, remaining, lines } = preview;
+  const amount = `${lei(preview.total)} ${curOf(r.currency)}`;
+  const scope = lines.length ? `${lines.length === 1 ? "linia" : "liniile"} ${andList(lines.map(String))}`
+    : remaining ? `cele ${nOf(remaining, "o linie", "linii")} rămase` : "";
+  const effect = remaining ? `Se stornează doar ${scope}, în valoare de ${amount}.` : `Se stornează integral suma de ${amount}.`;
   const { busy, route, go, refresh } = useApp();
   const send = useSend();
   const [open, setOpen] = useState(false);
@@ -291,9 +299,11 @@ function Storno({ r, id }: { r: Issued; id: string }) {
     wasOpen.current = open;
   }, [open]);
   const submit = async () => {
+    if (busy || !reason.trim()) return;
     const at = window.location.href;
-    const res = await send("storno", { id, reason: reason.trim() },
-      { text: `Stornezi factura ${r.number}? Se emite o factură de stornare pentru toate liniile ei.`, yes: "Emite factura de stornare", danger: true });
+    const body = { id, reason: reason.trim(), version, ...(remaining ? { remaining } : {}) };
+    const res = await send("storno", body, { text: `Stornezi factura ${r.number} emisă de ${name} pentru ${r.client}? ${effect}`,
+      yes: "Emite factura de stornare", danger: true });
     if (!res?.ok || window.location.href !== at) return;
     setOpen(false);
     setReason("");
@@ -310,17 +320,22 @@ function Storno({ r, id }: { r: Issued; id: string }) {
   if (!open) {
     return (
       <Actions>
-        <Button ref={opener} type="button" variant="danger" onClick={() => setOpen(true)}>Stornează factura</Button>
+        <Button ref={opener} type="button" variant="danger" disabled={busy} onClick={() => { setReason(""); setOpen(true); }}>
+          {remaining ? "Stornează liniile rămase" : "Stornează factura"}
+        </Button>
       </Actions>
     );
   }
   return (
-    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
+    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <p className={noteLeftStyle}>{effect}</p>
       <Label htmlFor="storno-reason">Motivul stornării</Label>
-      <Input id="storno-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} autoComplete="off" autoFocus />
+      <Input id="storno-reason" disabled={busy} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200}
+        autoComplete="off" autoFocus aria-describedby="storno-note" />
+      <p id="storno-note" className={`${noteLeftStyle} pt-1.5`}>Motivul apare pe factura de stornare.</p>
       <Actions>
-        <Button type="button" variant="danger" disabled={busy || !reason.trim()} onClick={submit}>Emite factura de stornare</Button>
-        <Button type="button" className="btn g" onClick={() => setOpen(false)}>Renunță</Button>
+        <Button type="submit" variant="danger" disabled={busy || !reason.trim()}>Emite factura de stornare</Button>
+        <Button type="button" className="btn g" disabled={busy} onClick={() => setOpen(false)}>Renunță</Button>
       </Actions>
     </Form>
   );

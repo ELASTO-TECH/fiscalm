@@ -130,6 +130,7 @@ def schemas() -> dict:
         "local_id": NULL_STRING,
         "storno_of": NULL_STRING,
         "reversed_by": STRINGS,
+        "storno": {"anyOf": [ref("StornoPreview"), {"type": "null"}]},
         "spv": {
             **obj(
                 {
@@ -859,6 +860,20 @@ def schemas() -> dict:
         "Company": entity(company),
         "Received": entity(received),
         "Issued": entity(issued),
+        "StornoPreview": obj(
+            {
+                "version": INTEGER | {"description": "Original invoice version to pass to storno."},
+                "total": MONEY | {"description": "Amount to reverse, including VAT, in the invoice currency."},
+                "remaining": {
+                    "type": ["integer", "null"],
+                    "description": "After a partial return, pass this count to storno. Null for a full reversal.",
+                },
+                "lines": array(INTEGER)
+                | {
+                    "description": "One-based remaining positions for display when there are at most five after a return."
+                },
+            }
+        ),
         "Document": entity(document),
         "Payment": entity({**payment, **strings("id", "company", "status", "month")}),
         "Report": entity({"company": STRING, **report}),
