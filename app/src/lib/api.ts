@@ -631,19 +631,33 @@ export function historyDocument(co: Co, sha: string): string {
 
 
 export type CliLogin = {
+  attempt: string;
   provider: string; state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelled" | "invalid_url";
   url: string; code: string; needs_code: boolean;
   readiness?: "ready" | "missing" | "not_logged_in"; install_command?: string;
   ok?: boolean; message?: string;
 };
 
-export async function cliLogin(provider: string, op?: "start" | "code" | "cancel" | "logout", code = ""): Promise<CliLogin> {
-  if (FIXTURES) return { provider, state: op === "start" ? "waiting" : "idle", url: op === "start" ? "https://claude.ai/login" : "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build", ok: true };
+export async function cliLogin(
+  provider: string,
+  op?: "start" | "code" | "cancel" | "logout",
+  { code = "", attempt = "", signal }: { code?: string; attempt?: string; signal?: AbortSignal } = {},
+): Promise<CliLogin> {
+  if (FIXTURES) return { attempt: op === "start" ? "fixture-attempt" : "", provider, state: op === "start" ? "waiting" : "idle", url: op === "start" ? "https://claude.ai/login" : "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build", ok: true };
+  const body = op === "code" ? { op, provider, code, attempt }
+    : op === "cancel" ? { op, provider, attempt }
+    : { op, provider };
   const response = await call(`${base()}api/integration-cli?provider=${encodeURIComponent(provider)}`, op ? {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, provider, ...(code ? { code } : {}) }),
-  } : {});
-  if (!response.ok) throw new ApiError(response.status, "cli login");
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  } : { signal });
+  if (!response.ok) {
+    if (response.status === 401 && (await response.json().catch(() => null))?.cancelled) throw new Declined();
+    throw new ApiError(response.status, "cli login");
+  }
   const result: CliLogin = await response.json();
-  return result.provider && result.provider !== provider ? { ...result, state: "idle", url: "", code: "", needs_code: false } : result;
+  const normalizedAttempt = typeof result.attempt === "string" ? result.attempt : "";
+  return result.provider && result.provider !== provider
+    ? { ...result, attempt: "", state: result.state === "waiting" ? "waiting" : "idle", url: "", code: "", needs_code: false }
+    : { ...result, attempt: normalizedAttempt };
 }
 

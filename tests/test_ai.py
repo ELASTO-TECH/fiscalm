@@ -534,6 +534,26 @@ def test_cli_login_stops_without_leaking_raw_output(login_cli, monkeypatch, mode
     assert manager.child.poll() is not None and not credential.exists()
 
 
+def _cli_post(server, op, provider="claude-cli", **extra):
+    return _api(
+        server,
+        "integration-cli",
+        {"op": op, "provider": provider, **extra},
+        user="admin",
+        Origin="https://books.example",
+    )
+
+
+class _CliRemote:
+    def __init__(self, server, provider="claude-cli"):
+        self.server, self.provider = server, provider
+
+    def snapshot(self):
+        status, result = _get_json(self.server, f"/web/api/integration-cli?provider={self.provider}")
+        assert status == 200
+        return result
+
+
 def test_cli_login_api_checks_admin_origin_and_shadow(ledger, home, server, login_cli):
     _, _, credential = login_cli
     origin = {"Origin": "https://books.example"}
@@ -560,23 +580,59 @@ def test_cli_login_api_checks_admin_origin_and_shadow(ledger, home, server, logi
     assert _api(server, "integration-cli", body, user="admin", Origin="https://evil.example")[0] == 403
     assert _api(server, "integration-cli", body, user="admin", Origin=None)[0] == 403
     assert not (home / "state" / "LIVE").exists()
-    assert _api(server, "integration-cli", body, user="admin", **origin)[0] == 200
-    assert _api(server, "integration-cli", body, user="admin", **origin)[0] == 409
-
-    class Remote:
-        def snapshot(self):
-            code, result = _get_json(server, "/web/api/integration-cli?provider=claude-cli")
-            assert code == 200
-            return result
-
-    remote = Remote()
-    login_wait(remote, lambda s: s["needs_code"])
-    assert _api(server, "integration-cli", {"op": "code", "code": "correct-code"}, user="admin", **origin)[0] == 200
-    login_wait(remote, lambda s: s["state"] == "connected")
+    code, started = _cli_post(server, "start")
+    assert code == 200 and started["attempt"] and started["state"] == "waiting"
+    assert _cli_post(server, "start")[0] == 409
+    remote = _CliRemote(server)
+    assert login_wait(remote, lambda s: s["needs_code"])["attempt"] == started["attempt"]
+    assert _cli_post(server, "code", code="correct-code", attempt=started["attempt"])[0] == 200
+    assert login_wait(remote, lambda s: s["state"] == "connected")["attempt"] == started["attempt"]
     assert credential.exists()
-    assert _api(server, "integration-cli", {"op": "logout", "provider": "claude-cli"}, user="admin", **origin)[0] == 200
+    code, logged_out = _cli_post(server, "logout")
+    assert code == 200 and logged_out["attempt"] == "" and logged_out["state"] == "idle"
     assert not credential.exists()
     assert all("synthetic-credential-must-not-escape" not in p.read_text() for p in (home / "logs").glob("*.log"))
+
+
+def test_cli_login_attempt_isolation_and_stale_commands(server, login_cli):
+    _, _, credential = login_cli
+    remote, other_remote = _CliRemote(server), _CliRemote(server, "codex-cli")
+    code, first = _cli_post(server, "start")
+    assert code == 200 and first["attempt"] and first["state"] == "waiting" and not first["url"] and not first["code"]
+
+    # Another provider sees only that claude-cli is busy, never its attempt id or prompt.
+    other = other_remote.snapshot()
+    assert other["state"] == "waiting" and other["provider"] == "claude-cli"
+    assert not any((other["attempt"], other["url"], other["code"], other["needs_code"]))
+
+    # Missing attempt or wrong provider is refused without disturbing the active login.
+    for op, provider, extra in (
+        ("cancel", "claude-cli", {}),
+        ("cancel", "codex-cli", {"attempt": first["attempt"]}),
+        ("code", "claude-cli", {"code": "correct-code"}),
+        ("code", "codex-cli", {"code": "correct-code", "attempt": first["attempt"]}),
+    ):
+        assert _cli_post(server, op, provider, **extra)[0] == 409
+
+    code, cancelled = _cli_post(server, "cancel", attempt=first["attempt"])
+    assert code == 200 and cancelled["state"] == "cancelled" and cancelled["attempt"] == first["attempt"]
+    assert _cli_post(server, "cancel", attempt=first["attempt"])[0] == 409
+
+    code, second = _cli_post(server, "start")
+    assert code == 200 and second["attempt"] and second["attempt"] != first["attempt"]
+    assert login_wait(remote, lambda s: s["needs_code"])["attempt"] == second["attempt"]
+    for op, extra in (("cancel", {}), ("code", {"code": "correct-code"})):
+        assert _cli_post(server, op, attempt=first["attempt"], **extra)[0] == 409
+    snap = remote.snapshot()
+    assert snap["state"] == "waiting" and snap["attempt"] == second["attempt"] and not credential.exists()
+
+    assert _cli_post(server, "code", code="correct-code", attempt=second["attempt"])[0] == 200
+    assert login_wait(remote, lambda s: s["state"] == "connected")["attempt"] == second["attempt"]
+    assert credential.exists()
+    assert _cli_post(server, "cancel", attempt=second["attempt"])[0] == 409
+    assert remote.snapshot()["state"] == "connected"
+    other_done = other_remote.snapshot()
+    assert other_done["state"] == "idle" and other_done["attempt"] == "" and other_done["provider"] == ""
 
 
 def test_codex_device_prompt_does_not_ask_for_stdin(login_cli):

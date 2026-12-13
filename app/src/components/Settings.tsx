@@ -1,7 +1,7 @@
 "use client";
 // Setări's configuration pages: Integrări (any number of outside connections, keys write-only); Acces is in Access.tsx.
 import { Button, CopyButton, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, rowIconStyle, rowStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { accessTitle, type Section } from "@/lib/nav";
 import { useLoaded } from "./Paging";
 import { getIntegrations, post } from "@/lib/api";
@@ -371,16 +371,21 @@ function IntegrationForm({ kind, item, others, onClose, fresh, loadError, reload
   }), undefined, kind.key !== "anaf" ? () => { onClose(); return false; }
     : (r) => !item && r.done?.id ? { ...route, int: r.done.id } : false); // a new ANAF connection opens on its Conectează step
   const cli = kind.key === "ai" && values.provider?.endsWith("-cli");
+  const submit = useRef<HTMLButtonElement>(null);
   const actions = (
     <Actions>
-      {permitted ? <Button type="submit" disabled={!ready || busy} aria-describedby={reason.id}>
+      {permitted ? <Button ref={submit} type="submit" disabled={!ready || busy} aria-describedby={reason.id}>
         {item ? "Salvează" : setup?.save ?? "Adaugă integrarea"}
       </Button> : null}
       {reason.line}
     </Actions>
   );
   const form = (
-    <Form onSubmit={(e) => { e.preventDefault(); void save(); }} autoComplete="off">
+    <Form onSubmit={(e) => {
+      e.preventDefault();
+      // Enter in the model field can submit a one-field form before the login offers a save button.
+      if (submit.current && !submit.current.disabled) void save();
+    }} autoComplete="off">
       {kind.key === "ai" && <p className={noteLeftStyle}>Serviciul ales poate prelucra documentele firmei și în Sandbox.</p>}
       {naming ? <><Label htmlFor="int-name">Nume</Label>
         <Input id="int-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} /></> : null}

@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import threading
+import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from fiscalm import ai
@@ -41,6 +42,7 @@ class Login:
         self.lock = threading.RLock()
         self.child: subprocess.Popen | None = None
         self.timer: threading.Timer | None = None
+        self.attempt = ""
         self.provider = ""
         self.state = "idle"
         self.url = ""
@@ -50,7 +52,12 @@ class Login:
     def snapshot(self) -> dict:
         with self.lock:
             return dict(
-                provider=self.provider, state=self.state, url=self.url, code=self.code, needs_code=self.needs_code
+                attempt=self.attempt,
+                provider=self.provider,
+                state=self.state,
+                url=self.url,
+                code=self.code,
+                needs_code=self.needs_code,
             )
 
     def _stop(self, state: str) -> None:
@@ -63,8 +70,17 @@ class Login:
                 self.child.wait(timeout=3)
             self.state, self.url, self.code, self.needs_code = state, "", "", False
 
-    def cancel(self) -> None:
-        self._stop("cancelled")
+    def cancel(self, attempt: str | None = None, provider: str = "") -> dict:
+        with self.lock:
+            if attempt is not None:
+                if not attempt or attempt != self.attempt:
+                    raise ValueError("attempt_mismatch")
+                if provider and provider != self.provider:
+                    raise ValueError("provider_mismatch")
+                if self.state != "waiting":
+                    raise ValueError("login_not_waiting")
+            self._stop("cancelled")
+            return self.snapshot()
 
     def start(self, provider: str) -> dict:
         if provider not in DOMAINS:
@@ -87,13 +103,15 @@ class Login:
                 raise ValueError("cli_missing") from None
             if self.timer:
                 self.timer.cancel()
+            self.attempt = uuid.uuid4().hex
             self.provider, self.state, self.url, self.code, self.needs_code = provider, "waiting", "", "", False
+            started = self.snapshot()
             child = self.child
             self.timer = threading.Timer(TIMEOUT, self._expire, (child,))
             self.timer.daemon = True
             self.timer.start()
             threading.Thread(target=self._read, args=(child, provider), daemon=True).start()
-            return self.snapshot()
+            return started
 
     def _expire(self, child: subprocess.Popen) -> None:
         with self.lock:
@@ -146,10 +164,14 @@ class Login:
                 if stream:
                     stream.close()
 
-    def submit(self, code: str) -> None:
+    def submit(self, code: str, attempt: str | None = None, provider: str = "") -> dict:
         if not re.fullmatch(r"[A-Za-z0-9._~+/#=-]{1,2048}", code):
             raise ValueError("invalid_code")
         with self.lock:
+            if attempt is not None and (not attempt or attempt != self.attempt):
+                raise ValueError("attempt_mismatch")
+            if provider and provider != self.provider:
+                raise ValueError("provider_mismatch")
             if not self.child or self.child.poll() is not None or not self.needs_code or self.state != "waiting":
                 raise ValueError("login_not_waiting")
             try:
@@ -157,8 +179,9 @@ class Login:
                 self.child.stdin.flush()
             except OSError:
                 raise ValueError("login_failed") from None
+            return self.snapshot()
 
-    def logout(self, provider: str) -> None:
+    def logout(self, provider: str) -> dict:
         if provider not in DOMAINS:
             raise ValueError("invalid_provider")
         with self.lock:
@@ -176,3 +199,5 @@ class Login:
             except (OSError, subprocess.SubprocessError):
                 raise ValueError("logout_failed") from None
             self._stop("idle")
+            self.attempt, self.provider = "", ""
+            return self.snapshot()
