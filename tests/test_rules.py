@@ -279,8 +279,13 @@ def test_autopay_waiting_queue_uses_stored_validation(ledger, monkeypatch):
         **{
             "3002": ubl(number="SYN-2", supplier="SYNTHETIC SERVICES SRL"),
             "3003": ubl(number="SYN-3", currency="EUR", supplier="SYNTHETIC SERVICES SRL"),
+            "3004": ubl(number="SYN-4", supplier="SYNTHETIC SERVICES SRL"),
+            "3005": ubl(number="SYN-5", supplier="SYNTHETIC SERVICES SRL"),
         },
     )
+    # A previous refusal and a deliberate removal survive resuming this supplier.
+    ledger.set_meta("efactura_autopay_refused:3004", "1")
+    ledger.set_meta("payment_file_removed:3005", "1")
 
     def supplier():
         return next(r for r in rules.list_rules(ledger, "NORD") if r["id"] == ident)
