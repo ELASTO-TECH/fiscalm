@@ -1036,7 +1036,7 @@ export type CompanyHistory = { start: string | null; first_statement?: string | 
 export type CompaniesConfig = {
   companies: CompanyEntry[];
   palettes: string[];
-  limits: { key_pattern: string; reserved_keys: string[]; name_max: number; alias_max?: number; aliases_max?: number };
+  limits: { key_pattern: string; reserved_keys: string[]; name_max: number; alias_max?: number; aliases_max?: number; history_pdf_mb?: number };
 };
 
 /** What ANAF's public data says about a CUI before it is added (nothing is saved). */

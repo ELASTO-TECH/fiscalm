@@ -297,7 +297,7 @@ export function EditCompany({ c, config, reload, onDone, only }: {
   const bank = accounts ? <div className={part}>
     <BanksAndAccounts c={c} reload={reload} titled={!!only}>{paying}</BanksAndAccounts>
   </div> : paying;
-  const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} reload={reload} titled={!!only} /></div> : null;
+  const history = c.history ? <div className={part}><HistoryImport c={c} history={c.history} pdfMB={config.limits.history_pdf_mb} reload={reload} titled={!!only} /></div> : null;
   if (only) return <div>{only === "conn" ? bank : history}</div>;
   // The Acasă links replace the editor. Jump within this firm's open form so drafts survive.
   const shortcut = (section: keyof typeof sectionTitle, autoFocus: boolean) => (
@@ -611,14 +611,14 @@ function AddAccount({ c, accounts, reload }: { c: CompanyEntry; accounts: Compan
   );
 }
 
-const NOT_HISTORY = "Se acceptă XML, o arhivă ZIP cu facturi sau lista SmartBill de facturi neîncasate ca XLSX.";
+const NOT_HISTORY = "Alege o factură XML sau PDF, o arhivă ZIP ori lista de facturi neîncasate din SmartBill (XLSX).";
 const ddmmyyyy = (iso: string) => iso.split("-").reverse().join(".");
 
-/** "Importă facturi": the e-Factura invoices of the program used before fiscalm (one XML or a ZIP, also SPV's), sent
- * as they are; the engine reads them, refuses another firm's, and keeps those dated before the start date as history.
- * The start date is asked until the first import, then it is the firm's and only shown. */
-export function HistoryImport({ c, history, reload, titled = false }: { c: CompanyEntry; history: CompanyHistory; reload: () => void; titled?: boolean }) {
-  const { busy, run, view } = useApp();
+/** Send the original export. The first import fixes the start date for this company. */
+function HistoryImport({ c, history, pdfMB, reload, titled = false }: {
+  c: CompanyEntry; history: CompanyHistory; pdfMB?: number; reload: () => void; titled?: boolean;
+}) {
+  const { busy, run, view, say } = useApp();
   const input = useRef<HTMLInputElement>(null);
   const today = view.today;
   // Proposed: the first day of the month of the oldest statement, else 1 January.
@@ -629,8 +629,9 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
     if (input.current) input.current.value = "";
     if (!f || !day) return;
     const type = historyType(f);
-    await run(c.key, async () => (type ? postHistory(c.key, day, f, type)
-      : { ok: false, message: NOT_HISTORY, next: null, done: null, state: null }), undefined, () => false);
+    if (!type) return say(NOT_HISTORY);
+    if (type === "application/pdf" && pdfMB && f.size > pdfMB * 1024 ** 2) return say(`Alege un PDF de cel mult ${pdfMB} MB.`);
+    await run(c.key, () => postHistory(c.key, day, f, type), undefined, () => false);
     reload();
   };
   const kept = history.issued + history.received;
@@ -638,8 +639,8 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
     <section className="flex flex-col gap-3" aria-labelledby={`hist-${c.key}`}>
       <h3 className={`${partHeading} scroll-mt-4 ${titled ? "sr-only" : ""}`} id={`hist-${c.key}`} tabIndex={-1}>{sectionTitle.hist}</h3>
       <p className={noteLeftStyle} id={`hist-${c.key}-note`}>
-        Alege un fișier XML sau o arhivă ZIP cu facturi emise și primite (XML sau PDF).
-        Facturile disponibile doar în format PDF rămân în istoric.
+        Alege o factură XML sau PDF{pdfMB && ` (cel mult ${pdfMB} MB)`} ori o arhivă ZIP cu mai multe facturi.
+        Facturile citite din PDF rămân în istoric. Dacă ai configurat un serviciu AI, acesta poate citi PDF-urile și în Sandbox.
       </p>
       {history.start ? (
         <p className={`${noteLeftStyle} [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>{`Data de început: ${ddmmyyyy(history.start)}. `}
@@ -649,7 +650,7 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
       ) : (
         <>
           <Label htmlFor={`hist-${c.key}-start`}>Data de început</Label>
-          <Input id={`hist-${c.key}-start`} type="date" value={start} max={today} onChange={(e) => setStart(e.target.value)}
+          <Input id={`hist-${c.key}-start`} type="date" value={start} max={today} readOnly={busy} onChange={(e) => setStart(e.target.value)}
             aria-describedby={`hist-${c.key}-start-note`} />
           <p className={noteLeftStyle} id={`hist-${c.key}-start-note`}>
             {day ? `Plățile și încasările se urmăresc din ${dayMonth(day)} ${day.slice(0, 4)}. ` : ""}
@@ -668,7 +669,7 @@ export function HistoryImport({ c, history, reload, titled = false }: { c: Compa
           Facturile din listă trec din istoric la facturi de încasat.</p>
       </details>
       <HistoryReview company={c} reload={reload} />
-      <Input ref={input} type="file" hidden accept=".zip,.xml,.xlsx,application/zip,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      <Input ref={input} type="file" hidden accept=".zip,.xml,.pdf,.xlsx,application/zip,application/xml,text/xml,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onChange={(e) => picked(e.target.files?.[0])} tabIndex={-1} aria-hidden="true" />
     </section>
   );

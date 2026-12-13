@@ -48,6 +48,12 @@ export function decimal(a: string, places = 0): string {
   return (exact[1] === "-" ? "-" : "") + whole + (fraction ? "," + fraction : "");
 }
 
+/** A typed document total for the engine. Keep the original text in the field and never round. */
+export function documentTotal(typed: string): string {
+  const match = /^(-?\d{1,12})(?:[.,](\d{0,2}))?$/.exec(typed.trim());
+  return match ? `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}` : "";
+}
+
 /** Exact minor units for API decimal strings, including signed fractional amounts. */
 export function cents(a: string): bigint {
   const [whole, fraction = ""] = a.replace(/^[+-]/, "").split(".");

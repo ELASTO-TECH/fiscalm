@@ -34,7 +34,7 @@ def test_upload_imports_answers_in_romanian_and_works_before_going_live(server, 
     assert (r["done"]["history_issued"], r["done"]["history_received"], r["done"]["issued"]) == (1, 1, 1)
     assert "raw_path" not in json.dumps(r) and "unreadable" not in r["done"]  # no server path, no member names
     code, r = _post(server, export())
-    assert r["message"] == "Nicio factură nouă: 3 facturi erau deja în fiscalm."
+    assert r["message"] == "Nicio factură nouă: 3 duplicate ignorate."
     for key, day in (("k1", "2026-09-14"), ("k2", "2026-08-03")):
         ledger.db.execute(
             "INSERT INTO statement_txs(tx_key,company,direction,day) VALUES(?,'NORD','debit',?)", (key, day)
@@ -77,6 +77,9 @@ def test_refusals_say_why_in_romanian(server, ledger, monkeypatch):
     _post(server, export())
     code, r = _post(server, export(), query="co=NORD&start=2026-09-01")
     assert r["message"] == "Data de început a firmei este deja 01.10.2026. Importă cu aceeași dată."
+    monkeypatch.setattr(history, "MAX_MEMBER", 20)
+    code, r = _post(server, b"%PDF-" + b" " * 16, "application/pdf")
+    assert code == 413 and "12 MB" in r["message"]
     monkeypatch.setattr(history, "MAX_FILE", 100)
     code, r = _post(server, export())
     assert code == 413 and r["message"] == history.MESSAGES_RO["too_big"]
@@ -92,18 +95,22 @@ def test_upload_is_for_administrators_only(server, ledger, monkeypatch):
 @pytest.mark.parametrize(
     "n,old,tracked,dup,bad",
     [
-        (1, "o factură în istoric", "o factură urmărită", "o factură era", "un fișier nu s-a"),
-        (2, "2 facturi în istoric", "2 facturi urmărite", "2 facturi erau", "2 fișiere nu s-au"),
-        (20, "20 de facturi în istoric", "20 de facturi urmărite", "20 de facturi erau", "20 de fișiere nu s-au"),
-        (101, "101 facturi în istoric", "101 facturi urmărite", "101 facturi erau", "101 fișiere nu s-au"),
-        (120, "120 de facturi în istoric", "120 de facturi urmărite", "120 de facturi erau", "120 de fișiere nu s-au"),
+        (1, "o factură în istoric", "o factură urmărită", "un duplicat ignorat", "un fișier nu s-a"),
+        (2, "2 facturi în istoric", "2 facturi urmărite", "2 duplicate ignorate", "2 fișiere nu s-au"),
+        (20, "20 de facturi în istoric", "20 de facturi urmărite", "20 de duplicate ignorate", "20 de fișiere nu s-au"),
+        (101, "101 facturi în istoric", "101 facturi urmărite", "101 duplicate ignorate", "101 fișiere nu s-au"),
+        (
+            120,
+            "120 de facturi în istoric",
+            "120 de facturi urmărite",
+            "120 de duplicate ignorate",
+            "120 de fișiere nu s-au",
+        ),
     ],
 )
 def test_counts_go_before_nouns_only(n, old, tracked, dup, bad):
     res = history.Result("NORD", "2026-10-01", history_issued=n, issued=n, duplicates=n, unreadable_count=n)
-    assert history.done_ro(res) == (
-        f"Facturile au fost importate: {old}, {tracked}, {dup} deja în fiscalm, {bad} putut citi."
-    )
+    assert history.done_ro(res) == (f"Facturile au fost importate: {old}, {tracked}, {dup}, {bad} putut citi.")
 
 
 def test_an_oversized_member_is_skipped_and_the_rest_imported(server, ledger, monkeypatch):
@@ -134,11 +141,13 @@ def test_framing_is_refused_before_the_body_is_read(server, ledger):
     assert history.start_date(ledger, "NORD") is None
 
 
-def test_review_table_reads_pdf_and_guarded_answer(server, ledger):
+@pytest.mark.parametrize("archive", [False, True])
+def test_review_table_reads_pdf_and_guarded_answer(server, ledger, archive):
     port = server
     raw = text_pdf([])
-    code, result = _post(port, zipped(("scan.pdf", raw)))
+    code, result = _post(port, zipped(("scan.pdf", raw))) if archive else _post(port, raw, "application/pdf")
     assert code == 200 and result["done"]["review"] == 1
+    assert result["message"] == "Importul s-a încheiat: un document de verificat."
     code, _, response = _req(port, "GET", "/web/api/history-review?co=NORD")
     row = json.loads(response)["rows"][0]
     code, _, response = _req(port, "GET", f"/web/history-document?co=NORD&sha={row['sha']}")

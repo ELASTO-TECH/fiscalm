@@ -478,7 +478,10 @@ describe("Firme", () => {
     expect(api.posts().filter((c) => c.url.endsWith("company-statement-password"))).toEqual([]);
   });
 
-  it.each([["export.zip", "application/zip", "2026-03-17", "2026-03-01"], ["unpaid.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null, "-01-01"]])("imports history with a start date and the original file (%s)", async (name, type, first, proposed) => {
+  it.each([
+    ["export.zip", "application/zip", "2026-03-17", "2026-03-01"], ["scan.PDF", "application/pdf", null, "-01-01"],
+    ["unpaid.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null, "-01-01"],
+  ])("imports history with a start date and the original file (%s)", async (name, type, first, proposed) => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], history: { start: null, first_statement: first, issued: 0, received: 0 } };
@@ -510,7 +513,7 @@ describe("Firme", () => {
     expect(await screen.findByText(done)).toBeInTheDocument();
   });
 
-  it("reviews uncertain PDF fields in one table and posts the exact answer", async () => {
+  it.each(["NORD", "STUDIO9"])("reviews an uncertain PDF for %s and confirms a change of firm", async (target) => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], history: { start: "2026-10-01", issued: 0, received: 0 } };
@@ -518,21 +521,65 @@ describe("Firme", () => {
       total: "119.00", currency: "RON", party_name: "Firma Exemplu SRL", party_tax_id: "77777777", reason: "unreadable" };
     let pending = true;
     const { api, p } = await page({ companies: () => json(cfg), historyReview: () => json({ rows: pending ? [row] : [] }),
-      onPost: () => { pending = false; return answer(null); } });
+      onPost: () => { pending = false; return json({ ok: true, message: "", state: fixture() }); } });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const table = within(await screen.findByRole("region", { name: "Documente de verificat" }));
     expect(table.getByRole("link", { name: "scan.pdf" })).toHaveAttribute("href", `/web/history-document?co=NORD&sha=${row.sha}`);
-    await choose(table.getByLabelText("Rolul firmei"), "received");
-    await userEvent.click(table.getByRole("button", { name: "Confirmă factura" }));
+    const submit = table.getByRole("button", { name: "Confirmă factura" });
+    if (target !== "NORD") {
+      await choose(table.getByLabelText("Firma"), target);
+      expect(submit).toBeDisabled();
+    }
+    await choose(table.getByLabelText("Tipul facturii"), "received");
+    const total = table.getByLabelText("Total");
+    await userEvent.clear(total);
+    await userEvent.type(total, "119,935");
+    expect(submit).toBeDisabled();
+    await userEvent.type(total, "{Backspace}{Backspace}");
+    await userEvent.click(submit);
+    if (target !== "NORD") {
+      const question = await screen.findByRole("dialog", { name: /119,90 lei.*STUDIO9/ });
+      await userEvent.click(within(question).getByRole("button", { name: "Renunță" }));
+      expect(api.posts()).toHaveLength(0);
+      await userEvent.click(submit);
+      await userEvent.click(await screen.findByRole("button", { name: "Adaugă în istoric" }));
+    }
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/history-review", method: "POST", body: {
-      co: "NORD", sha: row.sha, target: "NORD", direction: "received", number: "TEST-9", issue_date: "2023-10-01",
-      total: "119.00", currency: "RON", party_name: "Firma Exemplu SRL", party_tax_id: "77777777",
+      co: "NORD", sha: row.sha, target, direction: "received", number: "TEST-9", issue_date: "2023-10-01",
+      total: "119.90", currency: "RON", party_name: "Firma Exemplu SRL", party_tax_id: "77777777",
     } }));
+  });
+
+  it("retries the PDF list and confirms exclusion for the source firm without sending edits", async () => {
+    at("?co=NORD&tab=setari&sec=firme#hist-NORD");
+    const row = { sha: "b".repeat(64), name: "anexă.pdf", direction: "", number: "", issue_date: "", total: "", currency: "",
+      party_name: "", party_tax_id: "", reason: "unreadable" };
+    let failed = true;
+    const cfg = config();
+    cfg.companies[0].history = { start: "2026-10-01", issued: 0, received: 0 };
+    const rows = [row, { ...row, name: "document.pdf", sha: "c".repeat(64), number: "NEXT" }];
+    const api = renderApp({ companies: () => json(cfg), historyReview: () => failed ? json({}, 503) : json({ rows }),
+      onPost: () => { rows.shift(); return json({ ok: true, message: "", state: fixture() }); } });
+    await screen.findByText("Documentele de verificat nu s-au putut încărca.");
+    failed = false;
+    await userEvent.click(screen.getByRole("button", { name: "Reîncearcă" }));
+    const exclude = await screen.findByRole("button", { name: "Exclude din import" });
+    await choose(screen.getByLabelText("Firma"), "STUDIO9");
+    await userEvent.click(exclude);
+    const confirm = await screen.findByRole("dialog", { name: /anexă.pdf.*NORD.*ignorat/ });
+    expect(within(confirm).getByRole("button", { name: "Renunță" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(api.posts()).toHaveLength(0);
+    await userEvent.click(exclude);
+    await userEvent.click(await screen.findByRole("button", { name: "Exclude documentul" }));
+    await waitFor(() => expect(api.posts().map((p) => p.body)).toEqual([{ co: "NORD", sha: row.sha, direction: "none" }]));
+    expect(await screen.findByDisplayValue("NEXT")).toBeVisible();
   });
 
   it("after the first import the start date is the firm's and only shown, with what is in history", async () => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
+    cfg.limits.history_pdf_mb = 1;
     cfg.companies[0] = { ...cfg.companies[0], history: { start: "2026-10-01", issued: 21, received: 1 } };
     const { api, p } = await page({ companies: () => json(cfg) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
@@ -543,8 +590,10 @@ describe("Firme", () => {
     expect(section.getByRole("link", { name: "o factură primită" })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
     const input = section.getByRole("button", { name: "Importă facturi" }).closest("section")!
       .querySelector("input[type=file]") as HTMLInputElement;
+    await userEvent.upload(input, new File([new Uint8Array(1024 ** 2 + 1)], "scan.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText("Alege un PDF de cel mult 1 MB.")).toBeVisible();
     await userEvent.upload(input, new File(["x"], "poza.png", { type: "image/png" }), { applyAccept: false });
-    expect(await screen.findByText("Se acceptă XML, o arhivă ZIP cu facturi sau lista SmartBill de facturi neîncasate ca XLSX.")).toBeInTheDocument();
+    expect(await screen.findByText("Alege o factură XML sau PDF, o arhivă ZIP ori lista de facturi neîncasate din SmartBill (XLSX).")).toBeInTheDocument();
     expect(api.posts()).toHaveLength(0);
   });
 

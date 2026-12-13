@@ -679,9 +679,8 @@ class Handler(BaseHTTPRequestHandler):
             return [fh.read() for _, fh in parts]
 
     def _history_upload(self) -> None:
-        """POST api/history-upload?co=KEY&start=YYYY-MM-DD: one e-Factura XML or a ZIP of them, from another program or
-        SPV (fiscalm.history). Admin only; local only (nothing leaves the install), so allowed before the install goes live.
-        The query names the company and the start date, nothing else; no request names a file or a path."""
+        """Admin import of XML, PDF, ZIP or SmartBill XLSX. The configured AI can read PDFs in both modes.
+        The query only names a company and start date. No request names a file or a path."""
 
         self.close_connection = True
 
@@ -694,6 +693,7 @@ class Handler(BaseHTTPRequestHandler):
         if ctype not in (
             "application/zip",
             "application/x-zip-compressed",
+            "application/pdf",
             "application/xml",
             "text/xml",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -708,8 +708,10 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return refuse(400, actions.BAD)
         digits = lengths[0].lstrip("0") or "0"
-        if len(digits) > 10 or int(digits) > history.MAX_FILE:
-            return refuse(413, history.MESSAGES_RO["too_big"])
+        pdf = ctype == "application/pdf"
+        limit = history.MAX_MEMBER if pdf else history.MAX_FILE
+        if len(digits) > 10 or int(digits) > limit:
+            return refuse(413, history.MESSAGES_RO["pdf_too_big" if pdf else "too_big"])
         n = int(digits)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         co, start = query.get("co", [""])[0], query.get("start", [""])[0]

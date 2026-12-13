@@ -136,6 +136,7 @@ def listing(L: Ledger, *, inboxes: bool = False) -> dict:
             "key_pattern": companies.KEY_RE.pattern,
             "reserved_keys": ["ALL"],
             "name_max": 100,
+            "history_pdf_mb": history.MAX_MEMBER // 1024**2,
             "alias_max": companies.ALIAS_MAX,
             "aliases_max": companies.ALIASES_MAX,
         },

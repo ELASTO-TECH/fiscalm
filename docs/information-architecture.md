@@ -116,6 +116,10 @@ Provider names and common terms like SPV also open the relevant **Integrări** s
 After opening a record, **Caută** recalls the query and highlights the same result if still available.
 Dismissing search or changing the company, page or filters clears the selection.
 
+An uncertain PDF under **Importă facturi** links to its original. Review whether the selected firm issued or received the
+invoice. Switching firms asks for that choice again. A different destination or an exclusion needs confirmation. Excluded
+copies stay excluded when uploading the same file for that firm.
+
 ### Desktop (1100px and wider): the left column
 
 ```
