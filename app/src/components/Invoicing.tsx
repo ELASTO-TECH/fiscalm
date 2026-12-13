@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ApiError, LOGO_MAX, draftPreview, getInvoicing, getPartnerPages, logoUrl, postCompany, postInvoicing, postLogo, type InvoicingOp } from "@/lib/api";
 import { BankAccountForm, PAYMENT_ACCOUNT_NOTE, useSend } from "./Companies";
 import { imageKind } from "@/lib/logo";
-import { curOf, dayMonth, daysAfter, dm, fromCents, lei } from "@/lib/format";
+import { curOf, dayMonth, daysAfter, dm, fromCents, lei, lookupCui } from "@/lib/format";
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import { useConfirm, type Ask } from "./Confirm";
@@ -1204,8 +1204,8 @@ function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, not
   return (
     <fieldset className="m-0" ref={box} data-field="inv-client"
       aria-describedby={!listed && lacking.has("inv-client") ? "inv-client-err" : undefined}>
-      <legend>Client</legend>
-      {listed ? (
+      <legend>{adding ? "Client nou" : "Client"}</legend>
+      {listed && !adding ? (
         <Select id="inv-client" aria-label="Client" value={value} onChange={(e) => onChange(e.target.value)} aria-required
           {...marked(lacking, "inv-client", notice ? "inv-client-gone" : undefined)}>
           <option value="">Alege clientul</option>
@@ -1214,12 +1214,86 @@ function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, not
       ) : null}
       <Err lacking={lacking} id="inv-client" />
       {notice ? <p id="inv-client-gone" className={noteLeftStyle} role="status">{notice}</p> : null}
-      {!adding ? <Button type="button" id="inv-client-add" variant="quiet" onClick={() => toggle(true)}>Adaugă un client nou</Button> : (
+      {!adding ? <Button type="button" id="inv-client-add" variant="quiet" onClick={() => toggle(true)}>Adaugă un client</Button> : (
         <ClientForm inv={inv} set={set} initial={{ ...blankClient(), ...prefill }} onSaved={added} bind={bind} onEdit={onEdit}
           onCancel={inv.clients.length ? () => toggle(false) : undefined} />
       )}
     </fieldset>
   );
+}
+
+/** Apply registry values only where the person hasn't typed since the lookup began. The same
+ * comparison restores those fields on a CUI change, keeping any edits made after the reply. */
+function profileFields(now: NewClient, from: NewClient, to: NewClient, base = now): NewClient {
+  const next = { ...base, address: { ...now.address } };
+  for (const k of ["name", "email", "vat_id", "tax_id"] as const) {
+    next[k] = (now[k] === from[k] ? to[k] : now[k]) ?? "";
+  }
+  for (const k of Object.keys(now.address) as (keyof Address)[]) {
+    if (now.address[k] === from.address[k]) next.address[k] = to.address[k];
+  }
+  return next;
+}
+
+function useClientEntry(initial: NewClient, co: string) {
+  const [c, setC] = useState(initial);
+  const [feedback, setFeedback] = useState("");
+  const [looking, setLooking] = useState(false);
+  const [profile, setProfile] = useState<{ before: NewClient; found: NewClient }>();
+  const [looked, setLooked] = useState<string | null>(null);
+  const pending = useRef<Promise<void> | null>(null);
+  const last = useRef(lookupCui(initial.cui));
+  useLayoutEffect(() => () => { pending.current = null; }, []);
+  const matches = (x: NewClient) => !!profile && !x.private && x.country === "RO"
+    && lookupCui(x.cui).replace(/^RO/, "") === lookupCui(profile.found.cui).replace(/^RO/, "");
+  const changeIdentity = (next: NewClient) => {
+    pending.current = null;
+    setFeedback("");
+    setLooking(false);
+    setLooked(null);
+    if (profile && matches(c) !== matches(next)) {
+      const { found, before } = profile;
+      next = matches(next) ? profileFields(next, before, found) : profileFields(next, found, before);
+    }
+    setC(unseen(next));
+  };
+  const lookup = (manual = false) => {
+    const cui = lookupCui(c.cui);
+    if (looking || c.country !== "RO" || !cui || (!manual && last.current === cui)) return;
+    setFeedback("");
+    setLooking(true);
+    const request: Promise<void> = postInvoicing("client-lookup", { co, cui }).catch(() => null).then((r) => {
+      if (request !== pending.current) return;
+      setLooking(false);
+      if (!r?.ok || !r.client) {
+        setFeedback(r?.message || "ANAF nu a răspuns. Încearcă din nou sau completează datele manual.");
+        return;
+      }
+      const address = Object.fromEntries(Object.entries(r.client.address ?? {}).filter(([, v]) => v !== ""));
+      const found = { ...c, ...r.client, email: r.client.email || c.email, address: { ...c.address, ...address } };
+      const same = profile && last.current === lookupCui(found.cui);
+      last.current = lookupCui(found.cui);
+      setC(now => profileFields(now, c, found, found));
+      setProfile({ before: same ? profile.before : c, found });
+      setLooked(who(found));
+      if (!found.inactive) setFeedback("Date preluate de la ANAF.");
+    });
+    pending.current = request;
+  };
+  // Only the first save waiting on this lookup may continue, and only for the same client.
+  const waitForLookup = () => {
+    const request = pending.current;
+    if (!request) return null;
+    return request.then(async () => {
+      await new Promise((ok) => setTimeout(ok)); // the form as the lookup left it
+      if (request !== pending.current) return false;
+      pending.current = null;
+      return true;
+    });
+  };
+  // Keep the registry warning for a retyped CUI without sending hidden fields after an identity edit.
+  const status = profile && matches(c) ? profile.found : c;
+  return { c, status, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback };
 }
 
 /** A client's details: a new one, by CUI from ANAF's public data or by hand (a private person has no CUI), or with `id` a
@@ -1234,7 +1308,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   const s = useCompany();
   const { busy } = useApp();
   const send = useInvoicingRun(s.co, set);
-  const [c, setC] = useState(initial);
+  const { c, status, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback } = useClientEntry(initial, s.co);
   const countries = useMemo(() => countryNames(inv.countries), [inv.countries]);
   const opened = useRef(c);
   useEffect(() => {
@@ -1248,38 +1322,12 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
     : [CLIENT_FIELD[p] ?? `client-${p.split(".").pop()}`, FILL]);
   const { tried, unshown, complete } = useRefusal(missing.map(([k]) => k));
   const lacking: Lacking = new Map(tried ? [...missing].reverse() : []); // the identity's message wins at the CUI
-  // The identity ANAF's lookup described: what it added is kept only while the client is saved under exactly that identity.
-  const [looked, setLooked] = useState<string | null>(null);
-  // ANAF is asked once the CUI is written (on leaving its field), once per CUI.
-  const lookedUp = useRef(initial.cui.trim());
-  // A press that comes with leaving the CUI waits for its lookup, then saves what the lookup filled in.
-  const pending = useRef<Promise<unknown> | null>(null);
   const latest = useRef<() => Promise<string | null>>(async () => null);
-  const cuiNow = useRef(initial.cui);
   const [saving, setSaving] = useState(false);
-  // A read beside the app's one-at-a-time actions, so the buttons stay pressable while it runs. When ANAF can't answer,
-  // nothing is filled in and the fields stay as typed.
-  const lookup = async () => {
-    const asked = c;
-    const r = await postInvoicing("client-lookup", { cui: asked.cui, co: s.co }).catch(() => null);
-    // An answer about a CUI no longer in the field is about another firm: it fills in nothing.
-    if (!r?.ok) lookedUp.current = ""; // a lookup that failed is asked again on leaving the field
-    if (r?.ok && r.client && cuiNow.current === asked.cui) {
-      // An address line ANAF leaves empty doesn't erase the one typed; its codes always replace the former firm's.
-      const address = Object.fromEntries(Object.entries(r.client.address ?? {}).filter(([, v]) => v !== ""));
-      setC((x) => ({ ...x, ...r.client, address: { ...x.address, ...address } }));
-      const found = { ...asked, ...r.client };
-      setLooked(found.cui ? who(found) : null);
-    }
-  };
   const save = async (): Promise<string | null> => {
-    if (pending.current) {
-      await pending.current;
-      pending.current = null;
-      await new Promise((ok) => setTimeout(ok)); // the form as the lookup left it
-      return latest.current();
-    }
-    if (!complete() || c.inactive) return null;
+    const waiting = waitForLookup();
+    if (waiting) return await waiting ? latest.current() : null;
+    if (!complete() || status.inactive) return null;
     // A private person has no CUI or VAT id, and nothing ANAF said about a firm goes with them.
     // What the form hides doesn't go: a private person has no codes, a Romanian client no local foreign tax code.
     // The Romanian VAT registration only exists for a foreign firm; a hidden "not registered" must never skip SPV.
@@ -1300,7 +1348,6 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   };
   useLayoutEffect(() => {
     latest.current = save;
-    cuiNow.current = c.cui;
     bind?.(save);
   });
   const addr = (k: keyof Address, label: string, opt = false) => (
@@ -1309,20 +1356,27 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   return (
     <div className="sub my-4 rounded-control bg-inset p-4">
       <fieldset className="m-0 min-w-0 border-0 p-0" disabled={saving} aria-busy={saving || undefined}>
-      <Label className="min-h-11 cursor-pointer"><Input id="client-private" type="checkbox" checked={c.private} onChange={(e) => setC({ ...c, private: e.target.checked })} /> Persoană fizică</Label>
+      {bind && <p className={noteLeftStyle}>Clientul se salvează înaintea ciornei, chiar dacă renunți apoi la emitere.</p>}
+      <Label className="min-h-11 cursor-pointer"><Input id="client-private" type="checkbox" checked={c.private} onChange={(e) => changeIdentity({ ...c, private: e.target.checked })} /> Persoană fizică</Label>
       {!c.private ? (
-        <div className="flex flex-wrap items-end gap-3 [&>div]:min-w-0 [&>div]:flex-1">
-          <Field id="client-cui" label="CUI" req={need.has("cui")} lacking={lacking} value={c.cui} onChange={(v) => setC({ ...unseen(c), cui: v })}
-            onBlur={() => {
-              const cui = c.cui.trim();
-              if (busy || cui === lookedUp.current || !/^(RO)?\s*\d{2,10}$/i.test(cui)) return;
-              lookedUp.current = cui;
-              pending.current = lookup();
-            }} />
-        </div>
+        <>
+          <div className="flex flex-wrap items-end gap-3 [&>div]:min-w-0 [&>div]:flex-[1_1_8rem]"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && e.target instanceof HTMLInputElement && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (!busy) lookup(true);
+              }
+            }}>
+            <Field id="client-cui" label="CUI" req={need.has("cui")} lacking={lacking} value={c.cui}
+              onChange={(v) => changeIdentity({ ...c, cui: v })} onBlur={() => { if (!busy) lookup(); }} />
+            {c.country === "RO" && <Button type="button" variant="secondary" disabled={busy || !lookupCui(c.cui)}
+              aria-disabled={looking || undefined} aria-busy={looking} onClick={() => lookup(true)}>{looking ? "Se caută…" : "Caută la ANAF"}</Button>}
+          </div>
+          {feedback && <p className={noteLeftStyle} role="status">{feedback}</p>}
+        </>
       ) : null}
       {!c.private ? (
-        <Field id="client-vat" label={c.country === "RO" ? "Cod de TVA (RO…)" : "Cod de TVA (de exemplu DE123456789)"} opt={c.country === "RO" && !c.vat_payer}
+        <Field id="client-vat" label={c.country === "RO" ? "Cod de TVA (RO…)" : "Cod de TVA (de exemplu DE123456789)"} opt={c.country === "RO" && !status.vat_payer}
           req={need.has("vat_id")} lacking={lacking} value={c.vat_id} onChange={(v) => setC({ ...c, vat_id: v.toUpperCase().replace(/\s+/g, "") })} />
       ) : null}
       {!c.private && c.country !== "RO" ? (
@@ -1338,7 +1392,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
             <option value="registered">Înregistrat în scopuri de TVA în România</option>
             <option value="not_registered">Nestabilit și neînregistrat în scopuri de TVA în România</option>
           </Select>
-          <p className={noteLeftStyle}>Facturile se trimit în SPV, cu excepția celor către un client declarat nestabilit și neînregistrat în România.</p>
+          <p className={noteLeftStyle}>Dacă nu cunoști statutul clientului, alege „Necunoscută”. Factura rămâne de trimis în SPV.</p>
         </>
       ) : null}
       <Field id="client-name" label="Nume" req={need.has("name")} lacking={lacking} value={c.name} onChange={(v) => setC({ ...c, name: v })} />
@@ -1348,17 +1402,17 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
         lacking={lacking} address={c.address} onChange={(address) => setC({ ...c, address })} />}
       <Label htmlFor="client-country">Țara</Label>
       <Select id="client-country" value={c.country} aria-required={need.has("country") || undefined} {...marked(lacking, "client-country")}
-        onChange={(e) => setC({ ...c, country: e.target.value, address: { ...c.address, country: e.target.value } })}>
+        onChange={(e) => changeIdentity({ ...c, country: e.target.value, address: { ...c.address, country: e.target.value } })}>
         {countries.some(([code]) => code === c.country) ? null : <option value={c.country}>{c.country || "Alege țara"}</option>}
         {countries.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
       </Select>
       <Err lacking={lacking} id="client-country" />
       <Field id="client-email" label="E-mail" opt req={need.has("email")} value={c.email} onChange={(v) => setC({ ...c, email: v })} />
-      {c.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
+      {status.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
       <Actions>
         {/* Enabled with fields missing: a press says which, by each of them, and goes to the first. The engine checks again. */}
-        {bind ? null : <Button type="button" className="btn" disabled={busy || !!c.inactive} onClick={save}
-          aria-describedby={[c.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
+        {bind ? null : <Button type="button" className="btn" disabled={busy || !!status.inactive} onClick={save}
+          aria-describedby={[status.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
           Salvează clientul</Button>}
         {onCancel ? <Button type="button" className="btn g" onClick={onCancel}>Renunță</Button> : null}
       </Actions>

@@ -1,15 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { postInvoicing } from "@/lib/api";
-import { partnerAddress, phrase } from "@/lib/format";
+import { lookupCui, partnerAddress, phrase } from "@/lib/format";
 import { NEW_PARTNER } from "@/lib/nav";
 import { coName, isAll, type Client, type Co, type Partner } from "@/lib/types";
 import { useApp } from "./context";
 import { Actions, Button, Input, Label, Panel, noteLeftStyle } from "./Controls";
 import { FirmChoices } from "./FirmScope";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
-
-const CUI_FORMAT = /^(RO)?\d{2,10}$/;
 
 /** Only the profile the user has seen for the current CUI can be added. Closing or changing
  * the sheet makes outstanding lookups obsolete. */
@@ -29,8 +27,8 @@ function usePartnerLookup(co: Co) {
   };
   const lookup = async () => {
     if (pending || client) return;
-    const value = cui.replace(/\s/g, "").toUpperCase();
-    if (!CUI_FORMAT.test(value)) return setProblem("Introdu un CUI format din 2 până la 10 cifre.");
+    const value = lookupCui(cui);
+    if (!value) return setProblem("Introdu un CUI format din 2 până la 10 cifre.");
     const id = ++request.current;
     setProblem("");
     setPending(true);
