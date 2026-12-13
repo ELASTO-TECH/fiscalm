@@ -1,5 +1,13 @@
 // Romanian formatting: lei, dates, plurals, due texts.
 
+import type { Partner } from "./types";
+
+/** "Strada Exemplu 10, 400001 Cluj-Napoca, CJ", and the country when it isn't Romania. */
+export function partnerAddress(a: NonNullable<Partner["address"]>): string {
+  return [a.street, [a.postal_code, a.city].filter(Boolean).join(" "), a.county.replace(/^RO-/, ""), a.country !== "RO" ? a.country : ""]
+    .filter(Boolean).join(", ");
+}
+
 const LUNI = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "nov", "dec"];
 const LUNI_LUNG = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie",
   "octombrie", "noiembrie", "decembrie"];

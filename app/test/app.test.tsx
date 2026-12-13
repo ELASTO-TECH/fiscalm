@@ -861,6 +861,7 @@ describe("Custom financial controls follow the session", () => {
     const tx = s.transactions.rows.find(r => r.counterparty === "POPESCU ANA")!; tx.can_link = true;
     const doc = s.documents.find(r => !r.invoice && !r.mail)!;
     const partner = s.partners.find(r => r.roles.includes("client"))!; partner.client_id = "c1";
+    if (area === "accountant") s.accountant = { cui: "5009", senders: ["op@accountant.example"], recipient: "" };
     const route = { home: "", issued: `&tab=vanzari&iss=${issued.id}`, transaction: `&tab=tranzactii&tx=${tx.id}`,
       receipt: `&tab=cheltuieli&doc=${doc.id}`, partner: `&tab=parteneri&p=${partner.id}`, accountant: "&tab=setari&sec=contabil", accounts: "&tab=tranzactii" }[area];
     at("?co=NORD" + route);
@@ -870,7 +871,7 @@ describe("Custom financial controls follow the session", () => {
     await waitFor(() => expect(document.querySelector(".loading")).toBeNull());
     expect(content.queryByRole("button", { name: /Stornează|Trimite.*SPV|Salvează indexul|Modifică$|Asociază tranzacția|Adaugă articol|Salvează$|Confirmă contul|Retrage confirmarea|Încarcă extras|Adaugă contul/ })).toBeNull();
     if (area === "transaction") expect(content.queryByRole("combobox", { name: "Plătitor" })).toBeNull();
-    if (area === "accountant") expect(await content.findByRole("textbox", { name: "E-mailuri de la contabil" })).toBeDisabled();
+    if (area === "accountant") expect(await content.findByRole("textbox", { name: /Adresele de la care primești ordine de plată/ })).toBeDisabled();
     if (area === "home") expect(content.queryByRole("button", { name: "Încarcă bon sau factură" })).toBeNull();
     if (area === "issued") expect(content.getByRole("link", { name: /XML/ })).toBeVisible();
     expect(api.posts()).toEqual([]);

@@ -3,17 +3,18 @@ import { Actions, Button, Input, Label, Panel, Textarea, sectionHeadingStyle, de
 // Parteneri: who the company trades with (the engine's `partners`), the list under Facturi and a partner's sheet, which
 // leads to every invoice with them; each invoice leads back here (docs/information-architecture.md).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { andList, cap, curOf, dm, lei, nOf, nonzero, phrase, sums } from "@/lib/format";
-import { ApiError, getBrowse, getPartnerPages, post, postInvoicing } from "@/lib/api";
-import { coName, isAll, parts, type Client, type Co, type InvoicingResult, type Partner, type State, type PartnerPages, type PartnerRows, type PartnerCollection, type Page, type Turnover } from "@/lib/types";
+import { andList, cap, curOf, dm, lei, nOf, nonzero, partnerAddress, phrase, sums } from "@/lib/format";
+import { ApiError, getBrowse, getPartnerPages, post } from "@/lib/api";
+import { coName, isAll, parts, type Co, type InvoicingResult, type Partner, type State, type PartnerPages, type PartnerRows, type PartnerCollection, type Page, type Turnover } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
 import { ClearFilters, ListTools, PageNav, usePage } from "./Paging";
 import { HistoryRow, IssuedRow, ReceivedRow } from "./Facturi";
 import { ClientForm, editable, InvoicingFailed, useInvoicing } from "./Invoicing";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
 import { NEW_PARTNER, NO_SHEET } from "@/lib/nav";
+import { NewPartner } from "./NewPartner";
 import { NewInvoice } from "./Tabs";
-import { ChooseFirm, FirmChoices } from "./FirmScope";
+import { ChooseFirm } from "./FirmScope";
 import { TxRow } from "./Tranzactii";
 import { RememberedList } from "./RememberedList";
 import { REPORT_FIELDS } from "./ReportUpload";
@@ -97,91 +98,6 @@ export function PartnerSheet({ id, onClose }: { id: string; onClose: () => void 
   return member ? <NewPartner key={view.co} onClose={onClose} /> : null;
 }
 
-const CUI_FORMAT = /^(RO)?\s*\d{2,10}$/i;
-
-/** Partener nou: the CUI, and what ANAF's public registry says of it (`client-lookup`, data shown, never followed) saved as a
- * supplier or a client with `client-save`, the invoice form's own actions. Leaving the CUI asks ANAF; a press asks first when
- * it hasn't yet. The new partner's sheet opens in its place. */
-function NewPartner({ onClose }: { onClose: () => void }) {
-  const { view, route, run, busy } = useApp();
-  const co = view.co;
-  const [cui, setCui] = useState("");
-  const [found, setFound] = useState<{ cui: string; client: Client }>();
-  const [problem, setProblem] = useState("");
-  const asking = useRef<{ cui: string; answer: Promise<Client | null> }>(undefined);
-  const [pending, setPending] = useState("");
-  // What is in the field now, and whether the sheet is still open: an answer for anything else changes nothing.
-  const typed = useRef(""), open = useRef(true);
-  useEffect(() => {
-    open.current = true; // again after a development remount (Strict Mode)
-    return () => {
-      open.current = false;
-    };
-  }, []);
-  const current = (c: string) => open.current && typed.current === c;
-  const asked = cui.trim();
-  const shown = found?.cui === asked ? found.client : undefined;
-  const lookup = (): Promise<Client | null> => {
-    if (shown) return Promise.resolve(shown);
-    if (asking.current?.cui === asked) return asking.current.answer;
-    setProblem("");
-    setPending(asked);
-    const answer = postInvoicing("client-lookup", { co, cui: asked }).catch(() => null).then((r) => {
-      const c = r?.ok && r.client ? r.client as Client : null;
-      if (asking.current?.cui === asked) asking.current = undefined;
-      if (!open.current) return null;
-      setPending((x) => (x === asked ? "" : x));
-      if (c) setFound({ cui: asked, client: c }); // kept by its CUI: shown only while that CUI is in the field
-      else if (current(asked)) setProblem(r?.message || "ANAF nu a răspuns. Încearcă din nou.");
-      return c;
-    });
-    asking.current = { cui: asked, answer };
-    return answer;
-  };
-  const add = async (role: "supplier" | "client") => {
-    const client = await lookup();
-    if (!client || client.inactive || !current(asked)) return; // the CUI changed or the sheet closed meanwhile
-    await run(co, () => postInvoicing("client-save", { co, client, role }), undefined, (r) => {
-      const p = r.state?.partners.find((x) => x.client_id === r.id);
-      return { ...route, p: p?.id ?? "" };
-    });
-  };
-  const off = busy || !CUI_FORMAT.test(asked) || !!shown?.inactive;
-  return (
-    <Sheet onClose={onClose} label="Partener nou">
-      <CloseX onClose={onClose} />
-      <SheetHead title="Partener nou" sub={isAll(view) ? null : <span className="font-normal text-muted">{coName(view)}</span>} />
-      {isAll(view) ? <><p className={noteLeftStyle}>Alege firma</p><FirmChoices action={{ to: { p: NEW_PARTNER } }} /></> : (
-        <form className="my-5" onSubmit={(e) => {
-          e.preventDefault();
-          if (CUI_FORMAT.test(asked)) void lookup();
-        }}>
-          <Label htmlFor="partner-cui">CUI</Label>
-          <Input id="partner-cui" data-autofocus value={cui} inputMode="numeric" autoComplete="off" aria-describedby={problem ? "partner-problem" : undefined}
-            onChange={(e) => {
-              typed.current = e.target.value.trim();
-              setCui(e.target.value);
-              setProblem("");
-            }} onBlur={() => CUI_FORMAT.test(asked) && void lookup()} />
-          {pending === asked && asked ? <p className={noteLeftStyle} role="status">Se caută la ANAF…</p> : null}
-          {problem ? <p id="partner-problem" className={noteLeftStyle} role="alert">{problem}</p> : null}
-          {shown ? (
-            <Panel className="card my-4" aria-live="polite">
-              <p className="m-0 font-semibold">{shown.name}</p>
-              <p className="m-0 mt-1 text-sm text-muted">{phrase(where(shown.address), shown.vat_payer ? "plătitor de TVA" : "neplătitor de TVA")}</p>
-              {shown.inactive ? <p className="m-0 mt-2 text-sm text-danger" role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată.</p> : null}
-            </Panel>
-          ) : null}
-          <Actions>
-            <Button type="button" className="btn" disabled={off} onClick={() => void add("supplier")}>Adaugă furnizor</Button>
-            <Button type="button" className="btn g" disabled={off} onClick={() => void add("client")}>Adaugă client</Button>
-          </Actions>
-        </form>
-      )}
-    </Sheet>
-  );
-}
-
 /** A partner's sheet: who they are, what is owed each way, and every invoice with them (each opens its own sheet; back
  * returns here). */
 function KnownPartner({ id, onClose }: { id: string; onClose: () => void }) {
@@ -220,12 +136,6 @@ function PartnerHistory<C extends PartnerCollection>({ s, partner, collection, f
 
 const VAT: Record<string, string> = { registered: "Înregistrat în scopuri de TVA în România",
   not_registered: "Nestabilit și neînregistrat în scopuri de TVA în România" };
-
-/** "Strada Exemplu 10, 400001 Cluj-Napoca, CJ", and the country when it isn't Romania. */
-function where(a: NonNullable<Partner["address"]>): string {
-  return [a.street, [a.postal_code, a.city].filter(Boolean).join(" "), a.county.replace(/^RO-/, ""), a.country !== "RO" ? a.country : ""]
-    .filter(Boolean).join(", ");
-}
 
 /** The engine's last refresh failure, in words (never the code). */
 const ANAF_ERROR: Record<NonNullable<Partner["anaf_error"]>, string> = {
@@ -270,7 +180,7 @@ function PartnerBody({ s, p, initial, status, onClose }: { s: State; p: Partner;
     setTimeout(() => edit.current?.focus());
   };
   const facts: [string, string][] = [
-    ["CUI", p.cui ?? ""], ["Cod de TVA", p.vat_id && p.vat_id !== p.cui ? p.vat_id : ""], ["Adresă", p.address ? where(p.address) : ""],
+    ["CUI", p.cui ?? ""], ["Cod de TVA", p.vat_id && p.vat_id !== p.cui ? p.vat_id : ""], ["Adresă", p.address ? partnerAddress(p.address) : ""],
     ["TVA", VAT[p.ro_vat_status ?? ""] ?? ""],
     [p.iban_last4.length > 1 ? "Conturi bancare" : "Cont bancar", p.iban_last4.map((x) => `•••• ${x}`).join(", ")],
   ];
