@@ -268,7 +268,7 @@ describe("Factură nouă", () => {
     const inv = invoicingData();
     inv.clients.push({ ...inv.clients[0], id: "c2", name: "Client Beta SRL", cui: "5002" });
     const { api, f } = await openInvoice("1", { invoicing: () => json(inv) });
-    for (const label of ["Client", "Serie", "Scadență", "Produs sau serviciu", "Cantitate", "UM", "Preț unitar", "TVA"]) {
+    for (const label of ["Client", "Serie", "Scadență", "Produs sau serviciu", "Cantitate", "Unitate de măsură", "Preț unitar", "TVA"]) {
       expect(f.getByLabelText(label)).toBeRequired();
     }
     expect(f.getByLabelText("Mențiuni (opțional)")).not.toBeRequired();
@@ -1522,7 +1522,7 @@ describe("Factură nouă", () => {
     expect(totals).toHaveTextContent("TVA în lei2.089,63 lei");
     expect(totals).toHaveTextContent("Total în lei12.040,23 lei");
     expect(totals).toHaveTextContent("Curs BNR din 26 oct4,9753 lei/EUR");
-    expect(f.getByText("Pe factură apare și: TVA la încasare.")).toBeInTheDocument();
+    expect(f.getByText("TVA la încasare.")).toBeInTheDocument();
   });
 
   it("a VAT payer declares cash-accounting VAT; switching to non-payer takes the box away and clears it", async () => {
@@ -1622,9 +1622,9 @@ describe("Factură nouă", () => {
       mentions: ["TVA la încasare."] };
     const { f } = await openInvoice("d1", { invoicing: () => json(inv) });
     expect(f.getByRole("group", { name: "Totaluri" })).toHaveTextContent("TVA exigibil la20 oct");
-    expect(f.getByText("Pe factură apare și: TVA la încasare.")).toBeInTheDocument(); // one full stop
+    expect(f.getByText("TVA la încasare.")).toBeInTheDocument(); // one full stop
     await userEvent.type(f.getByLabelText("Mențiuni (opțional)"), "x");
-    expect(f.queryByText(/Pe factură apare și/)).toBeNull();
+    expect(f.queryByText("Mențiuni pe factură")).toBeNull();
   });
 
   it("a foreign client says whether it is registered for VAT in Romania: unknown by default; registered needs its Romanian codes", async () => {
@@ -1976,7 +1976,7 @@ describe("Factură nouă: produse pe linie", () => {
     expect(options[3]).toHaveAccessibleName("Adaugă în catalog");
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     expect(field).toHaveValue("Consultanță fiscală");
-    expect([f.getByLabelText("UM"), f.getByLabelText("Preț unitar"), f.getByLabelText("TVA")].map((x) => (x as HTMLInputElement).value)).toEqual(["HUR", "350.00", "S11"]);
+    expect([f.getByLabelText("Unitate de măsură"), f.getByLabelText("Preț unitar"), f.getByLabelText("TVA")].map((x) => (x as HTMLInputElement).value)).toEqual(["HUR", "350.00", "S11"]);
     await userEvent.clear(f.getByLabelText("Preț unitar"));
     await userEvent.type(f.getByLabelText("Preț unitar"), "300");
     await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));

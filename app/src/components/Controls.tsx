@@ -78,8 +78,8 @@ type Place = { left: number; width: number; top?: number; bottom?: number; maxHe
  * go through React state, never a form's own submission. WAI-ARIA's select-only combobox, named by its field's label (or
  * aria-label) with the choice as its value: focus stays on the trigger; arrows, Home and End move, Enter or Space picks,
  * Escape closes (only the list), letters jump to a choice, and Tab, a click outside or focus leaving close it. */
-export function Select({ className = "", value = "", onChange, children, disabled, id, required, ref, ...props }:
-  Omit<ComponentProps<"button">, "value" | "onChange"> & { value?: string; required?: boolean; onChange?: (e: { target: { value: string } }) => void }) {
+export function Select({ className = "", value = "", onChange, children, disabled, id, required, wrapLabel = false, ref, ...props }:
+  Omit<ComponentProps<"button">, "value" | "onChange"> & { value?: string; required?: boolean; wrapLabel?: boolean; onChange?: (e: { target: { value: string } }) => void }) {
   const choices = choicesOf(children);
   const own = useId();
   const trigger = id ?? `${own}-trigger`, list = `${own}-list`;
@@ -208,7 +208,7 @@ export function Select({ className = "", value = "", onChange, children, disable
         aria-required={required || props["aria-required"] || undefined} aria-haspopup="listbox" aria-expanded={open} aria-controls={list}
         aria-activedescendant={open && active >= 0 ? `${own}-${active}` : undefined}
         onClick={() => (open ? close() : show())} onKeyDown={key} className={`${controlStyle} ${selectTriggerStyle}`}>
-        <span className="min-w-0 flex-1 truncate">{choices[current]?.label ?? ""}</span>
+        <span className={`min-w-0 flex-1 ${wrapLabel ? "whitespace-normal wrap-anywhere" : "truncate"}`}>{choices[current]?.label ?? ""}</span>
         <CaretDown weight="regular" aria-hidden="true" />
       </button>
       {open && place ? (
