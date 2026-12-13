@@ -46,7 +46,7 @@ function Confirm({ q, answer }: Open) {
   return createPortal(
     <Sheet onClose={() => answer(false)} label={q.text} cls="ask">
       <div onKeyDownCapture={noRepeat}>
-        <p className="mt-0 mb-5 text-base! leading-relaxed text-ink">{q.text}</p>
+        <p className="mt-0 mb-5 wrap-anywhere text-base! leading-relaxed text-ink">{q.text}</p>
         <Actions>
           <Button type="button" variant={q.danger ? "danger" : "primary"} data-autofocus={q.danger ? undefined : true}
             onClick={() => answer(true)}>{q.yes}</Button>

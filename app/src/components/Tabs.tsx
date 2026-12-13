@@ -155,31 +155,31 @@ export function questionLine(m: MailQuestion): string {
     "upload-firm": "Alege firma pentru document",
     "no-firm": "Pe document nu apare nicio firmă.",
     "two-firms": "Pe document apar mai multe firme.",
-    "other-firm": "Documentul numește altă firmă decât cea aleasă pentru acest expeditor.",
-    "buyer-unclear": "Nu reiese clar din document că firma este cumpărătorul.",
-    total: "Suma totală nu reiese clar din document.",
-    "outside-scope": "Această adresă de e-mail nu include firma de pe document. Pentru facturi, adaugă firma la această adresă în Setări › Integrări, apoi atribuie documentul. Extrasele și ordinele de plată se încarcă manual.",
-    "op-sender": "Ordin de plată (OP) de la o adresă care nu este a contabilului firmei. Importă-l dacă îl recunoști. Adresa se adaugă în Setări › Contabil.",
+    "other-firm": "Pe document apare altă firmă decât cea din regula pentru acest expeditor.",
+    "buyer-unclear": "Nu e clar cine a cumpărat.",
+    total: "Verifică suma totală de pe document.",
+    "outside-scope": "Firma de pe document nu e inclusă în această căsuță de e-mail. Pentru facturi, adaugă firma în setările căsuței. Extrasele și ordinele de plată se încarcă manual.",
+    "op-sender": "Ordinul de plată vine de la o adresă care nu e salvată la Contabil. Importă-l doar dacă îl recunoști.",
   }[m.reason];
 }
 
-/** The answers to a mailed document in doubt: the total when several were read, whether to remember the sender, one
- * button per firm it may be for, and "Nu este factură". The engine checks each answer again (mail_invoices.answer). */
+/** The report and sheet share the choices but each keeps its own selected total and sender preference. */
 export function MailAnswer({ m }: { m: MailQuestion }) {
   const state = useCompany();
+  const { busy } = useApp();
+  const allowed = useCan("member"), integrations = useCan("manage_integrations");
   const [total, setTotal] = useState<number | null>(m.totals.length > 1 ? null : 0);
-  // The sender's next documents go the same way; not for a document outside the inbox's firms (the engine ignores it).
-  const scoped = m.reason === "outside-scope" || m.reason === "upload-firm" || m.reason === "op-sender";
-  const op = m.reason === "op-sender";
-  const [remember, setRemember] = useState(!scoped);
+  const [checked, setChecked] = useState(true);
+  const remember = !!m.rule_address && checked;
   const id = `qa${useId().replace(/:/g, "")}`; // one per instance: Rapoarte and its sheet show the same question
-  const firms = state.companies.filter((c) => m.companies.includes(c.key));
   const pick = m.totals.length > 1 && total === null;
-  const extra = { ...(m.totals.length > 1 && total !== null ? { total: String(total) } : {}), ...(remember ? { remember: "1" } : {}) };
+  if (!allowed) return null;
   return (
     <div className="min-w-0 space-y-4">
+      {m.reason === "outside-scope" && integrations &&
+        <L to={{ co: state.co, tab: "setari", sec: "integrari" }} at="k-mail" className="btn g">Verifică setările de e-mail</L>}
       {m.totals.length > 1 ? (
-        <fieldset className="m-0 min-w-0 border-0 p-0">
+        <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
           <legend className={legendStyle}>Suma totală</legend>
           {m.totals.map((t, i) => (
             <Label key={i} className="cursor-pointer">
@@ -190,20 +190,42 @@ export function MailAnswer({ m }: { m: MailQuestion }) {
           {pick ? <p className={noteLeftStyle} id={`${id}-pick`}>Alege mai întâi suma totală.</p> : null}
         </fieldset>
       ) : null}
-      {scoped ? null : <Label className="cursor-pointer" htmlFor={`${id}-remember`}>
-        <Input id={`${id}-remember`} type="checkbox" checked={remember}
-          onChange={(e) => setRemember(e.target.checked)} />
-        Salvează regula pentru expeditor
-      </Label>}
-      <Actions>
-        {firms.map((c) => (
-          <Act key={c.key} action={m.reason === "upload-firm" ? "upload-assign" : "mail-answer"} body={{ key: m.key, who: c.key, ...(m.reason === "upload-firm" ? {} : extra) }} label={op ? "Importă ordinul de plată" : `Atribuie ${c.name}`}
-            cls={c.key === state.co ? "btn" : "btn g"} off={pick} describedBy={pick ? `${id}-pick` : undefined} />
-        ))}
-        {m.reason !== "upload-firm" && <Act action="mail-answer" body={{ key: m.key, who: "none", ...(remember ? { remember: "1" } : {}) }}
-          label={op ? "Nu îl importa" : "Nu este factură"} cls="btn g" />}
-      </Actions>
+      {m.rule_address && <div className={m.totals.length > 1 ? "pt-3" : undefined}>
+        <Label className="cursor-pointer" htmlFor={`${id}-remember`}>
+          <Input id={`${id}-remember`} type="checkbox" disabled={busy} checked={remember} aria-describedby={`${id}-effect`}
+            onChange={(e) => setChecked(e.target.checked)} />
+          Salvează regula pentru expeditor
+        </Label>
+        <p id={`${id}-effect`} className={noteLeftStyle}>{remember
+          ? "Alegerea se poate aplica și altor documente de la aceeași adresă." : "Alegerea se aplică doar acestui document."}</p>
+      </div>}
+      <MailActions m={m} total={total} remember={remember} missingTotal={pick ? `${id}-pick` : undefined} />
     </div>
+  );
+}
+
+function MailActions({ m, total, remember, missingTotal }: {
+  m: MailQuestion; total: number | null; remember: boolean; missingTotal?: string;
+}) {
+  const state = useCompany();
+  const extra = { ...(m.totals.length > 1 && total !== null ? { total: String(total) } : {}), ...(remember ? { remember: "1" } : {}) };
+  const firms = state.companies.filter((c) => m.companies.includes(c.key));
+  const op = m.reason === "op-sender", upload = m.reason === "upload-firm";
+  const skip = remember ? { text: `Ignori și facturile viitoare de la ${m.rule_address}? Ca să excluzi doar documentul de acum, debifează „Salvează regula pentru expeditor”.`,
+    yes: "Ignoră facturile viitoare", danger: true } : { text: op ? "Renunți la importul acestui ordin de plată?" : "Excluzi acest document din dosarul contabilului?",
+    yes: op ? "Nu importa ordinul" : "Exclude documentul", danger: true };
+  return (
+    <Actions>
+      {firms.map((c) => {
+        const name = choiceName(c, state.companies);
+        return <Act key={c.key} action={upload ? "upload-assign" : "mail-answer"} body={{ key: m.key, who: c.key, ...(upload ? {} : extra) }}
+          label={op ? `Importă pentru ${name}` : `Adaugă la ${name}`} cls={firms.length === 1 ? "btn" : "btn g"}
+          confirm={op ? { text: `Imporți ordinul de plată pentru ${name}? Plata se confirmă prin extras.`, yes: "Importă ordinul" } : undefined}
+          off={!!missingTotal} describedBy={missingTotal} />;
+      })}
+      {!upload && <Act action="mail-answer" body={{ key: m.key, who: "none", ...(remember ? { remember: "1" } : {}) }}
+        label={op ? "Nu importa" : "Nu este factură"} cls="btn g" confirm={skip} />}
+    </Actions>
   );
 }
 

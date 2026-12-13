@@ -85,8 +85,10 @@ fiscal document, a page with a total or a page it could not read keeps the quest
 
 **In doubt, one question (Sarcini).** No firm on the document, a firm without a clear buyer's role, two firms, a sender tied to another firm, or a total
 that isn't clear: the document waits in Sarcini as one question with the answers to pick (each firm, each total
-found, "Nu e factură"), and a choice to remember the sender. Nothing is filed by a guess (AGENTS.md rules 2 and 3).
-A remembered sender is stored as that exact address, never as a pattern.
+found, "Nu este factură"). The sender rule requires an exact address and a document within the inbox's scope.
+Payment orders never set a rule. The sheet shows the original and sender before
+the answers. Excluding a document asks for confirmation. With the sender rule checked, the confirmation explains
+that future invoices from that exact address will also be ignored. Uncheck the rule to exclude just this document.
 
 **Where it goes.** Into Cheltuieli, Facturi, as a received invoice "din e-mail" (a document of the firm, with the
 mail's sender, subject and date), in the month's accountant pack like every receipt, and matched to card debits by

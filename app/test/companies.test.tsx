@@ -101,9 +101,9 @@ describe("companies from the config", () => {
   it("offers one button per company for a mailed document in doubt, with the company's name", async () => {
     at("?co=NORD&tab=rapoarte&month=2026-10");
     renderApp({ state: () => json(three(fixture())) });
-    const answers = (await screen.findByRole("button", { name: "Atribuie NORD" })).parentElement!;
+    const answers = (await screen.findByRole("button", { name: "Adaugă la NORD" })).parentElement!;
     expect(within(answers).getAllByRole("button").map((b) => b.textContent))
-      .toEqual(["Atribuie NORD", "Atribuie STUDIO9", "Atribuie Gama", "Nu este factură"]);
+      .toEqual(["Adaugă la NORD", "Adaugă la STUDIO9", "Adaugă la Gama", "Nu este factură"]);
   });
 });
 

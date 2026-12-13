@@ -1,9 +1,9 @@
 // Mailed invoices (fiscalm.mail.invoices): filed ones in Cheltuieli › Facturi, the ones in doubt answered from Sarcini.
-import { screen, within } from "@testing-library/react";
+import { screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { State } from "@/lib/types";
-import { at, fixture, json, renderApp } from "./helpers";
+import { at, fixture, fixtureIdentity, json, renderApp } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -27,44 +27,80 @@ describe("mailed invoices", () => {
       const api = renderApp({ state: () => json(s) });
       const dialog = within(await screen.findByRole("dialog", { busy: false }));
       if (body.who === "NORD") {
-        expect(dialog.getByRole("button", { name: "Atribuie NORD" })).toBeDisabled(); // the total first
+        expect(dialog.getByRole("button", { name: "Adaugă la NORD" })).toBeDisabled(); // the total first
         await userEvent.click(dialog.getByText("249,90 EUR"));
         expect(dialog.getByRole("checkbox", { name: "Salvează regula pentru expeditor" })).toBeChecked(); // on by default
-        await userEvent.click(dialog.getByRole("button", { name: "Atribuie NORD" }));
+        await userEvent.click(dialog.getByRole("button", { name: "Adaugă la NORD" }));
       } else {
         await userEvent.click(dialog.getByRole("button", { name: "Nu este factură" }));
+        const confirm = await screen.findByRole("dialog", { name: /facturile viitoare/ });
+        expect(confirm).toHaveTextContent("receipts@air.example");
+        expect(within(confirm).getByRole("button", { name: "Renunță" })).toHaveFocus();
+        await userEvent.keyboard("{Escape}");
+        expect(api.posts()).toEqual([]);
+        await userEvent.click(dialog.getByRole("button", { name: "Nu este factură" }));
+        await userEvent.click(await screen.findByRole("button", { name: "Ignoră facturile viitoare" }));
       }
-      expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, ...body }]);
+      await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, ...body }]));
     });
 
-  it("a document outside the inbox's firms is dismissed without a sender rule", async () => {
+  it("can exclude just this document after reviewing the scope of the sender rule", async () => {
+    const q = fixture().to_check[0];
+    at(`?co=NORD&tab=sarcini&mail=${q.key}`);
+    const api = renderApp();
+    const dialog = within(await screen.findByRole("dialog", { busy: false }));
+    const rule = dialog.getByRole("checkbox", { name: "Salvează regula pentru expeditor" });
+    expect(rule).toHaveAccessibleDescription(/aceeași adresă/);
+    await userEvent.click(rule);
+    expect(rule).toHaveAccessibleDescription(/doar acestui document/);
+    await userEvent.click(dialog.getByRole("button", { name: "Nu este factură" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Exclude documentul" }));
+    await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "none" }]));
+  });
+
+  it("keeps the document but hides the choices in read-only mode", async () => {
+    const q = fixture().to_check[0];
+    at(`?co=NORD&tab=sarcini&mail=${q.key}`);
+    renderApp({ principal: fixtureIdentity("readonly") });
+    const dialog = within(await screen.findByRole("dialog", { busy: false }));
+    expect(dialog.getByRole("img")).toBeVisible();
+    expect(dialog.getByRole("link", { name: /Vezi PDF-ul/ })).toHaveAttribute("href", `/web/mailfile?co=NORD&key=${q.key}`);
+    expect(dialog.queryByRole("checkbox")).toBeNull();
+    expect(dialog.queryByRole("button", { name: "Nu este factură" })).toBeNull();
+  });
+
+  it.each(["outside-scope", "no-firm"] as const)("dismisses %s without a usable sender rule", async (reason) => {
     const s: State = fixture();
-    const q = { ...s.to_check[0], reason: "outside-scope" as const, companies: [] };
+    const q = { ...s.to_check[0], reason, rule_address: null, companies: reason === "outside-scope" ? [] : s.to_check[0].companies };
     s.to_check = [q];
     at(`?co=NORD&tab=rapoarte&month=2026-10&mail=${q.key}`);
     const api = renderApp({ state: () => json(s) });
     const dialog = within(await screen.findByRole("dialog", { busy: false }));
     expect(dialog.queryByRole("checkbox", { name: "Salvează regula pentru expeditor" })).toBeNull();
     await userEvent.click(dialog.getByRole("button", { name: "Nu este factură" }));
-    expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "none" }]);
+    await userEvent.click(await screen.findByRole("button", { name: "Exclude documentul" }));
+    await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "none" }]));
   });
 
   it("imports a payment order from an unsaved sender without a sender rule", async () => {
     const s: State = fixture();
-    const q = { ...s.to_check[0], reason: "op-sender" as const, companies: ["NORD"], totals: [{ amount: "1800.00", currency: "RON" }] };
+    const q = { ...s.to_check[0], reason: "op-sender" as const, rule_address: null, companies: ["NORD"], totals: [{ amount: "1800.00", currency: "RON" }] };
     s.to_check = [q];
     at(`?co=NORD&tab=sarcini&mail=${q.key}`);
     const api = renderApp({ state: () => json(s) });
     const dialog = within(await screen.findByRole("dialog", { busy: false }));
     expect(dialog.queryByRole("checkbox")).toBeNull();
-    await userEvent.click(dialog.getByRole("button", { name: "Importă ordinul de plată" }));
-    expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "NORD" }]);
+    await userEvent.click(dialog.getByRole("button", { name: "Importă pentru NORD" }));
+    expect(await screen.findByRole("dialog", { name: /NORD.*extras/ })).toBeVisible();
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Importă ordinul" }));
+    await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "NORD" }]));
   });
 });
 
 it("assigns an uploaded photo from its preview without a sender rule", async () => {
   const s = fixture();
-  const q = { ...s.to_check[0], reason: "upload-firm" as const, companies: ["NORD", "STUDIO9"], totals: [], file: "jpg" as const };
+  const q = { ...s.to_check[0], reason: "upload-firm" as const, rule_address: null, companies: ["NORD", "STUDIO9"], totals: [], file: "jpg" as const };
   s.to_check = [q];
   at(`?co=NORD&tab=sarcini&mail=${q.key}`);
   const api = renderApp({ state: () => json(s) });
@@ -72,6 +108,6 @@ it("assigns an uploaded photo from its preview without a sender rule", async () 
   expect(dialog.queryByRole("checkbox")).toBeNull();
   expect(dialog.queryByRole("button", { name: "Nu este factură" })).toBeNull();
   expect(dialog.getByRole("img")).toHaveAttribute("src", expect.stringContaining("docfile?"));
-  await userEvent.click(dialog.getByRole("button", { name: "Atribuie STUDIO9" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Adaugă la STUDIO9" }));
   expect(api.posts()).toEqual([{ url: "/web/api/upload-assign", method: "POST", body: { co: "NORD", key: q.key, who: "STUDIO9" } }]);
 });

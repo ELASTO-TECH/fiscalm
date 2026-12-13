@@ -725,9 +725,9 @@ def mail_answer(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     except mail_invoices.AnswerError as e:
         out = _res(False, str(e))
     else:
-        same = " Regula se aplică documentelor viitoare de la acest expeditor." if ctx.get("remember") == "1" else ""
+        same = " Regula se aplică documentelor viitoare de la acest expeditor." if done.get("remembered") else ""
         if done["status"] == "not-invoice":
-            out = _res(True, "Documentul a fost marcat: nu este factură. Nu intră în dosar." + same)
+            out = _res(True, "Documentul a fost exclus din dosarul contabilului." + same)
         elif done["status"] == "op-ignored":
             out = _res(True, "Ordinul de plată nu a fost importat.")
         elif done["status"] in ("op-added", "op-duplicate"):
@@ -1331,7 +1331,7 @@ ACTIONS = {
     'document-correct': Action(document_correct, 'id amount currency date number', public=False, strings=True, actor=True, description='Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.'),
     'document-sent': Action(document_sent, 'id sent', public=False, strings=True, actor=True, description='A receipt that already reached the accountant outside fiscalm: sent "1" keeps it out of every pack to come, "0" takes that back. Only an unsent receipt a pack would carry is marked; only a mark made here is undone, never a document a sent pack froze. Sends nothing.'),
     'upload-assign': Action(upload_assign, 'key who', public=False, strings=True, description='Assign an unassigned upload to a configured firm. First answer wins.'),
-    'mail-answer': Action(mail_answer, 'key who total remember', public_description='In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1: the exact sender address goes the same way next time)'),
+    'mail-answer': Action(mail_answer, 'key who total remember', public_description='In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1 to save a rule for the exact sender in rule_address when available, rechecked against the inbox scope on save)'),
     'rule-pause': Action(_rule_pause, 'id', role='manage_rules', public=False, description='id (company-qualified rule id)'),
     'rule-resume': Action(_rule_pause, 'id', role='manage_rules', public=False, description='id (company-qualified rule id)'),
     'rule-supplier-autopay': Action(_rule_supplier_autopay, 'cui on', role='manage_rules', public=False, description="cui (a partner's, from the state), on (1/0)"),

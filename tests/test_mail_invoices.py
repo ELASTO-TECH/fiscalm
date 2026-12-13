@@ -311,7 +311,8 @@ def test_no_firm_asks_once_and_the_answer_can_be_remembered(ledger, home):
     (q,) = mi.questions(ledger)
     assert q["data"]["reason"] == "no-firm" and q["data"]["companies"] == ["NORD", "STUDIO9"]
     assert q["data"]["totals"] == [["12.10", "EUR"]] and docs_of(ledger) == []
-    assert mi.answer(ledger, q["sha"], "STUDIO9", remember=True, by="ana") == {"status": "filed", "company": "STUDIO9"}
+    result = mi.answer(ledger, q["sha"], "STUDIO9", remember=True, by="ana")
+    assert result == {"status": "filed", "company": "STUDIO9", "remembered": True}
     (d,) = docs_of(ledger)
     assert d["company"] == "STUDIO9" and "firm not on the document" in d["issues"]
     assert not list((home / "mail" / "pending").iterdir())
@@ -329,7 +330,7 @@ def test_no_firm_asks_once_and_the_answer_can_be_remembered(ledger, home):
 def test_not_an_invoice_remembered_skips_the_sender(ledger):
     mi.handle(ledger, message(("pdf", invoice(buyer=""))))
     (q,) = mi.questions(ledger)
-    assert mi.answer(ledger, q["sha"], "none", remember=True) == {"status": "not-invoice"}
+    assert mi.answer(ledger, q["sha"], "none", remember=True) == {"status": "not-invoice", "remembered": True}
     assert mi.handle(ledger, message(("pdf", invoice()), mid="n2")) == "not-invoice-sender:1"
     assert docs_of(ledger) == []
 
@@ -1447,7 +1448,8 @@ def test_dismissing_scope_question_does_not_suppress_a_sender_in_other_inboxes(l
     integrations.update(ledger, "mail-00000001", {}, firm_scope=["STUDIO9"])
     mi.handle(ledger, message(("pdf", invoice())))
     question = mi.questions(ledger)[0]
-    mi.answer(ledger, question["sha"], "none", remember=True)
+    assert question["rule_address"] is None
+    assert not mi.answer(ledger, question["sha"], "none", remember=True)["remembered"]
     assert mi.sender_firm(ledger, "billing@cloud.example") == (False, None)
     integrations.update(ledger, "mail-00000001", {}, firm_scope="all")
     assert mi.handle(ledger, message(("pdf", invoice(number="Invoice SYN-OTHER")), mid="other")) == "filed:1"

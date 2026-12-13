@@ -216,7 +216,9 @@ function ReportQuestion({ row, s, r }: { row: Extract<ReportSectionRow, { kind: 
   const { today } = s;
   if (row.kind === "mail") {
     const m = row.data;
-    return <div><Row icon="envelope-simple" title={m.supplier || m.subject} sub={`Din e-mail, ${dmt(m.at, today)}. ${questionLine(m)}`}
+    const uploaded = m.reason === "upload-firm";
+    return <div><Row icon={uploaded ? "file-text" : "envelope-simple"} title={m.supplier || m.subject || "Document din e-mail"}
+      sub={`${uploaded ? "Încărcat" : m.sender || "Din e-mail"}, ${dmt(m.at, today)}. ${questionLine(m)}`}
       to={{ tab: "rapoarte", month: r.month, mail: m.key }} />
       <div className="px-5 pb-4"><MailAnswer m={m} /></div></div>;
   }
