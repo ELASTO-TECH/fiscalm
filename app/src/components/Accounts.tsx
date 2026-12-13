@@ -111,10 +111,10 @@ export function UploadMenu({ c, accounts, reload, statement }: {
     <>
       <Button ref={trigger} type="button" variant="secondary" aria-haspopup="dialog" aria-expanded={!!open || !!statement} onClick={() => setOpen("menu")}>{UPLOAD}</Button>
       {open || statement ? createPortal(
-        <Sheet label={statement ? "Încarcă extrasul" : open === "report" ? "Încarcă raport de decontare" : UPLOAD} onClose={close}>
+        <Sheet label={statement ? "Încarcă extrasul" : open === "report" ? "Încarcă un raport de decontare" : UPLOAD} onClose={close}>
           <CloseX onClose={close} />
           {open === "report" ? <>
-            <h2 className="m-0 text-xl font-semibold focus:outline-none" tabIndex={-1} ref={heading}>Încarcă raport de decontare</h2>
+            <h2 className="m-0 text-xl font-semibold focus:outline-none" tabIndex={-1} ref={heading}>Încarcă un raport de decontare</h2>
             <ReportUpload co={c.key} reload={() => { reload(); close(); }} />
           </> : <div className="grid gap-2 [&_.btn]:w-full [&_.btn]:justify-start">
             {statement ? <>
@@ -122,7 +122,7 @@ export function UploadMenu({ c, accounts, reload, statement }: {
               <p className={noteLeftStyle}>{NOT_STATEMENT} {SEVERAL_PDFS}</p>
             </> : null}
             <StatementUpload co={c.key} accounts={accounts.filter((a) => !a.retired)} reload={reload} direct={statement} />
-            {!statement ? <Button type="button" className="btn g" onClick={() => setOpen("report")}><I n="file-text" />Încarcă raport de decontare</Button> : null}
+            {!statement ? <Button type="button" className="btn g" onClick={() => setOpen("report")}><I n="file-text" />Încarcă un raport de decontare</Button> : null}
           </div>}
         </Sheet>, document.body) : null}
     </>
@@ -134,7 +134,7 @@ const SEVERAL_PDFS = "Mai multe fișiere se încarcă împreună doar ca extrase
 const DATE_FORMATS: [string, string][] = [["%d.%m.%Y", "31.10.2026"], ["%Y-%m-%d", "2026-10-31"], ["%d/%m/%Y", "31/10/2026"],
   ["%d-%m-%Y", "31-10-2026"], ["%m/%d/%Y", "10/31/2026"]];
 
-/** "Încarcă extras": the file picked goes to the engine as it is, for this company and no bank named; the engine reads its
+/** "Încarcă extrasul": the file picked goes to the engine as it is, for this company and no bank named; the engine reads its
  * type and accounts from the content, refuses another company's, and imports it like a statement from mail. Only a CSV
  * names no account, so it goes on one (asked when the company has several); its first upload brings back its columns, and
  * the person says which is which, once per account. Several PDFs picked at once are one month's BT
@@ -183,7 +183,7 @@ export function StatementUpload({ co, accounts, reload, direct }: { co: string; 
   const preview = csv?.preview;
   return (
     <>
-      <Button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}><I n="bank" />{direct ? "Alege fișierele" : "Încarcă extras"}</Button>
+      <Button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}><I n="bank" />{direct ? "Alege fișierele" : "Încarcă extrasul"}</Button>
       <Input ref={input} type="file" hidden accept=".pdf,.zip,.xml,.sta,.mt940,.940,.txt,.csv,application/pdf,application/zip,application/xml,text/xml,text/csv"
         multiple onChange={(e) => picked(Array.from(e.target.files ?? []))} tabIndex={-1} aria-hidden="true" />
       {/* the engine's answer stays beside the button until the next upload; the toast alone was gone before it was read */}
