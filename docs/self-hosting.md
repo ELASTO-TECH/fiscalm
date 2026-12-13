@@ -332,7 +332,7 @@ A reset preserves the account and role, clears
 its factors and sessions, and reveals a new setup link once. API audit metadata
 records the administrator's stable ID without secrets.
 
-Normal accounts list/create/revoke their own API tokens in **Setări › Linkuri și chei API**;
+Accounts manage their own API tokens in **Setări › Chei API** (**Linkuri și chei API** for administrators);
 before the first company, in **Setări › Cont**.
 Read-only accounts can create only read tokens; other roles may choose read/write.
 Creation requires recent authentication. Administrators can inspect and revoke all

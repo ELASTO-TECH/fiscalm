@@ -41,8 +41,8 @@ export function Summary({ children, className = "" }: { children: ReactNode; cla
 const summaryStyle = "flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-control text-sm font-semibold text-ink [&::-webkit-details-marker]:hidden [&>svg]:size-3.5 [&>svg]:text-muted [&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [details[open]>&>svg]:rotate-90 hover:[&>svg]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 /** A page's title: its one h1, which the app focuses when the user opens the page with a link (App.tsx), so it takes focus but not a Tab stop. */
-export function Title({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <h1 className={`ttl ${titleStyle} ${className}`} tabIndex={-1}>{children}</h1>;
+export function Title({ children, className = "", id }: { children: ReactNode; className?: string; id?: string }) {
+  return <h1 id={id} className={`ttl ${titleStyle} ${className}`} tabIndex={-1}>{children}</h1>;
 }
 /** A page's h1: the same on every page; a count after it (Sarcini 11) is quieter. */
 export const titleStyle = "mx-0 mt-0 mb-2 text-[26px] leading-8 font-semibold tracking-tight min-[1100px]:text-3xl focus:outline-none [&_small]:ml-1 [&_small]:text-[21px] [&_small]:font-medium [&_small]:text-muted";

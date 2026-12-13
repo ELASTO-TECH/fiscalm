@@ -2,7 +2,7 @@
 // Setări's configuration pages: Integrări (any number of outside connections, keys write-only); Acces is in Access.tsx.
 import { Button, CopyButton, Input, Select, Label, Form, Panel, Actions, Skeleton, sectionHeadingStyle, backLinkStyle, bannerStyle, noteLeftStyle, rowIconStyle, rowStyle, settingsPageStyle, surfaceStyle, useReason } from "./Controls";
 import { useEffect, useState, type ReactNode } from "react";
-import type { Section } from "@/lib/nav";
+import { accessTitle, type Section } from "@/lib/nav";
 import { useLoaded } from "./Paging";
 import { getIntegrations, post } from "@/lib/api";
 import { cap, dm, dmt, nOf, type Tone } from "@/lib/format";
@@ -146,7 +146,7 @@ export function ConfigCard() {
       <div className={sectionHeadingStyle}><h2>Cont și acces</h2></div>
       <Panel padded={false} className={settingsGroup}>
         <Setting sec="cont" icon="fingerprint" title="Cont" sub="Autentificare și sesiuni" />
-        <Setting sec="acces" icon="link-simple" title="Linkuri și chei API" sub={links ? "Bondrop și alte aplicații" : "Acces pentru alte aplicații"} />
+        <Setting sec="acces" icon={links ? "link-simple" : "plugs"} title={accessTitle(links)} sub={links ? "Bondrop și alte aplicații" : "Acces pentru alte aplicații"} />
       </Panel>
     </div>
   );

@@ -1,10 +1,11 @@
 "use client";
 import { Actions, Button, Form, Input, Label, Panel, Select, sectionHeadingStyle, surfaceStyle, rowIconStyle, rowStyle, rowTextStyle, backLinkStyle, bannerStyle, noteLeftStyle, settingsPageStyle, legendStyle } from "./Controls";
-// Setări › Linkuri și chei API (sec=acces): who else can reach this install. Bondrop's receipt links (per company: send photos and PDFs, see nothing) and
-// API keys (install-wide, for API v1 and MCP clients). A secret is shown once, right after it is made, and never again.
+// Setări › Chei API (sec=acces). API keys cover the installation. Only administrators also manage Bondrop links
+// for one or all companies. Each secret is shown once, right after it is made.
 import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLoaded } from "./Paging";
 import { getTokens, getUploadLinks, NO_ANSWER, postAccess, type AccessResult } from "@/lib/api";
+import { accessTitle } from "@/lib/nav";
 import { dm, nOf, roDay } from "@/lib/format";
 import { coName, type ApiToken, type UploadLink } from "@/lib/types";
 import { IdentityContext, useApp, useCan, useCompany } from "./context";
@@ -27,8 +28,9 @@ export function Acces() {
     if (hash === "#h-tokens" || hash === "#h-links") document.getElementById(hash.slice(1))?.focus();
   }, [hash]);
   return <div className={settingsPageStyle}>
-    <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L><Title>Linkuri și chei API</Title>
-    {receipts && <ReceiptLinks />}<Tokens />
+    <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L>
+    {receipts && <><Title>{accessTitle(receipts)}</Title><ReceiptLinks /></>}
+    <Tokens page={!receipts} />
   </div>;
 }
 
@@ -57,6 +59,7 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
   const opener = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
   const [made, setMade] = useState<{ value: string; target: string } | null>(null);
+  const showCreate = !adding && !made;
   const back = () => setTimeout(() => opener.current?.focus());
   const create = async (label: string, days: number, all: boolean) => {
     const r = await send("upload-link-create", { label, expires_in_days: days, ...(all ? { all_firms: true } : {}) });
@@ -71,15 +74,15 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
     <section aria-labelledby="h-links">
       <div className={sectionHeadingStyle}>
         <h2 id="h-links" tabIndex={-1}>Bondrop</h2>
-        {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => setAdding(true)}>Creează un link</Button> : null}
+        {showCreate ? <Button ref={opener} type="button" variant="secondary" onClick={() => setAdding(true)}>Creează un link</Button> : null}
       </div>
-      <p className={noteLeftStyle}>Prin link poți primi bonuri și facturi. Persoana care le încarcă nu vede datele din contabilitate.</p>
+      <p className={noteLeftStyle}>Cine are linkul poate încărca bonuri și facturi, dar nu vede datele din contabilitate.</p>
       {adding && <LinkForm company={company} busy={busy} create={create} cancel={() => { setAdding(false); back(); }} />}
       {made && <>
         <p className={noteLeftStyle}>Link pentru {made.target}</p>
         <Secret value={made.value} what="linkul" onDone={() => { setMade(null); back(); }} />
       </>}
-      <Panel padded={false}>
+      {(showCreate || links?.length !== 0) && <Panel padded={false}>
         {links === null ? (failed ? null : <Loading rows={1} />) : sorted.length ? sorted.map((l) => {
           const st = state(l, now);
           return (
@@ -93,8 +96,8 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
               {st.order === 0 ? (
                 <Button type="button" variant="secondary" disabled={busy} aria-label={`Revocă linkul ${l.label}`}
                   onClick={async () => {
-                    await send("upload-link-revoke", { id: l.id }, { text: `Revoci linkul „${l.label}”? Nu se mai pot încărca documente prin el.`, yes: "Revocă linkul", danger: true });
-                    back();
+                    const result = await send("upload-link-revoke", { id: l.id }, { text: `Revoci linkul „${l.label}”${l.company === "ALL" ? " pentru toate firmele" : ""}? Nu se mai pot încărca documente prin el.`, yes: "Revocă linkul", danger: true });
+                    if (result) back();
                   }}>
                   Revocă
                 </Button>
@@ -102,7 +105,7 @@ function Links({ links, failed, company, reload }: { links: UploadLink[] | null;
             </div>
           );
         }) : <Empty />}
-      </Panel>
+      </Panel>}
     </section>
   );
 }
@@ -157,8 +160,8 @@ function state(l: UploadLink, now: string): { order: number; tone: "" | "late" |
   return { order: 0, tone: "ok", text: `Activ până pe ${dm(roDay(l.expires_at), today)}${left}` };
 }
 
-export function Tokens() {
-  return useCan("own_tokens") ? <TokenList /> : null;
+export function Tokens({ page = false }: { page?: boolean }) {
+  return useCan("own_tokens") ? <TokenList page={page} /> : null;
 }
 
 function useTokens() {
@@ -184,13 +187,14 @@ function useTokens() {
   return { tokens: tokens?.filter(t => administrator || t.user_id === owner) ?? null, today, failed, error, busy, reload, send, dialog, clearError: () => setError("") };
 }
 
-function TokenList() {
+function TokenList({ page }: { page: boolean }) {
   const { tokens, today, failed, error, busy, reload, send, dialog, clearError } = useTokens();
   const canWrite = useCan("member");
   const opener = useRef<HTMLButtonElement>(null);
   const [adding, setAdding] = useState(false);
   const [made, setMade] = useState("");
-  // Focus goes back to the section's "new" button after cancelling, after closing the one-time value and after a revoke.
+  const showCreate = !adding && !made;
+  // Closing the form or a one-time value and revoking a key remove the focused control. Cancelling a revoke keeps it.
   const back = () => setTimeout(() => opener.current?.focus());
   const create = async (name: string, scope: "read" | "write") => {
     const r = await send("token-create", { name, scope });
@@ -200,10 +204,11 @@ function TokenList() {
   return (
     <section aria-labelledby="h-tokens">
       <div className={sectionHeadingStyle}>
-        <h2 id="h-tokens" tabIndex={-1}>Chei API</h2>
-        {!adding && !made ? <Button ref={opener} type="button" variant="secondary" onClick={() => { clearError(); setAdding(true); }}>Creează o cheie</Button> : null}
+        {page ? <Title id="h-tokens">Chei API</Title> : <h2 id="h-tokens" tabIndex={-1}>Chei API</h2>}
+        {showCreate ? <Button ref={opener} type="button" variant="secondary" onClick={() => { clearError(); setAdding(true); }}>Creează o cheie</Button> : null}
       </div>
-      <p className={noteLeftStyle}>Cheia dă acces la toate firmele, în limita drepturilor contului.</p>
+      <p className={noteLeftStyle}>{canWrite ? "Cheia dă acces la toate firmele, în limita drepturilor contului."
+        : "Cu această cheie, o aplicație poate doar să citească datele tuturor firmelor."}</p>
       {failed && <div className={bannerStyle} role="alert"><p>Cheile API nu au putut fi actualizate.</p><Button variant="secondary" onClick={reload}>Reîncearcă</Button></div>}
       {error && <p className={`${noteLeftStyle} text-danger`} role="alert">{error}</p>}
       {adding && <TokenForm busy={busy} canWrite={canWrite} create={create} cancel={() => { setAdding(false); clearError(); back(); }} />}
@@ -211,9 +216,10 @@ function TokenList() {
         setMade("");
         back();
       }} /> : null}
-      <TokenRows tokens={tokens} failed={failed} today={today} busy={busy} revoke={async (id, name) => {
-        await send("token-revoke", { id }, { text: `Revoci cheia „${name}”? Programele care o folosesc pierd accesul.`, yes: "Revocă cheia", danger: true }); back();
-      }} />
+      {(showCreate || tokens?.length !== 0) && <TokenRows tokens={tokens} failed={failed} today={today} busy={busy} revoke={async (id, name) => {
+        const result = await send("token-revoke", { id }, { text: `Revoci cheia „${name}”? Programele care o folosesc pierd accesul.`, yes: "Revocă cheia", danger: true });
+        if (result) back();
+      }} />}
       {dialog}
     </section>
   );
@@ -252,11 +258,11 @@ function TokenForm({ busy, canWrite, create, cancel }: { busy: boolean; canWrite
           <Label htmlFor="token-name">Nume</Label>
           <Input id="token-name" disabled={busy} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoComplete="off" autoFocus
             placeholder="De exemplu: asistentul AI" />
-          <fieldset disabled={busy} className="m-0 mt-4 min-w-0 border-0 p-0 [&>label]:mt-2">
+          {canWrite && <fieldset disabled={busy} className="m-0 mt-4 min-w-0 border-0 p-0 [&>label]:mt-2">
             <legend className={legendStyle}>Drepturi</legend>
-            <Label><Input type="radio" name="scope" checked={!canWrite || scope === "read"} onChange={() => setScope("read")} /> Doar citire</Label>
-            {canWrite && <Label><Input type="radio" name="scope" checked={scope === "write"} onChange={() => setScope("write")} /> Citire și acțiuni</Label>}
-          </fieldset>
+            <Label><Input type="radio" name="scope" checked={scope === "read"} onChange={() => setScope("read")} /> Doar citire</Label>
+            <Label><Input type="radio" name="scope" checked={scope === "write"} onChange={() => setScope("write")} /> Citire și acțiuni</Label>
+          </fieldset>}
           <Actions>
             <Button type="submit" disabled={busy || !name.trim()}>Creează cheia</Button>
             <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>Renunță</Button>

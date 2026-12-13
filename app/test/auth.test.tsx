@@ -900,7 +900,11 @@ it.each(["late", "failed, then read again"])("keeps one Cont when the state arri
   await user.click(await screen.findByRole("button", { name: "Înlocuiește codurile de recuperare" })); await user.click(screen.getByRole("button", { name: "Generează coduri noi" }));
   expect(await screen.findByText(recoveryCodes[0])).toBeVisible();
   expect(document.title).toBe(kind === "late" ? "Cont, fiscalm, NORD" : "Cont, fiscalm");
-  if (kind !== "late") { await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await waitFor(() => expect(reads).toBe(2)); }
+  if (kind !== "late") {
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(document.title).toBe("Cont, fiscalm");
+  }
   expect(screen.getByText(recoveryCodes[0])).toBeVisible(); expect(!!screen.queryByRole("navigation", { name: "Secțiuni" })).toBe(kind === "late");
   expect(api.posts()).toEqual([{ url: "/auth/me/recovery-codes", method: "POST", body: {} }]);
 });

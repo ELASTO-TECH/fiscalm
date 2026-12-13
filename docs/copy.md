@@ -100,7 +100,7 @@ Numele produsului se scrie întotdeauna **fiscalm**, cu litere mici, inclusiv la
 | Mail | e-mail; acces doar pentru citire |
 | History import | import de facturi anterioare; nu emitere și nu trimitere la ANAF |
 | Authentication | autentificare; parolă, cheie de acces (passkey), cod de recuperare |
-| API key | cheie API; pagina Linkuri și chei API, alături de linkurile Bondrop; nu „acces” |
+| API key | cheie API. Pagina se numește „Chei API”. Administratorii văd „Linkuri și chei API” pentru că pot gestiona și linkurile Bondrop. |
 | Integration | integrare pentru serviciu; conexiune pentru legătura autorizată |
 | Backup | copie de siguranță; restaurare |
 

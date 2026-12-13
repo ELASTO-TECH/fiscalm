@@ -230,7 +230,7 @@ export default function App() {
   const entered = useRef<string | null>(null);
   const currentSession = useRef(session);
   useLayoutEffect(() => { currentSession.current = session; }, [session]);
-  const canManageCompanies = useCan("manage_firms");
+  const canManageCompanies = useCan("manage_firms"), canManageLinks = useCan("manage_tokens");
   const canWrite = useCan("member"), canIntegrate = useCan("manage_integrations");
   const [route, go] = useRoute();
   const hash = useHash();
@@ -363,13 +363,13 @@ export default function App() {
     const c = companies.find((x) => x.key === route.co);
     const p = pal((c ?? companies[0]).palette);
     document.documentElement.dataset.pal = p;
-    document.title = pageTitle(route, c?.name);
+    if (frame !== "bare") document.title = pageTitle(route, c?.name, canManageLinks);
     try {
       localStorage.setItem(PAL_KEY, p);
     } catch {
       // private mode: the first paint uses the default colours
     }
-  }, [route, companies]);
+  }, [route, companies, canManageLinks, frame]);
 
   // A saved link with a section (?tab=plati#fisier): scroll there once the first state is on screen.
   const ready = !!view;
