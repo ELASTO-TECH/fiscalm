@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CURRENCIES from "@/lib/document-currencies.json";
+import { documentTotal } from "@/lib/format";
 import type { CardInvoice } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
 import { Actions, Button, Form, Input, Label, Select, useReason } from "./Controls";
@@ -35,8 +36,7 @@ function Correction({ d, title, onClose }: { d: CardInvoice; title: string; onCl
   const [date, setDate] = useState(d.date ?? "");
   const oldNumber = d.number ?? d.mail?.number ?? "";
   const [number, setNumber] = useState(oldNumber);
-  const match = /^(-?\d{1,12})(?:[.,](\d{0,2}))?$/.exec(amount.trim());
-  const total = match ? `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}` : "";
+  const total = documentTotal(amount);
   const why = !amount.trim() ? "Scrie suma de pe document." : !total ? "Scrie suma cu cel mult 12 cifre înainte de virgulă și două după."
     : !known ? "Alege moneda." : d.held && !d.date && !date ? "Completează data documentului." : "";
   const reason = useReason(why);

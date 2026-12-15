@@ -617,7 +617,7 @@ export async function fixtureCompanies(): Promise<CompaniesConfig> {
           sources: [{ source: "open_banking" as const, available: false, default: false }, { source: "mail" as const, available: false, default: false, supported: true, mailboxes: [] }, { source: "upload" as const, available: true, default: true }] }, { bank: "bcr", name: "BCR", connect: "ready" as const, connection: null, sources: [{ source: "open_banking" as const, available: false, default: false }, { source: "mail" as const, available: false, default: false, supported: false, mailboxes: [] }, { source: "upload" as const, available: true, default: true }] }] : [{ bank: "bt", name: "Banca Transilvania", connect: "ready" as const, statement_password: false, connection: null, sources: [{ source: "open_banking" as const, available: false, default: false }, { source: "mail" as const, available: true, default: true, supported: true, mailboxes: ["mail-00000004"] }, { source: "upload" as const, available: true, default: false }] }],
       history: i === 0 ? { start: "2026-10-01", issued: 86, received: 214 } : { start: null, issued: 0, received: 0 } })),
     palettes: ["amber", "green", "blue", "violet", "rose", "slate"],
-    limits: { key_pattern: "^[A-Z0-9][A-Z0-9_-]{0,19}$", reserved_keys: ["ALL"], name_max: 100, alias_max: 100, aliases_max: 20 },
+    limits: { key_pattern: "^[A-Z0-9][A-Z0-9_-]{0,19}$", reserved_keys: ["ALL"], name_max: 100, alias_max: 100, aliases_max: 20, history_pdf_mb: 12 },
   };
 }
 

@@ -445,13 +445,13 @@ export async function postDocuments(co: Co, files: File[], tx?: string): Promise
 
 /** The type the engine reads an import of invoices as, from its name: it checks the content agrees. */
 export const HISTORY_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-export type HistoryType = "application/zip" | "application/xml" | typeof HISTORY_XLSX;
+export type HistoryType = "application/zip" | "application/xml" | "application/pdf" | typeof HISTORY_XLSX;
 export const historyType = (f: File): HistoryType | null =>
   /\.xlsx$/i.test(f.name) || f.type === HISTORY_XLSX ? HISTORY_XLSX : /\.zip$/i.test(f.name) || /zip/.test(f.type) ? "application/zip"
-    : /\.xml$/i.test(f.name) || /xml$/.test(f.type) ? "application/xml" : null;
+    : /\.xml$/i.test(f.name) || /xml$/.test(f.type) ? "application/xml"
+    : /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? "application/pdf" : null;
 
-/** POST api/history-upload: e-Factura invoices from another program (one XML or a ZIP) for a company, with its start
- * date (docs/openapi.json). */
+/** A company's XML, PDF, ZIP or SmartBill report, with its chosen start date. */
 export async function postHistory(co: Co, start: string, file: File, type: HistoryType): Promise<ActionResult> {
   if (FIXTURES) return { ok: true, message: "Facturile au fost importate: 120 de facturi în istoric, 4 facturi urmărite de la data de început.",
     next: null, done: null, state: null };
