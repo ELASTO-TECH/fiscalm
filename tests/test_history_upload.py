@@ -77,6 +77,7 @@ def test_refusals_say_why_in_romanian(server, ledger, monkeypatch):
     _post(server, export())
     code, r = _post(server, export(), query="co=NORD&start=2026-09-01")
     assert r["message"] == "Data de început a firmei este deja 01.10.2026. Importă cu aceeași dată."
+    assert company_config.listing(ledger)["limits"]["history_pdf_mb"] == 12
     monkeypatch.setattr(history, "MAX_MEMBER", 20)
     code, r = _post(server, b"%PDF-" + b" " * 16, "application/pdf")
     assert code == 413 and "12 MB" in r["message"]
@@ -141,8 +142,10 @@ def test_framing_is_refused_before_the_body_is_read(server, ledger):
     assert history.start_date(ledger, "NORD") is None
 
 
-@pytest.mark.parametrize("archive", [False, True])
-def test_review_table_reads_pdf_and_guarded_answer(server, ledger, archive):
+@pytest.mark.parametrize(
+    "archive, existing", [(False, None), (True, None), (False, "pending"), (False, "dismissed"), (False, "accepted")]
+)
+def test_review_table_reads_pdf_and_guarded_answer(server, ledger, archive, existing):
     port = server
     raw = text_pdf([])
     code, result = _post(port, zipped(("scan.pdf", raw))) if archive else _post(port, raw, "application/pdf")
@@ -164,9 +167,21 @@ def test_review_table_reads_pdf_and_guarded_answer(server, ledger, archive):
         party_name="Firma Exemplu SRL",
         party_tax_id="77777777",
     )
+    if existing:
+        assert _post(port, raw, "application/pdf", "co=STUDIO9&start=2026-10-01")[1]["done"]["review"] == 1
+        if existing != "pending":
+            choice = {"direction": "none"} if existing == "dismissed" else body
+            history_pdf.answer(ledger, "STUDIO9", row["sha"], choice)
     code, _, response = _req(
         port, "POST", "/web/api/history-review", json.dumps(body).encode(), {"Content-Type": "application/json"}
     )
+    if existing:
+        result = json.loads(response)
+        assert not result["ok"] and "deja încărcat" in result["message"]
+        assert history_pdf.pending(ledger, "NORD")[0]["sha"] == row["sha"]
+        assert bool(history_pdf.pending(ledger, "STUDIO9")) == (existing == "pending")
+        assert len(history.rows(ledger, "STUDIO9")) == int(existing == "accepted")
+        return
     assert code == 200 and json.loads(response)["ok"]
     assert history.rows(ledger, "STUDIO9")[0]["number"] == "TEST-9"
     assert not history_pdf.pending(ledger, "NORD")

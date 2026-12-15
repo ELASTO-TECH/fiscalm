@@ -395,26 +395,30 @@ def answer(L: Ledger, company: str, sha: str, data: dict, *, target: str | None 
     }
     discard = data.get("direction") == "none"
     if not discard and (not valid(data) or len(data.get("number", "")) > 100 or len(data.get("party_name", "")) > 200):
-        raise ReviewError("Sunt necesare rolul firmei, numărul, data, totalul, moneda și partenerul.")
-    if not discard and document(L, company, sha) is None:
-        raise ReviewError("Documentul nu mai poate fi citit. Arhiva trebuie importată din nou.")
-    if not discard and target != company:
-        reader._store(("history", target, "pdf"), sha, "pdf", document(L, company, sha))
+        raise ReviewError("Verifică tipul facturii, numărul, data, totalul, moneda și partenerul.")
+    raw = None if discard else document(L, company, sha)
+    if not discard and raw is None:
+        raise ReviewError("Documentul nu mai poate fi citit. Importă din nou fișierul.")
     with L.tx() as db:
         if not db.execute(
             "UPDATE history_documents SET status=?,data=? WHERE company=? AND sha=? AND status='pending'",
             ("dismissed" if discard else "accepted", json.dumps(data), company, sha),
         ).rowcount:
             raise ReviewError("Documentul nu mai așteaptă verificarea.")
-        if not discard:
-            if target != company:
-                db.execute(
-                    "INSERT OR IGNORE INTO history_documents(company,sha,name,data,status) "
-                    "SELECT ?,sha,name,?, 'accepted' FROM history_documents WHERE company=? AND sha=?",
-                    (target, json.dumps(data), company, sha),
-                )
-            path = finance_home().resolve() / "history" / target / "pdf" / (sha + ".pdf")
-            file_history(L, target, sha, data, str(path))
+        if raw is None:
+            return
+        path = finance_home().resolve() / "history" / target / "pdf" / (sha + ".pdf")
+        if target != company:
+            # Leave both reviews untouched if the destination has already seen these bytes, even if dismissed.
+            if not db.execute(
+                "INSERT INTO history_documents(company,sha,name,data,status) "
+                "SELECT ?,sha,name,?, 'accepted' FROM history_documents WHERE company=? AND sha=? "
+                "ON CONFLICT(company,sha) DO NOTHING",
+                (target, json.dumps(data), company, sha),
+            ).rowcount:
+                raise ReviewError("Acest PDF a fost deja încărcat la firma aleasă. Nu s-a schimbat nimic.")
+            path = reader._store(("history", target, "pdf"), sha, "pdf", raw)
+        file_history(L, target, sha, data, str(path))
 
 
 def correct(L: Ledger, company: str, sha: str, number: str | None) -> str:

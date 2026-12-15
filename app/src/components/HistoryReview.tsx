@@ -49,7 +49,7 @@ function ReviewRow({ row, co, reload, first, label }: ReviewProps) {
       yes: "Exclude documentul", danger: true } : data.target !== co ? {
       text: `Adaugi factura ${data.number} de ${lei(total)} ${curOf(currency)} în istoricul firmei ${name}?`, yes: "Adaugă în istoric" } : undefined;
     const result = await run(co, () => post("history-review", body), question, () => false);
-    if (result?.ok) reload();
+    if (result) reload(); // A refusal can mean another person already handled this PDF.
   };
   return <div className="mt-3 border-0 border-t border-solid border-line pt-3">
     <div className="flex flex-wrap items-center justify-between gap-2">

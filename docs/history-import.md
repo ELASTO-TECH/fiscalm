@@ -35,7 +35,9 @@ Both use the same reader, which detects each file by content:
 - **PDFs**, alone or in a mixed ZIP, read like [mailed invoices](mail-invoices.md) but accepting Romanian
   suppliers. They are always history. Upload a PDF (up to 12 MB) directly or in a ZIP in **Importă facturi**. Uncertain
   ones wait there for review. A person verifies the destination firm and invoice fields or excludes the document.
-  Excluding a PDF also skips identical copies on later imports for that firm. When the rules can't read every field, the configured AI
+  Excluding a PDF also skips identical copies on later imports for that firm. If the destination already has the same
+  PDF, including an excluded copy, the move is refused and both firms keep their previous decisions.
+  When the rules can't read every field, the configured AI
   integration reads the PDF once (its text, or a scan's first page), in Sandbox and Live; its fields are checked
   like a mailed invoice's (`fiscalm.ai_extract`), and the firm's role comes from its CUI or name. A confident
   reading of an invoice that agrees with every field the rules found, with a partner tax id printed on it, is filed;
