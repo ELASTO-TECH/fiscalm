@@ -7533,6 +7533,16 @@
                       "type": "integer"
                     }
                   },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Refuse if the original invoice changed since the user reviewed it."
+                  },
+                  "remaining": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "After a partial reversal, reverse all remaining lines if their count still matches. Pass the original version and omit lines."
+                  },
                   "co": {
                     "type": "string"
                   }
@@ -11255,6 +11265,16 @@
               "type": "string"
             }
           },
+          "storno": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StornoPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spv": {
             "type": "object",
             "properties": {
@@ -11352,8 +11372,43 @@
           "local_id",
           "storno_of",
           "reversed_by",
+          "storno",
           "spv",
           "links"
+        ]
+      },
+      "StornoPreview": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "Original invoice version to pass to storno."
+          },
+          "total": {
+            "description": "Amount to reverse, including VAT, in the invoice currency.",
+            "type": "string",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+          },
+          "remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "After a partial return, pass this count to storno. Null for a full reversal."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "One-based remaining positions for display when there are at most five after a return."
+          }
+        },
+        "required": [
+          "version",
+          "total",
+          "remaining",
+          "lines"
         ]
       },
       "Document": {
@@ -13688,6 +13743,16 @@
                     "type": "string"
                   }
                 },
+                "storno": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/StornoPreview"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "spv": {
                   "type": "object",
                   "properties": {
@@ -13766,6 +13831,7 @@
                 "local_id",
                 "storno_of",
                 "reversed_by",
+                "storno",
                 "spv"
               ]
             }
@@ -17253,6 +17319,16 @@
                         "type": "string"
                       }
                     },
+                    "storno": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/StornoPreview"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "spv": {
                       "type": "object",
                       "properties": {
@@ -17331,6 +17407,7 @@
                     "local_id",
                     "storno_of",
                     "reversed_by",
+                    "storno",
                     "spv"
                   ]
                 },
@@ -18902,6 +18979,16 @@
                                 "type": "string"
                               }
                             },
+                            "storno": {
+                              "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/StornoPreview"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "spv": {
                               "type": "object",
                               "properties": {
@@ -18980,6 +19067,7 @@
                             "local_id",
                             "storno_of",
                             "reversed_by",
+                            "storno",
                             "spv"
                           ]
                         }
@@ -21961,6 +22049,16 @@
                             "type": "string"
                           }
                         },
+                        "storno": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/StornoPreview"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "spv": {
                           "type": "object",
                           "properties": {
@@ -22039,6 +22137,7 @@
                         "local_id",
                         "storno_of",
                         "reversed_by",
+                        "storno",
                         "spv"
                       ]
                     },

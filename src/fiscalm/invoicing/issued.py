@@ -930,6 +930,21 @@ def _edit_form(inv: dict, blocked: str | None) -> dict | None:
     )
 
 
+def _storno_preview(inv: dict, previous: dict[int, str], credits: dict[str, Decimal]) -> dict | None:
+    """Use each issued credit once, including its VAT rounding. A payment does not reduce a reversal."""
+    returned = set(previous.values())
+    remaining = len(inv["lines"]) - len(previous)
+    if remaining <= 0 or not returned.issubset(credits):
+        return None  # a reversal committed after we read the invoices
+    total = Decimal(inv["data"]["totals"]["total"]) + sum(credits[sid] for sid in returned)
+    lines = []
+    if previous and remaining <= 5:
+        lines = [n for n in range(1, len(inv["lines"]) + 1) if n not in previous]
+    return dict(
+        version=inv["version"], total=invoicing.money(total), remaining=remaining if previous else None, lines=lines
+    )
+
+
 def merge_local_rows(
     L: Ledger, co: str, out: list[dict], live: bool, *, records: list[dict] | None = None
 ) -> list[dict]:
@@ -958,17 +973,37 @@ def merge_local_rows(
     blocks = invoicing.edit_blocks(L, co, {mid for mid in credit_links(L, co).values() if mid})
     days = invoice_spv.upload_after_days(L, co)
     manual = invoice_spv.manual_uploads(L, co) if days is not None else set()
-    reversals: dict = {}
+    reversals: dict[str, dict[int, str]] = {}
     originals = {}
-    for r in L.db.execute("SELECT original_id,storno_id FROM invoice_reversals"):
-        reversals.setdefault(r["original_id"], []).append(r["storno_id"])
+    pending = set()
+    # Read issued reversals and reserved originals in one snapshot. Only a reservation has no storno_id.
+    for r in L.db.execute(
+        """SELECT r.original_id,r.position,r.storno_id FROM invoice_reversals r
+           JOIN invoices i ON i.id=r.original_id WHERE i.company=?
+           UNION ALL SELECT original_id,NULL,NULL FROM invoice_refund_drafts WHERE company=?""",
+        (co, co),
+    ):
+        if r["storno_id"] is None:
+            pending.add(r["original_id"])
+            continue
+        reversals.setdefault(r["original_id"], {})[r["position"]] = r["storno_id"]
         originals.setdefault(r["storno_id"], r["original_id"])
-    for inv in records if records is not None else invoicing.issued_records(L, co):
+    if records is None:
+        records = invoicing.issued_records(L, co)
+    credits = {r["id"]: Decimal(r["data"]["totals"]["total"]) for r in records if r["id"] in originals}
+    for inv in records:
         d, sid = inv["data"], inv["id"]
         sub = submissions.get(sid)
-        reversed_by = sorted(set(reversals.get(sid, [])))
+        previous = reversals.get(sid, {})
+        reversed_by = sorted(set(previous.values()))
         original = originals.get(sid)
-        count = len(reversals.get(sid, []))
+        preview = None
+        if (
+            not original
+            and sid not in pending
+            and (sub and sub["status"] == "accepted" or not sub and (not live or invoice_spv.scope(inv) != "required"))
+        ):
+            preview = _storno_preview(inv, previous, credits)
         extra = dict(
             origin="fiscalm",
             spv=dict(
@@ -984,11 +1019,8 @@ def merge_local_rows(
                 environment=anaf.env(),
                 upload_on=None if sub else invoice_spv.upload_day(inv, days, sid in manual),
             ),
-            can_storno=not original
-            and count < len(inv["lines"])
-            and bool(
-                sub and sub["status"] == "accepted" or not sub and (not live or invoice_spv.scope(inv) != "required")
-            ),
+            can_storno=preview is not None,
+            storno=preview,
             can_upload=sendable
             and invoice_spv.scope(inv) != "not_required"
             and (not sub or sub["status"] == "rejected"),
@@ -1042,6 +1074,7 @@ def merge_local_rows(
                 pdf=False,
                 storno_of=None,
                 reversed_by=[],
+                storno=None,
             )
         local_id = links.get(row["id"], row["id"] if row["origin"] == "fiscalm" else None)
         row["rejected"] = local_id in production_rejected or (

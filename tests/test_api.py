@@ -164,6 +164,7 @@ ISSUED = {
     "pdf",
     "storno_of",
     "reversed_by",
+    "storno",
     "local_id",
     "rejected",
 }

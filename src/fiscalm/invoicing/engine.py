@@ -1491,6 +1491,8 @@ def storno(
     draft: bool = False,
     draft_id: str | None = None,
     version: int | None = None,
+    original_version: int | None = None,
+    remaining: int | None = None,
     authorize: Callable[[], None] | None = None,
 ) -> dict:
     """Issue negative-quantity type-380 storno for selected whole lines (1-based positions).
@@ -1498,7 +1500,7 @@ def storno(
     ANAF explicitly permits negative 380 invoices as an alternative to positive 381 credit notes:
     https://static.anaf.ro/static/10/Anaf/Informatii_R/Ghid%20cod%20facturi_final%20v2.9.pdf
     Original tax treatment, exchange rate and parties are preserved. An original line can be
-    reversed once, atomically with numbering. No storno-of-storno or edited original is allowed.
+    reversed once, atomically with numbering. Check the original separately from a refund draft's version.
     """
     _day(today)
     if not isinstance(reason, str) or not reason.strip():
@@ -1523,7 +1525,11 @@ def storno(
         if current_sha(L, company) != logo_sha:
             raise InvoiceError("Factura de stornare nu a fost emisă. " + UNAVAILABLE)
         original = _storno_original(L, invoice_id, company, today)
-        positions, previous = _storno_positions(L, original, lines, draft, draft_id)
+        if original_version is not None or remaining is not None:
+            _version(original_version)
+            if original["version"] != original_version:
+                raise DraftConflict("stale_draft", STALE_ISSUED)
+        positions, previous = _storno_positions(L, original, lines, draft, draft_id, remaining)
         chosen = [dict(original["lines"][n - 1]) for n in positions]
         groups, taxes = _storno_taxes(L, original, chosen, positions, previous, company)
         data = _storno_data(original, chosen, groups, taxes, today, reason)
@@ -1556,18 +1562,28 @@ def _storno_original(L: Ledger, invoice_id: str, company: str, today: str) -> di
 
 
 def _storno_positions(
-    L: Ledger, original: dict, lines: list[int] | None, draft: bool, draft_id: str | None
+    L: Ledger, original: dict, lines: list[int] | None, draft: bool, draft_id: str | None, remaining: int | None
 ) -> tuple[list[int], set[int]]:
+    previous = {
+        r[0] for r in L.db.execute("SELECT position FROM invoice_reversals WHERE original_id=?", (original["id"],))
+    }
     positions = lines if lines is not None else list(range(1, len(original["lines"]) + 1))
+    if remaining is not None:
+        # A reversal can only remove positions. For a fixed original version the count identifies the exact remainder.
+        if (
+            lines is not None
+            or not previous
+            or type(remaining) is not int
+            or len(positions) - len(previous) != remaining
+        ):
+            raise DraftConflict("stale_draft", STALE_ISSUED)
+        positions = [n for n in positions if n not in previous]
     if (
         not positions
         or any(type(n) is not int or not 1 <= n <= len(original["lines"]) for n in positions)
         or len(set(positions)) != len(positions)
     ):
         raise InvoiceError("Liniile alese trebuie să fie diferite și să existe pe factură.")
-    previous = {
-        r[0] for r in L.db.execute("SELECT position FROM invoice_reversals WHERE original_id=?", (original["id"],))
-    }
     if previous.intersection(positions):
         raise InvoiceError("Unele dintre liniile alese au fost deja stornate.")
     if not draft:

@@ -121,8 +121,9 @@ function StornoPick({ co, today, onGo }: { co: Co; today: string; onGo: () => vo
       <div id="nou-storno" className={`${surfaceStyle} overflow-hidden`} role="group" aria-label="Alege factura de stornat" hidden={!open || empty}>
         {page.loading || page.error ? <PageNav page={page} /> : null}
         {page.data.filter((r): r is Issued => !("kind" in r)).slice(0, 6).map((r) => (
-          <Row key={r.id} icon="invoice" title={r.client} sub={`nr. ${r.number}, ${dm(r.issue_date, today)}`}
-            val={`${lei(r.total)} ${curOf(r.currency)}`} to={{ co, iss: r.id }} onGo={onGo} />
+          <Row key={r.id} icon="invoice" title={r.client}
+            sub={`nr. ${r.number}, ${dm(r.issue_date, today)}${r.storno?.remaining ? ", rest de stornat" : ""}`}
+            val={`${lei(r.storno?.total ?? r.total)} ${curOf(r.currency)}`} to={{ co, iss: r.id }} onGo={onGo} />
         ))}
         {page.total > 6 ? <Row icon="invoice" title="Toate facturile emise" to={{ co, tab: "vanzari" }} onGo={onGo} /> : null}
       </div>

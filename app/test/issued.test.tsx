@@ -29,7 +29,7 @@ function withLocal(patch: Partial<Issued>, live = true): State {
 
 /** Before and after a full storno of the first invoice: after it, NRD 0045 reverses it. */
 function stornoWorld() {
-  const s = withLocal({ can_storno: true });
+  const s = withLocal({ can_storno: true, storno: { version: 2, total: "900.00", remaining: null, lines: [] } });
   const after = withLocal({ can_storno: false, reversed_by: ["inv-2"] });
   const storno: Issued = { ...after.issued[1], id: "local:inv-2", number: "NRD 0045", total: "-900.00", owed: "0.00",
     origin: "fiscalm", local_id: "inv-2", storno_of: "inv-1", reversed_by: [], can_storno: false, can_upload: false,
@@ -387,10 +387,10 @@ describe("Issued in fiscalm", () => {
     expect(emit).toBeDisabled(); // a reason first
     await userEvent.type(d.getByLabelText("Motivul stornării"), "Comandă anulată");
     await userEvent.click(emit);
-    expect(await answer()).toBe("Stornezi factura NRD 0044? Se emite o factură de stornare pentru toate liniile ei.");
+    expect(await answer()).toBe("Stornezi factura NRD 0044 emisă de NORD pentru Client Gamma GmbH? Se stornează integral suma de 900,00 EUR.");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/storno", method: "POST",
-      body: { co: "NORD", id: "inv-1", reason: "Comandă anulată" } });
+      body: { co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 2 } });
     await waitFor(() => expect(window.location.search).toContain("iss=local%3Ainv-2"));
     const made = within(await screen.findByRole("dialog", { busy: false }));
     expect(made.getByText("Trimisă, se așteaptă răspunsul ANAF")).toBeInTheDocument();
@@ -456,7 +456,7 @@ describe("Issued in fiscalm", () => {
       onPost: () => { now = after; return json({ ok: true, message: "Factura a fost stornată.", id: "inv-2", state: summaryResult(after) }); } });
     await storno(within(await screen.findByRole("dialog", { busy: false })));
     await waitFor(() => expect(window.location.search).toContain("iss=local%3Ainv-2"));
-    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", reason: "Comandă anulată" });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 2 });
     expect(within(await screen.findByRole("dialog", { busy: false })).getByText("Stornare pentru")).toBeInTheDocument();
   });
 
@@ -485,14 +485,30 @@ describe("Issued in fiscalm", () => {
     expect(window.location.search).toContain(`iss=${s.issued[0].id}`);
   });
 
-  it("closing the storno form puts the focus back on its button", async () => {
-    const { s } = stornoWorld();
-    server({ state: () => json(s) });
+  it("reverses only the original positions still available after a partial return", async () => {
+    const s = withLocal({ can_storno: true, reversed_by: ["inv-2"],
+      storno: { version: 1, total: "35.50", remaining: 2, lines: [2, 4] } });
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Stornează liniile rămase" }));
+    await userEvent.type(d.getByLabelText("Motivul stornării"), "Retur{Enter}");
+    expect(await answer()).toContain("liniile 2 și 4, în valoare de 35,50 EUR");
+    await waitFor(() => expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", id: "inv-1", reason: "Retur", version: 1, remaining: 2 }]));
+  });
+
+  it("closing a storno clears its reason and restores focus, and submitting binds the editable version", async () => {
+    const s = unsent();
+    s.issued[0].can_storno = true;
+    s.issued[0].storno = { version: 3, total: "900.00", remaining: null, lines: [] };
+    const api = server({ state: () => json(s) });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Stornează factura" }));
     expect(d.getByLabelText("Motivul stornării")).toHaveFocus();
+    await userEvent.type(d.getByLabelText("Motivul stornării"), "Renunț");
     await userEvent.click(d.getByRole("button", { name: "Renunță" }));
     expect(d.getByRole("button", { name: "Stornează factura" })).toHaveFocus();
+    await storno(d);
+    await waitFor(() => expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 3 }]));
   });
 
   it("a link made with fiscalm's id still opens the invoice after sync gave it SPV's id", async () => {

@@ -322,6 +322,20 @@ def _issued_edit(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     ctx.result["version"] = inv["version"]
 
 
+def _storno(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
+    made = engine.storno(
+        L,
+        body["id"],
+        ctx.today,
+        body["reason"],
+        body.get("lines"),
+        company=co,
+        original_version=body.get("version"),
+        remaining=body.get("remaining"),
+    )
+    ctx.result["id"] = made["id"]
+
+
 def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     data = _form_data(body)
     if data["currency"] != "RON":
@@ -373,7 +387,10 @@ def act(
 
 
 def _validate_body(op: str, body: dict, iid: str | None, spec: actions.Action) -> None:
-    if op in {"draft-save", "issue", "draft-delete", "issued-edit", "recurrence-create"} and "version" in body:
+    if (
+        op in {"draft-save", "issue", "draft-delete", "issued-edit", "recurrence-create", "storno"}
+        and "version" in body
+    ):
         engine._version(body["version"])
     for key in ("series", "client_id", "code", "cui"):
         if key in body:
@@ -489,7 +506,7 @@ ACTIONS = {
         'upload': (lambda L, co, b, c: engine.upload(L, b['id'], company=co, authorize=c.authorize_upload), 'Starea trimiterii în SPV a fost actualizată.', "anaf_upload"),
         'draft-delete': (lambda L, co, b, c: engine.delete_draft(L, b['id'], company=co, version=b.get('version')), 'Ciorna a fost ștearsă.', "local"),
         'issue': (lambda L, co, b, c: engine.issue(L, b['id'], c.today, company=co, version=b.get('version')), 'Factura a fost emisă.', "local"),
-        'storno': (lambda L, co, b, c: c.result.update(id=engine.storno(L, b['id'], c.today, b['reason'], b.get('lines'), company=co)['id']), 'Factura de stornare a fost emisă.', "local"),
+        'storno': (_storno, 'Factura de stornare a fost emisă.', "local"),
         'resolve-upload': (lambda L, co, b, c: invoice_spv.resolve(L, b['id'], company=co, upload_id=b['upload_id'], checked_in_spv=b['checked_in_spv']), 'Trimiterea în SPV a fost lămurită.', "local"),
         'recover-upload': (lambda L, co, b, c: invoice_spv.recover_unknown(L, b['id'], company=co, authorize=c.authorize_upload), 'Factura a fost găsită în SPV.', "anaf_upload"),
         'auto-upload': (lambda L, co, b, c: invoice_spv.set_auto_upload(L, co, b['on']), 'Trimiterea automată în SPV a fost pornită.', "local"),
