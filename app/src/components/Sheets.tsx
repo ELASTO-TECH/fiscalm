@@ -15,7 +15,7 @@ import { cardName, COLLECTED_METHODS, collectedOf, MarkPaid, MethodList, methodO
 import { DocumentFields } from "./DocumentFields";
 import { RefusedAccount } from "./SupplierAccount";
 import { MailAnswer, questionLine } from "./Tabs";
-import { IssuedDownloads, IssuedFiles, IssuedSpv } from "./Issued";
+import { EditUnsent, IssuedDownloads, IssuedFiles, IssuedSpv } from "./Issued";
 import { PartnerLink } from "./Partners";
 import { Act, Big, I, L, Off } from "./ui";
 
@@ -536,6 +536,34 @@ export function IssuedSheet({ id, onClose }: { id: string; onClose: () => void }
 function IssuedBody({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
   const r = findIssued(s, id)![0];
+  const [base, setBase] = useState<Issued["edit"]>(null);
+  const member = useCan("member");
+  const { busy } = useApp();
+  const edit = member && r.local_id ? base : null;
+  const opener = useSheetButton(!!edit);
+  const close = edit ? () => { if (!busy) setBase(null); } : onClose;
+  const title = `Modifică factura ${r.number}`;
+  const cur = curOf(r.currency);
+  return (
+    <Sheet onClose={close} cls={SHEET_SHAPES.issued.cls} label={edit ? title : `${r.client}, ${lei(r.total)} ${cur}`}>
+      <CloseX onClose={close} />
+      {edit && r.local_id ? <>
+        <SheetHead title={title} sub={r.client} />
+        <EditUnsent r={r} id={r.local_id} base={edit} close={() => setBase(null)} />
+      </> : <SheetHead amount={r.total} cur={cur} sub={<PartnerLink id={r.partner} name={r.client} cui={r.client_cui} />} />}
+      <IssuedDetails r={r} hidden={!!edit}>
+        {member && r.edit ? <Actions>
+          <Button ref={opener} type="button" className="btn" disabled={busy} onClick={() => setBase(r.edit)}>Modifică factura</Button>
+        </Actions> : null}
+      </IssuedDetails>
+    </Sheet>
+  );
+}
+
+/** Keep unfinished collection notes in place but hide actions on the saved copy while correcting it. */
+function IssuedDetails({ r, hidden, children }: { r: Issued; hidden: boolean; children: ReactNode }) {
+  const s = useCompany();
+  const id = r.id;
   const { today } = s;
   const cur = curOf(r.currency);
   const [c, label, detail] = issuedState(r, today, r.storno_of ? findIssued(s, r.storno_of)?.[0].number : null);
@@ -549,9 +577,7 @@ function IssuedBody({ id, onClose }: { id: string; onClose: () => void }) {
   const unfold = canMark && !marking
     ? <Button type="button" className="btn g" aria-expanded={false} onClick={() => setMarking(true)}>Marchează ca încasată…</Button> : null;
   return (
-    <Sheet onClose={onClose} cls={SHEET_SHAPES.issued.cls} label={`${r.client}, ${lei(r.total)} ${cur}`}>
-      <CloseX onClose={onClose} />
-      <SheetHead amount={r.total} cur={cur} sub={<PartnerLink id={r.partner} name={r.client} cui={r.client_cui} />} />
+    <div hidden={hidden}>
       {r.rejected ? <StateLine tone="late">Respinsă de ANAF, nu se încasează</StateLine> : <StateLine tone={c}>{phrase(label, detail)}</StateLine>}
       {r.status === "marked" && r.collected_method ? <p className={noteLeftStyle}>{collectedOf(r.collected_method).proof}</p> : null}
       {lead ? <IssuedDownloads r={r}>{unfold}</IssuedDownloads> : unfold ? <Actions className="btns mt-0 mb-5">{unfold}</Actions> : null}
@@ -575,8 +601,8 @@ function IssuedBody({ id, onClose }: { id: string; onClose: () => void }) {
         {Number(r.covered) ? <dl className={`${detailListStyle} py-2`}><dt>Încasat</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
         <dl className={`${detailListStyle} py-2`}><dt>Rest de încasat</dt><dd>{lei(r.owed)} {cur}</dd></dl>
       </Panel>
-      <IssuedFiles r={r} links={!lead} />
-    </Sheet>
+      <IssuedFiles r={r} links={!lead}>{children}</IssuedFiles>
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
 // An invoice issued in fiscalm, in its sheet, against a fake engine: where it stands in SPV, its files, sending it
 // again, recording what SPV shows when an upload's outcome is unknown, and a full storno that opens the new invoice.
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderSignedIn as render, answer } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -152,12 +152,39 @@ describe("Issued in fiscalm", () => {
     expect(d.getByLabelText("Descriere")).toHaveFocus();
     await userEvent.type(d.getByLabelText("Mențiuni"), "Plătit din proiect");
     await userEvent.clear(d.getByLabelText("Preț unitar, fără TVA"));
-    await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150");
-    await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
-    expect(await answer()).toBe("Modifici factura NRD 0044? Numărul și data emiterii rămân aceleași.");
+    await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150{Enter}");
+    expect(await answer()).toBe("Modifici factura NRD 0044 pentru Client Gamma GmbH? Noul total estimat este 181,50 EUR. Numărul și data emiterii rămân aceleași.");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/issued-edit", method: "POST", body: { co: "NORD", id: "inv-1", version: 3,
       due_date: "2026-11-30", notes: "Plătit din proiect", lines: [{ ...line, unit_price: "150" }] } });
+  });
+
+  it("keeps conflicting actions out of the editor and returns to the saved invoice on Escape", async () => {
+    const s = unsent();
+    Object.assign(s.issued[0], { issue_date: "2026-10-30", can_storno: true, can_upload: true,
+      storno: { version: 3, total: "900.00", remaining: null, lines: [] } });
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    const edit = d.getByRole("button", { name: "Modifică factura" });
+    await userEvent.click(edit);
+    expect(d.queryByRole("button", { name: /Trimite în SPV|Stornează factura/ })).toBeNull();
+    const save = d.getByRole("button", { name: "Salvează factura" });
+    expect(save).toBeDisabled();
+    const due = d.getByLabelText("Scadența");
+    fireEvent.change(due, { target: { value: "2026-10-29" } });
+    expect(save).toBeDisabled();
+    expect(due).toHaveAccessibleDescription(/30 octombrie 2026/);
+    fireEvent.change(due, { target: { value: "2026-10-30" } });
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await answer(false);
+    expect(save).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(edit).toHaveFocus();
+    expect(d.getByRole("button", { name: "Stornează factura" })).toBeEnabled();
+    await userEvent.click(edit);
+    expect(d.getByLabelText("Scadența")).toHaveValue("2026-11-30");
+    expect(api.posts()).toEqual([]);
   });
 
   it.each([["a note alone", [line], 1], ["an invoice with more lines than the sheet holds", [line], 51]] as const)(
@@ -174,23 +201,45 @@ describe("Issued in fiscalm", () => {
     expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "Notă" });
   });
 
+  it.each([["Preț unitar, fără TVA", "12,3,4"], ["Preț unitar, fără TVA", "-1"], ["Cantitate", "0"]])(
+    "flags %s before confirming an invalid value of %s", async (label, value) => {
+      const s = unsent();
+      const api = server({ state: () => json(s) });
+      const d = await sheetFor(s);
+      await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+      const field = d.getByLabelText(label);
+      fireEvent.change(field, { target: { value } });
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(/\S/);
+      expect(d.getByRole("button", { name: "Salvează factura" })).toBeDisabled();
+      expect(api.posts()).toEqual([]);
+    });
+
   it("a line priced with VAT is edited with VAT; a refusal keeps what was typed", async () => {
     const gross = { ...line, unit_price: "0.024793388430", gross_unit_price: "0.03" };
     const s = unsent([gross]);
-    const api = server({ state: () => json(s), onPost: () => json({ ok: false, message: "Factura a fost modificată. Trebuie reîncărcată înainte de a continua.", state: s }) });
+    const reply = deferred<Response>();
+    const api = server({ state: () => json(s), onPost: () => reply.promise });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
     await userEvent.clear(d.getByLabelText("Preț unitar, cu TVA"));
     await userEvent.type(d.getByLabelText("Preț unitar, cu TVA"), "0.05");
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    expect(await screen.findByRole("dialog", { name: /^Modifici factura/ })).toHaveTextContent("0,05 EUR");
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    expect(api.posts()[0].body).toMatchObject({ lines: [{ ...gross, gross_unit_price: "0.05" }] });
+    expect(d.getByLabelText("Preț unitar, cu TVA")).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(d.getByLabelText("Mențiuni")).toBeDisabled();
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30",
+      notes: "", lines: [{ ...gross, gross_unit_price: "0.05" }] });
+    reply.resolve(json({ ok: false, code: "stale_draft", message: "Factura a fost modificată. Trebuie reîncărcată înainte de a continua.", state: s }));
     expect(await screen.findByText(/Trebuie reîncărcată/)).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByLabelText("Preț unitar, cu TVA")).toHaveValue("0.05");
+    expect(d.getByRole("button", { name: "Salvează factura" })).toBeDisabled();
   });
 
-  it("a save goes against the version the form opened on, even after a newer one is read", async () => {
+  it("keeps a refused edit to copy but does not resubmit it over a newer version", async () => {
     const s = unsent();
     const newer = unsent([{ ...line, unit_price: "200" }]);
     newer.issued[0].edit!.version = 4;
@@ -202,10 +251,14 @@ describe("Issued in fiscalm", () => {
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Salvează factura" }));
-    await answer();
-    await waitFor(() => expect(api.posts()).toHaveLength(2));
-    expect(api.posts()[1].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "A" });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "A" });
+    await d.findByRole("status");
+    expect(d.getByRole("button", { name: "Salvează factura" })).toBeDisabled();
+    expect(d.getByLabelText("Mențiuni")).toHaveValue("A");
+    await userEvent.click(d.getByRole("button", { name: "Renunță" }));
+    await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    expect(d.getByLabelText("Preț unitar, fără TVA")).toHaveValue("200");
+    expect(api.posts()).toHaveLength(1);
   });
 
   it("an invoice SPV refused isn't owed: the list shows its total, the sheet says it won't be collected", async () => {
