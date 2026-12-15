@@ -22068,6 +22068,10 @@
               "next_cursor"
             ]
           },
+          "settlement_tx": {
+            "type": "string",
+            "description": "Open this transaction from the settlement sheet when it is in the firm's transaction list. A candidate is not proof of collection."
+          },
           "transaction": {
             "type": "object",
             "properties": {

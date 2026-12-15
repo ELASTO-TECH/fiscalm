@@ -100,7 +100,9 @@ export function fixtureDetailData(view: View, kind: DetailKind, id: string, curs
   };
   const sheet = invoice ?? issued;
   const lines = sheet ? (fixtureLines as Record<string, InvoiceLines>)[`${kind}:${sheet.id}`] ?? { lines: [], currency: "", truncated: false, unavailable: true, totals: null } : undefined;
-  return { state, related, ...(lines ? { lines } : {}) };
+  const tx = settlement?.tx_key || settlement?.credit?.id || settlement?.candidate?.id;
+  const link = tx && s.transactions.rows.some((r) => r.id === tx) ? { settlement_tx: tx } : {};
+  return { state, related, ...link, ...(lines ? { lines } : {}) };
 }
 
 export async function fixtureDetail(co: CoView, kind: DetailKind, id: string, cursor: string): Promise<StateDetail> {

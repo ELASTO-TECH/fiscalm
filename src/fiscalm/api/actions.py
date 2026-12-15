@@ -407,7 +407,12 @@ def _settlement_withdraw(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
         ok = L.withdraw_report(str(args.get("id", "")), co)
         if ok:
             recheck_pending(L, co)
-    return _res(ok, "Raportul a fost șters." if ok else "Raportul nu poate fi șters: verifică dacă este deja încasat.")
+    return _res(
+        ok,
+        "Raportul a fost retras."
+        if ok
+        else "Raportul nu poate fi retras. Verifică dacă decontarea a fost deja confirmată.",
+    )
 
 
 def _settlement_format_delete(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -429,7 +434,7 @@ def _settlement_format_senders(L: Ledger, co: str, args: dict, ctx: Context) -> 
     except ValueError as e:
         return _res(False, str(e))
     ctx.log(f"web: {audit.actor.get() or 'app'} settlement-format-senders company={co} senders={len(done)}")
-    return _res(True, "Adresele au fost salvate." if done else "Rapoartele nu se mai iau din mail.")
+    return _res(True, "Adresele au fost salvate." if done else "Importul prin e-mail s-a oprit pentru acest format.")
 
 
 def check(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
