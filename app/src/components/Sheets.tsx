@@ -511,6 +511,7 @@ function packLine(s: State, d: CardInvoice): string {
   if (d.marked_sent) return "Marcat ca trimis separat. Nu intră în dosar.";
   if (d.sent) return "Inclus în dosarul trimis.";
   if (d.copy_of) return "Copie după factura din e-Factura. Nu intră în dosar.";
+  if (s.partners.some((p) => p.id === d.partner && p.not_mailed)) return "Exclus din dosarul contabilului.";
   if (d.held) return "Nu intră în dosar fără dată, sumă și monedă.";
   const next = s.reports.filter((r) => r.month > d.month && r.status !== "sent").map((r) => r.month).sort()[0];
   const gone = s.reports.some((r) => r.month === d.month && r.status === "sent");

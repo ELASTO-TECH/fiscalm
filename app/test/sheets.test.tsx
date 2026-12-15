@@ -6,7 +6,7 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Sheet } from "@/components/Sheets";
 import { dropCopies, rowRef, rowsMayLeave, rowsStay } from "@/components/Controls";
-import { at, deferred, detailResult, fixture, json, partnerResult, renderApp } from "./helpers";
+import { at, choose, deferred, detailResult, fixture, json, partnerResult, renderApp } from "./helpers";
 import paymentFiles from "../fixtures/payment-files.json";
 
 beforeEach(() => at("?co=NORD&tab=cheltuieli"));
@@ -242,6 +242,20 @@ describe("Document corrections", () => {
     const dialog = await screen.findByRole("dialog", { busy: false });
     expect(within(dialog).queryByRole("button", { name: "Corectează" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Adaugă suma" })).toBeNull();
+  });
+  it("keeps an unsupported currency visible until a replacement is chosen", async () => {
+    const s = fixture(), d = s.documents.find((x) => x.mail)!;
+    Object.assign(d, { amount: "49.01", currency: "JPY" });
+    at(`?co=NORD&tab=cheltuieli&doc=${d.id}`);
+    renderApp({ state: () => json(s) });
+    await userEvent.click(await screen.findByRole("button", { name: "Corectează" }));
+    expect(screen.getByRole("textbox", { name: "Sumă" })).toHaveValue("49,01");
+    const cur = screen.getByRole("combobox", { name: "Monedă" });
+    expect(cur).toHaveTextContent("JPY");
+    const save = screen.getByRole("button", { name: "Salvează" });
+    expect(save).toBeDisabled();
+    await choose(cur, "EUR");
+    expect(save).toBeEnabled();
   });
   it.each([null, "49.01"])("offers an amount action for %s and posts exact metadata", async (amount) => {
     const s = fixture();

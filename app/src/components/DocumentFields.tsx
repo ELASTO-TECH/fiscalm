@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CURRENCIES from "@/lib/document-currencies.json";
 import type { CardInvoice } from "@/lib/types";
@@ -31,14 +31,22 @@ function Correction({ d, title, onClose }: { d: CardInvoice; title: string; onCl
   const preview = d.files.length ? <DocFiles d={d} small={!wide} /> : null;
   const [amount, setAmount] = useState(d.amount?.replace(".", ",") ?? "");
   const [currency, setCurrency] = useState(d.currency);
+  const known = CURRENCIES.includes(currency);
   const [date, setDate] = useState(d.date ?? "");
   const oldNumber = d.number ?? d.mail?.number ?? "";
   const [number, setNumber] = useState(oldNumber);
   const match = /^(-?\d{1,12})(?:[.,](\d{0,2}))?$/.exec(amount.trim());
   const total = match ? `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}` : "";
   const why = !amount.trim() ? "Scrie suma de pe document." : !total ? "Scrie suma cu cel mult 12 cifre înainte de virgulă și două după."
-    : !CURRENCIES.includes(currency) ? "Alege moneda." : d.held && !d.date && !date ? "Completează data documentului." : "";
+    : !known ? "Alege moneda." : d.held && !d.date && !date ? "Completează data documentului." : "";
   const reason = useReason(why);
+  // A refused save leaves the editor open. Disabling the fieldset can drop focus to the body.
+  const resume = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (busy) return;
+    if (document.activeElement === document.body) resume.current?.focus();
+    resume.current = null;
+  }, [busy]);
   const close = () => { if (!busy) onClose(); };
   return <Sheet cls="wide ask tall min-[1100px]:w-[880px]!" onClose={close} label={title} busy={busy}>
     <h2>{title}</h2>
@@ -46,11 +54,15 @@ function Correction({ d, title, onClose }: { d: CardInvoice; title: string; onCl
       {preview && (wide ? preview : <details><Summary>Vezi documentul</Summary>{preview}</details>)}
       <Form onSubmit={(e) => {
         e.preventDefault();
-        if (!why && !busy) void act(s.co, "document-correct", { id: d.id, amount: total, currency, date, number: number.trim() });
+        if (why || busy) return;
+        const field = document.activeElement;
+        resume.current = field instanceof HTMLElement && e.currentTarget.contains(field) ? field : null;
+        void act(s.co, "document-correct", { id: d.id, amount: total, currency, date, number: number.trim() });
       }}>
         <fieldset disabled={busy}>
           <Label>Sumă<Input data-autofocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Label>
           <Label>Monedă<Select disabled={busy} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            {!known && <option value={currency} disabled>{currency}</option>}
             {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </Select></Label>
           <Label>Data documentului<Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Label>

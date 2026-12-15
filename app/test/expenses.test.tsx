@@ -806,12 +806,16 @@ describe("Bonuri", () => {
     expect(within(sheet).getByRole("button", { name: "Adaugă suma" })).toBeEnabled();
   });
 
-  it("keeps a late receipt for the next pack even without another open month", async () => {
+  it.each([
+    [false, "Intră în următorul dosar."],
+    [true, "Exclus din dosarul contabilului."],
+  ] as const)("shows where a late receipt goes when the supplier is excluded: %s", async (excluded, status) => {
     const s = fixture(), d = s.documents.find((x) => x.vendor === "Benzinaria Nord")!;
     s.reports = [{ ...s.reports[0], month: d.month, status: "sent" }];
+    s.partners.find((p) => p.id === d.partner)!.not_mailed = excluded;
     at(`?co=NORD&tab=cheltuieli&side=bonuri&doc=${d.id}`);
     renderApp({ state: () => json(s) });
-    expect(await screen.findByRole("dialog", { busy: false })).toHaveTextContent("Intră în următorul dosar.");
+    expect(await screen.findByRole("dialog", { busy: false })).toHaveTextContent(status);
   });
 });
 
