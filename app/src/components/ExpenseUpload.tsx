@@ -109,7 +109,7 @@ export function useDocumentUpload(ctx: Ctx | null, done?: () => void, tx?: strin
       const moved = !now.current.route || href(now.current.route) !== href(route);
       const firm = view.companies.find(c => c.key === co);
       const name = firm ? choiceName(firm, view.companies) : co;
-      if (!added.length) return say(moved ? `${name} · ${note}` : note);
+      if (!added.length) return say(moved ? `Nu s-au adăugat documente pentru ${name}. ${note}` : note);
       if (!moved) {
         if (added.length === 1 && !note) go(own ? targetOf(route, { doc: added[0] }) : { co, tab: "cheltuieli", side: "bonuri", doc: added[0] }, { focus: true });
         else go({ co, tab: "cheltuieli", side: "bonuri" }, { focus: true });

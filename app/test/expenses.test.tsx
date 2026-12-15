@@ -711,7 +711,7 @@ describe("Bonuri", () => {
     expect(sheet).toHaveTextContent("Data25 oct");
     expect(sheet).not.toHaveTextContent("Cu cardul");
     expect(sheet).toHaveTextContent("FirmaNORD");
-    expect(sheet).toHaveTextContent("ContabilIntră în raportul pe octombrie");
+    expect(sheet).toHaveTextContent("ContabilIntră în dosarul pe octombrie 2026");
     expect(window.location.search).toContain(`doc=${d.id}`);
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -765,7 +765,7 @@ describe("Bonuri", () => {
     renderApp({ state: () => json(s) });
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet).toHaveAccessibleName("Bon din 6 oct, 300,08 lei");
-    expect(sheet).toHaveTextContent("ContabilNu intră în dosarul contabilului până nu are data și suma");
+    expect(sheet).toHaveTextContent("ContabilNu intră în dosar fără dată, sumă și monedă.");
   });
 
   it("shows an amount not read yet as unknown, never 0,00: in the list and on its sheet", async () => {
@@ -792,7 +792,30 @@ describe("Bonuri", () => {
     await userEvent.click(row);
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet).toHaveTextContent(UNREAD[unread][1]);
-    expect(within(sheet).getByRole("link", { name: "Integrări" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
+    expect(within(sheet).getByRole("link", { name: unread === "no_ai" ? "Configurează citirea automată" : "Verifică serviciul AI" }))
+      .toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-ai");
+  });
+
+  it("lets members correct a receipt without sending them to admin settings", async () => {
+    const s = fixture(), d = s.documents.find((x) => x.vendor === "Benzinaria Nord")!;
+    Object.assign(d, { unread: "no_ai", held: true, can_correct: true, amount: null });
+    at(`?co=NORD&tab=cheltuieli&side=bonuri&doc=${d.id}`);
+    renderApp({ principal: fixtureIdentity("member"), state: () => json(s) });
+    const sheet = await screen.findByRole("dialog", { busy: false });
+    expect(within(sheet).queryByRole("link", { name: "Configurează citirea automată" })).toBeNull();
+    expect(within(sheet).getByRole("button", { name: "Adaugă suma" })).toBeEnabled();
+  });
+
+  it.each([
+    [false, "Intră în următorul dosar."],
+    [true, "Exclus din dosarul contabilului."],
+  ] as const)("shows where a late receipt goes when the supplier is excluded: %s", async (excluded, status) => {
+    const s = fixture(), d = s.documents.find((x) => x.vendor === "Benzinaria Nord")!;
+    s.reports = [{ ...s.reports[0], month: d.month, status: "sent" }];
+    s.partners.find((p) => p.id === d.partner)!.not_mailed = excluded;
+    at(`?co=NORD&tab=cheltuieli&side=bonuri&doc=${d.id}`);
+    renderApp({ state: () => json(s) });
+    expect(await screen.findByRole("dialog", { busy: false })).toHaveTextContent(status);
   });
 });
 
