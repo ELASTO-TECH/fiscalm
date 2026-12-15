@@ -169,7 +169,8 @@ export function MailAnswer({ m }: { m: MailQuestion }) {
   const { busy } = useApp();
   const allowed = useCan("member"), integrations = useCan("manage_integrations");
   const [total, setTotal] = useState<number | null>(m.totals.length > 1 ? null : 0);
-  const [checked, setChecked] = useState(true);
+  const replace = m.reason === "other-firm";
+  const [checked, setChecked] = useState(!replace);
   const remember = !!m.rule_address && checked;
   const id = `qa${useId().replace(/:/g, "")}`; // one per instance: Rapoarte and its sheet show the same question
   const pick = m.totals.length > 1 && total === null;
@@ -194,7 +195,7 @@ export function MailAnswer({ m }: { m: MailQuestion }) {
         <Label className="cursor-pointer" htmlFor={`${id}-remember`}>
           <Input id={`${id}-remember`} type="checkbox" disabled={busy} checked={remember} aria-describedby={`${id}-effect`}
             onChange={(e) => setChecked(e.target.checked)} />
-          Salvează regula pentru expeditor
+          {replace ? "Înlocuiește regula pentru expeditor" : "Salvează regula pentru expeditor"}
         </Label>
         <p id={`${id}-effect`} className={noteLeftStyle}>{remember
           ? "Alegerea se poate aplica și altor documente de la aceeași adresă." : "Alegerea se aplică doar acestui document."}</p>
@@ -211,7 +212,7 @@ function MailActions({ m, total, remember, missingTotal }: {
   const extra = { ...(m.totals.length > 1 && total !== null ? { total: String(total) } : {}), ...(remember ? { remember: "1" } : {}) };
   const firms = state.companies.filter((c) => m.companies.includes(c.key));
   const op = m.reason === "op-sender", upload = m.reason === "upload-firm";
-  const skip = remember ? { text: `Ignori și facturile viitoare de la ${m.rule_address}? Ca să excluzi doar documentul de acum, debifează „Salvează regula pentru expeditor”.`,
+  const skip = remember ? { text: `Ignori și facturile viitoare de la ${m.rule_address} pentru toate firmele, în toate căsuțele de e-mail? Ca să excluzi doar acest document, debifează regula.`,
     yes: "Ignoră facturile viitoare", danger: true } : { text: op ? "Renunți la importul acestui ordin de plată?" : "Excluzi acest document din dosarul contabilului?",
     yes: op ? "Nu importa ordinul" : "Exclude documentul", danger: true };
   return (

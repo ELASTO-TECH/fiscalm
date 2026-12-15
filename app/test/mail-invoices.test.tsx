@@ -34,7 +34,7 @@ describe("mailed invoices", () => {
       } else {
         await userEvent.click(dialog.getByRole("button", { name: "Nu este factură" }));
         const confirm = await screen.findByRole("dialog", { name: /facturile viitoare/ });
-        expect(confirm).toHaveTextContent("receipts@air.example");
+        expect(confirm).toHaveTextContent(/receipts@air.example.*toate firmele.*toate căsuțele/);
         expect(within(confirm).getByRole("button", { name: "Renunță" })).toHaveFocus();
         await userEvent.keyboard("{Escape}");
         expect(api.posts()).toEqual([]);
@@ -43,6 +43,19 @@ describe("mailed invoices", () => {
       }
       await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, ...body }]));
     });
+
+  it("keeps the previous rule by default when the invoice names a different firm", async () => {
+    const s = fixture();
+    const q = { ...s.to_check[0], reason: "other-firm" as const, totals: [{ amount: "12.00", currency: "RON" }, { amount: "9.50", currency: "RON" }] };
+    s.to_check = [q];
+    at(`?co=NORD&tab=sarcini&mail=${q.key}`);
+    const api = renderApp({ state: () => json(s) });
+    const sheet = within(await screen.findByRole("dialog", { busy: false }));
+    expect(sheet.getByRole("checkbox")).not.toBeChecked();
+    await userEvent.click(sheet.getByRole("radio", { name: "9,50 lei" }));
+    await userEvent.click(sheet.getByRole("button", { name: "Adaugă la NORD" }));
+    expect(api.posts().map((c) => c.body)).toEqual([{ co: "NORD", key: q.key, who: "NORD", total: "1" }]);
+  });
 
   it("can exclude just this document after reviewing the scope of the sender rule", async () => {
     const q = fixture().to_check[0];

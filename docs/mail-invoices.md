@@ -88,7 +88,8 @@ that isn't clear: the document waits in Sarcini as one question with the answers
 found, "Nu este factură"). The sender rule requires an exact address and a document within the inbox's scope.
 Payment orders never set a rule. The sheet shows the original and sender before
 the answers. Excluding a document asks for confirmation. With the sender rule checked, the confirmation explains
-that future invoices from that exact address will also be ignored. Uncheck the rule to exclude just this document.
+that future invoices from that exact address will be ignored for all firms across all inboxes. Uncheck the rule to
+exclude just this document. If an invoice names a different firm from the saved rule, replacing the rule is opt-in.
 
 **Where it goes.** Into Cheltuieli, Facturi, as a received invoice "din e-mail" (a document of the firm, with the
 mail's sender, subject and date), in the month's accountant pack like every receipt, and matched to card debits by

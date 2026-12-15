@@ -327,11 +327,14 @@ def test_no_firm_asks_once_and_the_answer_can_be_remembered(ledger, home):
     assert [q["data"]["reason"] for q in mi.questions(ledger)] == ["other-firm"]
 
 
-def test_not_an_invoice_remembered_skips_the_sender(ledger):
+def test_not_an_invoice_remembered_skips_the_sender_across_inboxes(ledger, mail_account):
+    integrations.update(ledger, "mail-00000001", {}, firm_scope=["STUDIO9"])
+    integrations.update(ledger, mail_account["id"], {}, firm_scope=["NORD"])
     mi.handle(ledger, message(("pdf", invoice(buyer=""))))
     (q,) = mi.questions(ledger)
     assert mi.answer(ledger, q["sha"], "none", remember=True) == {"status": "not-invoice", "remembered": True}
-    assert mi.handle(ledger, message(("pdf", invoice()), mid="n2")) == "not-invoice-sender:1"
+    later = replace(message(("pdf", invoice()), mid="n2"), account=mail_account["id"])
+    assert mi.handle(ledger, later) == "not-invoice-sender:1"
     assert docs_of(ledger) == []
 
 
@@ -1485,6 +1488,7 @@ def test_an_op_from_a_colleague_of_the_accountant_waits_in_sarcini_until_confirm
     assert mi.handle(ledger, mail) == "op:asked,op:asked,filed:1"  # the invoice still goes the supplier way
     assert not ledger.payments()
     buget, tva = sorted(mi.questions(ledger), key=lambda q: q["data"]["totals"])
+    assert tva["rule_address"] is None
     assert (tva["data"]["reason"], tva["data"]["companies"], tva["data"]["totals"]) == (
         "op-sender",
         ["NORD"],
