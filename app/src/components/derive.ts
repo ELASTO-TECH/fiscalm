@@ -207,15 +207,19 @@ export const receiptState = (invoice: Invoice | null): string => invoice ? `Cu f
 
 /** The accountant's pack for a month: not ready yet (its statement isn't in), ready to prepare, prepared and waiting to be
  * sent (by a person, from their mail), sent. The steps read like "De plătit": what is left to do. */
-export const REPORT_LABEL: Record<ReportStatus, [Tone, string]> = {
+const REPORT_LABEL: Record<ReportStatus, [Tone, string]> = {
   preparing: ["", "În lucru"], ready: ["soon", "De pregătit"], prepared: ["soon", "De trimis"], sent: ["ok", "Trimis"],
 };
+
+export function packLabel(r: Report): [Tone, string] {
+  return r.stale ? ["soon", "De actualizat"] : REPORT_LABEL[r.status];
+}
 
 /** A month in a word: "2 de rezolvat" while the engine counts anything open in it (`counts.open`, the rows of De
  * rezolvat), otherwise its pack's state. A sent month stays "Trimis". */
 export function monthLabel(r: Report): [Tone, string] {
   const open = r.counts?.open ?? 0;
-  return open && r.status !== "sent" ? ["soon", `${open} de rezolvat`] : REPORT_LABEL[r.status];
+  return open && r.status !== "sent" ? ["soon", `${open} de rezolvat`] : packLabel(r);
 }
 
 /** A debit that needs a document, named by how it left the account. */
@@ -270,9 +274,6 @@ export function bankLine(b: Bank | null): [string, "" | "ok" | "late"] {
   return b.balanced ? ["Primit. Totalurile se potrivesc", "ok"] : b.balanced === false ? ["Primit. Diferențe de verificat", "late"]
     : ["Primit, neverificat încă", ""];
 }
-
-/** The month pack ready to compose, if any. */
-export const readyReport = (s: State) => s.reports.find((r) => r.status === "ready");
 
 /** ANAF's connection is about to expire: the engine calls it authorized and not expired (`status`), and its authorization
  * ends within 30 days, the engine's first expiry reminder. Whether it is set up, expired or failing is the engine's `status`. */
