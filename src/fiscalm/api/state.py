@@ -1490,6 +1490,7 @@ def _to_check(L: Ledger, co: str) -> list[dict]:
                 "key": q["sha"],
                 "subject": q["subject"] or "",
                 "sender": q["sender"] or "",
+                "rule_address": q["rule_address"],
                 "at": iso_dt(q["created_at"]),
                 "month": (d["date"] or q["received"] or "")[:7],
                 "date": d["date"],

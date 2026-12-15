@@ -211,7 +211,7 @@ export const SHEET_SHAPES = {
   issued: { cls: "wide full", head: "amount", sub: 1, pill: true, actions: 1, panels: [4, 3] },
   transaction: { cls: "full", head: "amount", sub: 1, panels: [3] },
   document: { cls: "full", head: "amount", sub: 1, doc: "file", panels: [2] },
-  mail: { cls: "full", head: "amount", sub: 1, note: true, answer: 3, doc: "mail", panels: [3] },
+  mail: { cls: "full", head: "amount", sub: 1, note: true, answer: 3, doc: "mail" },
   settlement: { cls: "full", head: "title", sub: 1, total: true, facts: 2, heading: true, list: 2 },
   order: { head: "title", panels: [1], actions: 2 },
   partner: { cls: "wide full", head: "title", sub: 1, facts: 3, heading: true, list: 3 },
@@ -225,7 +225,7 @@ function Line({ cls = "", w = "w-3/5" }: { cls?: string; w?: string }) {
   return <div className={cls}><Skeleton className={`inline-block! h-[0.85em] align-middle ${w}`} /></div>;
 }
 const rowCls = `${detailListStyle} py-2`;
-const buttons = (n: number) => Array.from({ length: n }, (_, i) => <Skeleton key={i} className={`${controlHeight} min-w-32 rounded-full`} />);
+const buttons = (n: number) => Array.from({ length: n }, (_, i) => <Skeleton key={i} className={`${controlHeight} min-w-32 rounded-control`} />);
 
 /** A sheet's content before it is read (`shape`, SHEET_SHAPES), drawn with the answer's own blocks: the head in the hero's
  * line height, the state pill, buttons at their height, detail rows, a document's first page in A4 proportions. */
@@ -240,9 +240,13 @@ export function SheetSkeleton({ shape }: { shape: SheetShape }) {
     {shape.pill ? <Skeleton className="mt-0 mb-4 h-7 w-52 rounded-badge" /> : null}
     {shape.note ? <Line cls={`${noteLeftStyle} leading-5!`} w="w-4/5" /> : null}
     {actions ? <Actions>{buttons(actions)}</Actions> : null}
+    {shape.doc === "mail" && <div className={mailDetails}>
+      <Skeleton className="h-28 w-20 shrink-0 rounded-control" />
+      <div className="min-w-0 flex-1 space-y-3"><Line /><Line w="w-4/5" /><Line w="w-3/5" /><Line w="w-1/2" /></div>
+    </div>}
     {answer ? <div className="my-4 space-y-4"><Line cls="text-[15px] leading-[23px]" w="w-56" /><Actions>{buttons(answer)}</Actions></div> : null}
     {shape.doc === "file" ? <div className="my-5"><Skeleton className="aspect-[210/297] max-h-[70vh] w-full" /><Line cls="mt-2 text-center text-sm leading-relaxed" w="mx-auto w-20" /></div>
-      : shape.doc ? <Skeleton className="my-4 aspect-[210/297] max-h-[60vh] w-full" /> : null}
+      : null}
     {shape.total ? <Panel><Line cls="leading-5" w="w-20" /><Line cls={amountStyle} w="w-36" /><Line cls="leading-5" w="w-24" /></Panel> : null}
     {panels.map((n, p) => <Panel key={p} className="my-4">
       {Array.from({ length: n }, (_, i) => <dl key={i} className={rowCls}><dt><Line w="w-20" /></dt><dd><Line /></dd></dl>)}
@@ -401,34 +405,38 @@ export function MailSheet({ mailKey, onClose }: { mailKey: string; onClose: () =
   return <DetailSheet kind="mail" id={mailKey} onClose={onClose}><MailBody mailKey={mailKey} onClose={onClose} /></DetailSheet>;
 }
 
+const mailDetails = "my-4 flex min-w-0 items-start gap-4 border-0 border-y border-solid border-line py-4";
+
 function MailBody({ mailKey, onClose }: { mailKey: string; onClose: () => void }) {
   const s = useCompany();
   const m = s.to_check.find((x) => x.key === mailKey);
   if (!m) return null;
-  const title = m.reason === "upload-firm" ? "Alege firma pentru document" : m.supplier || m.subject || "Document din e-mail";
-  const fileUrl = (png = false) => m.reason === "upload-firm" && m.file ? docFile(s.co, { id: m.key, type: m.file === "pdf" ? "pdf" : "image" }, png) : mailFile(s.co, m.key, png);
+  const uploaded = m.reason === "upload-firm";
+  const title = uploaded ? "Alege firma pentru document" : m.supplier || m.subject || "Document din e-mail";
+  const fileUrl = (png = false) => uploaded && m.file ? docFile(s.co, { id: m.key, type: m.file === "pdf" ? "pdf" : "image" }, png) : mailFile(s.co, m.key, png);
   const one = m.totals.length === 1 ? m.totals[0] : null;
   return (
     <Sheet onClose={onClose} cls={SHEET_SHAPES.mail.cls} label={title}>
       <CloseX onClose={onClose} />
       <DetailPages />
       {one ? <SheetHead amount={one.amount} cur={curOf(one.currency)} sub={title} /> : <SheetHead title={title} />}
-      {m.reason !== "upload-firm" && <p className={noteLeftStyle}>{questionLine(m)}</p>}
-      <div className="my-4"><MailAnswer m={m} /></div>
-      {m.file ? (
-        <a href={fileUrl()} target="_blank" rel="noopener noreferrer">
+      {!uploaded && <p className={noteLeftStyle}>{questionLine(m)}</p>}
+      <div className={uploaded ? "my-4 text-center" : mailDetails}>
+        {m.file && <a href={fileUrl()} className="block shrink-0 text-center text-[13px] font-semibold text-ink underline underline-offset-4" target="_blank" rel="noopener noreferrer">
           {/* eslint-disable-next-line @next/next/no-img-element -- a token-scoped URL from the engine, not an optimisable asset */}
-          <img src={fileUrl(true)} alt={m.reason === "upload-firm" ? "Documentul încărcat" : `Documentul de la ${title}`} loading="lazy"
-            className="my-4 block max-h-[60vh] w-full rounded-control bg-inset object-contain" />
-        </a>
-      ) : null}
-      <Panel className="my-4">
-        {m.reason !== "upload-firm" && <dl className={`${detailListStyle} py-2`}><dt>De la</dt><dd>{m.sender}</dd></dl>}
-        {m.reason !== "upload-firm" && <dl className={`${detailListStyle} py-2`}><dt>Subiect</dt><dd>{m.subject || "-"}</dd></dl>}
-        <dl className={`${detailListStyle} py-2`}><dt>Primit</dt><dd>{dmt(m.at, s.today)}</dd></dl>
-        {m.date ? <dl className={`${detailListStyle} py-2`}><dt>Data documentului</dt><dd>{dm(m.date, s.today)}</dd></dl> : null}
-        {m.number ? <dl className={`${detailListStyle} py-2`}><dt>Număr</dt><dd>{m.number}</dd></dl> : null}
-      </Panel>
+          <img src={fileUrl(true)} alt={uploaded ? "Documentul încărcat" : `Documentul de la ${title}`} loading="lazy"
+            className={`mx-auto mb-2 block rounded-control bg-inset object-contain ${uploaded ? "max-h-[38vh] w-full" : "h-28 w-20 border border-solid border-line"}`} />
+          <span className="inline-flex items-center gap-1">{m.file === "pdf" ? "Vezi PDF-ul" : "Vezi documentul"}<I n="arrow-up-right" /></span>
+        </a>}
+        <dl className="m-0 min-w-0 flex-1 space-y-1.5 text-sm leading-5 wrap-anywhere [&_dd]:m-0 [&_dd]:inline [&_dt]:mr-1.5 [&_dt]:inline [&_dt]:text-[13px] [&_dt]:text-muted">
+          {!uploaded && m.sender && <div><dt>De la</dt><dd>{m.sender}</dd></div>}
+          {!uploaded && m.subject && m.subject !== title && <div><dt>Subiect</dt><dd>{m.subject}</dd></div>}
+          <div><dt>{uploaded ? "Încărcat" : "Primit"}</dt><dd>{dmt(m.at, s.today)}</dd></div>
+          {m.date && <div><dt>Data documentului</dt><dd>{dm(m.date, s.today)}</dd></div>}
+          {m.number && <div><dt>Număr</dt><dd>{m.number}</dd></div>}
+        </dl>
+      </div>
+      <div className="my-4"><MailAnswer m={m} /></div>
     </Sheet>
   );
 }

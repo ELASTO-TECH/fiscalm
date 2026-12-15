@@ -311,7 +311,8 @@ def test_no_firm_asks_once_and_the_answer_can_be_remembered(ledger, home):
     (q,) = mi.questions(ledger)
     assert q["data"]["reason"] == "no-firm" and q["data"]["companies"] == ["NORD", "STUDIO9"]
     assert q["data"]["totals"] == [["12.10", "EUR"]] and docs_of(ledger) == []
-    assert mi.answer(ledger, q["sha"], "STUDIO9", remember=True, by="ana") == {"status": "filed", "company": "STUDIO9"}
+    result = mi.answer(ledger, q["sha"], "STUDIO9", remember=True, by="ana")
+    assert result == {"status": "filed", "company": "STUDIO9", "remembered": True}
     (d,) = docs_of(ledger)
     assert d["company"] == "STUDIO9" and "firm not on the document" in d["issues"]
     assert not list((home / "mail" / "pending").iterdir())
@@ -326,11 +327,14 @@ def test_no_firm_asks_once_and_the_answer_can_be_remembered(ledger, home):
     assert [q["data"]["reason"] for q in mi.questions(ledger)] == ["other-firm"]
 
 
-def test_not_an_invoice_remembered_skips_the_sender(ledger):
+def test_not_an_invoice_remembered_skips_the_sender_across_inboxes(ledger, mail_account):
+    integrations.update(ledger, "mail-00000001", {}, firm_scope=["STUDIO9"])
+    integrations.update(ledger, mail_account["id"], {}, firm_scope=["NORD"])
     mi.handle(ledger, message(("pdf", invoice(buyer=""))))
     (q,) = mi.questions(ledger)
-    assert mi.answer(ledger, q["sha"], "none", remember=True) == {"status": "not-invoice"}
-    assert mi.handle(ledger, message(("pdf", invoice()), mid="n2")) == "not-invoice-sender:1"
+    assert mi.answer(ledger, q["sha"], "none", remember=True) == {"status": "not-invoice", "remembered": True}
+    later = replace(message(("pdf", invoice()), mid="n2"), account=mail_account["id"])
+    assert mi.handle(ledger, later) == "not-invoice-sender:1"
     assert docs_of(ledger) == []
 
 
@@ -1447,7 +1451,8 @@ def test_dismissing_scope_question_does_not_suppress_a_sender_in_other_inboxes(l
     integrations.update(ledger, "mail-00000001", {}, firm_scope=["STUDIO9"])
     mi.handle(ledger, message(("pdf", invoice())))
     question = mi.questions(ledger)[0]
-    mi.answer(ledger, question["sha"], "none", remember=True)
+    assert question["rule_address"] is None
+    assert not mi.answer(ledger, question["sha"], "none", remember=True)["remembered"]
     assert mi.sender_firm(ledger, "billing@cloud.example") == (False, None)
     integrations.update(ledger, "mail-00000001", {}, firm_scope="all")
     assert mi.handle(ledger, message(("pdf", invoice(number="Invoice SYN-OTHER")), mid="other")) == "filed:1"
@@ -1483,6 +1488,7 @@ def test_an_op_from_a_colleague_of_the_accountant_waits_in_sarcini_until_confirm
     assert mi.handle(ledger, mail) == "op:asked,op:asked,filed:1"  # the invoice still goes the supplier way
     assert not ledger.payments()
     buget, tva = sorted(mi.questions(ledger), key=lambda q: q["data"]["totals"])
+    assert tva["rule_address"] is None
     assert (tva["data"]["reason"], tva["data"]["companies"], tva["data"]["totals"]) == (
         "op-sender",
         ["NORD"],

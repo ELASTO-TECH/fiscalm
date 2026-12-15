@@ -211,8 +211,7 @@ function AppPassword({ p }: { p: MailProvider }) {
   const url = safeUrl(p.app_password_url);
   return <div className={`${bannerStyle} mt-4 mb-0 space-y-2`}>
     <b>{p.provider} cere o parolă de aplicație.</b>
-    <p>Parola contului nu merge aici. Creează o parolă de aplicație și copiaz-o mai jos. Dacă pagina nu are opțiunea,
-      activează întâi verificarea în doi pași.</p>
+    <p>Dacă lipsește opțiunea, activează întâi verificarea în doi pași.</p>
     {url ? <Anchor href={url} target="_blank" rel="noopener noreferrer">Creează parola în {p.provider}<I n="arrow-up-right" /></Anchor> : null}
   </div>;
 }

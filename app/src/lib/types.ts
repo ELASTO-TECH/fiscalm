@@ -1085,6 +1085,8 @@ export type SettlementCredit = { id: string; date: string; amount: string; curre
 /** A mailed document in doubt (fiscalm.mail.invoices): what was read on it and the answers to pick. Untrusted text. */
 export type MailQuestion = {
   key: string;
+  /** Exact address eligible for a sender rule. Absent for uploaded documents. */
+  rule_address?: string | null;
   subject: string;
   sender: string;
   at: string;

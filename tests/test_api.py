@@ -1128,6 +1128,7 @@ def test_http_compose_check_and_mail_answer(ledger, world, server, quiet, monkey
     assert r["state"]["record_counts"]["to_check"] == 1 and len(quiet) == 1
     code, r = _api(server, "mail-answer", {"co": "NORD", "key": scenario.MAIL_KEY, "who": "STUDIO9", "remember": "1"})
     assert r["ok"] and r["state"]["record_counts"]["to_check"] == 0 and r["state"]["to_check"] == []
+    assert "Regula se aplică" in r["message"]
     assert (
         ledger.db.execute("SELECT company FROM documents WHERE sha=?", (scenario.MAIL_KEY,)).fetchone()[0] == "STUDIO9"
     )
@@ -1137,6 +1138,17 @@ def test_http_compose_check_and_mail_answer(ledger, world, server, quiet, monkey
     )
     code, r = _api(server, "mail-answer", {"co": "NORD", "key": scenario.MAIL_KEY, "who": "STUDIO9"})  # double submit
     assert not r["ok"] and len(quiet) == 1  # an answer files at once: no tick is started
+
+
+def test_mail_answer_without_an_address_cannot_promise_a_sender_rule(ledger, world, server):
+    ledger.db.execute("UPDATE mail_questions SET address='', sender='Furnizor' WHERE sha=?", (scenario.MAIL_KEY,))
+    ledger.db.commit()
+    question = api._to_check(ledger, "NORD")[0]
+    body = {"co": "NORD", "key": scenario.MAIL_KEY, "who": "none", "remember": "1"}
+    code, r = _api(server, "mail-answer", body)
+    assert code == 200 and r["ok"] and r["message"] == "Documentul a fost exclus din dosarul contabilului."
+    assert question["rule_address"] is None
+    assert not ledger.db.execute("SELECT 1 FROM mail_senders WHERE address=''").fetchone()
 
 
 def test_http_bad_requests(ledger, world, server):
