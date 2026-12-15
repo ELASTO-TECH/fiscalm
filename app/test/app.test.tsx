@@ -442,7 +442,7 @@ describe("Acasă", () => {
     renderApp({ state: () => json(s), companies: () => json(companiesConfig()) });
     expect(await screen.findByText("Lipsește extrasul din octombrie 2026")).toBeVisible();
     expect(screen.getByText(/2 plăți rămân în afara fișierului până la verificarea extrasului/)).toBeVisible();
-    expect(await screen.findByRole("button", { name: "Încarcă extras" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Încarcă extrasul" })).toBeVisible();
   });
 
   it("renders text from documents as text, never as HTML", async () => {

@@ -588,7 +588,7 @@ text is supplied as document data. A failed call or invalid JSON produces no dec
 
 Supported bank statements: BT monthly PDF (encrypted or unprotected), Wise statement PDFs (below) and ISO 20022 CAMT.053 XML
 (camt.053.001.02 through .08), selected by content. Older BT exports come as one PDF per account, or as daily PDFs
-of one account: pass all of a month's files to one `fiscalm ingest FILE...`, or pick them together in Încarcă extras. They are checked as one statement (the
+of one account: pass all of a month's files to one `fiscalm ingest FILE...`, or pick them together in Încarcă extrasul. They are checked as one statement (the
 whole calendar month, each account's days once, no gap, balances chaining from file to file) and stored together, or
 none is stored. A statement may hold only some of the firm's accounts at its bank: it is imported, the answer names
 the accounts still to come, and the month's pack for the accountant waits for them. An account twice for the same

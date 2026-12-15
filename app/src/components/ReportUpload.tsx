@@ -2,7 +2,9 @@
 import { Button, Input, Select, Label, Actions, formTypography, legendStyle } from "./Controls";
 import { useEffect, useRef, useState } from "react";
 import { base, type StatementResult } from "@/lib/api";
+import { dm } from "@/lib/format";
 import { useApp } from "./context";
+import { choiceName } from "./FirmScope";
 import { Off, Summary } from "./ui";
 
 /** A payer the firm saved for another header: what a new format from the same courier or processor starts from. */
@@ -11,7 +13,7 @@ type SavedPayer = { source: string; name: string; cui: string; currency: string;
  * (`known`) or for others (`payers`), the currencies in use, and what the file says (`guess`, `date`, `payer`, `source`,
  * `currency`), which only pre-fill the form. */
 export type ReportPreview = { columns: string[]; rows: string[][]; known: { id: string; name: string; source: string; company_cui_column: string }[];
-  guess: Record<string, string>; date: string; orders: boolean; payer: string; source: string; currency: string;
+  guess: Record<string, string>; date: string; date_min: string; date_max: string; orders: boolean; payer: string; source: string; currency: string;
   /** Who filled `guess`: a built-in courier/processor preset, the install's AI, or header names alone (""). */
   proposed: "" | "preset" | "ai";
   currencies: string[]; payers: SavedPayer[] };
@@ -23,11 +25,15 @@ const SHOP = new Set(["order", "awb"]);
 const REQUIRED = new Set(["reference", "order", "awb", "gross", "fee"]);
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-/** What still keeps "Încarcă raportul" off, first thing first; "" when the form can be sent. */
-function missing(p: ReportPreview, day: string, partner: string, f: { source: string; name: string; courier: string; currency: string; mapping: Record<string, string> }) {
-  const m = f.mapping;
+function dateIssue(p: ReportPreview, day: string) {
   if (!day) return "Alege data plății.";
-  if (partner) return "";
+  return day < p.date_min || day > p.date_max
+    ? `Alege data plății între ${dm(p.date_min, p.date_max)} și ${dm(p.date_max, p.date_max)}.` : "";
+}
+
+/** First missing value when the payer does not have a saved format for this report. */
+function missing(p: ReportPreview, f: { source: string; name: string; courier: string; currency: string; mapping: Record<string, string> }) {
+  const m = f.mapping;
   if (!f.source) return "Alege curierul sau procesatorul.";
   if (!f.name.trim()) return "Scrie numele partenerului din extras.";
   if (!/^[A-Z]{3}$/.test(f.currency)) return "Scrie moneda raportului, de exemplu RON.";
@@ -37,11 +43,13 @@ function missing(p: ReportPreview, day: string, partner: string, f: { source: st
   return f.source === "courier" && m.awb && !f.courier.trim() ? "Scrie numele curierului din comenzi." : "";
 }
 
-/** "Încarcă raport de decontare" (Tranzacții, Încarcă): choosing the file reads its columns; the form opens with what the
+/** "Încarcă un raport de decontare" (Tranzacții, Încarcă): choosing the file reads its columns; the form opens with what the
  * engine guessed, and only the rest left to choose. Same upload as statements; its report flag tells partner tables from bank CSVs. */
 export function ReportUpload({ co, reload }: { co: string; reload: () => void }) {
   const { busy, run, view } = useApp();
   const input = useRef<HTMLInputElement>(null);
+  const firm = view.companies.find((c) => c.key === co);
+  const dateField = useRef<HTMLInputElement>(null);
   const partnerField = useRef<HTMLButtonElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ReportPreview | null>(null);
@@ -54,11 +62,16 @@ export function ReportUpload({ co, reload }: { co: string; reload: () => void })
   const [currency, setCurrency] = useState("RON");
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const filled = useRef<SavedPayer | null>(null);
-  useEffect(() => { if (preview) partnerField.current?.focus(); }, [preview]);
+  useEffect(() => {
+    if (!preview) return;
+    if (dateIssue(preview, preview.date)) dateField.current?.focus();
+    else partnerField.current?.focus();
+  }, [preview]);
   const fields = REPORT_FIELDS.filter(([key]) => preview?.orders || !SHOP.has(key));
   const shown = fields.filter(([key]) => REQUIRED.has(key) || preview?.guess[key]);
   const more = fields.filter((f) => !shown.includes(f));
-  const why = preview ? missing(preview, day, partner, { source, name, courier, currency, mapping }) : "";
+  const invalidDate = preview ? dateIssue(preview, day) : "";
+  const why = preview && !partner ? missing(preview, { source, name, courier, currency, mapping }) : "";
   const send = async (f: File, query: Record<string, string>) => {
     const q = new URLSearchParams({ co, report: "1", ...query });
     const r = await run(co, async () => {
@@ -87,7 +100,7 @@ export function ReportUpload({ co, reload }: { co: string; reload: () => void })
     if (!p.currency) setCurrency(next?.currency || keep(shown, was?.currency, "RON"));
   };
   const upload = () => {
-    if (!file) return;
+    if (!file || invalidDate || why || busy) return;
     const format = () => JSON.stringify({ source, name: name.trim(), cui, currency, mapping, ...(courier.trim() ? { courier: courier.trim() } : {}) });
     void send(file, partner ? { date: day, partner } : { date: day, format: format() });
   };
@@ -101,8 +114,9 @@ export function ReportUpload({ co, reload }: { co: string; reload: () => void })
     </Select>
   </div>;
   return <div className={`mt-4 min-w-0 space-y-4 ${formTypography}`}>
+      <p className="text-sm text-muted">Raport pentru <b className="text-ink">{firm ? choiceName(firm, view.companies) : co}</b></p>
       <Button type="button" className={preview ? "btn g" : "btn"} disabled={busy} onClick={() => input.current?.click()}>
-        {file ? "Alege alt fișier" : "Alege fișierul (CSV sau XLSX)"}</Button>
+        {file ? "Alege alt fișier" : "Alege fișierul CSV sau XLSX"}</Button>
       {file ? <p className="wrap-anywhere text-sm text-muted">{file.name}</p> : null}
       <Input ref={input} type="file" hidden accept=".csv,.xlsx" aria-label="Raport de decontare" onChange={(e) => {
         const f = e.target.files?.[0] ?? null;
@@ -111,17 +125,21 @@ export function ReportUpload({ co, reload }: { co: string; reload: () => void })
         setSource(""); setName(""); setCui(""); setCourier(""); filled.current = null;
         if (f) void send(f, {});
       }} />
-      {preview ? <>
+      {preview ? <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
         <Label htmlFor={`report-day-${co}`}>Data plății din raport</Label>
-        <Input id={`report-day-${co}`} type="date" value={day} max={view.today} onChange={(e) => setDay(e.target.value)} />
-        <Label htmlFor={`report-partner-${co}`}>Partenerul care a trimis raportul</Label>
-        <Select ref={partnerField} id={`report-partner-${co}`} value={partner} onChange={(e) => setPartner(e.target.value)}>
-          <option value="">Format nou</option>
-          {preview.known.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select>
+        <Input ref={dateField} id={`report-day-${co}`} type="date" value={day} min={preview.date_min} max={preview.date_max}
+          aria-invalid={!!day && !!invalidDate} aria-describedby={invalidDate ? `report-day-hint-${co}` : undefined} onChange={(e) => setDay(e.target.value)} />
+        {invalidDate && <p className="text-sm text-muted" id={`report-day-hint-${co}`}>{invalidDate}</p>}
+        {preview.known.length ? <>
+          <Label htmlFor={`report-partner-${co}`}>Formatul raportului</Label>
+          <Select ref={partnerField} id={`report-partner-${co}`} value={partner} onChange={(e) => setPartner(e.target.value)}>
+            <option value="">Format nou</option>
+            {preview.known.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+        </> : null}
         {!partner ? <>
           <Label htmlFor={`report-source-${co}`}>Curier sau procesator</Label>
-          <Select id={`report-source-${co}`} value={source} onChange={(e) => pick(preview, e.target.value)}>
+          <Select ref={preview.known.length ? undefined : partnerField} id={`report-source-${co}`} value={source} onChange={(e) => pick(preview, e.target.value)}>
             <option value="">Alege curierul sau procesatorul</option>{SOURCES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </Select>
           {source === "courier" && mapping.awb ? <>
@@ -145,7 +163,7 @@ export function ReportUpload({ co, reload }: { co: string; reload: () => void })
             {preview.proposed ? <p className="mt-0 text-sm text-muted">{preview.proposed === "ai" ? "Coloanele sunt propuse de AI." : "Coloanele sunt recunoscute după antet."} Verifică-le înainte de încărcare.</p> : null}
             <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">{shown.map(column)}</div>
             {more.length ? <details className="mt-3">
-              <Summary>Alte detalii</Summary>
+              <Summary>Alte coloane</Summary>
               <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">{more.map(column)}</div>
             </details> : null}
           </fieldset>
@@ -154,8 +172,9 @@ export function ReportUpload({ co, reload }: { co: string; reload: () => void })
           <thead><tr>{preview.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>{preview.rows.map((row, i) => <tr key={i}>{row.map((v, j) => <td key={j}>{v}</td>)}</tr>)}</tbody>
         </table></div>
-        <Actions>{why ? <Off cls="btn" why={why}>Încarcă raportul</Off>
+        <p className="text-sm text-muted">Dacă raportul corespunde încasării din extras, facturile se marchează automat ca încasate.</p>
+        <Actions>{invalidDate || why ? <Off cls="btn" why={invalidDate ? "Verifică data plății." : why}>Încarcă raportul</Off>
           : <Button type="button" disabled={busy} onClick={upload}>Încarcă raportul</Button>}</Actions>
-      </> : null}
+      </fieldset> : null}
   </div>;
 }
