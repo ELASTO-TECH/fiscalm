@@ -654,7 +654,7 @@ def test_reports_per_month(ledger, world):
     assert (
         sent["status"] == "sent"
         and sent["sent_on"] == f"{m1}-05"
-        and [d["vendor"] for d in sent["docs"]] == ["GitHub", None]
+        and [d["vendor"] for d in sent["docs"]] == ["Bitlunca", None]
     )
     lab = {r["month"]: r for r in api.state(ledger, "STUDIO9")["reports"]}
     assert lab[m1]["status"] == "preparing" and lab[m1]["bank"]["statement"] is False

@@ -330,7 +330,7 @@ def _view(co, mo, months):
             "statement": True,
             "balanced": co == "NORD",
             "domestic": 20 if co == "NORD" else 6,
-            "matched": [row(f"{m2}-03", "GITHUB", "19.80", "4.00 USD", "GitHub.pdf")],
+            "matched": [row(f"{m2}-03", "BITLUNCA", "19.80", "4.00 USD", "Bitlunca.pdf")],
         }
     return base
 
@@ -607,9 +607,9 @@ def build(L, home: Path, patch, now: datetime | None = None, *, integrations_con
         if note:
             L.set_document_note(sha, note)
 
-    for co, vendor in (("NORD", "GitHub"), ("STUDIO9", "GitHub")):
+    for co in ("NORD", "STUDIO9"):
         doc(co, m2, "statement", sent=True)
-        doc(co, m2, "receipt", vendor, 8, amount="4.00", sent=True)
+        doc(co, m2, "receipt", "Bitlunca", 8, amount="4.00", sent=True)
         L.set_meta(f"pack_shas:{co}:{m2}", json.dumps([d["sha"] for d in L.documents(company=co, month=m2)]))
         L.set_pack(co, m2, "sent", note=f"sent {m1}-05 to the accountant")
     doc("NORD", m1, "statement")
