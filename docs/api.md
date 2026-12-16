@@ -10,7 +10,8 @@ uv run python -c 'import json; from fiscalm.api.schema import openapi; print(jso
 
 ## Authentication
 
-Create a token for an account, from the command line or in the app (Setări › Linkuri și chei API; before the first company, Setări › Cont):
+Create a token for your account in **Setări › Chei API**. Administrators use **Setări › Linkuri și chei API**.
+Before you add a company, use **Setări › Cont**. You can also manage tokens from the command line.
 
 ```sh
 fiscalm token create --user admin --name 'Reporting script' --scope read

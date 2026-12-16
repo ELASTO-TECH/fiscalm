@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { createPortal } from "react-dom";
 import { cap, curOf, dm, docAmount, docName, lei, nOf, phrase } from "@/lib/format";
 import { getSearch } from "@/lib/api";
-import { href, NO_SHEET, type Route } from "@/lib/nav";
+import { accessTitle, href, NO_SHEET, type Route } from "@/lib/nav";
 import { parts, type Capabilities, type SearchResults, type View } from "@/lib/types";
 import { IdentityContext, useApp } from "./context";
 import { fold } from "./derive";
@@ -18,13 +18,14 @@ export type Hit = { key: string; title: string; sub: string; to: Partial<Route>;
 export type Group = { title: string; hits: Hit[] };
 type LastHit = { query: string; key: string };
 
-const SECTIONS: [string, Partial<Route>, string, (keyof Capabilities)?, string?][] = [
+const sections = (overview: boolean): [title: string, to: Partial<Route>, sub: string, need?: keyof Capabilities, aliases?: string, at?: string][] => [
   ["Acasă", { tab: "home" }, ""], ["Sarcini", { tab: "sarcini" }, ""], ["Vânzări", { tab: "vanzari" }, ""],
   ["Cheltuieli", { tab: "cheltuieli" }, ""], ["Bonuri și chitanțe", { tab: "cheltuieli", side: "bonuri" }, "Cheltuieli"],
   ["Fișiere de plăți", { tab: "plati" }, ""], ["Tranzacții", { tab: "tranzactii" }, ""], ["Parteneri", { tab: "parteneri" }, ""],
   ["Produse", { tab: "produse" }, "", "read", "servicii catalog"], ["Rapoarte", { tab: "rapoarte" }, "", "read", "dosar lunar"], ["Automatizări", { tab: "automatizari" }, "", "read", "reguli"], ["Setări", { tab: "setari" }, ""],
   ["Firme", { tab: "setari", sec: "firme" }, "Setări", "manage_firms"], ["Integrări", { tab: "setari", sec: "integrari" }, "Setări", "manage_integrations"],
-  ["Linkuri și chei API", { tab: "setari", sec: "acces" }, "Setări", "own_tokens"], ["Bondrop", { tab: "setari", sec: "acces" }, "Setări", "manage_tokens", "link bonuri"],
+  [accessTitle(overview), { tab: "setari", sec: "acces" }, "Setări", "own_tokens", "cheie api token", overview ? undefined : "h-tokens"],
+  ["Bondrop", { tab: "setari", sec: "acces" }, "Setări", "manage_tokens", "linkuri bonuri", "h-links"],
   ["Facturare", { tab: "setari", sec: "facturare" }, "Setări", "read", "serii de facturi serie număr datele firmei siglă TVA"],
   ["Contabil", { tab: "setari", sec: "contabil" }, "Setări"],
   ["Live sau Sandbox", { tab: "setari", sec: "mod" }, "Setări", "manage_firms", "mod"],
@@ -40,8 +41,10 @@ function sectionsFor(view: View, words: string[], can: Partial<Capabilities>): H
     const text = fold(typed ? `${label} ${aliases}` : label);
     return words.every(w => text.includes(w));
   };
-  const hits: Hit[] = SECTIONS.filter(([title, , sub, need = "read", aliases]) => can[need] && matches(`${title} ${sub}`, aliases))
-    .map(([title, to, sub]) => ({ key: `s${title}`, title, sub, to }));
+  // A combined query names the settings page. A single section opens at its own heading.
+  const overview = !!can.manage_tokens && (!typed || (matches(accessTitle(true)) && !matches(accessTitle(false)) && !matches("Linkuri")));
+  const hits: Hit[] = sections(overview).filter(([title, , sub, need = "read", aliases]) => can[need] && matches(`${title} ${sub}`, aliases))
+    .map(([title, to, sub, , , at]) => ({ key: `s${title}`, title, sub, to, at }));
   if (!typed) return hits;
   // A short prefix like "ex" must not put every firm ahead of actual document matches.
   if (can.manage_firms && view.can_manage_companies && words.join("").length >= 3) {

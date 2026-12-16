@@ -62,6 +62,7 @@ describe("Linkuri și chei API", () => {
     expect(links.getByText(/nu vede datele din contabilitate/)).toBeInTheDocument();
     expect(await links.findByText("Niciun element")).toBeInTheDocument();
     await userEvent.click(links.getByRole("button", { name: "Creează un link" }));
+    expect(links.queryByText("Niciun element")).toBeNull();
     expect(links.getByLabelText("Nume")).toHaveAccessibleDescription("Numele apare pe pagina Bondrop.");
     await userEvent.type(links.getByLabelText("Nume"), "Telefon");
     await choose(links.getByLabelText("Firmă"), "all");
@@ -161,7 +162,12 @@ describe("Linkuri și chei API", () => {
   it("revokes a key after asking, and focus returns to the section", async () => {
     at("?co=NORD&tab=setari&sec=acces");
     const { api, p } = await page({ tokens: () => json([token({})]), onPost: () => ok({ revoked: true }) });
-    await userEvent.click(await p.findByRole("button", { name: "Revocă cheia Asistentul AI" }));
+    const revoke = await p.findByRole("button", { name: "Revocă cheia Asistentul AI" });
+    await userEvent.click(revoke);
+    await userEvent.keyboard("{Escape}");
+    expect(api.posts()).toEqual([]);
+    expect(revoke).toHaveFocus();
+    await userEvent.click(revoke);
     expect(await answer()).toBe("Revoci cheia „Asistentul AI”? Programele care o folosesc pierd accesul.");
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/token-revoke", method: "POST", body: { id: "t1" } }));
     await waitFor(() => expect(p.getByRole("button", { name: "Creează o cheie" })).toHaveFocus());
@@ -182,16 +188,19 @@ describe("Linkuri și chei API", () => {
     expect(await p.findByText("https://bonuri.exemplu.ro/u/l9.s")).toBeInTheDocument();
   });
 
-  it("revokes a link after asking", async () => {
+  it.each(["NORD", "ALL"])("names the scope before revoking a link for %s", async company => {
     at("?co=NORD&tab=setari&sec=acces");
-    const { api, p } = await page({ uploadLinks: () => json([link({})]),
+    const { api, p } = await page({ uploadLinks: () => json([link({ company })]),
       onPost: () => json({ ok: true, message: "Linkul a fost revocat.", state: fixture(), done: { id: "l1", revoked: true } }) });
     const revoke = await p.findByRole("button", { name: "Revocă linkul Telefonul de serviciu" });
     await userEvent.click(revoke);
-    await answer(false);
+    await userEvent.click(screen.getByRole("button", { name: "Renunță" }));
     expect(api.posts()).toHaveLength(0);
+    expect(revoke).toHaveFocus();
     await userEvent.click(revoke);
-    expect(await answer()).toBe("Revoci linkul „Telefonul de serviciu”? Nu se mai pot încărca documente prin el.");
+    expect(await answer()).toBe(company === "ALL"
+      ? "Revoci linkul „Telefonul de serviciu” pentru toate firmele? Nu se mai pot încărca documente prin el."
+      : "Revoci linkul „Telefonul de serviciu”? Nu se mai pot încărca documente prin el.");
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/upload-link-revoke", method: "POST",
       body: { co: "NORD", id: "l1" } }));
     expect(await screen.findByText("Linkul a fost revocat.")).toBeInTheDocument();
@@ -202,6 +211,7 @@ describe("Linkuri și chei API", () => {
     const { api, p } = await page({ onPost: () => ok({ id: "t9", token: "fiscalm_synthetic_test_token_0123456789", scope: "write" }) });
     const keys = within(await p.findByRole("region", { name: "Chei API" }));
     await userEvent.click(keys.getByRole("button", { name: "Creează o cheie" }));
+    expect(keys.queryByText("Niciun element")).toBeNull();
     await userEvent.type(keys.getByLabelText("Nume"), "Asistentul AI");
     expect(keys.getByLabelText("Doar citire")).toBeChecked(); // the safer default
     await userEvent.click(keys.getByLabelText("Citire și acțiuni"));
@@ -248,13 +258,27 @@ describe("Linkuri și chei API", () => {
 });
 
 
+it.each(["member", "readonly"] as const)("names only the available API keys in settings for %s", async role => {
+  at("?co=NORD&tab=setari");
+  renderApp({ principal: fixtureIdentity(role) });
+  const link = await screen.findByRole("link", { name: /^Chei API.*Acces pentru alte aplicații/ });
+  expect(link).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces");
+  expect(screen.queryByText(/Bondrop/)).toBeNull();
+});
+
 it.each(["admin", "member", "readonly"] as UserRole[])("shows user-owned keys and role-limited scopes for %s", async role => {
   at("?co=NORD&tab=setari&sec=acces"); const user = userEvent.setup();
   const api = renderApp({ principal: fixtureIdentity(role), tokens: () => json([token({}), token({ id: "other", name: "Alt proprietar", user_id: "u_other", owner: { id: "u_other", display_name: "Alt cont" } })]) });
   expect(await screen.findByText("Asistentul AI")).toBeVisible(); expect(!!screen.queryByText("Alt proprietar")).toBe(role === "admin");
+  const heading = role === "admin" ? "Linkuri și chei API" : "Chei API";
+  expect(screen.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+  expect(document.title).toBe(`${heading}, fiscalm, NORD`);
+  if (role === "readonly") expect(screen.getByText(/doar să citească datele tuturor firmelor/)).toBeVisible();
   expect(api.calls.some(c => c.url.includes("api/upload-links?"))).toBe(role === "admin");
   expect(!!screen.queryByRole("region", { name: "Bondrop" })).toBe(role === "admin");
-  await user.click(screen.getByRole("button", { name: "Creează o cheie" })); expect(!!screen.queryByLabelText("Citire și acțiuni")).toBe(role !== "readonly");
+  await user.click(screen.getByRole("button", { name: "Creează o cheie" }));
+  expect(!!screen.queryByLabelText("Citire și acțiuni")).toBe(role !== "readonly");
+  if (role === "readonly") expect(screen.queryByRole("radio")).toBeNull();
 });
 
 it("creates a read-only key before any company and retains its one-time secret after a metadata-read failure", async () => {

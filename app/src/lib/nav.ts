@@ -25,9 +25,12 @@ const TAB_NAMES: Record<Tab, string> = {
 };
 const SECTION_NAMES: Record<(typeof SECTIONS)[number], string> = { mod: "Mod", firme: "Firme", contabil: "Contabil", facturare: "Facturare", integrari: "Integrări", acces: "Linkuri și chei API", utilizatori: "Utilizatori", cont: "Cont" };
 
+export const accessTitle = (links: boolean) => links ? SECTION_NAMES.acces : "Chei API";
+
 /** The window's title: the page, the app, the company ("Cheltuieli, fiscalm, ACME"); without one under Toate firmele. */
-export function pageTitle(r: Pick<Route, "tab" | "sec">, company?: string): string {
-  return [r.sec ? SECTION_NAMES[r.sec] : TAB_NAMES[r.tab], PRODUCT, company].filter(Boolean).join(", ");
+export function pageTitle(r: Pick<Route, "tab" | "sec">, company: string | undefined, links: boolean): string {
+  const page = r.sec === "acces" ? accessTitle(links) : r.sec ? SECTION_NAMES[r.sec] : TAB_NAMES[r.tab];
+  return [page, PRODUCT, company].filter(Boolean).join(", ");
 }
 
 /** What makes a different page, with its own title, rather than a sheet over one or a filter of it. */

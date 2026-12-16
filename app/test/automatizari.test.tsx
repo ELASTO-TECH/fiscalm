@@ -236,6 +236,15 @@ describe("Automatizări for one firm", () => {
     expect(within(rule).getByRole("link", { name: "Conectează ANAF" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-anaf");
   });
 
+  it.each(["member", "readonly"] as const)("offers no Bondrop setup to a %s without links", async role => {
+    at("?co=NORD&tab=automatizari");
+    const s = fixture();
+    s.rules = s.rules.filter(r => r.kind !== "receipt_upload");
+    renderApp({ principal: fixtureIdentity(role), state: () => json(s) });
+    await page();
+    expect(main().queryByText(/Bondrop/)).toBeNull();
+  });
+
   it("shows no rule switch and no note about it to someone who isn't an administrator", async () => {
     at("?co=NORD&tab=automatizari");
     const s = fixture();
