@@ -363,13 +363,15 @@ describe("Received invoices and payment confirmation", () => {
     expect(within(sheet).getByRole("button", { name: "Anulează marcarea" })).toBeInTheDocument();
   });
 
-  it("takes a received invoice out of the BT Go file, and undoes a marking", async () => {
-    at("?co=NORD&tab=cheltuieli");
+  it("takes a received invoice out of its firm's file from Toate firmele, and undoes a marking", async () => {
+    at("?co=ALL&tab=cheltuieli");
     const api = server();
     render(<App />);
     await userEvent.click(await screen.findByText("Servicii Web SRL"));
     await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Marchează ca plătită" }));
-    expect(await markPaidAs("Numerar")).toHaveTextContent("Marcarea scoate factura din fișierul de plăți. Copiile descărcate rămân neschimbate.");
+    const method = await markPaidAs("Numerar");
+    expect(method).toHaveTextContent("Firma NORD");
+    expect(method).toHaveTextContent("Marcarea scoate factura din fișierul de plăți. Copiile descărcate rămân neschimbate.");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/withdraw", method: "POST", body: { co: "NORD", id: "105", method: "cash", detail: "" } });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -380,7 +382,7 @@ describe("Received invoices and payment confirmation", () => {
 
   it("names the payment file an invoice is in and opens it", async () => {
     const s = fixture(), r = s.invoices.find((x) => x.id === "105")!;
-    Object.assign(r, { status: "linked", payment_state: "in_file", payment_file: { id: 7, name: "NORD furnizori" } });
+    Object.assign(r, { status: "linked", payment_state: "in_file", payment_file: { id: 7, name: "NORD furnizori", amount: r.left } });
     at("?co=NORD&tab=cheltuieli&inv=105");
     renderApp({ state: () => json(s) });
     const sheet = await screen.findByRole("dialog", { busy: false });
@@ -1079,6 +1081,17 @@ describe("Cum ai plătit?", () => {
     await userEvent.click(press);
     await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/mark-paid", method: "POST", body: { co: "NORD", id: "102", ...body } }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull()); // the invoice sheet closes, as before
+  });
+
+  it("keeps the manually marked file amount separate from the closed balance and later credits", async () => {
+    const s = fixture(), r = s.invoices.find(x => x.id === "104")!;
+    Object.assign(r, { status: "paid", proved: false, left: "0.00", payment_file: { id: 7, name: "Furnizori", amount: "545.00" },
+      credits: [{ id: "501", number: "CR-1", amount: "-70.00" }] });
+    at("?co=NORD&tab=cheltuieli&inv=104");
+    renderApp({ state: () => json(s) });
+    const d = within(await screen.findByRole("dialog", { busy: false }));
+    expect(d.getByText("În curs de confirmare", { selector: "dt" }).nextElementSibling).toHaveTextContent("545,00 lei");
+    expect(d.queryByText("Rest de plată")).toBeNull();
   });
 
   it("names the stored method on a marked invoice, still awaiting proof", async () => {

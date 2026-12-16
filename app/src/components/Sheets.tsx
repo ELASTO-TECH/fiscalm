@@ -325,6 +325,9 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const state = phrase(label, detail);
   const firm = useFirmLabel();
   const partlyPaid = r.covered && r.covered !== "0.00";
+  // A file item marked by hand closes the payable balance. A later credit can change the invoice, not that mark.
+  const paidWithoutProof = r.status === "paid" && !r.proved;
+  const balance = paidWithoutProof ? r.payment_file?.amount : r.left;
   const ron = isRon(r.currency);
   const cur = curOf(r.currency);
   let note = "";
@@ -390,8 +393,8 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
       {r.credits?.length || partlyPaid ? <Panel className="my-4">
         {r.credits?.map((credit) => <dl className={`${amountRowStyle} py-2`} key={credit.id}><dt>Storno {credit.number}</dt><dd>{lei(credit.amount)} {cur}</dd></dl>)}
         {partlyPaid ? <dl className={`${amountRowStyle} py-2`}><dt>Plătit</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
-        <dl className={`${amountRowStyle} py-2`}><dt>{r.status === "marked" ? PAID_AWAITING : "Rest de plată"}</dt>
-          <dd className="font-semibold">{lei(r.left)} {cur}</dd></dl>
+        {balance && <dl className={`${amountRowStyle} py-2`}><dt>{r.status === "marked" || paidWithoutProof ? PAID_AWAITING : "Rest de plată"}</dt>
+          <dd className="font-semibold">{lei(balance)} {cur}</dd></dl>}
       </Panel> : null}
       <DetailPages />
       {r.credit_note ? <p className={noteLeftStyle}>Factura stornată nu a fost identificată. Verifică referința.</p> : null}

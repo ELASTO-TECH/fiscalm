@@ -542,6 +542,8 @@ def test_paid_is_proved_only_by_a_statement_a_mail_or_a_bon(ledger, world):
     assert paid["104"] is False  # from the imported file; by_statement was in the current file, now paid
     inv = {r["id"]: (r["status"], r["proved"]) for r in s["invoices"]}
     assert inv["104"] == ("paid", False)  # its BT Go row was marked paid by hand
+    manual = next(r for r in s["invoices"] if r["id"] == "104")
+    assert manual["left"] == "0.00" and manual["payment_file"]["amount"] == "595.00"
     assert inv["105"] == ("paid", True)
     assert inv["111"] == ("paid", True)  # a statement debit
     assert (

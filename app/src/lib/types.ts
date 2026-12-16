@@ -79,7 +79,7 @@ export type Invoice = {
   status: "open" | "linked" | "marked" | "paid" | "skipped";
   payment_state: "held" | "in_file" | "lost" | "imported" | null;
   /** The payment file its payment is in, if any. */
-  payment_file?: { id: number; name: string } | null;
+  payment_file?: { id: number; name: string; amount: string } | null;
   /** In a payment file whose row is no longer the invoice's net (a credit note since): check it in the bank. */
   amount_changed?: boolean;
   item_id: string | null;
