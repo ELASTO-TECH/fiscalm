@@ -141,6 +141,14 @@ def schemas() -> dict:
                         "enum": ["prod", "test"],
                         "description": "Effective ANAF environment; TEST has no fiscal value.",
                     },
+                    "attempt": {
+                        **STRING,
+                        "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload.",
+                    },
+                    "can_search": {
+                        "type": "boolean",
+                        "description": "This attempt has a search window and ANAF is available for this firm and mode.",
+                    },
                     "upload_on": {
                         **NULL_STRING,
                         "description": "Not yet sent: the first day (YYYY-MM-DD) the scheduled tick may send it to SPV "

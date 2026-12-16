@@ -184,7 +184,19 @@ BODIES = {
         ["id", "reason"],
     ),
     "resolve-upload": object_schema(
-        {"id": TEXT, "checked_in_spv": BOOL, "upload_id": {"type": ["string", "null"]}},
+        {
+            "id": TEXT,
+            "attempt": {
+                **TEXT,
+                "description": "Pass spv.attempt to refuse a newer retry. If omitted, resolve the current attempt.",
+            },
+            "checked_in_spv": BOOL,
+            "upload_id": {
+                "type": ["string", "null"],
+                "pattern": "^[0-9]{1,30}$",
+                "description": "Exact ANAF upload index, or null after confirming the invoice is absent.",
+            },
+        },
         ["id", "checked_in_spv", "upload_id"],
     ),
     "auto-upload": object_schema({"on": BOOL}, ["on"]),
