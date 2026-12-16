@@ -1646,6 +1646,8 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
     invoices = _invoices(L, co, st, today, live, facts)
     documents = _documents(L, co)
     uploads = inbox(L, co)
+    # Read the review key first so a concurrent invoice edit can only leave an older, refused key.
+    emag_tasks = emag_sync.tasks(L, co)
     records = invoicing.issued_records(L, co)
     rows = _issued(L, co, today, live, records)
     commerce_view = commerce_state.project(L, co, rows)
@@ -1717,7 +1719,7 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
         "settlement_transactions": settlements.transactions(settlement_reports),
         "cod": cod_state,
         "settlement_fees": settlement_fees,
-        "emag_tasks": emag_sync.tasks(L, co),
+        "emag_tasks": emag_tasks,
         "upload_tasks": [{"kind": "to_check", "id": u["id"]} for u in uploads],
         "issued": rows,
         "history": old,

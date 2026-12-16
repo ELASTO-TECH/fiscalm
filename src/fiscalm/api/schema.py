@@ -735,6 +735,10 @@ def schemas() -> dict:
             obj(
                 {
                     **strings("id", "external_id", "reason"),
+                    "review": {
+                        **STRING,
+                        "description": "Pass this value back to bind the decision to this eMAG task and invoice version.",
+                    },
                     "order_id": {"type": ["string", "null"]},
                     "draft_id": {"type": ["string", "null"]},
                 }

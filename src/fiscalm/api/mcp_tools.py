@@ -54,8 +54,8 @@ ACTION_FIELDS = {
     "mail-proof": (("id", "target"), ()),
     "settlement-withdraw": (("id",), ()),
     "settlement-confirm": (("id", "tx", "confirmed"), ()),
-    "emag-refund": (("id",), ()),
-    "emag-resolve": (("id",), ()),
+    "emag-refund": (("id",), ("review",)),
+    "emag-resolve": (("id",), ("review",)),
 }
 
 
