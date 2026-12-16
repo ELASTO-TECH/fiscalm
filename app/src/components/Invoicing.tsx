@@ -668,7 +668,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   // An intra-community supply (K) needs fields of the client's that the engine checks only at issue: said here, before that.
   const picked = inv.clients.find((x) => x.id === clientId);
   const needsRegion = lines.some((l) => l.vat_category === "K") && !!inv.required?.client_if_k?.includes("address.county");
-  const showRegion = !adding && picked && needsRegion && !given(picked, "address.county");
+  const showRegion = !adding && picked && picked.country !== "RO" && needsRegion && !given(picked, "address.county");
   const clientLacksForK = showRegion && !region.trim();
   const change = <T,>(f: (v: T) => void) => (v: T) => {
     f(v);
@@ -724,6 +724,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const req = (id: string, also?: string) => ({ "aria-required": true, ...marked(lacking, id, also) });
   const body = (client: string) => ({ ...(id ? { id, version } : {}), series, client_id: client, issue_date: issueDate, due_date: dueDate, currency,
     lines: lines.map(lineOut), notes, ...(showsDelivery ? { delivery_date: delivery } : {}),
+    ...(showRegion && region.trim() ? { client_region: { country: picked.country, vat_id: picked.vat_id, county: region.trim() } } : {}),
     advance_invoice: advance, advance_payment_date: advance && advanceDate ? advanceDate : null,
     ...(saved?.supply_country ? { supply_country: saved.supply_country } : {}), ...(account ? { iban: account } : {}) });
   /** Save; `clean` says nothing changed while the save was on its way (only then is what's saved what's on screen). */
@@ -733,12 +734,6 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     const before = rev.current;
     const client = adding ? await saveClient.current?.(issuing) : clientId;
     if ((adding && !client) || !complete() || !client) return failed;
-    if (showRegion && region.trim()) {
-      const updated = { ...editable(picked), address: { ...picked.address, county: region.trim() } };
-      const r = await send("client-save", { id: picked.id, client: updated }, undefined, () => false);
-      if (!r?.ok || r.id !== client) return failed;
-      setRegion("");
-    }
     if (needsAccount) {
       const a = await run("ALL", () => postCompany("company-bank", { key: s.co, iban: iban.replace(/\s+/g, "").toUpperCase() }), undefined, () => false);
       if (!a?.ok) return failed;
@@ -767,7 +762,10 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       setVersion(r.version);
       setReloaded(null);
       setDirty(!clean);
-      if (clean) unsavedRef.current = false;
+      if (clean) {
+        setRegion("");
+        unsavedRef.current = false;
+      }
     }
     return { ok: !!r?.ok, id: r?.id ?? null, clean, invoicing: r?.invoicing ?? null, version: r?.version };
   };

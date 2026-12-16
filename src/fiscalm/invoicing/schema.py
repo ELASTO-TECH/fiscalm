@@ -139,6 +139,14 @@ BODIES = {
         {k: TEXT for k in ("id", "series", "client_id", "issue_date", "due_date", "currency", "notes", "delivery_date")}
         | {
             "version": VERSION,
+            "client_region": object_schema(
+                {"country": TEXT, "vat_id": TEXT, "county": TEXT}, ["country", "vat_id", "county"]
+            )
+            | {
+                "description": "On an intra-community supply, fill the selected client's missing region together "
+                "with the draft. A different country, VAT ID or existing region returns stale_client (409). "
+                "No other client fields change."
+            },
             "advance_invoice": BOOL,
             "advance_payment_date": {"type": ["string", "null"]},
             "supply_country": TEXT,

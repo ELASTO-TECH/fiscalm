@@ -1235,7 +1235,7 @@ describe("Factură nouă", () => {
     inv.clients = [...inv.clients, { ...client, id: "c2", last_used: "2026-10-20" }];
     inv.drafts[0] = { ...inv.drafts[0], client_id: "c2", delivery_date: "2026-10-20",
       lines: [{ ...inv.drafts[0].lines[0], vat_category: "K", vat_rate: "0", exemption: "VATEX-EU-IC" }] };
-    const api = server({ invoicing: () => json(inv), onPost: () => json({ ok: false, message: "Clientul nu a putut fi salvat." }) });
+    const api = server({ invoicing: () => json(inv), onPost: () => json({ ok: false, message: "Ciorna nu a putut fi salvată." }) });
     const { unmount } = render(<App />);
     let f = await form();
     expect(f.getByText(NOTE)).toBeInTheDocument();
@@ -1253,9 +1253,15 @@ describe("Factură nouă", () => {
     expect(region()).toHaveValue("Berlin");
     expect(api.posts()).toEqual([]);
     await userEvent.click(f.getByRole("button", { name: "Salvează ciorna" }));
-    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/client-save", method: "POST",
-      body: { co: "NORD", id: "c2", client: { ...client, address: { ...de, county: "Berlin" } } } }]);
+    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/draft-save", method: "POST", body: {
+      ...draftBody("c2"), version: 2, delivery_date: "2026-10-20",
+      lines: [{ ...draftBody("c2").lines[0], vat_category: "K", vat_rate: "0", exemption: "VATEX-EU-IC" }],
+      client_region: { country: "DE", vat_id: client.vat_id, county: "Berlin" },
+    } }]);
     expect(region()).toHaveValue("Berlin");
+    await choose(f.getByLabelText("Client"), "c1");
+    await choose(f.getByLabelText("Client"), "c2");
+    expect(region()).toHaveValue("");
     await choose(f.getByLabelText("TVA"), "S21"); // not K: nothing to say
     expect(f.queryByText(NOTE)).toBeNull();
     unmount();

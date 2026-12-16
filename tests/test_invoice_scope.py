@@ -8,7 +8,7 @@ import zipfile
 from datetime import datetime
 
 import pytest
-from test_invoicing import DATA, LINE, PARTY, UPLOAD_DAY, draft, setup_invoice as setup_invoice  # noqa: F401
+from test_invoicing import DATA, LINE, PARTY, UPLOAD_DAY, draft, race, setup_invoice as setup_invoice  # noqa: F401
 
 from fiscalm import companies, integrations
 from fiscalm.api import state as api
@@ -72,6 +72,32 @@ def test_scope_and_transport(setup_invoice, home, client, supply, expected):
 def test_k_required_contract(setup_invoice):
     L, _ = setup_invoice
     assert invoicing_api.workspace(L, "NORD", "2026-10-31")["required"]["client_if_k"] == ["address.county"]
+
+
+def test_only_the_missing_region_is_filled_with_a_successful_draft(setup_invoice):
+    L, cid = setup_invoice
+    i.save_client(L, "NORD", PARTY | FOREIGN, cid)
+    region = dict(country="DE", vat_id=FOREIGN["vat_id"], county="Berlin")
+    line = LINE | dict(vat_category="K", vat_rate="0", exemption="VATEX-EU-IC")
+    body = DATA | dict(
+        series="TEST", client_id=cid, delivery_date=DATA["issue_date"], lines=[line], client_region=region
+    )
+
+    def save(db, **change):
+        return invoicing_api.act(db, "draft-save", "NORD", body | change)
+
+    i.save_client(L, "NORD", {"street": "Weg 8"}, cid)  # another tab changed the address
+    assert save(L, client_region=region | {"vat_id": "DE888888888"})["code"] == "stale_client"
+    assert not save(L, lines=[line | {"quantity": "0"}])["ok"]
+    assert not invoicing_api.workspace(L, "NORD")["clients"][0]["address"]["county"]
+    replies, errors = race(L.path, lambda db, n: save(db, client_region=region | {"county": ("Berlin", "Bayern")[n]}))
+    assert not errors and sum(r["ok"] for r in replies) == 1
+    assert [r["code"] for r in replies if not r["ok"]] == ["stale_client"]
+    state = invoicing_api.workspace(L, "NORD")
+    [draft] = state["drafts"]
+    [client] = state["clients"]
+    assert draft["client_id"] == client["id"] == cid and client["address"]["street"] == "Weg 8"
+    assert draft["client"]["address"] == client["address"] and client["address"]["county"] in {"Berlin", "Bayern"}
 
 
 def test_every_county_choice_is_accepted_by_the_engine(setup_invoice):

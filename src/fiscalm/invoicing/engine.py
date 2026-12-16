@@ -1148,6 +1148,30 @@ def _checked_payload(L: Ledger, company: str, client: dict, data: dict, seller: 
     return payload, lines
 
 
+def _draft_client(L: Ledger, company: str, cid: str, data: dict, region: dict | None) -> dict:
+    """Fill just a missing region under the draft's write lock. Any refusal rolls back both writes."""
+    client = _saved_client(L, company, cid)
+    if region is None:
+        return client
+    _fields(region, {"country", "vat_id", "county"})
+    county = region.get("county", "").strip()
+    if not county or not any(row.get("vat_category") == "K" for row in data["lines"]):
+        raise ValueError
+    existing = client.get("county", "").strip()
+    if (
+        client["country"] == "RO"
+        or any(client.get(k) != region.get(k) for k in ("country", "vat_id"))
+        or existing not in ("", county)
+    ):
+        raise DraftConflict(
+            "stale_client", "Datele clientului s-au schimbat. Verifică regiunea și salvează din nou ciorna."
+        )
+    if not existing:
+        save_client(L, company, {"county": county}, cid)
+        client["county"] = county
+    return client
+
+
 def save_draft(
     L: Ledger,
     company: str,
@@ -1158,6 +1182,7 @@ def save_draft(
     *,
     version: int | None = None,
     recurrence_id: str | None = None,
+    client_region: dict | None = None,
 ) -> str:
     """Create or fully replace an unnumbered draft, refusing stale or cross-company edits."""
     _company(L, company)
@@ -1195,7 +1220,8 @@ def save_draft(
         db.execute("UPDATE invoice_series SET next_number=next_number WHERE company=? AND code=?", (company, series))
         if not db.execute("SELECT 1 FROM invoice_series WHERE company=? AND code=?", (company, series)).fetchone():
             raise InvoiceError("Mai întâi trebuie creată seria facturii.")
-        payload, lines = _checked_payload(L, company, _saved_client(L, company, client_id), data, _seller(L, company))
+        client = _draft_client(L, company, client_id, data, client_region)
+        payload, lines = _checked_payload(L, company, client, data, _seller(L, company))
         iid = draft_id or uuid4().hex
         if draft_id:
             changed = L.replace_invoice_draft(iid, company, series, json.dumps(payload), version)
