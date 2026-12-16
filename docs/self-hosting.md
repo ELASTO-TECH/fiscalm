@@ -340,8 +340,9 @@ keys, with their live role checked at the revocation write. The server CLI remai
 available for administrators choosing an explicit owner with `--user`. The UI
 shows each key’s owner and displays its secret only once. An unconfirmed mutation
 refreshes metadata and keeps a warning without automatically repeating the POST.
-Only administrators manage Bondrop links in the app. Members and read-only users manage
-their own API keys. Read-only users can create read keys only.
+Only administrators manage Bondrop links in the app. The public page checks each file before
+submission and counts only files it can send. If the link expires or is revoked during an
+upload, the page lists the files left unsent and asks the sender to obtain a new link.
 
 Browser actions, statement/report uploads and history imports recheck the current
 session and role in every outer ledger write transaction. API v1 and MCP do the same

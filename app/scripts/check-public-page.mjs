@@ -6,7 +6,10 @@ import { readFileSync } from "node:fs";
 const read = (f) => readFileSync(new URL(`../out/${f}`, import.meta.url), "utf8");
 const u = read("u.html");
 const app = read("index.html");
+const titled = (html, name) => html.split("</head>", 1)[0].includes(`<title>${name}</title>`) && html.match(/<title>/g)?.length === 1;
 const problems = [
+  [!titled(u, "Bondrop"), "u.html needs one initial Bondrop title"],
+  [!titled(app, "fiscalm"), "index.html needs one initial fiscalm title"],
   [/rel="manifest"/.test(u), "u.html links a manifest"],
   [u.includes("fiscalm:pal"), "u.html runs the app's palette script"],
   [!/name="referrer" content="no-referrer"/.test(u), "u.html lacks the no-referrer meta"],
