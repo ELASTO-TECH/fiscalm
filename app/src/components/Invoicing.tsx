@@ -5,9 +5,9 @@ import { Button, Input, Select, Label, Form, Textarea, Actions, Panel, formTypog
 // totals the engine computed for it.
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, LOGO_MAX, draftPreview, getInvoicing, getPartnerPages, logoUrl, postCompany, postInvoicing, postLogo, type InvoicingOp } from "@/lib/api";
+import { ApiError, draftPreview, getInvoicing, getPartnerPages, postCompany, postInvoicing, type InvoicingOp } from "@/lib/api";
 import { BankAccountForm, PAYMENT_ACCOUNT_NOTE, useSend } from "./Companies";
-import { imageKind } from "@/lib/logo";
+import { CompanyLogoEditor } from "./CompanyLogo";
 import { curOf, dayMonth, daysAfter, decimal, dm, lei, lookupCui } from "@/lib/format";
 import { linePrice, liveTotals } from "@/lib/invoice-totals";
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
@@ -395,7 +395,8 @@ export function SellerForm({ inv, set, editing = false, unsavedRef, onDone }: {
 }) {
   const s = useCompany();
   const send = useInvoicingRun(s.co, set);
-  const { busy } = useApp();
+  const [readingLogo, setReadingLogo] = useState(false);
+  const busy = useApp().busy || readingLogo;
   const canAddAccount = useCan("manage_firms") && s.can_manage_companies === true;
   const sendCompany = useSend(() => { getInvoicing(s.co).then(set, () => undefined); });
   const [seller, setSeller] = useState<Omit<Seller, "vat_payer"> & { vat_payer: boolean | null }>(() => inv.seller ? {
@@ -443,7 +444,8 @@ export function SellerForm({ inv, set, editing = false, unsavedRef, onDone }: {
     busy={busy} send={sendCompany} unsavedRef={unsavedRef} title="Contul pe factură" />;
   return (
     <>
-      {editing && inv.seller ? <LogoField inv={inv} set={set} /> : null}
+      {editing && inv.seller ? <CompanyLogoEditor company={s.co} logo={inv.seller.logo} unavailable={inv.seller.logo_unavailable}
+        disabled={busy} onReading={setReadingLogo} onSaved={set} /> : null}
       {!inv.seller || editing ? (
         <Form className={invoiceFormStyle} onSubmit={(e) => { e.preventDefault(); void saveSeller(); }} aria-labelledby="setup-seller" noValidate>
           <h3 id="setup-seller" className="mt-0 mb-4 text-base font-semibold">{showAll ? "Datele firmei pe factură" : "Completează datele firmei"}</h3>
@@ -488,68 +490,6 @@ export function SellerForm({ inv, set, editing = false, unsavedRef, onDone }: {
         </Form>
       ) : null}
     </>
-  );
-}
-
-/** The logo printed on the company's invoices: shown, replaced or removed. The engine checks the image (type, size,
- * dimensions); the app only stops what is plainly not a PNG or JPEG or too heavy, before sending it. */
-
-function LogoField({ inv, set }: { inv: Invoicing; set: (d: Invoicing) => void }) {
-  const s = useCompany();
-  const { busy, run } = useApp();
-  const send = useInvoicingRun(s.co, set);
-  const input = useRef<HTMLInputElement>(null);
-  const [problem, setProblem] = useState("");
-  const logo = inv.seller?.logo ?? null;
-  const broken = !logo && !!inv.seller?.logo_unavailable;
-  const button = useRef<HTMLButtonElement>(null);
-  const upload = async (file: File | undefined) => {
-    setProblem("");
-    if (!file) return;
-    // The type from the first bytes: a browser may give none, or image/jpg, for a real JPEG. The engine checks it again.
-    const kind = await imageKind(file);
-    if (!kind) return setProblem("Se acceptă o imagine PNG sau JPEG.");
-    if (file.size > LOGO_MAX) return setProblem("Imaginea poate avea cel mult 512 KB.");
-    // With no answer, the app reads its state again and the invoicing data follows (useInvoicing), so nothing to do here.
-    const r = await run(s.co, () => postLogo(s.co, file, kind), undefined, () => false);
-    if (r?.invoicing) set(r.invoicing);
-    if (r && !r.ok) setProblem(r.message); // the engine's reason, next to the control as well as in the toast
-    setTimeout(() => button.current?.focus()); // the button was disabled while sending
-  };
-  return (
-    <fieldset disabled={busy} className={`logo m-0 mb-6 p-5 ${surfaceStyle}`}>
-      <legend className="mt-0 mb-4 text-base font-semibold">Sigla pe factură</legend>
-      {logo ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a token-scoped URL from the engine, not an optimisable asset
-        <img className="mt-1 mb-2 box-content block rounded-control bg-white p-1.5" src={logoUrl(s.co, logo.sha)} alt="Sigla actuală" width={Math.round(logo.width * Math.min(48 / logo.height, 168 / logo.width))}
-          height={Math.round(logo.height * Math.min(48 / logo.height, 168 / logo.width))} />
-      ) : broken ? (
-        <p className={noteLeftStyle} role="alert">Sigla nu mai poate fi citită. Până o încarci din nou sau o elimini, facturile nu se pot emite.</p>
-      ) : <p className={noteLeftStyle}>Fără siglă, pe factură apare numele firmei.</p>}
-      <p className={noteLeftStyle} id="logo-hint">PNG sau JPEG, cel mult 512 KB, între 32 și 1200 de pixeli pe latură. Apare sus în stânga pe facturi și se salvează imediat.</p>
-      <Input ref={input} type="file" accept="image/png,image/jpeg" hidden
-        onChange={(e) => {
-          void upload(e.target.files?.[0]);
-          e.target.value = "";
-        }} />
-      {problem ? <p className={noteLeftStyle} role="alert">{problem}</p> : null}
-      <Actions>
-        <Button ref={button} type="button" className="btn g" disabled={busy} aria-describedby="logo-hint" onClick={() => input.current?.click()}>
-          {logo || broken ? "Înlocuiește sigla" : "Încarcă o siglă"}
-        </Button>
-        {logo || broken ? (
-          <Button type="button" className="btn g" disabled={busy}
-            onClick={async () => {
-              const r = await send("logo-remove", {}, { text: "Elimini sigla? Facturile noi vor avea numele firmei în locul ei.", yes: "Elimină sigla", danger: true }, () => false);
-              if (r?.ok) setProblem("");
-              else if (r) setProblem(r.message);
-              setTimeout(() => button.current?.focus()); // its own button may be gone, and was disabled while sending
-            }}>
-            Elimină sigla
-          </Button>
-        ) : null}
-      </Actions>
-    </fieldset>
   );
 }
 

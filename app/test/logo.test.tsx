@@ -88,10 +88,12 @@ describe("The logo on invoices", () => {
       return json({ ok: true, message: "Sigla a fost eliminată.", invoicing: now, id: null, state: fixture() });
     } });
     const g = await sellerForm();
-    await userEvent.click(g.getByRole("button", { name: "Elimină sigla" }));
-    await answer(false);
+    const remove = g.getByRole("button", { name: "Elimină sigla" });
+    await userEvent.click(remove);
+    await userEvent.keyboard("{Escape}");
     expect(api.posts()).toHaveLength(0); // declined
-    await userEvent.click(g.getByRole("button", { name: "Elimină sigla" }));
+    expect(remove).toHaveFocus();
+    await userEvent.click(remove);
     expect(await answer()).toBe("Elimini sigla? Facturile noi vor avea numele firmei în locul ei.");
     await waitFor(() => expect(api.posts()[0]).toEqual(expect.objectContaining({ url: "/web/api/invoicing/logo-remove", body: { co: "NORD" } })));
     expect(await g.findByText("Fără siglă, pe factură apare numele firmei.")).toBeInTheDocument();
