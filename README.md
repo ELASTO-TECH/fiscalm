@@ -69,7 +69,7 @@ ledger kept in `.dev/`, and for `bin/test.sh quick` and `bin/test.sh full`.
 ## Install
 
 Docker Compose: `docker compose up -d --build` installs; an upgrade is a backup, `git pull`, then the same command. It runs three services: `web` (the app and
-API), `scheduler` (a tick every six hours by default, `FISCALM_TICK_INTERVAL`, and on "Verifică acum") and `backup`.
+API), `scheduler` (a tick every six hours by default, `FISCALM_TICK_INTERVAL`, and on "Sincronizează acum") and `backup`.
 An HTTPS reverse proxy goes in front. Follow the [installation and operations guide](docs/self-hosting.md),
 then [connect ANAF](docs/efactura-anaf.md).
 

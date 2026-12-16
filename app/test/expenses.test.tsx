@@ -94,7 +94,7 @@ describe("Factură și bon", () => {
     expect(same).toHaveTextContent("Factură și bon, Plătită, 27 oct");
     expect(same).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&side=bonuri&inv=112");
     expect(rows()).toHaveLength(s.expenses.filter((e) => e.document && !mailed(s, e.document)).length);
-    expect(names()).toEqual(["Benzinaria Nord", "Brico Nord SRL", "Figma", "Google Workspace", "Hetzner", "GitHub"]);
+    expect(names()).toEqual(["Benzinaria Nord", "Brico Nord SRL", "Figma", "Google Workspace", "Hetzner", "Bitlunca"]);
 
     await userEvent.type(screen.getByRole("searchbox"), "brico");
     await listLoaded();
@@ -114,7 +114,7 @@ describe("Factură și bon", () => {
 
     await userEvent.click(screen.getByRole("link", { name: "Fără factură" }));
     await listLoaded();
-    expect(names()).toEqual(["Benzinaria Nord", "Figma", "Google Workspace", "Hetzner", "GitHub"]);
+    expect(names()).toEqual(["Benzinaria Nord", "Figma", "Google Workspace", "Hetzner", "Bitlunca"]);
   });
 
   it("opens the invoice's sheet with the bon on it, and each sheet leads to the other", async () => {

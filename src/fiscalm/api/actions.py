@@ -449,9 +449,9 @@ def check(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
         _tick()
     except OSError:
         ctx.log("web: manual check refused: the tick request could not be written")
-        return _res(False, "Verificarea nu a putut porni.")
+        return _res(False, "Cererea de sincronizare nu a putut fi salvată.")
     ctx.log("web: manual check requested")
-    return _res(True, "Verificarea a pornit. Rezultatul apare peste un minut, la reîncărcarea paginii.")
+    return _res(True, "Cererea de sincronizare a fost înregistrată.")
 
 
 def invoice_action(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -1333,7 +1333,7 @@ ACTIONS = {
     'pack-prepare': Action(pack_action, 'month', public_description='month: YYYY-MM. Freeze the company ZIP for download; an unsent stale version is replaced by a new one, a sent one never. Local in both modes.'),
     'pack-sent': Action(pack_action, 'month version mark', public_description='month, version: exact prepared ZIP SHA-256; optional mark: the report\'s mark as shown, refused once the pack was sent or unsent since. Human confirms sending only that snapshot.'),
     'pack-unsent': Action(pack_action, 'month version mark', public=False, description='month, version: the sent ZIP SHA-256; mark: the report\'s mark as shown. Undoes pack-sent: the snapshot is prepared again and the documents only it covers are unsent. Local operation.'),
-    'check': Action(check, '', public_description='No fields. Starts the tick; permitted in shadow mode, which the tick respects.'),
+    'check': Action(check, '', public_description='No fields. Requests a scheduled run for the whole installation, including active automations. The scheduler respects the current mode.'),
     'document-correct': Action(document_correct, 'id amount currency date number', public=False, strings=True, actor=True, description='Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.'),
     'document-sent': Action(document_sent, 'id sent', public=False, strings=True, actor=True, description='A receipt that already reached the accountant outside fiscalm: sent "1" keeps it out of every pack to come, "0" takes that back. Only an unsent receipt a pack would carry is marked; only a mark made here is undone, never a document a sent pack froze. Sends nothing.'),
     'upload-assign': Action(upload_assign, 'key who', public=False, strings=True, description='Assign an unassigned upload to a configured firm. First answer wins.'),

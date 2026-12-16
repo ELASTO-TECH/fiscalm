@@ -97,7 +97,7 @@ Tests for the same behaviour: `bin/test.sh quick tests/test_<area>.py`.
 - **Passkey first.** The sign-in form opens on passkeys; click « Folosește parola și codul » first.
 - **One TOTP code per 30s step.** Setup uses one step; `bin/verify_smoke.py totp` picks the next unused one and
   waits for the next window when both are used.
-- **No scheduler, no network ticks.** « Verifică acum » only writes `state/tick.request`. A manual `fiscalm tick`
+- **No scheduler, no network ticks.** « Sincronizează acum » only writes `state/tick.request`. A manual `fiscalm tick`
   against this home is not offline (it can refresh partners from ANAF): don't run one here.
 - **Offline refusals look like timeouts.** dnspython retries a refused DNS datagram until its 2s lifetime, so a mail
   test answers `timeout` or `host_unreachable`; the guard itself is tested in `tests/test_dev_tools.py`.
