@@ -2234,7 +2234,7 @@ APPROVE_RO = {
     "no_valid_iban": "Factura nu are un IBAN românesc valid. Plătește manual.",
     "own_iban": "IBAN-ul din factură este al firmei. Verifică factura.",
     "invoice_issues": "Factura are probleme de citire. Verifică în SPV.",
-    "credited": "Factura are o factură de stornare. Verifică restul de plată înainte să plătești.",
+    "credited": "Verifică dacă mai ai de plată după stornare.",
     "not_open": "Factura nu mai este deschisă.",
     "unknown_invoice": "Factura nu a fost găsită.",
     "unknown_supplier": "Factura nu a fost găsită.",

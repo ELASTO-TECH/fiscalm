@@ -8,6 +8,7 @@ import { cap, nOf } from "@/lib/format";
 import type { CollectedMethod, Invoice, PaidMethod } from "@/lib/types";
 import { Actions, Button, Input, Label, Select, useReason } from "./Controls";
 import { IdentityContext, useApp, useCompany } from "./context";
+import { useFirmLabel } from "./FirmScope";
 import { invoiceLabel, PaymentSelection, SELECTION_CHANGED } from "./PaymentSelection";
 import { CloseX, Sheet } from "./Sheets";
 
@@ -37,7 +38,10 @@ export const collectedOf = (m: CollectedMethod) => COLLECTED_METHODS.find((x) =>
 export function MethodList<T extends string>({ methods, value, onChange, name, line }: {
   methods: Method<T>[]; value: T | null; onChange: (m: T) => void; name: string; line?: (m: Method<T>) => string;
 }) {
+  const { route } = useApp();
+  const firm = useFirmLabel();
   return <div className="overflow-hidden rounded-card border border-solid border-line">
+    {route.co === "ALL" && <div className="px-4 py-2 text-sm text-muted wrap-anywhere">Firma <b className="font-semibold text-ink">{firm}</b></div>}
     {methods.map((m, i) => <label key={m.value}
       className="flex cursor-pointer items-start gap-3 border-0 border-t border-solid border-line px-4 py-3 first:border-t-0 has-[:checked]:bg-selected">
       <Input type="radio" name={name} className="mt-1" checked={value === m.value} onChange={() => onChange(m.value)}
@@ -90,6 +94,7 @@ export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; sta
         : method === "other" && !detail ? "Scrie cum s-a plătit." : "";
   const reason = useReason(running ? "" : why);
   const one = invoices.length === 1;
+  const inFile = invoices.some(r => r.status === "linked");
   const send = async () => {
     if (!method || why || running) return;
     const out: MarkPaidResult = { marked: 0, refused: [], unknown: "", unsent: invoices.length };
@@ -136,13 +141,17 @@ export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; sta
             <Input id={`${ids}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={DETAIL_MAX} autoComplete="off" />
           </> : null}
         </fieldset>
+        {inFile ? <p id={`${ids}-file`} className="mt-3! text-muted">
+          {one ? "Marcarea scoate factura din fișierul de plăți." : "Facturile marcate ies din fișierele de plăți."} Copiile descărcate rămân neschimbate.
+        </p> : null}
+        {method ? <p id={`${ids}-proof`} className="mt-2! text-muted">{methodOf(method).proof}</p> : null}
         <Actions>
-          <Button type="button" className="btn w-full!" disabled={!!why || running || busy} aria-busy={running || undefined}
-            aria-describedby={reason.id} onClick={() => void send()}>{markPaidLabel(invoices.length)}</Button>
+          <Button type="button" className="btn" disabled={!!why || running || busy} aria-busy={running || undefined}
+            aria-describedby={[reason.id, inFile && `${ids}-file`, method && `${ids}-proof`].filter(Boolean).join(" ") || undefined}
+            onClick={() => void send()}>{markPaidLabel(invoices.length)}</Button>
           {reason.line}
+          <Button type="button" variant="quiet" disabled={running} onClick={close}>Renunță</Button>
         </Actions>
-        {invoices.some((r) => r.status === "linked") ? <p className="mt-3! text-muted">{one ? "Marcarea scoate factura din fișierul de plăți." : "Marcarea scoate din fișierul de plăți facturile aflate în el."}</p> : null}
-        {method ? <p className="mt-2! text-muted">{methodOf(method).proof}</p> : null}
       </>}
     </Sheet>,
     document.body,
@@ -160,7 +169,7 @@ function Outcome({ result, onClose }: { result: MarkPaidResult; onClose: () => v
   const marked = !result.marked ? (result.unknown ? "" : "Nicio factură nu a fost marcată ca plătită.")
     : `${cap(nOf(result.marked, "o factură", "facturi"))} ${result.marked === 1 ? "a fost marcată ca plătită" : "au fost marcate ca plătite"}.`;
   return <div role="status">
-    <p>{marked}{result.unknown ? ` Verifică dacă factura ${result.unknown} apare ca plătită.` : ""}
+    <p>{marked}{result.unknown ? ` Verifică dacă factura ${result.unknown} a fost marcată ca plătită.` : ""}
       {result.unsent ? ` ${cap(nOf(result.unsent, "o factură", "facturi"))} ${result.unsent === 1 ? "a rămas nemodificată" : "au rămas nemodificate"}.` : ""}</p>
     {result.refused.length ? <ul className="m-0 mt-2 pl-5 text-sm">{result.refused.map((x) => <li key={x}>{x}</li>)}</ul> : null}
     <Actions><Button type="button" className="btn g" data-autofocus onClick={onClose}>Închide</Button></Actions>

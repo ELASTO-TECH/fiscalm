@@ -458,9 +458,10 @@ def _invoices(
     membership = {}
     if any(p["file_id"] is not None for p in payments.values()):
         membership = {
-            r["item_id"]: {"id": r["id"], "name": r["name"]}
+            r["item_id"]: {"id": r["id"], "name": r["name"], "amount": money(r["amount"])}
             for r in L.db.execute(
-                "SELECT p.item_id,f.id,f.name FROM payments p JOIN payment_files f ON f.id=p.file_id WHERE p.company=?",
+                "SELECT p.item_id,p.amount,f.id,f.name FROM payments p JOIN payment_files f "
+                "ON f.id=p.file_id AND f.company=p.company WHERE p.company=?",
                 (co,),
             )
         }

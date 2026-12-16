@@ -592,7 +592,7 @@ describe("Collection marking", () => {
     render(<App />);
     await userEvent.click(await screen.findByRole("link", { name: /Client Alfa SRL.*nr\. NRD 0042/ }));
     const sheet = within(await screen.findByRole("dialog", { busy: false }));
-    const group = within(sheet.getByRole("group", { name: "Cum a fost încasată?" }));
+    const group = within(sheet.getByRole("group", { name: "Cum ai încasat factura?" }));
     expect(group.getAllByRole("radio").map((r) => r.closest("label")?.querySelector(".font-semibold")?.textContent)).toEqual(["Ordin de plată (OP)", "Numerar", "Card", "Altă metodă"]);
     const mark = sheet.getByRole("button", { name: "Marchează ca încasată" });
     expect(mark).toBeDisabled(); // no way is chosen for the person
@@ -602,12 +602,13 @@ describe("Collection marking", () => {
     await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/issued-mark", method: "POST", body: { co: "NORD", id: "5001", method: "card", detail: "" } }]));
   });
 
-  it("keeps the sent way while the mark is on its way", async () => {
-    at("?co=NORD&tab=vanzari&iss=5001");
+  it("keeps the method and invoice's company while marking from Toate firmele", async () => {
+    at("?co=ALL&tab=vanzari&iss=5001");
     const reply = deferred<Response>();
     const api = server({ onPost: () => reply.promise });
     render(<App />);
     const sheet = within(await screen.findByRole("dialog", { busy: false }));
+    expect(sheet.getByRole("group", { name: "Cum ai încasat factura?" })).toHaveTextContent("NORD");
     await userEvent.click(sheet.getByRole("radio", { name: /^Card/ }));
     await userEvent.click(sheet.getByRole("button", { name: "Marchează ca încasată" }));
     await waitFor(() => expect(sheet.getByRole("radio", { name: /^Ordin de plată/ })).toBeDisabled());
@@ -617,7 +618,8 @@ describe("Collection marking", () => {
   });
 
   it("a fresh invoice leads with its PDF; collecting it waits behind Marchează ca încasată…", async () => {
-    const s = withLocal({ status: "open", due_date: "2026-11-26", days_overdue: 0, can_mark: true });
+    const s = withLocal({ status: "open", due_date: "2026-11-26", days_overdue: 0, can_mark: true,
+      covered: "250.00", owed: "650.00", left: "650.00" });
     const api = server({ state: () => json(s) });
     at(`?co=NORD&tab=vanzari&iss=${s.issued[0].id}`);
     render(<App />);
@@ -628,7 +630,14 @@ describe("Collection marking", () => {
     expect(sheet.querySelector("a.btn, button.btn")).toHaveTextContent("Descarcă PDF");
     expect(d.queryByRole("radio", { name: /^Ordin de plată/ })).toBeNull();
     await userEvent.click(d.getByRole("button", { name: "Marchează ca încasată…" }));
-    expect(d.getByRole("group", { name: "Cum a fost încasată?" })).toHaveFocus();
+    expect(d.getByRole("group", { name: "Cum ai încasat factura?" })).toHaveFocus();
+    expect(d.getByText(/Marchezi doar restul/)).toHaveTextContent("650,00 EUR");
+    await userEvent.click(d.getByRole("radio", { name: /^Card/ }));
+    await userEvent.click(d.getByRole("button", { name: "Renunță" }));
+    expect(d.getByRole("button", { name: "Marchează ca încasată…" })).toHaveFocus();
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(d.getByRole("button", { name: "Marchează ca încasată…" }));
+    expect(d.getByRole("radio", { name: /^Card/ })).not.toBeChecked();
     await userEvent.click(d.getByRole("radio", { name: /^Ordin de plată/ }));
     await userEvent.click(d.getByRole("button", { name: "Marchează ca încasată" }));
     await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/issued-mark", method: "POST", body: { co: "NORD", id: s.issued[0].id, method: "bank", detail: "" } }]));
@@ -646,13 +655,18 @@ describe("Collection marking", () => {
     expect(sheet).toHaveTextContent("Rest de încasat4.800,00 lei");
     // The state comes right under the amount, before the actions and the facts.
     const text = sheet.textContent ?? "";
-    expect(text.indexOf("De încasat")).toBeLessThan(text.indexOf("Cum a fost încasată?"));
-    expect(text.indexOf("Cum a fost încasată?")).toBeLessThan(text.indexOf("Număr"));
+    expect(text.indexOf("De încasat")).toBeLessThan(text.indexOf("Cum ai încasat factura?"));
+    expect(text.indexOf("Cum ai încasat factura?")).toBeLessThan(text.indexOf("Număr"));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Renunță" }));
+    const reopen = within(sheet).getByRole("button", { name: "Marchează ca încasată…" });
+    expect(reopen).toHaveFocus();
+    await userEvent.click(reopen);
+    expect(within(sheet).getByRole("group", { name: "Cum ai încasat factura?" })).toHaveFocus();
     await userEvent.click(within(sheet).getByRole("radio", { name: /^Altă metodă/ })); // only another way needs a note
-    expect(within(sheet).getByLabelText("Cum a fost încasată")).toHaveFocus();
+    expect(within(sheet).getByLabelText("Metoda de încasare")).toHaveFocus();
     const mark = within(sheet).getByRole("button", { name: "Marchează ca încasată" });
     expect(mark).toBeDisabled();
-    await userEvent.type(within(sheet).getByLabelText("Cum a fost încasată"), "Cec");
+    await userEvent.type(within(sheet).getByLabelText("Metoda de încasare"), "Cec");
     await userEvent.click(mark);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/issued-mark", method: "POST", body: { co: "NORD", id: "5001", method: "other", detail: "Cec" } });
@@ -661,6 +675,7 @@ describe("Collection marking", () => {
     const marked = await screen.findByRole("dialog", { busy: false });
     expect(marked).toHaveTextContent("ÎncasareAltă metodă: compensare cu factura lor");
     expect(marked).toHaveTextContent("Rămâne în curs de confirmare până apare dovada încasării.");
+    expect(within(marked).getByText("În curs de confirmare", { selector: "dt" }).nextElementSibling).toHaveTextContent("650,00 lei");
     await userEvent.click(within(marked).getByRole("button", { name: "Anulează marcarea" }));
     await waitFor(() => expect(api.posts()[1].body).toEqual({ co: "NORD", id: "5005" }));
   });

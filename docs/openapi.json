@@ -13516,6 +13516,7 @@
                   "description": "Marked as paid from the firm's account or with its card, and the bank's record of every account, complete from five days before the invoice to a week past the mark, shows no such debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or mark it again as it was really paid."
                 },
                 "payment_file": {
+                  "description": "A payment file and the amount recorded for this item, independent of later credit notes. File membership does not prove payment.",
                   "anyOf": [
                     {
                       "type": "object",
@@ -13525,11 +13526,17 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "amount": {
+                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                          "type": "string",
+                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
                         }
                       },
                       "required": [
                         "id",
-                        "name"
+                        "name",
+                        "amount"
                       ]
                     },
                     {
@@ -18010,6 +18017,7 @@
                               "description": "Marked as paid from the firm's account or with its card, and the bank's record of every account, complete from five days before the invoice to a week past the mark, shows no such debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or mark it again as it was really paid."
                             },
                             "payment_file": {
+                              "description": "A payment file and the amount recorded for this item, independent of later credit notes. File membership does not prove payment.",
                               "anyOf": [
                                 {
                                   "type": "object",
@@ -18019,11 +18027,17 @@
                                     },
                                     "name": {
                                       "type": "string"
+                                    },
+                                    "amount": {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
                                     }
                                   },
                                   "required": [
                                     "id",
-                                    "name"
+                                    "name",
+                                    "amount"
                                   ]
                                 },
                                 {
@@ -18533,6 +18547,7 @@
                                       "description": "Marked as paid from the firm's account or with its card, and the bank's record of every account, complete from five days before the invoice to a week past the mark, shows no such debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or mark it again as it was really paid."
                                     },
                                     "payment_file": {
+                                      "description": "A payment file and the amount recorded for this item, independent of later credit notes. File membership does not prove payment.",
                                       "anyOf": [
                                         {
                                           "type": "object",
@@ -18542,11 +18557,17 @@
                                             },
                                             "name": {
                                               "type": "string"
+                                            },
+                                            "amount": {
+                                              "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                              "type": "string",
+                                              "pattern": "^-?[0-9]+\\.[0-9]{2}$"
                                             }
                                           },
                                           "required": [
                                             "id",
-                                            "name"
+                                            "name",
+                                            "amount"
                                           ]
                                         },
                                         {

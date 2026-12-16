@@ -1836,8 +1836,9 @@ def test_received_credit_groups_only_one_matching_invoice(ledger, home, monkeypa
     if grouped and case == "partial":  # the net remaining is payable (#51)
         assert efactura.payment_item(ledger, "3001").amount == Decimal(left)
     elif grouped:
-        with pytest.raises(efactura.ApproveError, match="credited"):
+        with pytest.raises(efactura.ApproveError, match="credited") as error:
             efactura.payment_item(ledger, "3001")
+        assert efactura.approve_error_ro(error.value) == "Verifică dacă mai ai de plată după stornare."
     if grouped:
         assert (
             efactura.match_statement(

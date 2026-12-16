@@ -625,7 +625,11 @@ def schemas() -> dict:
             obj(
                 received
                 | {
-                    "payment_file": {"anyOf": [obj({"id": INTEGER, "name": STRING}), {"type": "null"}]},
+                    "payment_file": {
+                        "description": "A payment file and the amount recorded for this item, independent of later "
+                        "credit notes. File membership does not prove payment.",
+                        "anyOf": [obj({"id": INTEGER, "name": STRING, "amount": MONEY}), {"type": "null"}],
+                    },
                     "amount_changed": BOOL,
                 }
             )
