@@ -1,9 +1,21 @@
-"""Proposed Romanian wording for engine refusals, kept at the app boundary."""
+"""Romanian wording for engine refusals, kept at the app boundary."""
 
 from __future__ import annotations
 
-# English messages the engine still raises, and their Romanian wording.
+# Exact engine messages that need different wording in the app.
 REFUSALS = {
+    "Cantitățile și sumele trebuie scrise ca numere zecimale finite.": "Scrie cantitățile și sumele fără separatori de mii, cu cel mult 12 zecimale. De exemplu, 1250,50.",
+    "Codul de TVA al clientului trebuie să fie un cod UE sau GB/XI pentru Regatul Unit. Identificatorii fiscali din afara UE se introduc în tax_id.": "Folosește un prefix de TVA din UE sau, pentru Regatul Unit, GB ori XI. Pentru alte coduri, completează „Cod fiscal local”.",
+    "Nota facturii poate avea cel mult 300 de caractere.": "Poți scrie cel mult 300 de caractere la „Mențiuni”.",
+    "Categoria K necesită data livrării.": "Pentru o livrare intracomunitară, completează data livrării.",
+    "Lipsește înregistrarea în scopuri de TVA în România: necunoscută, înregistrat sau nestabilit și neînregistrat.": "Alege o opțiune la „Înregistrare în scopuri de TVA în România”.",
+    "Codul TVA românesc contrazice starea de neînregistrat în România. Codul sau starea înregistrării trebuie corectate.": "Ai introdus un cod de TVA românesc pentru un client declarat neînregistrat în România. Verifică opțiunea aleasă și codul de TVA.",
+    "La o factură în valută, data exigibilității rămâne aceeași: cursul BNR depinde de ea.": "Pentru facturile în valută, data exigibilității stabilește cursul BNR și nu se poate modifica.",
+    "Partenerul se salvează ca furnizor sau client.": "Alege dacă partenerul e client sau furnizor.",
+    "Alegerile de pe factură trebuie să fie bifate sau nu.": "Verifică opțiunile bifate pe factură.",
+    "Lipsește identificarea fiscală, sau clientul trebuie declarat persoană fizică.": "Completează datele de identificare fiscală ale clientului sau bifează „Persoană fizică”.",
+    "Lipsește alegerea: firma este sau nu plătitoare de TVA.": "Alege dacă firma e plătitoare de TVA.",
+    "Identificatorul trebuie să fie un text nevid de cel mult 128 de caractere.": "Folosește între 1 și 128 de caractere pentru identificator.",
     "This taxpayer is inactive; verify its status before invoicing.": "Contribuabilul este inactiv. Verifică starea lui înainte să emiți factura.",
     "ANAF lookup is unavailable; retry later.": "Datele ANAF nu sunt disponibile. Încearcă din nou mai târziu.",
     "Enter a Romanian CUI containing 2 to 10 digits.": "CUI-ul românesc are între 2 și 10 cifre.",
@@ -16,34 +28,73 @@ SPV_CHANGED = "Trimiterea s-a schimbat între timp. Verifică din nou factura la
 SPV_CONFIRM = "Verifică starea facturii. Confirmă manual doar trimiterile cu rezultat necunoscut."
 SPV_SEARCH = "Verifică starea facturii. Căutarea la ANAF e disponibilă doar pentru trimiterile cu rezultat necunoscut."
 
-# Romanian refusals the engine raises itself: shown as they are.
+NOT_AN_ACCOUNT = (
+    "IBAN-ul de pe factură trebuie să fie un cont al firmei. Contul se adaugă în Tranzacții, apoi se alege aici."
+)
+ACCOUNT_GONE = "Contul de pe factură nu este un cont curent al firmei. Alege alt cont pe factură, apoi emite-o din nou."
+BANK_UNKNOWN = "Banca acestui cont nu este cunoscută. Alege contul din datele firmei pe factură sau alt cont."
+
+ZERO_QUANTITY = "Cantitatea nu poate fi zero."
+NEGATIVE_PRICE = "Prețul nu poate fi negativ."
+PRODUCT_GONE = "Produsul nu mai este disponibil pentru această firmă. Alege alt produs din catalog."
+BAD_GROSS_PRICE = "Prețul cu TVA nu poate fi negativ. Cota de TVA trebuie să fie între 0% și 100%."
+MIXED_PRICES = "Pentru aceeași categorie și cotă de TVA, scrie toate prețurile cu TVA sau toate fără TVA."
+BAD_DISCOUNT = "Reducerile depășesc totalul fără TVA pentru aceeași categorie și cotă de TVA."
+BAD_REFUND = "Verifică suma de stornat. Trebuie să fie pozitivă și să nu depășească suma rămasă."
+REFUND_PENDING = "Există deja o ciornă de stornare pentru liniile alese."
+UNEDITABLE_REFUND = "Ciorna de stornare nu poate fi modificată. Șterge-o și creează alta."
+DRAFT_CHANGED = "Ciorna s-a schimbat. Verifică din nou datele înainte de emitere."
+
+# Only fixed messages may be shown verbatim. Never match an arbitrary prefix.
 SHOWN = {
+    NOT_AN_ACCOUNT,
+    ACCOUNT_GONE,
+    BANK_UNKNOWN,
+    ZERO_QUANTITY,
+    NEGATIVE_PRICE,
+    PRODUCT_GONE,
+    BAD_GROSS_PRICE,
+    MIXED_PRICES,
+    BAD_DISCOUNT,
+    BAD_REFUND,
+    REFUND_PENDING,
+    UNEDITABLE_REFUND,
+    DRAFT_CHANGED,
+    "Alege între 0 și 5 zile după emitere.",
+    "Pornește trimiterea automată în SPV ca să alegi ziua.",
+    "Factura a fost modificată. Încearcă din nou să o trimiți.",
+    "Seria lipsește.",
+    "Rotunjirea prețurilor cu TVA depășește limita admisă. Verifică liniile.",
+    "Data emiterii nu se schimbă.",
+    "Moneda nu se schimbă.",
+    "Locul livrării nu se schimbă.",
+    "Returul trebuie să cuprindă toate liniile și reducerile din aceeași categorie TVA.",
+    "Ciorna de stornare nu corespunde facturii inițiale.",
+    "Poate fi modificată doar o factură emisă care nu a ajuns în SPV.",
+    "Factura este deja încasată sau marcată.",
+    "Factura are o stornare.",
+    "Factura aparține unei comenzi din magazin.",
+    "Factura are o încasare asociată.",
     "Țara clientului diferă de țara din adresă.",
     "Trimiterea este încă în curs. Verifică în SPV după ce se termină.",
     "Data emiterii nu poate fi înaintea ultimei facturi din serie.",
     "Seria a fost modificată. Încearcă din nou să emiți factura.",
-    "Cantitățile și sumele trebuie scrise ca numere zecimale finite.",
     "Suma facturii este prea mare.",
     "Data trebuie scrisă în formatul AAAA-LL-ZZ.",
     "Factura are nevoie de o firmă configurată.",
     "Factura conține câmpuri necunoscute.",
-    "Alegerile de pe factură trebuie să fie bifate sau nu.",
     "Textul facturii conține caractere nepermise.",
     "Țara trebuie scrisă prin codul de două litere.",
     "Județul trebuie scris în formatul RO-XX.",
     "Pentru București, localitatea trebuie să fie SECTOR1 până la SECTOR6.",
-    "Lipsește identificarea fiscală, sau clientul trebuie declarat persoană fizică.",
     "CUI-ul firmei trebuie să aibă între 2 și 10 cifre.",
-    "Lipsește alegerea: firma este sau nu plătitoare de TVA.",
     "Codul de TVA al firmei trebuie să fie RO urmat de CUI.",
     "Lipsesc IBAN-ul și banca firmei.",
     "Clientul aparține altei firme.",
     "Clientul există deja pentru această firmă.",
-    "Seria trebuie scrisă cu majuscule, iar primul număr trebuie să fie pozitiv și mai mic de 1000000000000.",
     "Seria există deja și numărul ei nu poate fi resetat.",
     "Factura are nevoie de cel puțin o linie.",
     "Fiecare linie are nevoie de descriere, cantitate, unitate, preț și TVA.",
-    "Cantitatea trebuie să fie pozitivă și prețul nu poate fi negativ.",
     "Fiecare linie are nevoie de descriere și unitate de măsură.",
     "Pentru categoria S, cota introdusă este 21% sau 11%; pentru Z/E/AE/K/G/O, se introduce 0.",
     "Categoria TVA necesită un motiv de scutire sau un cod VATEX.",
@@ -54,8 +105,6 @@ SHOWN = {
     "Scadența nu poate fi înaintea datei emiterii.",
     "Moneda trebuie scrisă prin codul de trei litere.",
     "Cursul trebuie să fie pozitiv și să nu fie ulterior datei emiterii.",
-    "Nota facturii poate avea cel mult 300 de caractere.",
-    "Categoria K necesită data livrării.",
     "Lipsesc datele firmei pe factură.",
     "Lipsesc liniile facturii.",
     "Sumele nete sunt calculate automat.",
@@ -107,8 +156,6 @@ SHOWN = {
     "Răspunsul BNR nu conține cursuri de schimb.",
     "Cursul sau multiplicatorul din răspunsul BNR nu este pozitiv.",
     "Răspunsul BNR nu poate fi citit. Încearcă din nou mai târziu.",
-    "Lipsește înregistrarea în scopuri de TVA în România: necunoscută, înregistrat sau nestabilit și neînregistrat.",
-    "Codul TVA românesc contrazice starea de neînregistrat în România. Codul sau starea înregistrării trebuie corectate.",
     "Pentru categoriile K și G, locul livrării trebuie să fie România (Codul fiscal, art. 275 alin. (1) lit. a).",
     "Ciorna nu are număr de factură. Numărul apare la emitere.",
     "Cursul nu corespunde ultimei publicații BNR anterioare exigibilității. Ciorna trebuie salvată din nou.",
@@ -116,13 +163,11 @@ SHOWN = {
     "Există clienți cu aceeași identitate fiscală. Corectează-i separat înainte să salvezi.",
     "Clientul a fost modificat. Salvează din nou ciorna înainte să emiți factura.",
     "Există deja o încercare de trimitere în SPV. Verifică starea ei înainte să trimiți factura din nou.",
-    "Identificatorul trebuie să fie un text nevid de cel mult 128 de caractere.",
     "CUI-ul trebuie scris ca text.",
     "Operațiunile cu date de exigibilitate diferite necesită facturi separate.",
     "Țara se scrie cu codul ISO: GR pentru Grecia, GB pentru Regatul Unit; EL și XI sunt prefixe TVA.",
     "CUI-ul clientului trebuie să conțină cifre și o cifră de control validă.",
     "Lipsește codul de TVA al clientului plătitor de TVA.",
-    "Codul de TVA al clientului trebuie să fie un cod UE sau GB/XI pentru Regatul Unit. Identificatorii fiscali din afara UE se introduc în tax_id.",
     "Data încasării avansului necesită o factură de avans.",
     "TVA la încasare cu tratamente diferite necesită facturi separate.",
     "Livrarea intracomunitară necesită un client din UE sau GB cu cod XI pentru bunuri.",
@@ -171,8 +216,6 @@ for field, limit in dict(
 
 
 def refusal(message: str) -> str:
-    from fiscalm.invoicing.engine import ACCOUNT_GONE, BANK_UNKNOWN, NOT_AN_ACCOUNT  # each says how to fix the account
-
-    if message in SHOWN or message in REFUSALS.values() or message in {ACCOUNT_GONE, BANK_UNKNOWN, NOT_AN_ACCOUNT}:
+    if message in SHOWN or message in REFUSALS.values():
         return message
     return REFUSALS.get(message, "Factura nu poate fi procesată. Verifică datele, apoi încearcă din nou.")

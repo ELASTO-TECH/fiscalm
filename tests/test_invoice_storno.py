@@ -60,6 +60,9 @@ def test_storno_respects_the_version_seen_and_pending_returns(setup_invoice):
     i.storno(L, iid, DATA["issue_date"], "Retur", [1], company="NORD", draft=True)
     row = next(r for r in api.state(L, "NORD")["issued"] if r["local_id"] == iid)
     assert not row["can_storno"] and row["storno"] is None
+    blocked = workspace.act(L, "storno", "NORD", dict(id=iid, reason="Retur"))
+    assert not blocked["ok"] and blocked["message"] == "Există deja o ciornă de stornare pentru liniile alese."
+    assert next_number(L) == number
 
 
 def test_reverse_all_remaining_lines_beyond_the_first_page(setup_invoice):

@@ -22,7 +22,22 @@ from fiscalm.efactura import client as anaf, public as anaf_public
 from fiscalm.efactura.inbox import Invoice, parse_ubl, tax_token
 from fiscalm.history_invoices import kind_total
 from fiscalm.invoicing.canvas import validate_text
-from fiscalm.invoicing.copy import FIELDS
+from fiscalm.invoicing.copy import (
+    ACCOUNT_GONE,
+    BAD_DISCOUNT,
+    BAD_GROSS_PRICE,
+    BAD_REFUND,
+    BANK_UNKNOWN,
+    DRAFT_CHANGED,
+    FIELDS,
+    MIXED_PRICES,
+    NEGATIVE_PRICE,
+    NOT_AN_ACCOUNT,
+    PRODUCT_GONE,
+    REFUND_PENDING,
+    UNEDITABLE_REFUND,
+    ZERO_QUANTITY,
+)
 from fiscalm.invoicing.errors import InvoiceError
 from fiscalm.invoicing.labels import COUNTY_NAMES, NON_EU_SERVICES_REASON
 from fiscalm.ledger import Ledger
@@ -547,13 +562,6 @@ def _seller_tax_identity(data: dict) -> None:
         raise InvoiceError("Lipsesc IBAN-ul și banca firmei.")
 
 
-NOT_AN_ACCOUNT = (
-    "IBAN-ul de pe factură trebuie să fie un cont al firmei. Contul se adaugă în Tranzacții, apoi se alege aici."
-)
-ACCOUNT_GONE = "Contul de pe factură nu este un cont curent al firmei. Alege alt cont pe factură, apoi emite-o din nou."
-BANK_UNKNOWN = "Banca acestui cont nu este cunoscută. Alege contul din datele firmei pe factură sau alt cont."
-
-
 def seller_account(L: Ledger, company: str, profile: dict) -> dict:
     """The seller's IBAN is one of the company's current accounts, so what an invoice asks clients to pay into is
     an account fiscalm reads; the bank's name comes from the bank catalogue when it knows the bank."""
@@ -739,18 +747,19 @@ def fill_client(L: Ledger, company: str, cui: str, day: str, fetch: anaf_public.
     return save_client(L, company, profile)
 
 
+def _check_series(code: str, number: int) -> None:
+    if not isinstance(code, str) or not re.fullmatch("[A-Z][A-Z0-9-]{0,19}", code):
+        raise SeriesRefusal(
+            "Începe seria cu o literă mare. Folosește cel mult 20 de caractere, doar litere A-Z, cifre și cratime."
+        )
+    if type(number) is not int or not 1 <= number < 10**12:
+        raise SeriesRefusal("Scrie un număr pozitiv de cel mult 12 cifre.")
+
+
 def create_series(L: Ledger, company: str, code: str, start: int = 1) -> None:
     """Create a series once, optionally continuing an externally used series. Never reset it."""
     _company(L, company)
-    if (
-        not isinstance(code, str)
-        or not re.fullmatch("[A-Z][A-Z0-9-]{0,19}", code)
-        or type(start) is not int
-        or not 1 <= start < 10**12
-    ):
-        raise InvoiceError(
-            "Seria trebuie scrisă cu majuscule, iar primul număr trebuie să fie pozitiv și mai mic de 1000000000000."
-        )
+    _check_series(code, start)
     with L.tx() as db:
         if db.execute("SELECT 1 FROM invoice_series WHERE company=? AND code=?", (company, code)).fetchone():
             raise InvoiceError("Seria există deja și numărul ei nu poate fi resetat.")
@@ -855,13 +864,7 @@ def continue_series(L: Ledger, company: str, code: str, next_number: int) -> Non
     only change a series' number ever takes. Refused once the series has an invoice issued in fiscalm, for a number
     the imports reach and for a lower one; the write re-checks the state it read."""
     _company(L, company)
-    if (
-        not isinstance(code, str)
-        or not re.fullmatch("[A-Z][A-Z0-9-]{0,19}", code)
-        or type(next_number) is not int
-        or not 1 <= next_number < 10**12
-    ):
-        raise SeriesRefusal("Seria sau numărul nu are forma așteptată.")
+    _check_series(code, next_number)
     with L.tx() as db:
         row = db.execute(
             "SELECT next_number FROM invoice_series WHERE company=? AND code=?", (company, code)
@@ -919,11 +922,13 @@ def calculate(lines: list[dict], vat_payer: bool) -> tuple[list[dict], dict]:
         if "gross_unit_price" in row:
             gross_price = decimal(row["gross_unit_price"])
             if gross_price < 0 or rate < 0 or rate > 100:
-                raise InvoiceError("Prețul cu TVA și cota TVA trebuie să fie pozitive.")
+                raise InvoiceError(BAD_GROSS_PRICE)
             price = (gross_price / (1 + rate / 100)).quantize(Decimal("0.000000000001"))
             row["unit_price"] = format(price, "f")
-        if qty == 0 or price < 0:
-            raise InvoiceError("Cantitatea trebuie să fie diferită de zero și prețul nu poate fi negativ.")
+        if qty == 0:
+            raise InvoiceError(ZERO_QUANTITY)
+        if price < 0:
+            raise InvoiceError(NEGATIVE_PRICE)
         if not row.get("description", "").strip() or not re.fullmatch("[A-Z0-9]{2,3}", row.get("unit", "")):
             raise InvoiceError("Fiecare linie are nevoie de descriere și unitate de măsură.")
         if (
@@ -950,7 +955,7 @@ def calculate(lines: list[dict], vat_payer: bool) -> tuple[list[dict], dict]:
         key = (cat, format(rate, "f"))
         gross_mode = "gross_unit_price" in row
         if key in modes and modes[key] != gross_mode:
-            raise InvoiceError("Toate liniile dintr-o categorie TVA trebuie să aibă același mod de preț.")
+            raise InvoiceError(MIXED_PRICES)
         modes[key] = gross_mode
         if gross_mode:
             gross_groups[key] = gross_groups.get(key, Decimal(0)) + Decimal(
@@ -960,7 +965,7 @@ def calculate(lines: list[dict], vat_payer: bool) -> tuple[list[dict], dict]:
     if any(c == "O" for c, _ in groups) and len(groups) != 1:
         raise InvoiceError("Categoria TVA O nu poate fi combinată cu alte categorii.")
     if any(n < 0 for n in groups.values()):
-        raise InvoiceError("Reducerile nu pot depăși baza categoriei TVA.")
+        raise InvoiceError(BAD_DISCOUNT)
     taxes = [
         dict(
             category=c,
@@ -1214,7 +1219,7 @@ def save_draft(
     with L.tx() as db:
         if draft_id:
             if db.execute("SELECT 1 FROM invoice_refund_drafts WHERE draft_id=?", (draft_id,)).fetchone():
-                raise InvoiceError("Ciorna de stornare nu poate fi modificată. Se șterge și se creează alta.")
+                raise InvoiceError(UNEDITABLE_REFUND)
             _draft_version(L, draft_id, company, version)
         # Acquire the write lock before reading state, including across connections.
         db.execute("UPDATE invoice_series SET next_number=next_number WHERE company=? AND code=?", (company, series))
@@ -1239,7 +1244,7 @@ def save_draft(
             recurrence_id=recurrence_id,
             client_id=client_id,
         ):
-            raise InvoiceError("Produsul nu mai este disponibil sau aparține altei firme.")
+            raise InvoiceError(PRODUCT_GONE)
         if draft_id:
             db.execute("DELETE FROM invoice_lines WHERE invoice_id=?", (iid,))
         db.executemany(
@@ -1350,7 +1355,7 @@ def issue(
         db.execute("UPDATE invoices SET status=status WHERE id=? AND company=? AND status='draft'", (draft_id, company))
         inv = invoice(L, draft_id, company=company)
         if inv != before:
-            raise InvoiceError("Ciorna a fost modificată. Încearcă din nou să emiți factura.")
+            raise InvoiceError(DRAFT_CHANGED)
         if inv["status"] != "draft":
             raise InvoiceError("Poate fi emisă doar o ciornă.")
         _version(version)
@@ -1483,7 +1488,7 @@ def edit_issued(L: Ledger, invoice_id: str, data: dict, *, company: str, version
         )
         known = {r.get("product_id") for r in old["lines"]}
         if any(isinstance(r, dict) and r.get("product_id") not in known | {None} for r in data["lines"]):
-            raise InvoiceError("Produsul nu mai este disponibil sau aparține altei firme.")
+            raise InvoiceError(PRODUCT_GONE)
         payload, lines = _checked_payload(L, company, frozen["client"], data | fixed, frozen["seller"])
         if frozen["currency"] != "RON" and payload["chargeability_date"] != frozen["chargeability_date"]:
             raise InvoiceError("La o factură în valută, data exigibilității rămâne aceeași: cursul BNR depinde de ea.")
@@ -1623,7 +1628,7 @@ def _storno_positions(
             "SELECT draft_id,positions FROM invoice_refund_drafts WHERE original_id=?", (original["id"],)
         ):
             if pending["draft_id"] != draft_id and set(json.loads(pending["positions"])).intersection(positions):
-                raise InvoiceError("Există deja o ciornă de stornare pentru liniile alese.")
+                raise InvoiceError(REFUND_PENDING)
     _storno_discounts(original, positions, previous)
     return positions, previous
 
@@ -1664,7 +1669,7 @@ def _storno_taxes(
             (Decimal(row["net"]) for n, row in enumerate(original["lines"], 1) if n in remaining), Decimal(0)
         )
         if net <= 0 or available_net - net < 0:
-            raise InvoiceError("Produsul se alege împreună cu reducerea sa; returul nu poate depăși suma rămasă.")
+            raise InvoiceError(BAD_REFUND)
         vat = _storno_group_vat(L, original, chosen, cat, rate, net, remaining, positions, prior_ids, company)
         taxes.append(dict(category=cat, rate=rate, net=money(net), vat=money(vat)))
     return groups, taxes
@@ -1742,7 +1747,7 @@ def _save_storno_draft(
         if set(json.loads(row["positions"])) == set(positions):
             return invoice(L, row["draft_id"], company=company)
         if set(json.loads(row["positions"])).intersection(positions):
-            raise InvoiceError("Există deja o ciornă de stornare pentru liniile alese.")
+            raise InvoiceError(REFUND_PENDING)
     iid = uuid4().hex
     L.db.execute(
         "INSERT INTO invoices(id,company,series,status,data) VALUES(?,?,?,'draft',?)",

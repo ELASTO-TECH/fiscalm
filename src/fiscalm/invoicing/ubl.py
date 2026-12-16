@@ -430,11 +430,14 @@ def _line_nets(root: ET.Element, check: Callable[[bool, str, str], None]) -> dic
             raise InvoiceError("Lipsește TVA-ul pe o linie.")
         cat, rate = _text(category, "cbc:ID"), _text(category, "cbc:Percent")
         key = (cat, decimal(rate or "0"))
-        check(_amount(line, "cac:Price/cbc:PriceAmount") >= 0, "BR-27", "Prețul nu poate fi negativ.")
+        price = _amount(line, "cac:Price/cbc:PriceAmount")
+        check(price >= 0, "BR-27", "Prețul nu poate fi negativ.")
         net = _amount(line, "cbc:LineExtensionAmount")
         nets[key] = nets.get(key, Decimal(0)) + net
+        # A reversed free line has a negative quantity. Its product is -0.00 and its stored net is 0.00.
+        expected = _amount(line, "cbc:InvoicedQuantity") * price
         check(
-            money(_amount(line, "cbc:InvoicedQuantity") * _amount(line, "cac:Price/cbc:PriceAmount")) == money(net),
+            Decimal(money(expected)) == Decimal(money(net)),
             "LINE-NET",
             "Valoarea netă diferă de cantitatea înmulțită cu prețul.",
         )
