@@ -88,7 +88,7 @@ export function ProductSheet({ inv, product, start, missing = false, onClose, on
       {missing ? <p className={noteLeftStyle}>Produsul nu mai există în catalogul firmei.</p> : (
         <form className="my-5" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
           {/* nothing changes while a save is on its way: what is sent is what the sheet closes on */}
-          <fieldset className="m-0 border-0 p-0" disabled={!canWrite || busy}>
+          <fieldset className="@container m-0 min-w-0 border-0 p-0" disabled={!canWrite || busy}>
             <ProductInputs inv={inv} form={form} set={set} tried={tried} lacking={lacking} />
           </fieldset>
           {canWrite ? <ProductActions product={product} kind={form.kind} busy={busy} send={send} onClose={onClose} /> : null}
@@ -113,7 +113,7 @@ function ProductInputs({ inv, form, set, tried, lacking }: {
     <Input id="prod-name" data-autofocus value={form.name} maxLength={inv.line_description_max} autoComplete="off" {...req("prod-name", lacking.name)}
       onChange={(e) => set({ name: e.target.value })} />
     {err("prod-name", lacking.name, "Completează denumirea.")}
-    <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4">
+    <div className="mt-4 grid grid-cols-1 gap-x-3 gap-y-4 @min-[19rem]:grid-cols-2">
       <div><Label htmlFor="prod-code">Cod (opțional)</Label>
         <Input id="prod-code" value={form.code} maxLength={64} autoComplete="off" onChange={(e) => set({ code: e.target.value })} /></div>
       <div><Label htmlFor="prod-unit">Unitate de măsură</Label>
@@ -121,7 +121,7 @@ function ProductInputs({ inv, form, set, tried, lacking }: {
           {inv.units.map((u) => <option key={u.code} value={u.code}>{u.label}</option>)}
         </Select></div>
       <div><Label htmlFor="prod-price">Preț unitar</Label>
-        <Input id="prod-price" inputMode="decimal" value={form.unit_price} autoComplete="off" {...req("prod-price", lacking.unit_price)}
+        <Input className="text-right tabular-nums" id="prod-price" inputMode="decimal" value={form.unit_price} autoComplete="off" {...req("prod-price", lacking.unit_price)}
           onChange={(e) => set({ unit_price: e.target.value })} />
         {err("prod-price", lacking.unit_price, "Scrie prețul, de exemplu 120,50.")}</div>
       <div><Label htmlFor="prod-currency">Monedă</Label>
@@ -131,7 +131,7 @@ function ProductInputs({ inv, form, set, tried, lacking }: {
         </Select></div>
     </div>
     <Label htmlFor="prod-vat">TVA</Label>
-    <Select id="prod-vat" value={vat?.key ?? ""} onChange={(e) => {
+    <Select wrapLabel id="prod-vat" value={vat?.key ?? ""} onChange={(e) => {
       const o = inv.vat.choices.find((x) => x.key === e.target.value);
       if (o) set({ vat_category: o.category, vat_rate: o.rate, exemption: o.exemption });
     }}>
@@ -152,7 +152,7 @@ function ProductActions({ product, kind, busy, send, onClose }: {
   const guard = product ? { id: product.id, version: product.version } : {};
   return <Actions className="btns mt-6">
     <Button type="submit" variant="primary" disabled={busy}>{product ? "Salvează" : kind === "serviciu" ? "Adaugă serviciul" : "Adaugă produsul"}</Button>
-    {!product ? <Button type="button" variant="quiet" onClick={onClose}>Anulează</Button>
+    {!product ? <Button type="button" variant="quiet" onClick={onClose}>Renunță</Button>
       : <Button type="button" variant="secondary" disabled={busy} onClick={() => void send("product-archive", { ...guard, archived: !product.archived })}>
         {product.archived ? "Restaurează" : "Arhivează"}</Button>}
     {product?.can_delete ? <Button type="button" variant="danger" disabled={busy}

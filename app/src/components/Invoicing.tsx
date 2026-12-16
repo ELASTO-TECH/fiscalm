@@ -836,19 +836,19 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   return (
     <Form className={invoiceFormStyle} onSubmit={(e) => e.preventDefault()} noValidate>
       <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(240px,0.65fr)] min-[1100px]:mx-auto min-[1100px]:max-w-[1280px] min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] min-[1100px]:gap-10">
-        <div className="min-w-0">
+        <div className="@container min-w-0">
           <ClientPicker inv={inv} set={set} value={clientId} onChange={pickClient} onSaved={selectClient} lacking={lacking} adding={adding} needsRegion={needsRegion}
             onEdit={() => { unsavedRef.current = true; }}
             setAdding={(on) => { setRepeat(null); setAdding(on); }} bind={(f) => { saveClient.current = f; }} prefill={partner && !forClient ? asClient(partner) : undefined} notice={gone === null ? undefined
             : `Clientul ciornei${gone ? `, ${gone},` : ""} nu mai este în lista de clienți. Alege-l din nou sau adaugă-l. Restul ciornei rămâne neschimbat.`} />
-          <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+          <div className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 @min-[20rem]:grid-cols-2">
             <div>
               <Label htmlFor="inv-series">Serie</Label>
               {creating ? (
                 <Input id="inv-series" {...req("inv-series")} value={series} maxLength={20} autoComplete="off" spellCheck={false}
                   onChange={(e) => change(setSeries)(e.target.value.toUpperCase())} />
               ) : (
-                <Select id="inv-series" {...req("inv-series")} value={series} disabled={addingSeries}
+                <Select wrapLabel id="inv-series" {...req("inv-series")} value={series} disabled={addingSeries}
                   onChange={(e) => (e.target.value === NEW_SERIES ? setAddingSeries(true) : change(setSeries)(e.target.value))}>
                   {inv.series.map((x) => <option key={x.code} value={x.code}>{x.code} (nr. {x.next_number})</option>)}
                   <option value={NEW_SERIES}>Adaugă o serie…</option>
@@ -884,7 +884,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
             {inv.invoice_accounts && (choosable.length > 1 || !accountKnown) ? (
               <div className="col-span-full">
                 <Label htmlFor="inv-account">Cont</Label>
-                <Select id="inv-account" {...req("inv-account")} value={accountKnown ? account : ""} onChange={(e) => change(setChosenIban)(e.target.value)}>
+                <Select wrapLabel id="inv-account" {...req("inv-account")} value={accountKnown ? account : ""} onChange={(e) => change(setChosenIban)(e.target.value)}>
                   {!accountKnown ? <option value="">Alege contul</option> : null}
                   {choosable.map((a) => <option key={a.iban} value={a.iban}>{accountLabel(a)}</option>)}
                 </Select>
@@ -921,32 +921,32 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       <fieldset className="m-0 mt-6">
         <legend>Produse și servicii</legend>
         {lines.map((l, i) => (
-          <div className={`mb-4 min-w-0 bg-inset p-4 ${surfaceStyle}`} key={i} role="group" aria-label={`Linia ${i + 1}`}>
+          <div className={`@container mb-4 min-w-0 bg-inset p-4 ${surfaceStyle}`} key={i} role="group" aria-label={`Linia ${i + 1}`}>
             <Label htmlFor={`l${i}-d`}>Produs sau serviciu</Label>
             <ProductField id={`l${i}-d`} {...req(`l${i}-d`)} value={l.description} linked={!!l.product_id} maxLength={inv.line_description_max} products={products}
               units={inv.units} onType={(description) => setLine(i, { description, ...(named(l.product_id) === description ? {} : { product_id: null }) })}
               onPick={(p) => editLines(lines.map((x, j) => (j === i ? lineFrom(p, x, currency) : x)))} onNew={() => setNewProduct(i)} />
             <Err lacking={lacking} id={`l${i}-d`} />
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] gap-3">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(7.5rem,1fr)] gap-3 @min-[26rem]:grid-cols-[minmax(0,1fr)_minmax(8rem,1fr)_minmax(0,1.4fr)]">
               <div>
                 <Label htmlFor={`l${i}-q`}>Cantitate</Label>
-                <Input id={`l${i}-q`} {...req(`l${i}-q`)} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                <Input className="text-right tabular-nums" id={`l${i}-q`} {...req(`l${i}-q`)} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
                 <Err lacking={lacking} id={`l${i}-q`} />
               </div>
               <div>
-                <Label htmlFor={`l${i}-u`}>UM</Label>
+                <Label htmlFor={`l${i}-u`}>Unitate de măsură</Label>
                 <Select id={`l${i}-u`} aria-required value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })}>
                   {inv.units.map((u) => <option key={u.code} value={u.code}>{u.label}</option>)}
                 </Select>
               </div>
-              <div>
+              <div className="col-span-2 @min-[26rem]:col-span-1">
                 <Label htmlFor={`l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț cu TVA" : "Preț unitar"}</Label>
-                <Input id={`l${i}-p`} {...req(`l${i}-p`)} inputMode="decimal" value={linePrice(l)} onChange={(e) => setPrice(i, e.target.value)} />
+                <Input className="text-right tabular-nums" id={`l${i}-p`} {...req(`l${i}-p`)} inputMode="decimal" value={linePrice(l)} onChange={(e) => setPrice(i, e.target.value)} />
                 <Err lacking={lacking} id={`l${i}-p`} />
               </div>
             </div>
             <Label htmlFor={`l${i}-v`}>TVA</Label>
-            <Select id={`l${i}-v`} {...req(`l${i}-v`)} value={choiceOf(inv, l)?.key ?? ""} onChange={(e) => {
+            <Select wrapLabel id={`l${i}-v`} {...req(`l${i}-v`)} value={choiceOf(inv, l)?.key ?? ""} onChange={(e) => {
               const o = inv.vat.choices.find((x) => x.key === e.target.value);
               if (o) setLine(i, { vat_category: o.category, vat_rate: o.rate, exemption: o.exemption });
             }}>
@@ -1090,8 +1090,8 @@ function Paper({ inv, series, clientId, adding, dueDate, lines, children }: {
           {dueDate ? <div><dt>Scadență</dt><dd>{dm(dueDate, inv.today)}</dd></div> : null}
         </dl>
         {filled.length ? <ul className="m-0 mb-4 list-none divide-x-0 divide-y divide-solid divide-line/60 border-0 border-y border-solid border-line p-0 text-[13px]">
-          {filled.map((l, i) => <li key={i} className="flex justify-between gap-4 py-2.5"><span className="min-w-0 wrap-anywhere">{l.description || "Fără descriere"}</span>
-            <span className="shrink-0 text-muted tabular-nums">{l.quantity} {invoiceUnit(inv, l.unit)} × {priceText(l)}</span></li>)}
+          {filled.map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2.5"><span className="min-w-0 wrap-anywhere">{l.description || "Fără descriere"}</span>
+            <span className="ml-auto max-w-full text-right text-muted tabular-nums wrap-anywhere">{l.quantity} {invoiceUnit(inv, l.unit)} × {priceText(l)}</span></li>)}
         </ul> : null}
       </div>
       {children}
@@ -1112,26 +1112,28 @@ function TotalsCard({ inv, draft, lines, currency }: { inv: Invoicing; draft?: D
   return (
     <>
       {shown ? (
-      <Panel className="mb-4 min-[1100px]:in-[.paper]:mb-0 min-[1100px]:in-[.paper]:border-0 min-[1100px]:in-[.paper]:bg-transparent min-[1100px]:in-[.paper]:p-0! min-[1100px]:in-[.paper]:[&_dd]:text-right" role="group" aria-label="Totaluri">
-        <dl className={`${detailListStyle} py-2`}><dt>Total fără TVA</dt><dd>{lei(shown.net)} {cur}</dd></dl>
+      <Panel className="mb-4 min-[1100px]:in-[.paper]:mb-0 min-[1100px]:in-[.paper]:border-0 min-[1100px]:in-[.paper]:bg-transparent min-[1100px]:in-[.paper]:p-0!" role="group" aria-label="Totaluri">
+        <dl className={`${amountRowStyle} py-2`}><dt>Total fără TVA</dt><dd>{lei(shown.net)} {cur}</dd></dl>
         {shown.byVat.map((v) => (
-          <dl className={`${detailListStyle} py-2`} key={`${v.category}${v.rate}`}><dt>{group(v.category, v.rate)}</dt><dd>{lei(v.vat)} {cur}</dd></dl>
+          <dl className={`${amountRowStyle} py-2`} key={`${v.category}${v.rate}`}><dt>{group(v.category, v.rate)}</dt><dd>{lei(v.vat)} {cur}</dd></dl>
         ))}
-        <dl className={`${detailListStyle} mt-3 border-0 border-t border-solid border-line pt-4`}><dt><b>Total</b></dt><dd className="text-lg font-semibold tabular-nums">{lei(shown.total)} {cur}</dd></dl>
+        <dl className={`${amountRowStyle} mt-3 border-0 border-t border-solid border-line pt-4`}><dt><b>Total</b></dt><dd className="text-lg font-semibold">{lei(shown.total)} {cur}</dd></dl>
         {draft?.totals.total_ron && draft.exchange_rate ? (
           <>
-            {draft.totals.vat_ron ? <dl className={`${detailListStyle} py-2`}><dt>TVA în lei</dt><dd>{lei(draft.totals.vat_ron)} lei</dd></dl> : null}
-            <dl className={`${detailListStyle} py-2`}><dt>Total în lei</dt><dd>{lei(draft.totals.total_ron)} lei</dd></dl>
-            {draft.chargeability_date ? <dl className={`${detailListStyle} py-2`}><dt>TVA exigibil la</dt><dd>{dm(draft.chargeability_date, inv.today)}</dd></dl> : null}
-            <dl className={`${detailListStyle} py-2`}><dt>Curs BNR din {dm(draft.exchange_rate.date, inv.today)}</dt>
+            {draft.totals.vat_ron ? <dl className={`${amountRowStyle} py-2`}><dt>TVA în lei</dt><dd>{lei(draft.totals.vat_ron)} lei</dd></dl> : null}
+            <dl className={`${amountRowStyle} py-2`}><dt>Total în lei</dt><dd>{lei(draft.totals.total_ron)} lei</dd></dl>
+            {draft.chargeability_date ? <dl className={`${amountRowStyle} py-2`}><dt>TVA exigibil la</dt><dd>{dm(draft.chargeability_date, inv.today)}</dd></dl> : null}
+            <dl className={`${amountRowStyle} py-2`}><dt>Curs BNR din {dm(draft.exchange_rate.date, inv.today)}</dt>
               <dd>{draft.exchange_rate.rate.replace(".", ",")} lei/{draft.currency}</dd></dl>
           </>
         ) : null}
       </Panel>
       ) : null}
       {draft?.warnings?.length ? draft.warnings.map((w) => <p key={w} className={noteLeftStyle} role="status">{w}</p>) : null}
-      {draft?.mentions?.length
-        ? <p className={noteLeftStyle}>Pe factură apare și: {draft.mentions.map((m) => m.replace(/\.$/, "")).join("; ")}.</p> : null}
+      {draft?.mentions?.length ? <dl className={noteLeftStyle}>
+        <dt className="font-semibold">Mențiuni pe factură</dt>
+        {draft.mentions.map((m) => <dd key={m} className="m-0">{m.replace(/\.$/, "")}.</dd>)}
+      </dl> : null}
     </>
   );
 }
@@ -1200,7 +1202,7 @@ function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, not
       aria-describedby={!listed && lacking.has("inv-client") ? "inv-client-err" : undefined}>
       <legend>{adding ? "Client nou" : "Client"}</legend>
       {listed && !adding ? (
-        <Select id="inv-client" aria-label="Client" value={value} onChange={(e) => onChange(e.target.value)} aria-required
+        <Select wrapLabel id="inv-client" aria-label="Client" value={value} onChange={(e) => onChange(e.target.value)} aria-required
           {...marked(lacking, "inv-client", notice ? "inv-client-gone" : undefined)}>
           <option value="">Alege clientul</option>
           {inv.clients.map((x) => <option key={x.id} value={x.id}>{x.name}{x.cui ? `, CUI ${x.cui}` : x.vat_id ? `, ${x.vat_id}` : ""}</option>)}
@@ -1389,7 +1391,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
       {!c.private && c.country !== "RO" ? (
         <>
           <Label htmlFor="client-rovat">Înregistrare în scopuri de TVA în România</Label>
-          <Select id="client-rovat" value={c.ro_vat_status ?? "unknown"}
+          <Select wrapLabel id="client-rovat" value={c.ro_vat_status ?? "unknown"}
             onChange={(e) => setC({ ...c, ro_vat_status: e.target.value as NonNullable<Client["ro_vat_status"]> })}>
             <option value="unknown">Necunoscută</option>
             <option value="registered">Înregistrat în scopuri de TVA în România</option>
@@ -1452,7 +1454,7 @@ function AccountPick({ inv, iban, need, lacking, onPick }: {
   return (
     <>
       <Label htmlFor="seller-iban">Contul pe factură</Label>
-      <Select id="seller-iban" value={known ? iban : ""} aria-required={need || undefined} {...mark}
+      <Select wrapLabel id="seller-iban" value={known ? iban : ""} aria-required={need || undefined} {...mark}
         onChange={(e) => onPick(inv.accounts.find((a) => a.iban === e.target.value) ?? null)}>
         {!known ? <option value="">Alege contul</option> : null}
         {inv.accounts.map((a) => (

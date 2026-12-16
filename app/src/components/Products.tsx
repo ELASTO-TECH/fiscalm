@@ -63,7 +63,7 @@ function ProductList({ co, archived, sheet, close }: { co: Co; archived: boolean
         ))} />
       <Panel padded={false} aria-busy={page.loading} className="card tbl rounded-panel!">
         {page.total ? <div className={tableHeaderStyle} aria-hidden="true">
-          <span /><span>Denumire</span><span>Tip, UM și TVA</span><span>Cod</span><span className="text-right">Preț</span>
+          <span /><span>Denumire</span><span>Tip, unitate și TVA</span><span>Cod</span><span className="text-right">Preț</span>
         </div> : null}
         <PageNav page={page} rows={4} />
         <div className="divide-x-0 divide-y divide-solid divide-line/60">

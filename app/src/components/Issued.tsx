@@ -1,5 +1,5 @@
 "use client";
-import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
+import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, amountRowStyle, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
 // An invoice issued in fiscalm, in its sheet: where it stands in SPV, its files, sending it again, storno.
 // What can be done comes from the engine (can_upload, can_resolve, can_storno); the app only shows it.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
@@ -256,7 +256,7 @@ export function EditUnsent({ r, id, base, close }: {
         {dateError && <p id="edit-due-error" role="status" className="mt-2! text-sm text-danger">{dateError}</p>}
         <Label htmlFor="edit-notes">Mențiuni</Label>
         <Textarea id="edit-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} rows={3} />
-        {total ? <dl className={`${detailListStyle} py-3`}><dt>Total estimat</dt><dd className="tabular-nums">{total}</dd></dl> : null}
+        {total ? <dl className={`${amountRowStyle} py-3`}><dt>Total estimat</dt><dd>{total}</dd></dl> : null}
         {stale && <p ref={notice} tabIndex={-1} role="status" className="my-2! text-sm text-danger">
           Factura s-a schimbat între timp. Revino la factură ca să vezi ce s-a salvat.
         </p>}
@@ -285,20 +285,20 @@ function EditLine({ l, i, error, first, change }: {
   const errorId = `edit-l${i}-error`;
   const mark = (field: string) => error?.field === field ? { "aria-invalid": true, "aria-describedby": errorId } : {};
   return (
-    <fieldset className="mb-3">
+    <fieldset className="@container mb-3">
       <legend className="font-semibold">Linia {i + 1}</legend>
       <Label htmlFor={`edit-l${i}-d`}>Descriere</Label>
       <Input id={`edit-l${i}-d`} ref={i === 0 ? first : undefined} value={l.description} autoComplete="off"
         {...mark("description")} onChange={(e) => change({ description: e.target.value })} />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 items-end gap-3 @min-[19rem]:grid-cols-2">
         <div>
           <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
-          <Input id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
+          <Input className="text-right tabular-nums" id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
             {...mark("quantity")} onChange={(e) => change({ quantity: e.target.value.trim() })} />
         </div>
         <div>
           <Label htmlFor={`edit-l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț unitar, cu TVA" : "Preț unitar, fără TVA"}</Label>
-          <Input id={`edit-l${i}-p`} value={linePrice(l)} inputMode="decimal" autoComplete="off"
+          <Input className="text-right tabular-nums" id={`edit-l${i}-p`} value={linePrice(l)} inputMode="decimal" autoComplete="off"
             {...mark("price")} onChange={(e) => change(l.gross_unit_price !== undefined ? { gross_unit_price: e.target.value.trim() } : { unit_price: e.target.value.trim() })} />
         </div>
       </div>
