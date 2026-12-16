@@ -1641,6 +1641,11 @@ def openapi() -> dict:
                     "Echo the draft version read from the workspace. Existing-draft saves require it; "
                     "issue always requires it. Stale versions return stale_draft (409)."
                 )
+                if op == "issue":
+                    operation["description"] += (
+                        " If another return changed the VAT in a reversal draft, stale_refund (409) keeps the "
+                        "draft and its reserved lines without allocating an invoice number."
+                    )
             operation["requestBody"] = {
                 "required": True,
                 "content": {

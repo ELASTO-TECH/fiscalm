@@ -55,6 +55,8 @@ def create(
         if default_period and inv["data"]["issue_date"][:7] == today[:7]:
             first_period = (current.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         client_id = L.get_meta("draft_client:" + draft_id)
+        if inv["data"].get("billing_ref"):
+            raise i.InvoiceError("Nu poți emite lunar o factură de stornare.")
         if inv["status"] != "draft" or not client_id:
             raise i.InvoiceError("Salvează ciorna cu un client înainte să activezi emiterea lunară.")
         # Fixed delivery/advance dates cannot safely repeat into another month.

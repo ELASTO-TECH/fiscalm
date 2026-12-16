@@ -8,7 +8,7 @@ import type { Co, Companies, Coverage, FirmScope, Integration } from "@/lib/type
 import type { Route } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { FirmMark, markOf } from "./CompanyLogo";
-import { useApp } from "./context";
+import { useApp, useCompany } from "./context";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { I, L } from "./ui";
 
@@ -16,6 +16,13 @@ type Choice = { to: Partial<Route> } | { pick: (co: Co) => void };
 
 export function choiceName(c: Companies[number], firms: Companies) {
   return firms.some(other => other.name === c.name && other.key !== c.key) ? `${c.name} (${c.key})` : c.name;
+}
+
+/** Use the same name on the confirmation as on the firm picker, including a key for namesakes. */
+export function useFirmLabel() {
+  const { co, companies } = useCompany();
+  const firm = companies.find((c) => c.key === co);
+  return firm ? choiceName(firm, companies) : co;
 }
 
 /** Under Toate firmele, an explicit choice scopes just this operation. No company is preselected. */

@@ -7346,7 +7346,7 @@
             }
           }
         },
-        "description": "Echo the draft version read from the workspace. Existing-draft saves require it; issue always requires it. Stale versions return stale_draft (409).",
+        "description": "Echo the draft version read from the workspace. Existing-draft saves require it; issue always requires it. Stale versions return stale_draft (409). If another return changed the VAT in a reversal draft, stale_refund (409) keeps the draft and its reserved lines without allocating an invoice number.",
         "requestBody": {
           "required": true,
           "content": {
@@ -23313,6 +23313,13 @@
             ],
             "additionalProperties": false
           },
+          "billing_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Original invoice number for a read-only reversal draft. Preview, issue or delete it. It cannot be edited or used for recurring invoices. Null on ordinary drafts."
+          },
           "spv_scope": {
             "type": "string",
             "enum": [
@@ -24675,6 +24682,13 @@
                     "vat_payer"
                   ],
                   "additionalProperties": false
+                },
+                "billing_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Original invoice number for a read-only reversal draft. Preview, issue or delete it. It cannot be edited or used for recurring invoices. Null on ordinary drafts."
                 },
                 "spv_scope": {
                   "type": "string",

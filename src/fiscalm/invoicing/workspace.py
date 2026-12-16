@@ -228,6 +228,7 @@ def draft_out(L: Ledger, inv: dict) -> dict:
         client_id=L.get_meta("draft_client:" + inv["id"]),
         client=party_out(d["client"]),
         spv_scope=invoice_spv.scope(inv),
+        billing_ref=d.get("billing_ref"),
         issue_date=d["issue_date"],
         due_date=d["due_date"],
         currency=d["currency"],

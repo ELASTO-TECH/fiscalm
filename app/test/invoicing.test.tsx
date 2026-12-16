@@ -635,6 +635,78 @@ describe("Factură nouă", () => {
     expect(api.posts()[0].body).toMatchObject({ client_id: "c2", currency: "EUR", lines: [line] });
   });
 
+  it("previews the dated shop return and issues its saved lines with the current date", async () => {
+    const inv = invoicingData();
+    const draft = inv.drafts.find(d => d.id === "d1")!;
+    draft.billing_ref = "NRD-44";
+    draft.issue_date = "2026-09-10";
+    draft.lines[0].quantity = "-2";
+    draft.totals.total = "-2420.00";
+    at("?co=NORD&tab=vanzari&new=d1");
+    const api = renderApp({ invoicing: () => json(inv), onPost: () => answer(invoicingData(), "Emisă.", "5002") });
+    const d = within(await screen.findByRole("dialog", { name: "Ciornă de stornare" }));
+    expect(d.queryByRole("textbox")).toBeNull();
+    expect(d.queryByRole("button", { name: /Repetă lunar|Salvează ciorna/ })).toBeNull();
+    expect(d.getByText(/În PDF vezi data ciornei/)).toBeVisible();
+    expect(d.getByRole("link", { name: "Previzualizare PDF" })).toHaveAttribute("href", expect.stringContaining("d1"));
+    await userEvent.click(d.getByRole("button", { name: "Șterge ciorna" }));
+    expect(await decide(false)).toContain("NRD-44");
+    const issue = d.getByRole("button", { name: "Emite factura de stornare" });
+    await userEvent.click(issue);
+    expect(await decide(false)).toContain("-2.420,00 lei pentru Client Alfa SRL (factura NRD-44, NORD)");
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(issue);
+    await decide();
+    await waitFor(() => expect(window.location.search).toBe("?co=NORD&tab=vanzari&iss=5002"));
+    expect(api.posts()).toEqual([{ url: "/web/api/invoicing/issue", method: "POST", body: { co: "NORD", id: "d1", version: 1 } }]);
+  });
+
+  it("keeps the return open through a delayed VAT conflict and prevents resubmitting its old total", async () => {
+    const inv = invoicingData();
+    inv.drafts.find(d => d.id === "d1")!.billing_ref = "NRD-44";
+    const held = deferred<Response>();
+    at("?co=NORD&tab=vanzari&new=d1");
+    const api = renderApp({ invoicing: () => json(inv), onPost: () => held.promise });
+    const dialog = await screen.findByRole("dialog", { name: "Ciornă de stornare" });
+    const issue = within(dialog).getByRole("button", { name: "Emite factura de stornare" });
+    await userEvent.click(issue);
+    await decide();
+    await waitFor(() => expect(issue).toBeDisabled());
+    await userEvent.keyboard("{Escape}");
+    expect(dialog).toBeVisible();
+    await act(async () => held.resolve(answer(inv, "Verifică returul.", "d1", { ok: false, code: "stale_refund" })));
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveFocus());
+    expect(issue).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Șterge ciorna" })).toBeEnabled();
+    expect(api.posts()).toHaveLength(1);
+  });
+
+  it.each(["Emite factura de stornare", "Șterge ciorna"])("a late %s never takes the user back to the return", async name => {
+    const inv = invoicingData();
+    inv.drafts.find(d => d.id === "d1")!.billing_ref = "NRD-44";
+    const held = deferred<Response>();
+    at("?co=NORD&tab=vanzari&new=d1");
+    const api = renderApp({ invoicing: () => json(inv), onPost: () => held.promise });
+    const dialog = await screen.findByRole("dialog", { name: "Ciornă de stornare" });
+    await userEvent.click(within(dialog).getByRole("button", { name }));
+    await decide();
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    act(() => { at("?co=NORD&tab=cheltuieli"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await act(async () => held.resolve(answer(invoicingData(), "Gata.", "5002")));
+    expect(window.location.search).toBe("?co=NORD&tab=cheltuieli");
+  });
+
+  it("a missing draft opens no blank invoice and points back to sales", async () => {
+    at("?co=NORD&tab=vanzari&new=gone");
+    const api = renderApp();
+    await screen.findByRole("heading", { name: "Ciorna nu mai există" });
+    expect(screen.queryByRole("button", { name: "Emite factura" })).toBeNull();
+    await userEvent.click(screen.getByRole("link", { name: "Vezi facturile" }));
+    expect(window.location.search).toBe("?co=NORD&tab=vanzari");
+    expect(api.posts()).toEqual([]);
+  });
+
   it("issues after saying what it means, then opens the invoice", async () => {
     const { api, f } = await openInvoice("d1", { onPost: (c: Call) => (c.url.includes("issue") ? answer(invoicingData(), "Am emis factura NRD 45.", "5002")
       : answer(invoicingData(), "Am salvat ciorna.", "d1")) });
