@@ -345,7 +345,14 @@ def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
         )
     with L.tx():
         ctx.result["id"] = engine.save_draft(
-            L, co, body["series"], body["client_id"], data, ctx.result["id"], version=body.get("version")
+            L,
+            co,
+            body["series"],
+            body["client_id"],
+            data,
+            ctx.result["id"],
+            version=body.get("version"),
+            client_region=body.get("client_region"),
         )
         ctx.result["version"] = engine.invoice(L, ctx.result["id"], company=co)["version"]
 
