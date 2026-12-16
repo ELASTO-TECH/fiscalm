@@ -1,13 +1,19 @@
 "use client";
 // The app's own confirmation: what will happen, the action named by its verb, and Renunță.
 import { createPortal, flushSync } from "react-dom";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Actions, Button } from "./Controls";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Actions, Button, amountRowStyle } from "./Controls";
 import { Sheet } from "./Sheets";
 
 /** A question before a request: `text` says what will happen, `yes` is the action's verb, `danger` marks one that removes
  * or undoes something (its dialog starts on Renunță). */
-export type Ask = { text: string; yes: string; danger?: boolean };
+export type Ask = {
+  text: string;
+  yes: string;
+  danger?: boolean;
+  /** A snapshot of the values being confirmed. The last row is the total or selection. */
+  details?: { rows: [string, string][]; note: string };
+};
 
 type Open = { q: Ask; answer: (yes: boolean) => void };
 
@@ -43,11 +49,26 @@ const noRepeat = (e: KeyboardEvent) => {
 
 /** On the page's body, so everything else (an open sheet too) turns inert under it. */
 function Confirm({ q, answer }: Open) {
+  const id = useId();
   return createPortal(
-    <Sheet onClose={() => answer(false)} label={q.text} cls="ask">
+    <Sheet onClose={() => answer(false)} label={q.text} describedBy={q.details ? id : undefined}
+      cls={q.details ? "ask tall pb-0! min-[1100px]:inset-y-0! min-[1100px]:my-auto min-[1100px]:h-fit" : "ask"}>
       <div onKeyDownCapture={noRepeat}>
-        <p className="mt-0 mb-5 wrap-anywhere text-base! leading-relaxed text-ink">{q.text}</p>
-        <Actions>
+        {q.details ? <>
+          <h2 className="m-0 text-xl font-semibold wrap-anywhere text-ink">{q.text}</h2>
+          <div id={id} className="mt-5">
+            {/* Keep the amount above the actions even on a phone in landscape. */}
+            <dl className="m-0 flex flex-col gap-2 [@media(max-height:40rem)]:[&>div:last-child]:order-first">
+              {q.details.rows.map(([label, value]) => (
+                <div key={label} className={`${amountRowStyle} last:mt-1 last:border-0 last:border-t last:border-solid last:border-line last:pt-3 last:font-semibold last:[&_dd]:text-lg`}>
+                  <dt>{label}</dt><dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="pt-3 text-sm leading-relaxed wrap-anywhere text-muted">{q.details.note}</p>
+          </div>
+        </> : <p className="mt-0 mb-5 wrap-anywhere text-base! leading-relaxed text-ink">{q.text}</p>}
+        <Actions className={q.details ? "btns sticky bottom-0 mt-2! bg-surface pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] min-[480px]:flex-row! min-[480px]:[&_button]:grow" : undefined}>
           <Button type="button" variant={q.danger ? "danger" : "primary"} data-autofocus={q.danger ? undefined : true}
             onClick={() => answer(true)}>{q.yes}</Button>
           <Button type="button" variant="secondary" data-autofocus={q.danger ? true : undefined}

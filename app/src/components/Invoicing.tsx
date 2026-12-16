@@ -12,8 +12,8 @@ import { curOf, dayMonth, daysAfter, decimal, dm, lei, lookupCui } from "@/lib/f
 import { linePrice, liveTotals } from "@/lib/invoice-totals";
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
-import { useFirmLabel } from "./FirmScope";
 import { useConfirm, type Ask } from "./Confirm";
+import { useFirmLabel } from "./FirmScope";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton, useSheetButton } from "./Sheets";
 import { RepeatMonthly } from "./Recurring";
 import { ProductField, ProductSheet, lineFrom, productFrom } from "./ProductForm";
@@ -494,7 +494,7 @@ export function SellerForm({ inv, set, editing = false, unsavedRef, onDone }: {
   );
 }
 
-const CHECK_DRAFT = "Ciorna s-a schimbat sau nu a putut fi citită. Reîncarc-o și verifică totalul înainte de emitere.";
+const CHECK_DRAFT = "Ciorna s-a schimbat sau nu a putut fi citită. Reîncarcă ciorna și verifică totalul înainte de emitere.";
 
 function issueNotice(inv: Invoicing, draft: Draft) {
   if (!inv.live) return "Factura primește număr în Sandbox. Nu se trimite automat la ANAF.";
@@ -506,6 +506,20 @@ function issueNotice(inv: Invoicing, draft: Draft) {
   return `Se trimite automat ${to}${when}.`;
 }
 
+function issueQuestion(inv: Invoicing, draft: Draft, firm: string): Ask {
+  const refund = draft.billing_ref;
+  const rows: [string, string][] = [["Firmă", firm], ["Client", draft.client.name]];
+  if (refund) rows.push(["Factura inițială", refund]);
+  // Another invoice can take the next number while the question is open.
+  rows.push(["Serie", draft.series], ["Total", `${lei(draft.totals.total)} ${curOf(draft.currency)}`]);
+  return {
+    text: refund ? "Emiți factura de stornare?" : "Emiți factura?",
+    yes: refund ? "Emite factura de stornare" : "Emite factura",
+    danger: !!refund,
+    details: { rows, note: issueNotice(inv, draft) },
+  };
+}
+
 /** A shop return reserves specific lines. Issue that version directly, even on a later day. */
 function RefundDraft({ inv, draft, set, firm }: { inv: Invoicing; draft: Draft; set: (d: Invoicing) => void; firm: string }) {
   const { busy } = useApp();
@@ -515,7 +529,7 @@ function RefundDraft({ inv, draft, set, firm }: { inv: Invoicing; draft: Draft; 
   useEffect(() => { if (conflict) alert.current?.focus(); }, [conflict]);
   const { id, version, client, billing_ref: original, currency } = draft;
   const total = `${lei(draft.totals.total)} ${curOf(currency)}`;
-  const issue = "Emite factura de stornare";
+  const issue = issueQuestion(inv, draft, firm);
   return <>
     <Panel>
       <dl className={`${detailListStyle} py-2`}><dt>Client</dt><dd>{client.name}</dd></dl>
@@ -537,10 +551,10 @@ function RefundDraft({ inv, draft, set, firm }: { inv: Invoicing; draft: Draft; 
       <a className={`${buttonStyle} ${buttonTone.secondary}`} href={draftPreview(inv.co, id)} target="_blank" rel="noopener noreferrer">Previzualizare PDF</a>
       <Button type="button" className="btn" disabled={busy || !!conflict} onClick={async () => {
         const result = await send("issue", { id, version },
-          { text: `Emiți factura de stornare de ${total} pentru ${client.name} (factura ${original}, ${firm})? ${issueNotice(inv, draft)}`, yes: issue, danger: true },
+          issue,
           x => x.id ? { co: inv.co, tab: "vanzari", iss: x.id } : undefined);
         if (result?.code === "stale_refund") setConflict(result.message);
-      }}>{issue}</Button>
+      }}>{issue.yes}</Button>
       <Button type="button" variant="quiet" disabled={busy} onClick={() => void send("draft-delete", { id, version },
         { text: `Ștergi ciorna de stornare pentru ${original} (${firm})? Factura inițială rămâne neschimbată.`, yes: "Șterge ciorna", danger: true },
         () => ({ co: inv.co, tab: "vanzari" }))}>Șterge ciorna</Button>
@@ -555,6 +569,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
 }) {
   const s = useCompany();
   const { busy, run } = useApp();
+  const firm = useFirmLabel();
   const send = useInvoicingRun(s.co, set);
   const saved: Draft | undefined = inv.drafts.find((d) => d.id === draftId);
   // A firm without an account on its invoices: its IBAN is written here and saved as the firm's account with the first save.
@@ -783,9 +798,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       unsavedRef.current = true;
       return setStale(CHECK_DRAFT);
     }
-    // The series, not a number: another issue may take the next number between this question and the answer.
-    const confirmText = `Emiți factura în seria ${d.series} către ${d.client.name}, ${lei(d.totals.total)} ${curOf(d.currency)}? ${issueNotice(r.invoicing, d)}`;
-    refused(await send("issue", { id: r.id, version: r.version }, { text: confirmText, yes: "Emite factura" },
+    refused(await send("issue", { id: r.id, version: r.version }, issueQuestion(r.invoicing, d, firm),
       (x) => (x.id ? { co: s.co, tab: "vanzari", iss: x.id } : undefined)));
   };
   /** Reads the draft again and shows it as saved now, with its new version. What the user has on screen when the answer

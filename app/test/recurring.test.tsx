@@ -160,7 +160,9 @@ describe("Repetă lunar under a saved draft", () => {
     await userEvent.clear(g.getByLabelText("Luna de început"));
     await userEvent.type(g.getByLabelText("Luna de început"), "2026-12");
     await userEvent.click(g.getByRole("button", { name: "Activează emiterea lunară" }));
-    expect(await answer()).toMatch(/Client Alfa SRL.*decembrie 2026.*NORD.*NRD.*31/);
+    const confirm = await screen.findByRole("dialog", { name: "Activezi emiterea lunară?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Alfa SRL.*NRD.*decembrie 2026.*31.*30 de zile.*2.420,00 lei/);
+    await answer();
     await waitFor(() => expect(g.getByLabelText("Ziua din lună")).toBeDisabled());
     await act(async () => held.resolve(created()));
     await waitFor(() => expect(toast()).toBe("Regula a fost creată."));

@@ -153,7 +153,9 @@ describe("Issued in fiscalm", () => {
     await userEvent.type(d.getByLabelText("Mențiuni"), "Plătit din proiect");
     await userEvent.clear(d.getByLabelText("Preț unitar, fără TVA"));
     await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150{Enter}");
-    expect(await answer()).toBe("Modifici factura NRD 0044 pentru Client Gamma GmbH? Noul total estimat este 181,50 EUR. Numărul și data emiterii rămân aceleași.");
+    const confirm = await screen.findByRole("dialog", { name: "Modifici factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Gamma GmbH.*Total estimat.*181,50 EUR.*Numărul și data emiterii rămân aceleași\./);
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/issued-edit", method: "POST", body: { co: "NORD", id: "inv-1", version: 3,
       due_date: "2026-11-30", notes: "Plătit din proiect", lines: [{ ...line, unit_price: "150" }] } });
@@ -196,6 +198,8 @@ describe("Issued in fiscalm", () => {
     if (count > 1) expect(d.queryByLabelText("Descriere")).toBeNull();
     await userEvent.type(d.getByLabelText("Mențiuni"), "Notă");
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    const confirm = await screen.findByRole("dialog", { name: "Modifici factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/Total 900,00 EUR/);
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "Notă" });
@@ -358,11 +362,12 @@ describe("Issued in fiscalm", () => {
     expect(d.queryByLabelText("Indexul de încărcare din SPV")).toBeNull();
   });
 
-  it("names ANAF Test on the upload control and in the confirmation before any request", async () => {
-    const s = withLocal({ can_upload: true, spv: { environment: "test", state: "none", errors: [], at: null } }, false);
+  it.each([["none", "Trimite"], ["rejected", "Trimite din nou"]] as const)("names ANAF Test before upload in %s", async (state, verb) => {
+    const s = withLocal({ can_upload: true, spv: { environment: "test", state, errors: [], at: null } }, false);
     const api = server({ state: () => json(s) });
     const d = await sheetFor(s);
-    await userEvent.click(d.getByRole("button", { name: "Trimite la ANAF Test" }));
+    expect(d.getByText("ANAF Test", { selector: "dt" })).toBeVisible();
+    await userEvent.click(d.getByRole("button", { name: `${verb} la ANAF Test` }));
     expect(await answer(false)).toBe("Trimiți factura NRD 0044 la ANAF Test?");
     expect(api.posts()).toEqual([]);
   });
@@ -390,6 +395,16 @@ describe("Issued in fiscalm", () => {
     const d = await sheetFor(s);
     expect(d.getByText("Stare necunoscută")).toBeInTheDocument();
     expect(d.getAllByText(/^Eroare \d+$/)).toHaveLength(10);
+  });
+
+  it("names the test destination on an uncertain submission without contacting ANAF", async () => {
+    const s = withLocal({ spv: { environment: "test", state: "unknown", errors: [], at: null, attempt: "first", can_search: true }, can_resolve: true });
+    s.system.anaf.status = "ok";
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    expect(d.getByLabelText("Indexul de încărcare din ANAF Test")).toBeVisible();
+    expect(d.getByRole("button", { name: "Caută la ANAF Test" })).toBeVisible();
+    expect(api.posts()).toEqual([]);
   });
 
   it("an unknown outcome is settled by what SPV shows, never by sending blindly", async () => {
@@ -452,7 +467,9 @@ describe("Issued in fiscalm", () => {
     expect(emit).toBeDisabled(); // a reason first
     await userEvent.type(d.getByLabelText("Motivul stornării"), "Comandă anulată");
     await userEvent.click(emit);
-    expect(await answer()).toBe("Stornezi factura NRD 0044 emisă de NORD pentru Client Gamma GmbH? Se stornează integral suma de 900,00 EUR.");
+    const confirm = await screen.findByRole("dialog", { name: "Stornezi factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Gamma GmbH.*900,00 EUR.*integral/);
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/storno", method: "POST",
       body: { co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 2 } });
@@ -557,7 +574,9 @@ describe("Issued in fiscalm", () => {
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Stornează liniile rămase" }));
     await userEvent.type(d.getByLabelText("Motivul stornării"), "Retur{Enter}");
-    expect(await answer()).toContain("liniile 2 și 4, în valoare de 35,50 EUR");
+    const confirm = await screen.findByRole("dialog", { name: "Stornezi factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/Retur.*35,50 EUR.*2 și 4/);
+    await answer();
     await waitFor(() => expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", id: "inv-1", reason: "Retur", version: 1, remaining: 2 }]));
   });
 

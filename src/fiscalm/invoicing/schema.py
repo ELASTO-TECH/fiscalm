@@ -340,7 +340,12 @@ def response_schemas() -> dict:
                 "today": TEXT,
                 "seller": {"anyOf": [seller, {"type": "null"}]},
                 "seller_prefill": object_schema(seller["properties"] | {"vat_payer": {"type": ["boolean", "null"]}}),
-                "spv_environment": {"type": "string", "enum": ["prod", "test"]},
+                "spv_environment": {
+                    "type": "string",
+                    "enum": ["prod", "test"],
+                    "description": "ANAF destination for outgoing invoices and submission status checks. "
+                    "This does not enable automatic submission.",
+                },
                 "auto_upload": BOOL,
                 "upload_after_days": {
                     "type": ["integer", "null"],

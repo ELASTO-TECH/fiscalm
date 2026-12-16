@@ -653,7 +653,10 @@ describe("Factură nouă", () => {
     expect(await decide(false)).toContain("NRD-44");
     const issue = d.getByRole("button", { name: "Emite factura de stornare" });
     await userEvent.click(issue);
-    expect(await decide(false)).toContain("-2.420,00 lei pentru Client Alfa SRL (factura NRD-44, NORD)");
+    const confirm = await screen.findByRole("dialog", { name: "Emiți factura de stornare?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Alfa SRL.*NRD-44.*-2.420,00 lei/);
+    expect(within(confirm).getByRole("button", { name: "Renunță" })).toHaveFocus();
+    await decide(false);
     expect(api.posts()).toEqual([]);
     await userEvent.click(issue);
     await decide();
@@ -712,7 +715,9 @@ describe("Factură nouă", () => {
       : answer(invoicingData(), "Am salvat ciorna.", "d1")) });
     expect(f.getByLabelText("Produs sau serviciu")).toHaveValue("Servicii de dezvoltare");
     await userEvent.click(f.getByRole("button", { name: "Emite factura" }));
-    expect(await decide()).toBe("Emiți factura în seria NRD către Client Alfa SRL, 2.420,00 lei? Se trimite automat în SPV peste 4 zile.");
+    const confirm = await screen.findByRole("dialog", { name: "Emiți factura?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Alfa SRL.*NRD.*2.420,00 lei.*Se trimite automat în SPV peste 4 zile\./);
+    await decide();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts().map((p) => p.url.split("/").pop())).toEqual(["issue"]); // the saved draft, unchanged: no second save
     expect(api.posts()[0].body).toEqual({ co: "NORD", id: "d1", version: 1 });
@@ -969,16 +974,23 @@ describe("Factură nouă", () => {
   });
 
   it.each([
-    ["required", false, "Factura primește număr în Sandbox. Nu se trimite automat la ANAF."],
-    ["optional", true, "Factura nu se trimite automat în SPV."],
-    ["not_required", true, "Factura nu se trimite automat în SPV."],
-  ] as const)("says what happens for scope %s and live %s and honours cancellation", async (scope, live, notice) => {
+    ["required", false, "test", null, "Factura primește număr în Sandbox. Nu se trimite automat la ANAF."],
+    ["optional", true, "prod", 1, "Factura nu se trimite automat în SPV."],
+    ["not_required", true, "prod", 0, "Factura nu se trimite automat în SPV."],
+    ["required", true, "prod", null, "Factura nu se trimite automat în SPV."],
+    ["required", true, "test", 0, "Se trimite automat la ANAF Test."],
+    ["required", true, "prod", 1, "Se trimite automat în SPV peste o zi."],
+  ] as const)("shows %s, live %s, %s with delay %s before issuing", async (scope, live, environment, days, notice) => {
     const inv = invoicingData();
     inv.live = live;
+    inv.spv_environment = environment;
+    inv.upload_after_days = days;
     inv.drafts[0].spv_scope = scope;
     const { api, f } = await openInvoice("d1", { invoicing: () => json(inv) });
     await userEvent.click(f.getByRole("button", { name: "Emite factura" }));
-    expect(await decide(false)).toContain(notice);
+    const confirm = await screen.findByRole("dialog", { name: "Emiți factura?" });
+    expect(within(confirm).getByText(notice)).toBeVisible();
+    await decide(false);
     expect(api.posts()).toHaveLength(0);
   });
 
@@ -1095,7 +1107,8 @@ describe("Factură nouă", () => {
     await userEvent.type(f.getByLabelText("Produs sau serviciu"), "Consultanță");
     await userEvent.type(f.getByLabelText("Preț unitar"), "100");
     await userEvent.click(f.getByRole("button", { name: "Emite factura" }));
-    expect(await decide(false)).toMatch(/^Emiți factura în seria NRD către Client Nou SRL,/);
+    expect(await screen.findByRole("dialog", { name: "Emiți factura?" })).toHaveAccessibleDescription(/Client Nou SRL.*NRD/);
+    await decide(false);
   });
 
   it("looks up a pasted CUI once with Enter and keeps edits made before and after the reply", async () => {

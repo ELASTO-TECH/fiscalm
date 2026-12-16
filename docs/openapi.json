@@ -24265,7 +24265,8 @@
             "enum": [
               "prod",
               "test"
-            ]
+            ],
+            "description": "ANAF destination for outgoing invoices and submission status checks. This does not enable automatic submission."
           },
           "auto_upload": {
             "type": "boolean"

@@ -91,7 +91,9 @@ export function useSheetButton(open: boolean) {
  * of the page is inert (the toast region stays live); Escape closes. The layout effect captures the opener before child
  * passive effects can move focus. Runs once per sheet: a new onClose is read
  * through a ref, so re-renders never reset the focus. */
-export function Sheet({ onClose, cls = "", label, busy = false, children }: { onClose: () => void; cls?: string; label: string; busy?: boolean; children: ReactNode }) {
+export function Sheet({ onClose, cls = "", label, describedBy, busy = false, children }: {
+  onClose: () => void; cls?: string; label: string; describedBy?: string; busy?: boolean; children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null), scrim = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -154,7 +156,7 @@ export function Sheet({ onClose, cls = "", label, busy = false, children }: { on
   return (
     <>
       <div ref={scrim} className={`scrim ${motion.fade} fixed inset-0 ${cls.includes("ask") ? "z-[10]" : "z-[8]"} cursor-pointer bg-black/55 min-[1100px]:bg-black/30`} onClick={() => closeRef.current()} aria-hidden="true" />
-      <div className={`sheet ${cls} ${sheetStyle} ${placement(cls.split(" "))} ${formTypography}`} role="dialog" aria-modal="true" aria-label={label} aria-busy={busy} tabIndex={-1} ref={ref}>
+      <div className={`sheet ${cls} ${sheetStyle} ${placement(cls.split(" "))} ${formTypography}`} role="dialog" aria-modal="true" aria-label={label} aria-describedby={describedBy} aria-busy={busy} tabIndex={-1} ref={ref}>
         {narrow ? <ActionColumn>{children}</ActionColumn> : children}
       </div>
     </>
