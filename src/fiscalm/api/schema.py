@@ -1870,8 +1870,10 @@ def openapi() -> dict:
                 "op": ["start", "code", "cancel", "logout"],
                 "provider": ["claude-cli", "codex-cli"],
                 "code": "Only for code: one authorization code, 1..2048 characters, sent to CLI stdin, never persisted or logged.",
+                "attempt": "Required for code and cancel: opaque non-secret attempt id of the shown login; mismatch or non-waiting state returns 409 without touching another attempt.",
             },
             "response": {
+                "attempt": "Opaque non-secret id generated per start and preserved in snapshots until replaced or logged out; empty when idle or for another provider",
                 "provider": "CLI provider, or empty before login",
                 "state": ["idle", "waiting", "connected", "failed", "expired", "cancelled", "invalid_url"],
                 "url": "Only HTTPS on the selected provider's allowlisted domains; no userinfo, fragment or token query parameters",

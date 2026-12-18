@@ -554,8 +554,10 @@ and Codex 0.166.0. CLI auto-updates are disabled.
 No CLI is downloaded by the web app, and no login or credential is included in an image. Users build
 images locally with `docker compose build`; this project does not publish them.
 
-For personal installs, select “Folosește Claude Code de pe acest calculator” or “Folosește Codex de pe acest
-calculator”. The subscription is for a personal computer or a home/office server. A cloud server (VPS) or
+For personal installs, select “Claude Code (pe server)” or “Codex (pe server)”. The program runs where
+fiscalm is installed. If the status check fails, “Verifică din nou” checks it without repeating a login.
+When a login was already in progress, select “Adaugă serviciul” after it finishes to save the connection.
+The subscription is for a personal computer or a home/office server. A cloud server (VPS) or
 an installation serving other firms should use an API key. This note is always shown for CLI choices;
 fiscalm makes no IP, ASN or cloud-metadata lookup.
 

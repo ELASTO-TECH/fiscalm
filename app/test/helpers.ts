@@ -201,7 +201,7 @@ export function searchResult(view: View, query: string): SearchResults {
  * `onPost` each POST. Like the engine, GET api/invoicing answers what the last POST said invoicing now holds (the app
  * reads it again after every action), unless the test gives its own `invoicing`. */
 export function server({ identity = () => json(renderedIdentity ?? fixtureIdentity()), state = (url: string) => json(fixture(new URL(url, "http://local").searchParams.get("co") === "STUDIO9" ? "STUDIO9" : "NORD")), all = () => json(fixtureAll()), onPost = () => json({ ok: true, message: "", state: fixture() }),
-  cliStatus = () => json({ provider: "", state: "idle", url: "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build" }),
+  cliStatus = () => json({ attempt: "", provider: "", state: "idle", url: "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build" }),
   backup = () => json({ last_backup: null }), integrations = () => json(fixtureIntegrations()), invoicing, search, browse, reportPages, dashboardPage, detail, transactionChoices, partnerPages, uploadLinks = () => json([]),
   users = () => json([]), userSessions = () => json([]), products = () => json([]), tokens = () => json([]), historyReview = () => json({ rows: [] }), paymentFile, companies = () => json({ companies: [], palettes: [], limits: { key_pattern: "", reserved_keys: [], name_max: 100 } }) }: {
   identity?: () => Response | Promise<Response>;

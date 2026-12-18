@@ -1048,10 +1048,20 @@ class Handler(BaseHTTPRequestHandler):
     def _ai_cli(self, arg) -> None:
         manager = self.server.ai_login
         if self.command == "GET":
-            result = manager.snapshot()
             provider = arg("provider")
             if provider not in ai_login.DOMAINS:
                 return self._bad()
+            result = manager.snapshot()
+            if result["provider"] and result["provider"] != provider:
+                waiting = result["state"] == "waiting"
+                result = {
+                    "attempt": "",
+                    "provider": result["provider"] if waiting else "",
+                    "state": "waiting" if waiting else "idle",
+                    "url": "",
+                    "code": "",
+                    "needs_code": False,
+                }
             if result["state"] != "waiting":
                 result["readiness"] = ai.cli_status(provider)
             result["install_command"] = updates.UPGRADE
@@ -1061,20 +1071,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._bad(status)
         if (
             not isinstance(body, dict)
-            or set(body) - {"op", "provider", "code"}
+            or set(body) - {"op", "provider", "code", "attempt"}
             or not all(isinstance(v, str) for v in body.values())
         ):
             return self._bad()
         ops = {
             "start": lambda: manager.start(body.get("provider", "")),
-            "code": lambda: manager.submit(body.get("code", "")),
-            "cancel": manager.cancel,
+            "code": lambda: manager.submit(
+                body.get("code", ""), attempt=body.get("attempt", ""), provider=body.get("provider", "")
+            ),
+            "cancel": lambda: manager.cancel(attempt=body.get("attempt", ""), provider=body.get("provider", "")),
             "logout": lambda: manager.logout(body.get("provider", "")),
         }
         if body.get("op") not in ops:
             return self._bad()
         try:
-            ops[body["op"]]()
+            result = ops[body["op"]]()
         except ValueError:
             return self._json(
                 409,
@@ -1083,7 +1095,7 @@ class Handler(BaseHTTPRequestHandler):
                     "message": "Autentificarea nu a putut fi modificată. Se verifică starea și se reîncearcă.",
                 },
             )
-        return self._json(200, {"ok": True, **manager.snapshot()})
+        return self._json(200, {"ok": True, **result})
 
     def _integrations(self) -> None:
         with contextlib.closing(Ledger()) as L:
