@@ -5542,7 +5542,7 @@
                   "version": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Copy this draft version only. The app always supplies it."
+                    "description": "Copy this draft version only; stale_draft (409) if changed. Omit to copy the current draft. Whether supplied or omitted, repeating the same draft version, effective first month, day and payment term while a rule exists (active or paused) returns duplicate_recurrence (409). The app always supplies it."
                   },
                   "first_period": {
                     "type": "string",

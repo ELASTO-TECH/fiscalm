@@ -10,7 +10,7 @@ from test_api import (
     server as server,
 )
 from test_api_v1 import request
-from test_invoicing import DATA, LINE, PARTY, draft, setup_invoice as setup_invoice  # noqa: F401
+from test_invoicing import DATA, LINE, PARTY, draft, race, setup_invoice as setup_invoice  # noqa: F401
 
 from fiscalm import bnr
 from fiscalm.api import mcp_tools, schema as api_schema, state as api, tokens
@@ -70,6 +70,46 @@ def test_current_only_clamp_template_snapshot_issued_on_its_day(setup_invoice):
     assert next_number(L) == 44
     assert L.db.execute("SELECT count(*) FROM invoice_submissions").fetchone()[0] == 0
     assert L.db.execute("SELECT recurrence FROM invoice_recurrence_periods LIMIT 1").fetchone()[0] == rid
+
+
+@pytest.mark.parametrize("versions", [(1, 1), (None, None), (1, None)])
+def test_two_activations_of_one_draft_version_and_schedule_create_one_rule(setup_invoice, versions):
+    L, _ = setup_invoice
+    source = draft(setup_invoice)
+    won, refused = race(
+        L.path,
+        lambda db, k: r.create(
+            db,
+            "NORD",
+            source,
+            1,
+            15,
+            "2026-10-27",
+            None if k and versions[k] is None else "2026-11",
+            version=versions[k],
+        ),
+    )
+    assert len(won) == len(refused) == 1
+    assert [x["id"] for x in r.list_rules(L, "NORD", "2026-10-27")] == won
+
+
+def test_duplicate_recurrence_scope_pause_delete_and_new_version(setup_invoice):
+    L, cid = setup_invoice
+    source = draft(setup_invoice)
+    rid = r.create(L, "NORD", source, 1, 15, "2026-10-27", "2026-11")
+    r.change(L, "NORD", rid, "pause")
+    for version in (None, 1):
+        with pytest.raises(i.DraftConflict) as exc:
+            r.create(L, "NORD", source, 1, 15, "2026-10-27", "2026-11", version=version)
+        assert exc.value.code == "duplicate_recurrence"
+    assert r.create(L, "NORD", source, 2, 15, "2026-10-27", "2026-11") != rid
+    assert r.create(L, "NORD", source, 1, 30, "2026-10-27", "2026-11") != rid
+    assert r.create(L, "NORD", source, 1, 15, "2026-10-27", "2026-12") != rid
+    r.change(L, "NORD", rid, "delete")
+    recreated = r.create(L, "NORD", source, 1, 15, "2026-10-27", "2026-11", version=1)
+    assert recreated != rid
+    i.save_draft(L, "NORD", "TEST", cid, DATA | dict(notes="Updated"), source, version=1)
+    assert r.create(L, "NORD", source, 1, 15, "2026-10-27", "2026-11") != recreated
 
 
 def test_two_connections_one_period_and_crash(setup_invoice, monkeypatch):
@@ -523,19 +563,27 @@ def test_listing_reads_a_fixed_number_of_queries(setup_invoice):
 
 
 def test_recurrences_through_v1_the_app_and_mcp(token_owner, setup_invoice, server):
-    L, _ = setup_invoice
+    L, cid = setup_invoice
     writer = tokens.create(L, "Synthetic writer", "write", user_id=token_owner)["token"]
     reader = tokens.create(L, "Synthetic reader", "read", user_id=token_owner)["token"]
     path = "/companies/NORD/invoicing"
-    body = dict(draft_id=draft(setup_invoice), day=1, due_days=15, first_period="2099-01")
+    source = draft(setup_invoice)
+    i.save_draft(L, "NORD", "TEST", cid, DATA | dict(notes="Changed"), source, version=1)
+    body = dict(draft_id=source, day=1, due_days=15, first_period="2099-01", version=2)
     assert request(server, reader, path + "/recurrence-create", "POST", body)[0] == 403
     assert request(server, writer, "/companies/STUDIO9/invoicing/recurrence-create", "POST", body)[0] == 409
-    stale = _api(server, "invoicing/recurrence-create", dict(co="NORD", **body, version=2))[1]
+    stale = _api(server, "invoicing/recurrence-create", dict(co="NORD", **body) | {"version": 1})[1]
     assert not stale["ok"] and stale["code"] == "stale_draft"
+    assert request(server, writer, path + "/recurrence-create", "POST", body | {"version": 0})[0] == 400
+    invalid = _api(server, "invoicing/recurrence-create", dict(co="NORD", **body) | {"version": 0})[1]
+    assert not invalid["ok"] and invalid["code"] == "invalid_version"
     assert not r.list_rules(L, "NORD", "2026-10-27")
-    code, created = request(server, writer, path + "/recurrence-create", "POST", body | {"version": 1})
+    code, created = request(server, writer, path + "/recurrence-create", "POST", body)
     assert code == 200 and created["ok"]
     rid = created["id"]
+    for retry in (body, {k: v for k, v in body.items() if k != "version"}):
+        code, duplicate = request(server, writer, path + "/recurrence-create", "POST", retry)
+        assert code == 409 and duplicate["error"]["code"] == "duplicate_recurrence"
     rules = request(server, reader, path + "/recurrences")[1]
     assert [x["id"] for x in rules] == [rid] and rules[0]["start_period"] == "2099-01"
     assert api.state(L, "NORD")["recurrences"] == rules

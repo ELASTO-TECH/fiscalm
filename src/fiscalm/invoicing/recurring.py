@@ -67,11 +67,29 @@ def create(
         if _dependencies(L, company, client_id, inv["series"]):
             raise i.InvoiceError("Verifică dacă firma mai are clientul și seria din ciornă.")
         rid = uuid4().hex
+        _bind_draft(db, rid, company, f"{draft_id}:{inv['version']}", day, due_days, first_period)
         db.execute(
             "INSERT INTO invoice_recurrences(id,company,client_id,series,template,day,due_days,start_period) VALUES(?,?,?,?,?,?,?,?)",
             (rid, company, client_id, inv["series"], json.dumps(template), day, due_days, first_period),
         )
         return rid
+
+
+def _bind_draft(
+    db: sqlite3.Connection, rid: str, company: str, source: str, day: int, due_days: int, period: str
+) -> None:
+    """Hold the same write lock as the insert. A paused rule could still be resumed later."""
+    exists = db.execute(
+        """SELECT 1 FROM invoice_recurrences r JOIN meta m ON m.key='recurrence_source:'||r.id
+           WHERE r.company=? AND m.value=? AND r.day=? AND r.due_days=? AND r.start_period=?""",
+        (company, source, day, due_days, period),
+    ).fetchone()
+    if exists:
+        raise i.DraftConflict(
+            "duplicate_recurrence",
+            "Există deja o regulă identică pentru această ciornă. Verifică în Automatizări sau alege alt program.",
+        )
+    db.execute("INSERT INTO meta(key,value) VALUES(?,?)", ("recurrence_source:" + rid, source))
 
 
 def _missing(has_client: bool, has_series: bool) -> str | None:
@@ -117,7 +135,10 @@ def change(L: Ledger, company: str, rid: str, op: str) -> None:
             raise i.InvoiceError(_REFUSED[missing or op])
         if op == "delete":
             db.execute("DELETE FROM invoice_recurrences WHERE id=? AND company=?", (rid, company))
-            db.execute("DELETE FROM meta WHERE key IN (?,?)", ("recurrence_skip:" + rid, "recurrence_issue:" + rid))
+            db.execute(
+                "DELETE FROM meta WHERE key IN (?,?,?)",
+                ("recurrence_skip:" + rid, "recurrence_issue:" + rid, "recurrence_source:" + rid),
+            )
         else:
             # The guard re-checks the state read above, so a racing change cannot flip it twice.
             db.execute(

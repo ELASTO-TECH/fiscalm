@@ -81,8 +81,10 @@ describe("recurring invoices in Automatizări", () => {
       + "Cursul BNR nu a putut fi citit. Verificarea se reia automat.OpreșteȘterge");
     expect(within(row("Client Doi SRL")).getByRole("link", { name: "NRD-44" })).toHaveAttribute("href", "?co=NORD&tab=vanzari&iss=i2");
     expect(row("Client Doi SRL").querySelector(".ic")).toHaveClass("soon");
-    expect(row("Client Trei SRL")).toHaveTextContent("În octombrie 2026 s-a pregătit o ciornă.Seria nu mai există.");
+    expect(row("Client Trei SRL")).toHaveTextContent(`În octombrie 2026 s-a pregătit o ciornă.Seria ${stopped.series} nu mai există.`);
     expect(row("Client Patru SRL")).toHaveTextContent("Datele facturii nu mai sunt valide. Creează o regulă nouă dintr-o ciornă actualizată.");
+    await userEvent.click(within(row("Client Patru SRL")).getByRole("button", { name: /^Pornește/ }));
+    expect(await answer(false)).toContain("Dacă problema persistă, regula se oprește din nou.");
     expect(row("Client Cinci SRL")).toHaveTextContent("48,40 EUR pe lună");
     expect(row("Client Cinci SRL")).toHaveTextContent("BNR nu publică un curs pentru această monedă. Pentru o regulă nouă, alege altă monedă.");
   });
@@ -226,6 +228,72 @@ describe("Repetă lunar under a saved draft", () => {
     await waitFor(() => expect(toast()).toBe(refusal));
     expect(api.posts()).toHaveLength(1);
     expect(screen.getByRole("group", { name: "Repetă lunar" })).toBeInTheDocument();
+  });
+
+  it("warns before an immediate start, remembers a duplicate on input edits and focuses the firm's rules link", async () => {
+    const api = renderApp({
+      onPost: () => json({ ok: false, code: "duplicate_recurrence", message: "Există deja o regulă identică." }),
+    });
+    const g = await open();
+    const today = fixture().today;
+    const start = g.getByLabelText("Luna de început");
+    await userEvent.clear(start);
+    await userEvent.type(start, today.slice(0, 7));
+    const day = g.getByLabelText("Ziua din lună");
+    await userEvent.clear(day);
+    await userEvent.type(day, today.slice(8));
+    await userEvent.click(g.getByRole("button", { name: "Activează emiterea lunară" }));
+    const question = await screen.findByRole("dialog", { name: "Activezi emiterea lunară?" });
+    expect(question).toHaveAccessibleDescription(/Factura pentru luna aceasta se poate emite la următoarea verificare automată.*Modificările ulterioare/);
+    await answer();
+    const rules = await g.findByRole("link", { name: "Vezi regulile de emitere" });
+    expect(rules).toHaveAttribute("href", "?co=NORD&tab=automatizari#r-NORD-Facturare");
+    expect(rules).toHaveFocus();
+    await userEvent.type(day, "{Enter}");
+    expect(api.posts()).toHaveLength(1);
+    await userEvent.clear(day);
+    await userEvent.type(day, "28");
+    expect(g.queryByRole("link", { name: "Vezi regulile de emitere" })).toBeNull();
+    await userEvent.clear(day);
+    await userEvent.type(day, today.slice(8));
+    expect(g.getByRole("link", { name: "Vezi regulile de emitere" })).toBeInTheDocument();
+    expect(day).toHaveFocus();
+    await userEvent.type(day, "{Enter}");
+    expect(api.posts()).toHaveLength(1);
+  });
+
+  it.each([
+    ["2027-02-27", false],
+    ["2027-02-28", true],
+  ] as const)("on %s, clamps day 31 in a shorter month for the immediate confirm warning (%s)", async (today, immediate) => {
+    const s = { ...fixture(), today };
+    renderApp({ state: () => json(s) });
+    const g = await open();
+    const start = g.getByLabelText("Luna de început");
+    await userEvent.clear(start);
+    await userEvent.type(start, "2027-02");
+    const day = g.getByLabelText("Ziua din lună");
+    await userEvent.clear(day);
+    await userEvent.type(day, "31");
+    await userEvent.click(g.getByRole("button", { name: "Activează emiterea lunară" }));
+    const question = await screen.findByRole("dialog", { name: "Activezi emiterea lunară?" });
+    const pattern = /Factura pentru luna aceasta se poate emite la următoarea verificare automată/;
+    if (immediate) expect(question).toHaveAccessibleDescription(pattern);
+    else expect(question).not.toHaveAccessibleDescription(pattern);
+    await answer(false);
+  });
+
+  it("drops a deferred recurrence-create answer after leaving the draft", async () => {
+    const held = deferred<Response>();
+    renderApp({ onPost: () => held.promise });
+    const g = await open();
+    await userEvent.click(g.getByRole("button", { name: "Activează emiterea lunară" }));
+    await answer();
+    await waitFor(() => expect(g.getByLabelText("Ziua din lună")).toBeDisabled());
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Ciornă de factură" })).getByRole("button", { name: "Închide" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ciornă de factură" })).toBeNull());
+    await act(async () => held.resolve(json({ ok: false, code: "duplicate_recurrence", message: "Regula există deja." })));
+    expect(screen.queryByRole("group", { name: "Repetă lunar" })).toBeNull();
   });
 
   it("returns to the reload action when another session changed the template", async () => {
