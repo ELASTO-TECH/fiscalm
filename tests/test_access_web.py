@@ -260,7 +260,7 @@ def test_bad_upload_public_origin_refuses_before_create(ledger, server, origin, 
     answer = _api(server, "upload-link-create", {"co": "NORD", "label": "Phone"})[1]
     assert not answer["ok"]
     assert answer["message"] == (
-        "Linkul Bondrop nu se poate crea: adresa publică a instalării nu este bună. "
+        "Linkul Bondrop nu a fost creat. Adresa publică pentru fiscalm nu este validă. "
         "Cere-i administratorului serverului să o corecteze."
     )
     assert lines == ["public address invalid (FISCALM_PUBLIC_URL)"]

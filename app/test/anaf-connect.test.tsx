@@ -135,7 +135,7 @@ describe("the ANAF integration's connection", () => {
   });
 
   it("shows why the last attempt was refused, in the engine's words", async () => {
-    const refusal = "ANAF a refuzat autorizarea accesului. Nu s-a schimbat nimic.";
+    const refusal = "ANAF a refuzat accesul. Nu s-a schimbat nimic.";
     const { dialog } = await sheet(withConnection({ state: "not_connected", expires: null, refusal }));
     const alert = within(dialog.getByRole("alert"));
     expect(alert.getByText("ANAF nu a fost conectat")).toBeInTheDocument();
@@ -156,7 +156,7 @@ describe("the ANAF integration's connection", () => {
 
   it("says the engine's refusal and stays", async () => {
     const to = vi.spyOn(leave, "to").mockImplementation(() => {});
-    const message = "Conectarea ANAF o poate porni doar un administrator.";
+    const message = "Doar un administrator poate conecta fiscalm la ANAF.";
     const { dialog } = await sheet(withConnection({}), { onPost: () => json({ ok: false, message, state: null }, 403) });
     await userEvent.click(dialog.getByRole("button", { name: "Reconectează ANAF" }));
     expect(await screen.findByText(message)).toBeInTheDocument();
@@ -168,11 +168,11 @@ describe("the ANAF integration's connection", () => {
     ["the public address is missing", (d: Integrations) => {
       const a = d.items.find((i) => i.kind === "anaf")!;
       a.connection = { ...a.connection!, redirect_uri: null,
-        redirect_error: "Adresa publică a instalării nu este setată. Administratorul serverului o setează." };
-    }, fixture(), "Adresa publică a instalării nu este setată. Administratorul serverului o setează."],
+        redirect_error: "Lipsește adresa publică pentru fiscalm. Cere-i administratorului serverului să o configureze." };
+    }, fixture(), "Lipsește adresa publică pentru fiscalm. Cere-i administratorului serverului să o configureze."],
     ["the integration is off", (d: Integrations) => { d.items.find((i) => i.kind === "anaf")!.enabled = false; },
       fixture(), "Integrarea este oprită. Pornește-o ca să te conectezi."],
-    ["the user is not an administrator", () => {}, { ...fixture(), can_manage_companies: false }, "Conectarea o pornește un administrator."],
+    ["the user is not an administrator", () => {}, { ...fixture(), can_manage_companies: false }, "Doar un administrator poate conecta ANAF."],
   ])("offers no button when %s, and says why in one line", async (_, change, state, why) => {
     const { dialog } = await sheet(withConnection({}, change), { state: () => json(state) });
     expect(dialog.queryByRole("button", { name: /onectează ANAF/ })).toBeNull();

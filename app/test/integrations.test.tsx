@@ -242,8 +242,8 @@ describe("Integrări", () => {
       { firm: "STUDIO9", anaf: anaf.id, anaf_also: ["anaf-2"], mail: [] }];
     const api = renderApp({ integrations: () => json(d), onPost: () => json({ ok: true, message: "Integrarea a fost adăugată.", state: fixture() }) });
     const region = within(await screen.findByRole("region", { name: "ANAF e-Factura" }));
-    expect(region.getByRole("status")).toHaveTextContent("NORD nu este în nicio conexiune ANAF.");
-    expect(region.getByRole("status")).toHaveTextContent("STUDIO9 este în 2 conexiuni ANAF: ANAF e-Factura, ANAF Studio. Se citește prin ANAF e-Factura.");
+    expect(region.getByRole("status")).toHaveTextContent("Lipsește conexiunea ANAF pentru NORD.");
+    expect(region.getByRole("status")).toHaveTextContent("Pentru STUDIO9, facturile din SPV se citesc prin ANAF e-Factura. Firma apare și în ANAF Studio.");
     expect(region.getByRole("link", { name: /^ANAF Studio/ })).toHaveTextContent(/ANAF Producție\. STUDIO9$/);
     expect(region.getByRole("link", { name: /^ANAF Studio/ })).not.toHaveTextContent("Implicită"); // the engine picks per firm
     await userEvent.click(screen.getByRole("link", { name: "Configurează ANAF e-Factura" }));

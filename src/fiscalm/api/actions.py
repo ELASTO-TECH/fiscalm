@@ -298,7 +298,7 @@ def _upload_link_create(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
             ctx.log("public address invalid (FISCALM_PUBLIC_URL)")
             return _res(
                 False,
-                "Linkul Bondrop nu se poate crea: adresa publică a instalării nu este bună. "
+                "Linkul Bondrop nu a fost creat. Adresa publică pentru fiscalm nu este validă. "
                 "Cere-i administratorului serverului să o corecteze.",
             )
         done = upload_links.action(L, co, ctx.action, args)

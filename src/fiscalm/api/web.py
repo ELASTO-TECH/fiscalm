@@ -332,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._outcome(400, "ANAF nu a fost conectat", e.message)
             except Exception as exc:
                 log(f"anaf-start: failed {type(exc).__name__}")
-                return self._outcome(500, "ANAF nu a fost conectat", anaf.STATE_BAD)
+                return self._outcome(500, "ANAF nu a fost conectat", anaf.OAUTH_ERRORS["temporarily_unavailable"])
         log("anaf-start: sent to ANAF")
         self.send_response(302)
         self.send_header("Location", url)
