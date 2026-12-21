@@ -209,10 +209,10 @@ describe("desktop", () => {
     const { container } = render(<App />);
     await screen.findByRole("region", { name: "De plătit" });
     const pay = within(screen.getByRole("region", { name: "De plătit" }));
-    expect(pay.getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit9.392,30leiși 20,00 EUR");
+    expect(pay.getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit 9.392,30 lei și 20,00 EUR");
     expect(pay.getByRole("link", { name: /^De plătit/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
     expect(within(screen.getByRole("region", { name: "De încasat" })).getByRole("link", { name: /^De încasat/ }))
-      .toHaveTextContent("De încasat9.300,00leiși 900,00 EUR");
+      .toHaveTextContent("De încasat 9.300,00 lei și 900,00 EUR");
     expect(within(screen.getByRole("region", { name: "Facturi primite, după scadență" })).getByRole("link", { name: /^În curs de confirmare/ }))
       .toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
     expect(pay.getByRole("link", { name: /^În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");

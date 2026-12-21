@@ -155,7 +155,7 @@ export function PickedBar({ sel, table }: { sel: Picked; table: RefObject<HTMLDi
   return <>
     {list.length ? <div ref={bar} className={barStyle} role="region" aria-label="Facturi alese">
       <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 py-1 pl-2 sm:block" aria-live="polite">
-        <b className="font-medium">{cap(nOf(list.length, "o factură", "facturi"))}</b>
+        <b className="font-medium">{cap(nOf(list.length, "o factură", "facturi"))}</b>{" "}
         <small ref={amounts} role="group" aria-label="Totaluri"
           className="block max-h-[25dvh] overflow-auto text-[13px] font-semibold wrap-anywhere tabular-nums min-[360px]:text-sm">{totalText}</small>
       </p>

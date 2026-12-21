@@ -33,17 +33,18 @@ export function ProductSales({ sales, label, names, className = "" }: { sales: S
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <h2 id={id} className="m-0 text-sm font-semibold">Vânzări pe produse</h2>
         <span className="flex items-center gap-2 text-[12.5px] text-muted">
-          {complete ? null : <span className="rounded-full bg-inset px-2 py-px text-[11.5px] font-medium">Incomplet</span>}{label}
+          {complete ? null : <><span className="rounded-full bg-inset px-2 py-px text-[11.5px] font-medium">Incomplet</span>{" "}</>}{label}
         </span>
       </div>
       {lists.length ? lists.map(([currency, rows]) => (
         <div key={currency} className="[&+&]:mt-4">
           {lists.length > 1 ? <p className="mt-0 mb-1 text-[12.5px] font-medium text-muted">{`În ${curOf(currency)}`}</p> : null}
           <BarList tone="in" rows={rows.map((r) => ({
-            key: `${r.company}|${r.product_id ?? ""}|${r.name}|${r.unit}`, size: Number(r.revenue), value: `${lei(r.revenue)} ${curOf(currency)}`,
+            key: `${r.company}|${r.product_id ?? ""}|${r.name}|${r.unit}`, size: Number(r.revenue),
+            value: <span className="whitespace-nowrap">{`${lei(r.revenue)} ${curOf(currency)}`}</span>,
             // the same name twice in a list is the same product in two units (or "Fără produs"): the unit tells them apart
-            name: <>{rows.filter((x) => x.name === r.name && x.company === r.company).length > 1 ? `${r.name} (${unit(r.unit)})` : r.name}
-              <span className="ml-1.5 text-muted">{names ? `${names[r.company] ?? r.company}, ` : ""}{nOf(r.invoice_count, "o factură", "facturi")}</span></>,
+            name: <>{rows.filter((x) => x.name === r.name && x.company === r.company).length > 1 ? `${r.name} (${unit(r.unit)})` : r.name}{" "}
+              <span className="block text-muted">{names ? `${names[r.company] ?? r.company}, ` : ""}{nOf(r.invoice_count, "o factură", "facturi")}</span></>,
           }))} />
         </div>
       )) : <Empty />}

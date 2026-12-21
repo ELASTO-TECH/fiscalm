@@ -25,8 +25,8 @@ export function PaymentSelection({ title, invoices }: { title: string; invoices:
       <Summary>Facturi alese ({invoices.length})</Summary>
       <ul className="m-0 list-none p-0 text-sm">
         {invoices.map(r => <li key={`${r.company}:${r.id}`} className="flex flex-wrap justify-between gap-x-3 border-0 border-b border-solid border-line py-2">
-          <span className="min-w-0 wrap-anywhere">{invoiceLabel(r)}</span>
-          <b className="ml-auto text-right font-semibold tabular-nums">{lei(r.left)} {curOf(r.currency)}</b>
+          <span className="min-w-0 wrap-anywhere">{invoiceLabel(r)}</span>{" "}
+          <b className="ml-auto text-right font-semibold whitespace-nowrap tabular-nums">{lei(r.left)} {curOf(r.currency)}</b>
         </li>)}
       </ul>
     </details>}
