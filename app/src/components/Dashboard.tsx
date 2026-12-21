@@ -129,10 +129,10 @@ function CashFlow({ d, ss, companies, all, per }: { d: Dash; ss: State[]; compan
   const fontSize = totalSize(p.in, p.out, p.left);
   const fig = (label: string, s: Sums, f: "in" | "out" | "all") => {
     const inner = <>
-      <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted"><Swatch tone={f === "all" ? "ink" : f} line={f === "all"} />{label}</span>
+      <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted"><Swatch tone={f === "all" ? "ink" : f} line={f === "all"} />{label}</span>{" "}
       <span className="@container min-w-0 flex-1 text-lg leading-7 @min-[400px]:flex-none @min-[400px]:self-stretch @min-[440px]:text-2xl">
-        <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.75em]"><Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal text-muted">lei</span></span>
-        {s.other.map((o) => <span key={o.currency} className="block text-[12.5px] text-muted">și {lei(o.total)} {o.currency}</span>)}
+        <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.75em]"><Big a={s.total} /> <span className="inline-block text-xs font-normal tracking-normal text-muted">lei</span></span>
+        {s.other.map((o) => <span key={o.currency} className="block text-[12.5px] text-muted"> și {lei(o.total)} {o.currency}</span>)}
       </span>
     </>;
     const cls = "flex min-w-0 items-baseline justify-between gap-x-1 text-right wrap-anywhere text-ink no-underline @min-[400px]:flex-col @min-[400px]:text-left";
@@ -187,15 +187,15 @@ function Kpi({ title, s, fontSize, to, badge, flow, children }: { title: string;
   const head = <>
     <span className="flex flex-wrap items-center gap-1 font-medium min-[360px]:gap-x-1.5 [&>svg]:size-3.5">
       {flow ? <span className={`grid size-5 place-items-center rounded-full min-[360px]:size-6 [&_svg]:size-4 ${flow === "in" ? "bg-hero-in/12 text-hero-in" : "bg-hero-out/12 text-hero-out"}`}><I n={flow === "in" ? "arrow-down-left:bold" : "arrow-up-right:bold"} /></span> : null}
-      {title}{to ? <I n="caret-right" /> : null}{badge ? <span className={unproven}>{badge}</span> : null}
-    </span>
+      {title}{to ? <I n="caret-right" /> : null}{badge ? <span className={unproven}> {badge}</span> : null}
+    </span>{" "}
     {s ? <span className="@container">
       <span className={`mt-1 block ${flow ? "text-2xl min-[480px]:text-3xl xl:text-4xl" : "text-xl min-[480px]:text-2xl text-ink"}`}>
         <span style={{ fontSize }} className="amt block font-semibold tracking-tight tabular-nums [&_.dec]:text-[0.7em]">
-          <Big a={s.total} /><span className="ml-1 inline-block text-xs font-normal tracking-normal min-[360px]:ml-1.5 min-[360px]:text-sm">lei</span>
+          <Big a={s.total} /> <span className="inline-block text-xs font-normal tracking-normal min-[360px]:text-sm">lei</span>
         </span>
       </span>
-      {s.other.map((o) => <span key={o.currency} className={flow ? "block text-hero-muted" : "block"}>și {lei(o.total)} {o.currency}</span>)}
+      {s.other.map((o) => <span key={o.currency} className={flow ? "block text-hero-muted" : "block"}> și {lei(o.total)} {o.currency}</span>)}
     </span> : <span className="mt-1 text-lg font-semibold text-ink">Fără date</span>}
   </>;
   const padding = "px-2 min-[350px]:px-3 min-[420px]:px-5";
@@ -204,7 +204,7 @@ function Kpi({ title, s, fontSize, to, badge, flow, children }: { title: string;
     : "border-line text-muted"}`;
   return (
     <section aria-label={title} className={`${flow ? "money " : ""}row-span-3 grid min-w-0 grid-rows-subgrid wrap-anywhere only:col-span-full`}>
-      {to ? <L className={flow ? door : `${door} hover:text-ink`} to={to}>{head}</L> : <div className={door}>{head}</div>}
+      {to ? <L className={flow ? door : `${door} hover:text-ink`} to={to}>{head}</L> : <div className={door}>{head}</div>}{" "}
       <div className={`${padding} grid content-start border-line pt-1.5 pb-2 text-xs leading-5 text-muted min-[420px]:text-[13px]`}>{children}</div>
     </section>
   );

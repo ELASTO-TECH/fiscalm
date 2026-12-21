@@ -80,9 +80,9 @@ describe("Acasă's numbers", () => {
     await loaded();
     const links = figures();
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["Încasat4.700,00lei", "?co=NORD&tab=tranzactii&f=in&from=2026-10-01&to=2026-10-27"],
-      ["Cheltuit4.463,15lei", "?co=NORD&tab=tranzactii&f=out&from=2026-10-01&to=2026-10-27"],
-      ["Sold net236,85lei", "?co=NORD&tab=tranzactii&f=all&from=2026-10-01&to=2026-10-27"],
+      ["Încasat 4.700,00 lei", "?co=NORD&tab=tranzactii&f=in&from=2026-10-01&to=2026-10-27"],
+      ["Cheltuit 4.463,15 lei", "?co=NORD&tab=tranzactii&f=out&from=2026-10-01&to=2026-10-27"],
+      ["Sold net 236,85 lei", "?co=NORD&tab=tranzactii&f=all&from=2026-10-01&to=2026-10-27"],
       ["59 de tranzacții de explicat", "?co=NORD&tab=tranzactii"], // Tranzacții's own count, opening De explicat
     ]);
     expect(flows().getByText("Tranzacții până pe 24 oct.")).toBeInTheDocument();
@@ -99,11 +99,11 @@ describe("Acasă's numbers", () => {
     expect(period.getByRole("link", { name: "Luna curentă" })).toHaveAttribute("aria-current", "page");
     await userEvent.click(period.getByRole("link", { name: "3 luni" }));
     expect(window.location.search).toBe("?co=NORD&per=3luni");
-    expect(flows().getByRole("link", { name: /^Încasat/ })).toHaveTextContent("Încasat31.850,00lei");
+    expect(flows().getByRole("link", { name: /^Încasat/ })).toHaveTextContent("Încasat 31.850,00 lei");
     expect(flows().getByRole("link", { name: /^Încasat/ })).toHaveAttribute("href", "?co=NORD&tab=tranzactii&f=in&from=2026-08-01&to=2026-10-27");
     await userEvent.click(period.getByRole("link", { name: "Anul" }));
     expect(window.location.search).toBe("?co=NORD&per=an");
-    expect(flows().getByRole("link", { name: /^Încasat/ })).toHaveTextContent("Încasat80.000,00leiși 1.680,00 EUR");
+    expect(flows().getByRole("link", { name: /^Încasat/ })).toHaveTextContent("Încasat 80.000,00 lei și 1.680,00 EUR");
     expect(flows().getByRole("link", { name: /^Încasat/ })).toHaveAttribute("href", "?co=NORD&tab=tranzactii&f=in&from=2026-01-01&to=2026-10-27");
     expect(region("Furnizori principali").getAllByRole("link")[0]).toHaveTextContent("Mobilier Vechi SRL");
   });
@@ -255,7 +255,7 @@ describe("Acasă's numbers", () => {
     s.dashboard.charts.balance_total = { ...money("0.00"), day: "2026-09-30", partial: false };
     renderApp({ state: () => json(s) });
     await loaded();
-    expect(region("Solduri bancare").getByRole("link")).toHaveTextContent("0,00lei");
+    expect(region("Solduri bancare").getByRole("link")).toHaveTextContent("0,00 lei");
   });
 
   it("draws each account's proven closings on its own scale, with the same days in a table, and sums balances only per currency", async () => {
@@ -272,7 +272,7 @@ describe("Acasă's numbers", () => {
     expect(within(table).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["31 aug900,00 EUR", "30 sep1.240,00 EUR"]);
     // an account without a proven balance: the total says so beside its figure
     const tile = region("Solduri bancare");
-    expect(tile.getByRole("link", { name: /^Solduri bancare/ })).toHaveTextContent("Solduri bancareIncomplet18.420,55leiși 1.240,00 EUR");
+    expect(tile.getByRole("link", { name: /^Solduri bancare/ })).toHaveTextContent("Solduri bancare Incomplet 18.420,55 lei și 1.240,00 EUR");
     expect(tile.getByText(/^Lipsesc unele solduri\./)).toBeInTheDocument();
   });
 
@@ -354,7 +354,7 @@ describe("TVA estimată", () => {
       "TVASeptembrieOctombrie", "Colectată900,00 lei900,00 lei", "Deductibilă400,00 lei400,00 lei", "De plată500,00 lei46,64 lei și 156,20 EUR"]);
     expect(card.getByText("Din facturile înregistrate, nu din declarație. Octombrie: lipsesc datele de TVA din 4 facturi.")).toBeInTheDocument();
     // the tile: this month's estimate, with Incomplet while invoices lack VAT data
-    expect(screen.getByRole("region", { name: "TVA estimată" })).toHaveTextContent("TVA estimatăIncomplet46,64leiși 156,20 EUROctombrie, luna în curs, fără datele din 4 facturi");
+    expect(screen.getByRole("region", { name: "TVA estimată" })).toHaveTextContent("TVA estimată Incomplet 46,64 lei și 156,20 EUR Octombrie, luna în curs, fără datele din 4 facturi");
   });
 });
 
@@ -455,6 +455,9 @@ describe("Vânzări pe produse", () => {
     ];
     renderApp({ all: () => json(v) });
     await loaded();
+    for (const { co } of v.parts) {
+      expect(region("Pe firme").getByText(`${shared} (${co})`).closest("a")).toHaveAttribute("href", `?co=${co}`);
+    }
     expect(region("Vânzări pe produse").getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       `Fără produs (oră) ${shared} (NORD), 20 de facturi 1.200,00 lei`,
       `Fără produs (bucată) ${shared} (NORD), o factură 900,00 lei`,
@@ -478,7 +481,7 @@ describe("Acasă under Toate firmele", () => {
       expect(a.getAttribute("aria-label")?.startsWith(a.textContent!)).toBe(true);
     });
     expect(flows().queryAllByRole("link").filter((a) => a.closest(".relative"))).toEqual([]); // so do the months; the table carries the numbers
-    expect(document.querySelector(".figs")!.children[0]).toHaveTextContent("Încasat118.550,00leiși 1.680,00 EUR"); // NORD + STUDIO9
+    expect(document.querySelector(".figs")!.children[0]).toHaveTextContent("Încasat 118.550,00 lei și 1.680,00 EUR"); // NORD + STUDIO9
     const firms = region("Pe firme").getAllByRole("link");
     expect(firms.map((a) => a.getAttribute("href"))).toEqual(["?co=NORD&per=an", "?co=STUDIO9&per=an"]);
     const shortcuts = within(screen.getByRole("navigation", { name: "Alege firma" })).getAllByRole("link");
@@ -567,7 +570,7 @@ describe("Pending amounts and urgent tasks", () => {
     await loaded();
     const pay = screen.getByRole("region", { name: "De plătit" });
     const collect = screen.getByRole("region", { name: "De încasat" });
-    expect(within(pay).getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit9.392,30leiși 20,00 EUR");
+    expect(within(pay).getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit 9.392,30 lei și 20,00 EUR");
     expect(within(pay).getByRole("link", { name: /^De plătit/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
     // what the open payment files hold; an imported file's money is in the bank already
     const inFiles = within(pay).getByRole("link", { name: /^În fișiere de plăți/ });
@@ -579,7 +582,7 @@ describe("Pending amounts and urgent tasks", () => {
     expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=late");
     expect(within(pay).getByRole("link", { name: /^Restante/ })).toHaveAccessibleName("Restante (6) 4.701,30 lei");
     expect(within(collect).getByRole("link", { name: /^Restante/ })).toHaveAccessibleName("Restante (6) 7.355,00 lei");
-    expect(within(collect).getByRole("link", { name: /^De încasat/ })).toHaveTextContent("De încasat9.300,00leiși 900,00 EUR");
+    expect(within(collect).getByRole("link", { name: /^De încasat/ })).toHaveTextContent("De încasat 9.300,00 lei și 900,00 EUR");
     expect(within(collect).queryByRole("link", { name: /^În curs de confirmare/ })).toBeNull();
     await userEvent.click(within(collect).getByRole("link", { name: /^Restante/ }));
     expect(window.location.search).toBe("?co=NORD&tab=vanzari&f=late");
