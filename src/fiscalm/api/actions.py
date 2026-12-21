@@ -156,13 +156,13 @@ def _statement_csv_format(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     if not acct:
         return _res(False, "Lipsește contul pentru care sunt coloanele.")
     try:
-        cs.save_mapping(L, co, acct.iban, {k: v for k, v in args.items() if k in keys})
+        saved = cs.save_mapping(L, co, acct.iban, {k: v for k, v in args.items() if k in keys})
     except StatementError:
         return _res(
             False,
             "Configurarea CSV nu este validă. Verifică în CSV coloanele de dată, detalii și sumă (sau debit și credit). Verifică și formatul datei și separatorul zecimal.",
         )
-    return _res(True, "Coloanele au fost salvate.")
+    return _res(True, "Coloanele au fost salvate.", done={"mapping": cs.mapping_id(co, acct.iban, saved)})
 
 
 def _account_dates(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -1378,7 +1378,7 @@ ACTIONS = {
     'company-account-dates': Action(_account_dates, 'key account opened retired', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "account": "<account id>", "opened": "2024-03" or "2024-03-14" or "", "retired": "2026-10-31" or "" } (key, account and at least one date; "" forgets a date, one left out is kept; a closing day after today is refused). The account payment files debit is never closed here.'),
     'company-alias-add': Action(company_action, 'key alias', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "alias": "Exemplu Grup" } (both required)'),
     'company-alias-remove': Action(company_action, 'key alias', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "alias": "Exemplu Grup" } (both required)'),
-    'statement-csv-format': Action(_statement_csv_format, 'account date_format decimal date amount debit credit description counterparty counterparty_iban reference', public=False, strings=True, description='account, co; column names from fiscalm.bank.csv.FIELDS plus date_format and decimal, all strings. App admin configuration.'),
+    'statement-csv-format': Action(_statement_csv_format, 'account date_format decimal date amount debit credit description counterparty counterparty_iban reference', role='manage_firms', public=False, strings=True, description='account, co; column names from fiscalm.bank.csv.FIELDS plus date_format and decimal, all strings. App admin configuration; returns done.mapping, an opaque 32-hex id for the follow-up CSV upload.'),
     'bank-setup': Action(_bank_setup, 'operation', role='connect_integrations', firm=False, public=False, description='operation: prepare (generate key once, return public certificate and configured callback URLs; no network) or check (verify Enable Banking application). No private key or session is returned. Read-only banking allowed in shadow mode.'),
     'bank-connect': Action(_bank_connect, 'bank', public=False, role='connect_integrations', actor=True, description='bank (catalogue ID), co; no other fields. App admin; starts read-only account consent.'),
     'bank-disconnect': Action(_bank_disconnect, 'bank', public=False, role='connect_integrations', actor=True, description='bank (catalogue ID), co; no other fields. Stops future local bank reads and cancels pending consent choices. Keeps all history and statement imports; no provider call or remote revocation.'),

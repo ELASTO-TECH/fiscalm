@@ -715,6 +715,7 @@ export async function fixturePost(action: Action, body: Record<string, unknown> 
   if (action === "product-add") return { ok: true, message: "Produsul a fost salvat. (fixture)", state,
     done: { product: { ...(body as unknown as ProductFields), id: "9", company: String(body.co), archived: false, version: 1, can_delete: true } } } as ProductResult;
   if (made[action]) return { ok: true, message: "", state, done: made[action] };
+  if (action === "statement-csv-format") return { ok: true, message: "Coloanele au fost salvate.", state, next: null, done: { id: "", held: "", mapping: "0".repeat(32) } };
   if (action === "mode-switch") return { ok: true, message: body.mode === "live" ? "Live este activ." : "Sandbox este activ.", state: null, next: null, done: null };
   const next = null;
   const said = action === "mark-paid" // the engine's words, so the toast reads as on a server
