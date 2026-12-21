@@ -119,7 +119,11 @@ export function AddToFile({ s, invoices, left = [], stale, onDone }: {
         <p className="m-0">{cap(nOf(left.length, "o factură aleasă nu intră", "facturi alese nu intră"))} în fișier:</p>
         <ul className="m-0 mt-1 pl-5">{left.map((r) => <li key={r.id}>{r.supplier}, nr. {r.number}: {notInFile(s, r)}</li>)}</ul>
       </div> : null}
-      {chosen?.downloaded_at ? <p className="mt-3 mb-0 text-sm text-muted">Fișierul a fost descărcat. După ce adaugi facturile, descarcă-l din nou.</p> : null}
+      {chosen?.downloaded_at ? <p className="mt-3 mb-0 text-sm text-muted">
+        {s.live || allowedInShadow("payment_file_download")
+          ? "Fișierul a fost descărcat. După ce adaugi facturile, descarcă-l din nou."
+          : "Fișierul a fost descărcat. Versiunea nouă se descarcă doar în Live."}
+      </p> : null}
       <Actions>
         <Button type="button" className="btn w-full!" disabled={sending || busy || !!why} aria-busy={sending || undefined}
           aria-describedby={reason.id} onClick={() => void send()}>{fresh ? "Creează fișierul" : "Pune în fișier"}</Button>

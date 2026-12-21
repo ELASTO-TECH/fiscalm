@@ -5,12 +5,13 @@ import { getTasks } from "@/lib/api";
 import { useHash } from "@/lib/nav";
 import { parts, type Page, type TaskEntry } from "@/lib/types";
 import { useApp } from "./context";
-import { taskAnchor, taskCardNode } from "./Home";
+import { taskAnchor, taskCardNode, useFileTaskAccess } from "./Home";
 import { PageNav, usePage } from "./Paging";
 import { Empty, L, Title } from "./ui";
 
 export function Tasks() {
   const { view, route } = useApp();
+  const fileAccess = useFileTaskAccess();
   const group = route.f === "urgent" ? "urgent" : "";
   const target = useHash().slice(1);
   const read = useCallback(async (cursor: string, signal?: AbortSignal): Promise<Page<TaskEntry & { pinned?: boolean }>> => {
@@ -35,7 +36,7 @@ export function Tasks() {
   }, [target, page.loading, page.error, page.index]);
   const show = (entry: TaskEntry) => {
     const source = ss.find((s) => s.co === entry.company);
-    const card = source && taskCardNode(source, entry, { tag: ss.length > 1 });
+    const card = source && taskCardNode(source, entry, { tag: ss.length > 1, fileAccess });
     if (!card) return null;
     const id = taskAnchor(entry.key);
     return <div key={id} id={id} tabIndex={-1}

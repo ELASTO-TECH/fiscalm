@@ -2128,6 +2128,15 @@ def payment_file_defaults(L: Ledger, co: str, today: date, files: list[dict]) ->
     ]
 
 
+def _download_hold(L: Ledger, co: str, active: list, today: date) -> dict | None:
+    """Why this file's active rows must wait, independently of the installation mode."""
+    company = companies.get(co, L)
+    if not pay.paying_format(co, company):
+        return {"reason": "format" if company.ron_iban else "account"}
+    month, waiting = pay.statement_waits(L, co, active, today)
+    return {"reason": "statement", "month": month} if waiting else None
+
+
 def payment_file_detail(L: Ledger, file_id: int) -> dict | None:
     file = L.payment_file(file_id)
     if not file:
@@ -2145,8 +2154,8 @@ def payment_file_detail(L: Ledger, file_id: int) -> dict | None:
     questions = _named_file_questions(summary, rows, missing, path)
     payments = _named_file_payments(L, co, rows, downloads, downloaded, invoices, proofs, file, missing)
     active = [r for r in rows if r["status"] in ("pending", "exported")]
-    _, waiting = pay.statement_waits(L, co, active, clock().date())
-    format_available = pay.paying_format(co, companies.get(co, L)) is not None
+    ready = open_ and not missing and bool(active)
+    hold = _download_hold(L, co, active, clock().date()) if ready else None
     return summary | {
         "payments": payments,
         "downloads": [{"id": d["id"], "version": d["version"], "at": d["created_at"]} for d in downloads],
@@ -2154,7 +2163,8 @@ def payment_file_detail(L: Ledger, file_id: int) -> dict | None:
         "can_rename": open_ and summary["question"] is None,
         "can_remove": open_ and summary["question"] is None,
         "can_delete": open_ and not rows,
-        "can_download": open_ and not missing and bool(active) and not waiting and format_available and is_live(),
+        "download_hold": hold,
+        "can_download": ready and hold is None and is_live(),
         "can_import": open_ and bool(downloads) and not missing and not summary["changed_since_download"] and is_live(),
         "questions": questions,
     }

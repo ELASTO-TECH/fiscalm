@@ -1423,6 +1423,14 @@ def schemas() -> dict:
                 )
             ),
             "downloads": array(obj({"id": INTEGER, "version": STRING, "at": STRING})),
+            "download_hold": {
+                "description": "A missing paying account, unsupported bank format or missing month of statements for this file. can_download also checks the file state and Live mode.",
+                "oneOf": [
+                    obj({"reason": {"enum": ["account", "format"]}}),
+                    obj({"reason": {"const": "statement"}, "month": {"type": "string", "pattern": r"^\d{4}-\d{2}$"}}),
+                    {"type": "null"},
+                ],
+            },
             **{k: BOOL for k in ("can_add", "can_rename", "can_remove", "can_delete", "can_download", "can_import")},
             "questions": array(
                 {

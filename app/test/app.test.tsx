@@ -69,9 +69,27 @@ describe("POST actions", () => {
     const link = (task: string) => within(taskWith(task)).getByRole("link", { name: "Vezi fișierul" });
     expect(link(await screen.findByText("Ai importat „NORD plăți 27 oct 2026” în BT Go?").then((e) => e.textContent!))).toHaveAttribute("href", "?co=NORD&tab=plati&pf=9");
     expect(taskWith("Ai importat „NORD plăți 27 oct 2026” în BT Go?")).toHaveTextContent("Descărcat pe 26 oct, 15:20.");
-    expect(link("Descarcă din nou „Furnizori octombrie”")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=8");
+    expect(link("Fișierul „Furnizori octombrie” s-a schimbat după descărcare")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=8");
     expect(taskWith("Verifică fișierul „Chirii”").querySelector(".ic.late")).not.toBeNull();
     expect(screen.queryAllByRole("button", { name: /importat|Descarcă/ })).toEqual([]);
+  });
+
+  it("describes files for a viewer without asking them to download or confirm an import", async () => {
+    at("?co=NORD&tab=sarcini");
+    const s = taskState({ live: true });
+    s.files = [
+      paymentFile({ id: 8, name: "Servicii", downloaded_at: "2026-10-26T15:20:00" }),
+      paymentFile({ id: 9, name: "Taxe", skipped_count: 1 }),
+      paymentFile({ id: 10, name: "Anulate", skipped_count: 2 }),
+      paymentFile({ id: 11, name: "Chirii", payment_count: 0, question: "orphan" }),
+      paymentFile({ id: 12, name: "Lipsa", question: "missing" }),
+    ];
+    renderApp({ state: () => json(s), principal: fixtureIdentity("readonly") });
+    expect(await screen.findByText("Import neconfirmat pentru „Servicii”")).toBeVisible();
+    expect(taskWith("Fișier de plăți „Taxe”")).toHaveTextContent("O plată de verificat.");
+    expect(taskWith("Fișier fără plăți „Chirii”")).toHaveTextContent("Fișierul există pe disc, fără plăți înregistrate în fiscalm.");
+    expect(taskWith("Lipsește fișierul „Lipsa”")).toHaveTextContent("Importul în bancă nu a fost confirmat.");
+    expect(screen.queryByText(/Anulate|Descarcă „Taxe”|Importă fișierul|Verifică-l|doar în Live/)).toBeNull();
   });
 
   it("gives every connection and file task its next step, and in Sandbox leaves payment answers out without a dead end", async () => {
@@ -100,6 +118,17 @@ describe("POST actions", () => {
     renderApp({ all: () => json(allWith(s)) });
     const task = (await screen.findByText("Verifică fișierul „STUDIO9 plăți 27 oct 2026”")).closest(".task") as HTMLElement;
     expect(within(task).getByRole("link", { name: "Vezi fișierul" })).toHaveAttribute("href", "?co=STUDIO9&tab=plati&pf=4");
+  });
+
+  it("matches payment file highlight wording on Acasă under Toate firmele for viewers and links to the task", async () => {
+    at("?co=ALL");
+    const s = { ...taskState(), co: "STUDIO9" as const, companies: fixture("STUDIO9").companies };
+    s.files = [paymentFile({ id: 4, co: "STUDIO9", name: "STUDIO9 plăți", payment_count: 0, question: "orphan" })];
+    const all = { ...fixtureAll(), parts: [taskState(), s] };
+    renderApp({ all: () => json(all), principal: fixtureIdentity("readonly") });
+    const item = await screen.findByRole("link", { name: /Fișier fără plăți „STUDIO9 plăți”/ });
+    expect(item).toHaveAttribute("href", "?co=ALL&tab=sarcini#task-STUDIO9pf4");
+    expect(item).toHaveTextContent("STUDIO9. Fișierul există pe disc, fără plăți înregistrate în fiscalm.");
   });
 
   it("sends one POST for a rapid double tap, on the button and on the dialog's action", async () => {
@@ -441,7 +470,7 @@ describe("Acasă", () => {
     s.statement_hold = { month: "2026-10", count: 2 };
     renderApp({ state: () => json(s), companies: () => json(companiesConfig()) });
     expect(await screen.findByText("Lipsește extrasul din octombrie 2026")).toBeVisible();
-    expect(screen.getByText(/2 plăți rămân în afara fișierului până la verificarea extrasului/)).toBeVisible();
+    expect(screen.getByText(/2 plăți așteaptă verificarea extrasului/)).toBeVisible();
     expect(await screen.findByRole("button", { name: "Încarcă extrasul" })).toBeVisible();
   });
 
@@ -664,7 +693,7 @@ describe("Fișiere de plăți", () => {
     expect(row(within(sheet).getByText("Telecom Rapid SRL"))).not.toHaveTextContent("Nouă");
     await userEvent.click(within(sheet).getByRole("button", { name: "Scoate din fișier Energie Furnizare SA, Nr. EF-12" }));
     expect(filePosts(api)).toEqual([]);
-    expect(await answer()).toMatch(/180,00 lei către Energie Furnizare SA.*Fișierul deja descărcat rămâne neschimbat\./);
+    expect(await answer()).toMatch(/180,00 lei către Energie Furnizare SA.*Factura rămâne de plătit\. Copia descărcată și plățile din bancă rămân neschimbate\./);
     await waitFor(() => expect(filePosts(api)).toEqual([["/web/api/payment-files", { action: "payment_file_remove", file_id: 9, payment_id: "pay-b" }]]));
   });
 
@@ -699,6 +728,17 @@ describe("Fișiere de plăți", () => {
     await userEvent.click(remove);
     await answer();
     await waitFor(() => expect(filePosts(api)).toEqual([["/web/api/payment-files", { action: "payment_file_delete", file_id: 8 }]]));
+  });
+
+  it("distinguishes removing a non-invoice payment from an invoice payment", async () => {
+    const detail = paymentFileDetail({ id: 9, name: "Taxe octombrie", payments: [
+      { id: "pay-op", payee: "Buget de stat", kind: "op", ref: "CAS", details: "CAS octombrie", amount: "450.00", currency: "RON",
+        due: null, ef_id: null, state: "in_file", proved: false, paid_at: null, added_after_download: false },
+    ] });
+    const { api, sheet } = await sheetOf(detail);
+    await userEvent.click(within(sheet).getByRole("button", { name: "Scoate din fișier Buget de stat, Taxă, CAS octombrie" }));
+    expect(await answer(false)).toBe("Scoți plata de 450,00 lei către Buget de stat din „Taxe octombrie”? Plata se șterge din fiscalm.");
+    expect(filePosts(api)).toEqual([]);
   });
 
   it("keeps the name from being typed while it is saved, so no edit is lost when the field closes", async () => {
@@ -783,6 +823,62 @@ describe("Fișiere de plăți", () => {
     ]));
   });
 
+  it.each([
+    ["admin", { reason: "statement", month: "2026-10" }, "Lipsește extrasul din octombrie 2026 pentru contul de plăți.", "Încarcă extrasul", "?co=NORD&tab=tranzactii&month=2026-10#incarca-extras"],
+    ["member", { reason: "statement", month: "2026-10" }, "Lipsește extrasul din octombrie 2026 pentru contul de plăți.", "Încarcă extrasul", null],
+    ["admin", { reason: "account" }, "Firma nu are un cont pentru plăți.", "Bănci și conturi", "?co=NORD&tab=setari&sec=firme#conn-NORD"],
+    ["member", { reason: "account" }, "Firma nu are un cont pentru plăți.", "Bănci și conturi", null],
+    ["admin", { reason: "format" }, "fiscalm nu poate genera fișiere de plăți pentru banca acestui cont.", "Bănci și conturi", null],
+  ] as const)("explains download hold %j and offers only %s actions", async (role, hold, text, linkLabel, href) => {
+    at("?co=NORD&tab=plati&pf=8");
+    const s = { ...withFiles(), live: hold.reason === "format" ? false : true, can_manage_companies: true };
+    const detail = paymentFileDetail({ id: 8, can_download: false, download_hold: hold });
+    renderApp({ state: () => json(s), paymentFile: () => json(detail), principal: fixtureIdentity(role) });
+    const sheet = await screen.findByRole("dialog", { name: detail.name });
+    expect(sheet).toHaveTextContent(text);
+    const link = within(sheet).queryByRole("link", { name: linkLabel });
+    if (href) expect(link).toHaveAttribute("href", href);
+    else expect(link).toBeNull();
+    if (hold.reason === "format") expect(sheet).not.toHaveTextContent("doar în Live");
+    expect(within(sheet).queryByRole("button", { name: /Descarcă/ })).toBeNull();
+  });
+
+  it.each(["admin", "member", "readonly"] as const)("distinguishes Sandbox mode guidance and orphan deletion by role (%s)", async (role) => {
+    at("?co=NORD&tab=plati&pf=8");
+    const s = { ...withFiles(), live: false, can_manage_companies: true };
+    const detail = paymentFileDetail({ id: 8, name: "Chirii", payments: [], payment_count: 0, question: "orphan",
+      questions: [{ kind: "orphan", name: "payments-NORD.csv" }], can_delete: true, can_download: false });
+    const api = renderApp({ state: () => json(s), paymentFile: () => json(detail), principal: fixtureIdentity(role) });
+    const sheet = await screen.findByRole("dialog", { name: "Chirii" });
+    expect(sheet).toHaveTextContent("„payments-NORD.csv” nu are plăți înregistrate în fiscalm.");
+    expect(sheet).not.toHaveTextContent("doar în Live");
+    if (role === "readonly") {
+      expect(sheet).not.toHaveTextContent("Verifică fișierul");
+      expect(within(sheet).queryByRole("button", { name: "Șterge fișierul" })).toBeNull();
+      return;
+    }
+    await userEvent.click(within(sheet).getByRole("button", { name: "Șterge fișierul" }));
+    expect(await answer(false)).toBe("Ștergi fișierul „Chirii” din fiscalm și de pe server? Plățile din bancă rămân neschimbate.");
+    expect(filePosts(api)).toEqual([]);
+  });
+
+  it.each(["admin", "member", "readonly"] as const)("guides Sandbox open files with Setări › Mod only for admins (%s)", async (role) => {
+    at("?co=NORD&tab=plati&pf=8");
+    const s = { ...withFiles(), live: false, can_manage_companies: true };
+    const detail = paymentFileDetail({ id: 8, can_download: false, can_import: false });
+    renderApp({ state: () => json(s), paymentFile: () => json(detail), principal: fixtureIdentity(role) });
+    const sheet = await screen.findByRole("dialog", { name: detail.name });
+    const modeLink = within(sheet).queryByRole("link", { name: "Setări › Mod" });
+    if (role === "readonly") {
+      expect(sheet).not.toHaveTextContent("doar în Live");
+      expect(modeLink).toBeNull();
+    } else {
+      expect(sheet).toHaveTextContent("Descarci fișierul și confirmi importul în bancă doar în Live.");
+      if (role === "admin") expect(modeLink).toHaveAttribute("href", "?co=NORD&tab=setari&sec=mod");
+      else expect(modeLink).toBeNull();
+    }
+  });
+
   it("keeps a file's payments readable for read-only accounts, without its actions", async () => {
     at("?co=NORD&tab=plati&pf=8");
     const detail = paymentFileDetail({ id: 8, name: "Furnizori octombrie", downloaded_at: DL, downloads: [{ id: 31, version: "v31", at: DL }], can_import: true });
@@ -797,9 +893,9 @@ describe("Fișiere de plăți", () => {
     const downloads = [{ id: 32, version: "v32", at: "2026-10-27T09:30:00" }, { id: 31, version: "v31", at: DL }];
     const detail = paymentFileDetail({ id: 9, name: "NORD plăți 27 oct 2026", downloaded_at: downloads[0].at, downloads, can_import: true });
     const { api, sheet } = await sheetOf(detail);
-    expect(within(sheet).getByText(/Descărcat de 2 ori/)).toBeVisible();
+    expect(within(sheet).getByText(/Descărcat de 2 ori/)).toHaveTextContent("Importă în BT Go ultima descărcare (27 oct, 09:30).");
     await userEvent.click(within(sheet).getByRole("button", { name: "Am importat în bancă" }));
-    expect(await answer()).toContain("descărcată pe 27 oct, 09:30");
+    expect(await answer()).toMatch(/descărcată pe 27 oct, 09:30\? După confirmare, fișierul nu mai poate fi modificat\. Plățile se confirmă prin extras\./);
     await waitFor(() => expect(filePosts(api)).toEqual([
       ["/web/api/payment-files", { action: "payment_file_import", file_id: 9, download_id: 32 }],
     ]));

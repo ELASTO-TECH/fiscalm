@@ -331,6 +331,7 @@ export type PaymentFileQuestion =
 export type PaymentFileDetail = PaymentFile & {
   payments: FilePayment[];
   downloads: { id: number; version: string; at: string }[];
+  download_hold: { reason: "account" | "format" } | { reason: "statement"; month: string } | null;
   questions: PaymentFileQuestion[];
   can_add: boolean; can_rename: boolean; can_remove: boolean; can_delete: boolean; can_download: boolean; can_import: boolean;
 };
