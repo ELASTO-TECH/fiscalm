@@ -27,14 +27,21 @@ const SECTION_NAMES: Record<(typeof SECTIONS)[number], string> = { mod: "Mod", f
 
 export const accessTitle = (links: boolean) => links ? SECTION_NAMES.acces : "Chei API";
 
-/** The window's title: the page, the app, the company ("Cheltuieli, fiscalm, ACME"); without one under Toate firmele. */
-export function pageTitle(r: Pick<Route, "tab" | "sec">, company: string | undefined, links: boolean): string {
+/** Whether the address is the bank callback's firm chooser (`?tab=setari#banci`). */
+export const isBankReturn = (r: Pick<Route, "tab" | "sec">, hash: string): boolean =>
+  r.tab === "setari" && !r.sec && hash === "#banci";
+
+/** The window's title: the page, the app, the company ("Cheltuieli, fiscalm, ACME"); without one under Toate firmele
+ * or on the bank return firm chooser. */
+export function pageTitle(r: Pick<Route, "tab" | "sec">, company: string | undefined, links: boolean, hash = ""): string {
+  if (isBankReturn(r, hash)) return `Bănci și conturi, ${PRODUCT}`;
   const page = r.sec === "acces" ? accessTitle(links) : r.sec ? SECTION_NAMES[r.sec] : TAB_NAMES[r.tab];
   return [page, PRODUCT, company].filter(Boolean).join(", ");
 }
 
 /** What makes a different page, with its own title, rather than a sheet over one or a filter of it. */
-export const pageKey = (r: Pick<Route, "tab" | "sec" | "month">): string => `${r.tab}|${r.sec}|${r.tab === "rapoarte" ? r.month : ""}`;
+export const pageKey = (r: Pick<Route, "tab" | "sec" | "month">, hash = ""): string =>
+  `${r.tab}|${r.sec}|${r.tab === "rapoarte" ? r.month : isBankReturn(r, hash) ? "banci" : ""}`;
 
 export type Route = {
   co: CoView;
@@ -207,16 +214,18 @@ export function useRoute(): [Route | null, (to: To, opts?: GoOpts) => void] {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => null);
   const go = useCallback((to: To, opts: GoOpts = {}) => {
     const was = parse(window.location.search);
-    const url = window.location.pathname + href(to, opts.at ?? sheetAnchor(was, to, window.location.hash));
+    const wasHash = window.location.hash;
+    const wasPage = pageKey(was, wasHash);
+    const url = window.location.pathname + href(to, opts.at ?? sheetAnchor(was, to, wasHash));
     if (opts.replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
     // A correction on the same page (the company filled in) keeps what the user asked for; another page replaces it.
-    const page = pageKey(parse(window.location.search));
-    if (page !== pageKey(was)) asked = opts.focus ? page : "";
+    const page = pageKey(parse(window.location.search), window.location.hash);
+    if (page !== wasPage) asked = opts.focus ? page : "";
     window.dispatchEvent(new Event(EVENT));
     // A section (#fisier) scrolls into view once rendered; another tab or company starts at the top; a sheet keeps the scroll.
     if (opts.at) requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(opts.at!)?.scrollIntoView()));
-    else if (was.co !== to.co || was.tab !== (to.tab ?? "home") || was.sec !== (to.sec ?? "") || was.month !== (to.month ?? "")) {
+    else if (was.co !== to.co || was.tab !== (to.tab ?? "home") || was.sec !== (to.sec ?? "") || was.month !== (to.month ?? "") || page !== wasPage) {
       window.scrollTo(0, 0);
     }
   }, []);

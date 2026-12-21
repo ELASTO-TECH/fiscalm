@@ -12,6 +12,7 @@ import { PALETTES, pal } from "@/lib/palette";
 import type { CompaniesConfig, CompanyAccount, CompanyEntry, CompanyHistory, CompanyLookup } from "@/lib/types";
 import { BankAccountChoices, BankSources } from "./BankConnect";
 import { HistoryReview } from "./HistoryReview";
+import { FirmChoices } from "./FirmScope";
 import { CompanyLogoEditor, FirmMark, LogoPicker, type PendingLogo } from "./CompanyLogo";
 import { CompanyNames } from "./CompanyNames";
 import { useIntegrations } from "./Settings";
@@ -51,6 +52,29 @@ export function useSend(reload: () => void) {
     reload();
     return r;
   };
+}
+
+// The return page is public. The last firm seen in this browser may be a different one.
+export function BankReturn() {
+  const { view, go } = useApp();
+  const manage = useCan("manage_firms") && view.can_manage_companies === true;
+  const single = manage && view.companies.length === 1 ? view.companies[0].key : null;
+  useEffect(() => {
+    if (single) go({ co: single, tab: "setari", sec: "firme" }, { at: `conn-${single}`, replace: true });
+  }, [go, single]);
+  if (single) return <Loading rows={1} />;
+  return (
+    <div className={settingsPageStyle}>
+      <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L>
+      <Title>{sectionTitle.conn}</Title>
+      {manage ? <>
+        <p className={noteLeftStyle}>Alege firma pentru care ai început conectarea la bancă.</p>
+        <nav aria-label="Alege firma">
+          <FirmChoices action={{ to: { tab: "setari", sec: "firme" }, at: co => `conn-${co}` }} />
+        </nav>
+      </> : <p className={noteLeftStyle}>Doar administratorul care a început conectarea poate alege conturile.</p>}
+    </div>
+  );
 }
 
 export function Firme() {

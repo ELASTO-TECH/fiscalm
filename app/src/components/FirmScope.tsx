@@ -12,7 +12,7 @@ import { useApp, useCompany } from "./context";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { I, L } from "./ui";
 
-type Choice = { to: Partial<Route> } | { pick: (co: Co) => void };
+type Choice = { to: Partial<Route>; at?: (co: Co) => string } | { pick: (co: Co) => void };
 
 export function choiceName(c: Companies[number], firms: Companies) {
   return firms.some(other => other.name === c.name && other.key !== c.key) ? `${c.name} (${c.key})` : c.name;
@@ -53,7 +53,7 @@ export function FirmChoices({ action, close }: { action: Choice; close?: () => v
         </span>
         <I n="caret-right" />
       </>;
-      return "to" in action ? <L key={c.key} className={style} to={{ ...action.to, co: c.key }} onGo={close} label={name}>{row}</L>
+      return "to" in action ? <L key={c.key} className={style} to={{ ...action.to, co: c.key }} at={action.at?.(c.key)} onGo={close} label={name}>{row}</L>
         : <button key={c.key} className={style} type="button" aria-label={name} onClick={() => { close?.(); action.pick(c.key); }}>{row}</button>;
     })}
   </div>;

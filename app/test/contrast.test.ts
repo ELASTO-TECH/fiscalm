@@ -102,6 +102,17 @@ describe("contrast in both schemes", () => {
     }
   });
 
+  it("uses the same tested colours when a bank or ANAF returns to a signed-out browser", () => {
+    const page = readFileSync(resolve(__dirname, "../public/fiscalm/return.css"), "utf8");
+    const roots = [...page.matchAll(/:root\s*\{([^}]*)\}/g)].map(([, body]) => vars(body));
+    expect(roots).toHaveLength(2);
+    for (const [index, scheme] of [light, dark].entries()) {
+      for (const name of ["bg", "ink", "ln", "acc", "acc-ink"]) {
+        expect(color(roots[index], name)).toEqual(color(scheme, name));
+      }
+    }
+  });
+
   it("a row's plain icon is at least 3:1 on its grey tile, and amounts 4.5:1 where rows sit", () => {
     const [, pct] = /^bg-muted\/(\d+) text-muted$/.exec(ICON_TINT)!;
     for (const [scheme, v] of Object.entries(schemes)) {

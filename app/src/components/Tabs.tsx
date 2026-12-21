@@ -5,7 +5,7 @@ import { Mod } from "./Mode";
 // the Adaugă menu.
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { curOf, dm, lei } from "@/lib/format";
-import { NEW_PARTNER, NEW_PRODUCT, type Route, type Tab } from "@/lib/nav";
+import { isBankReturn, NEW_PARTNER, NEW_PRODUCT, type Route, type Tab } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { FirmMark, markOf } from "./CompanyLogo";
 import { ChooseFirm, choiceName } from "./FirmScope";
@@ -14,7 +14,7 @@ import { isAll, type Co, type Issued, type MailQuestion } from "@/lib/types";
 import { useApp, useCan, useCompany, type Ctx } from "./context";
 import { Acces } from "./Access";
 import { Users } from "./Users";
-import { Firme } from "./Companies";
+import { BankReturn, Firme } from "./Companies";
 import { Facturare } from "./InvoiceSeries";
 export { Tasks as Sarcini } from "./Tasks";
 import { Contabil } from "./Accountant";
@@ -232,8 +232,9 @@ function MailActions({ m, total, remember, missingTotal }: {
 }
 
 export function Setari() {
-  const { route } = useApp();
+  const { route, hash } = useApp();
   const firms = useCan("manage_firms"), integrations = useCan("manage_integrations"), usersAllowed = useCan("manage_users");
+  if (isBankReturn(route, hash)) return <BankReturn />;
   if (route.sec === "mod" && firms) return <Mod />;
   if (route.sec === "utilizatori" && usersAllowed) return <Users />;
   if (route.sec === "contabil") return <Contabil />;
