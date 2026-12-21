@@ -60,16 +60,17 @@ export function usePage<T>(read: (cursor: string, signal?: AbortSignal) => Promi
  * the same `key` brought stays, for the caller to mark as old). It reads again when `key` changes (another firm or person:
  * unknown again), when `fresh` changes (the app's state moved on) and on `reload` (Reîncearcă); meanwhile the data stays on
  * screen. Only the latest read answers; `current` says the data is that read's. */
-export function useLoaded<T>(read: () => Promise<T>, key: unknown, fresh?: unknown) {
+export function useLoaded<T>(read: (signal: AbortSignal) => Promise<T>, key: unknown, fresh?: unknown) {
   const reader = useRef(read);
   useLayoutEffect(() => { reader.current = read; });
   const [n, setN] = useState(0);
   const [got, setGot] = useState<{ key: unknown; fresh: unknown; n: number; data: T | undefined; failed: boolean }>();
   useEffect(() => {
     let live = true;
-    reader.current().then((data) => { if (live) setGot({ key, fresh, n, data, failed: false }); },
+    const controller = new AbortController();
+    reader.current(controller.signal).then((data) => { if (live) setGot({ key, fresh, n, data, failed: false }); },
       () => { if (live) setGot((old) => ({ key, fresh, n, data: old && old.key === key ? old.data : undefined, failed: true })); });
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [key, fresh, n]);
   const mine = got?.key === key ? got : undefined;
   const reload = useCallback(() => setN((x) => x + 1), []);

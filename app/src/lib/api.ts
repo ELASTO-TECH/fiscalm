@@ -84,6 +84,7 @@ export const READ_TIMEOUT = 15_000;
 export const READ_RETRY_DELAY = 800;
 
 const pause = (ms: number, signal?: AbortSignal | null) => new Promise<void>((resolve, reject) => {
+  if (signal?.aborted) { reject(signal.reason); return; }
   const stop = () => { clearTimeout(timer); reject(signal?.reason); };
   const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
   signal?.addEventListener("abort", stop, { once: true });
@@ -481,9 +482,9 @@ export function draftPreview(co: Co, draft: string): string {
   return FIXTURES ? "#" : `${base()}invoicing/preview.pdf?${new URLSearchParams({ co, draft })}`;
 }
 
-export async function getIntegrations(): Promise<Integrations> {
+export async function getIntegrations(signal?: AbortSignal): Promise<Integrations> {
   if (FIXTURES) return (await fx()).fixtureIntegrations();
-  const r = await call(`${base()}api/integrations`);
+  const r = await call(`${base()}api/integrations`, { signal });
   if (!r.ok) throw new ApiError(r.status, `integrations ${r.status}`);
   return r.json();
 }
@@ -604,9 +605,9 @@ let [FIXTURE_IMG, FIXTURE_BON] = ["", ""];
 if (FIXTURES) void fx().then((m) => ([FIXTURE_IMG, FIXTURE_BON] = [m.FIXTURE_PAGE, m.FIXTURE_BON]));
 
 /** Install-wide backup metadata; 403 means this session is not an administrator. */
-export async function getBackup(): Promise<{ last_backup: string | null } | null> {
+export async function getBackup(signal?: AbortSignal): Promise<{ last_backup: string | null } | null> {
   if (FIXTURES) return { last_backup: "2026-11-03T02:00:00+00:00" };
-  const r = await call(`${base()}api/backup`);
+  const r = await call(`${base()}api/backup`, { signal });
   if (r.status === 403) return null;
   if (!r.ok) throw new ApiError(r.status, `backup ${r.status}`);
   return r.json();

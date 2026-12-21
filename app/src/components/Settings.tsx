@@ -42,7 +42,7 @@ export function useIntegrations(): { data: Integrations | null; failed: boolean;
   const { view } = useApp();
   // A new reader (a sheet opening) waits for its own read; no data survives the app's session.
   const allowed = useCan("manage_integrations");
-  const { data, failed, current, reload } = useLoaded(() => (allowed ? getIntegrations() : Promise.resolve(null)), allowed, view);
+  const { data, failed, current, reload } = useLoaded((signal) => (allowed ? getIntegrations(signal) : Promise.resolve(null)), allowed, view);
   return { data: allowed ? data ?? null : null, failed: allowed && failed, fresh: allowed && !!data && current && !failed, reload };
 }
 

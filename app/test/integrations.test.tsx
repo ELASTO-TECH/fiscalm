@@ -5,6 +5,7 @@ import { renderSignedIn as render, answer, choose, choicesOf } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
+import { READ_RETRY_DELAY } from "@/lib/api";
 import { at, becomeVisible, deferred, fixture, type Call, fixtureIdentity, fixtureIntegrations, json, server, renderApp } from "./helpers";
 
 /** The fixture's integration ids, by kind (the engine numbers them). */
@@ -561,6 +562,41 @@ it("never reuses administrative integration data after another account mounts th
   expect(screen.queryByRole("link", { name: /^Integrări/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /^Firme/ })).not.toBeInTheDocument();
   expect(api.calls.some(c => /api\/(integrations|backup)/.test(c.url))).toBe(false);
+});
+
+it.each([
+  ["integrations", "late-503"],
+  ["integrations", "retry-timer"],
+  ["backup", "late-503"],
+  ["backup", "retry-timer"],
+] as const)("aborts a stale admin %s read (%s) instead of retrying under another account", async (route, mode) => {
+  at("?co=NORD&tab=setari");
+  const pending = deferred<Response>();
+  const firstApi = server({ [route]: () => pending.promise });
+  const first = render(<App />);
+  await screen.findByRole("link", { name: /^Integrări/ });
+  expect(firstApi.calls.filter(c => c.url.endsWith(`/api/${route}`))).toHaveLength(1);
+  vi.useFakeTimers();
+  if (mode === "retry-timer") {
+    await act(async () => {
+      pending.resolve(json({}, 503));
+      await vi.advanceTimersByTimeAsync(READ_RETRY_DELAY / 2);
+    });
+    expect(firstApi.calls.filter(c => c.url.endsWith(`/api/${route}`))).toHaveLength(1);
+  }
+  first.unmount();
+  const identity = fixtureIdentity("readonly");
+  identity.me.id = "fixture-another-user";
+  const api = server();
+  render(<App />, { identity });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByRole("heading", { name: "Setări" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /^Integrări/ })).not.toBeInTheDocument();
+  await act(async () => {
+    if (mode === "late-503") pending.resolve(json({}, 503));
+    await vi.advanceTimersByTimeAsync(READ_RETRY_DELAY + 1);
+  });
+  expect(api.calls.filter(c => /api\/(integrations|backup)/.test(c.url))).toEqual([]);
 });
 
 it("honours the server's integration capability for a member when no administrator exists", async () => {
