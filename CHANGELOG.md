@@ -3,6 +3,20 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.6.0 (2026-12-21)
+
+- The ledger stays at schema 52.
+- From Toate firmele, choose a company when adding an invoice, a document or a
+  partner. Uploads keep their destination if you switch companies or resize the window.
+- Settings and search take you to bank accounts, invoice imports and integrations.
+  After a bank authorisation, sign in and choose the accounts for the right company.
+- Editing the seller keeps your invoice in progress. Before issuing an invoice or
+  starting a monthly schedule, check the client, total and dates. Two confirmations
+  of the same schedule for the same draft version create one new rule.
+- Sarcini can show urgent tasks separately. Payment files explain which statement
+  is missing. Marking a payment checks the balance you saw, even after filtering.
+- Both themes use the colours of fiscalm.ro. Invoice fields and totals fit narrow screens.
+
 ## 0.5.0 (2026-12-12)
 
 - The ledger stays at schema 52.
