@@ -286,7 +286,9 @@ describe("Firme", () => {
     d.items.push({ ...anaf, id: "anaf-2", name: "ANAF Studio" });
     d.coverage = [{ firm: "NORD", anaf: null, anaf_also: [], mail: [mail.id] },
       { firm: "STUDIO9", anaf: anaf.id, anaf_also: ["anaf-2"], mail: [] }];
-    const { p } = await page({ companies: () => json(config()), integrations: () => json(d) });
+    const cfg = config();
+    cfg.companies[1] = { ...cfg.companies[1], aliases: [] };
+    const { p } = await page({ companies: () => json(cfg), integrations: () => json(d) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const nord = within(await p.findByRole("region", { name: "Integrări" }));
     expect(nord.getByRole("link", { name: "Configurează ANAF" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-anaf");
@@ -299,12 +301,17 @@ describe("Firme", () => {
     expect(part.getByText(/Firma apare și în/)).toHaveTextContent("Firma apare și în ANAF Studio. Alege o singură conexiune pentru facturile din SPV.");
     expect(part.getByRole("link", { name: "ANAF Studio" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari&int=anaf-2");
     expect(part.getByRole("link", { name: "Configurează e-mailul" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari#k-mail");
-    const name = p.getByLabelText("Nume în aplicație");
-    await userEvent.type(name, "A");
-    for (const link of part.getAllByRole("link")) expect(link).toHaveAttribute("target", "_blank");
-    expect(part.getByRole("link", { name: anaf.name })).toHaveAttribute("href", anafLink.getAttribute("href"));
-    await userEvent.type(name, "{End}{Backspace}");
-    await userEvent.click(part.getByRole("link", { name: anaf.name }));
+    const alias = p.getByLabelText("Nume din documente");
+    await userEvent.type(alias, "Studio Nou");
+    for (const link of part.getAllByRole("link")) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    await userEvent.click(anafLink);
+    expect(location.search).toBe("?co=NORD&tab=setari&sec=firme");
+    expect(alias).toHaveValue("Studio Nou");
+    // Open the new tab's destination in jsdom, which has a single window.
+    act(() => { at(anafLink.getAttribute("href")!); window.dispatchEvent(new PopStateEvent("popstate")); });
     const dialog = within(await screen.findByRole("dialog", { name: anaf.name }));
     expect(window.location.search).toBe(`?co=STUDIO9&tab=setari&sec=integrari&int=${anaf.id}`);
     await userEvent.click(dialog.getByText("Setări avansate"));
@@ -312,7 +319,7 @@ describe("Firme", () => {
     expect(dialog.getByLabelText("Toate firmele")).toBeChecked();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Integrări" })).toHaveFocus());
+    expect(screen.getByRole("heading", { level: 1, name: "Integrări" })).toBeVisible();
   });
 
   it("marks the account payments leave from on its bank, and never offers to replace it from the app", async () => {

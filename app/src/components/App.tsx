@@ -386,12 +386,8 @@ export default function App() {
     const h1 = document.querySelector<HTMLElement>("main h1");
     // Until the page's company is read, its h1 isn't on screen: the page counts as shown once it is.
     if (!h1 || pageNow === was) return;
-    if (sheetOpen) {
-      if (!was) shownPage.current = pageNow;
-      return;
-    }
     shownPage.current = pageNow;
-    if (!takeFocus(pageNow) || !was || typing(document.activeElement)) return;
+    if (!takeFocus(pageNow) || !was || sheetOpen || typing(document.activeElement)) return;
     // A linked section may already have focused its heading or the link around it.
     if (hash && document.getElementById(hash.slice(1))?.closest(":focus")) return;
     h1.focus({ preventScroll: true });
