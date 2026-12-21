@@ -274,6 +274,20 @@ def test_an_unknown_start_link_is_refused(ledger, sec, admins, path):
     assert code == 400 and "location" not in headers and anaf.STATE_BAD in raw.decode()
 
 
+def test_an_unexpected_start_error_is_not_an_expired_link(ledger, sec, admins, monkeypatch):
+    def unavailable(*args):
+        raise RuntimeError("private diagnostic")
+
+    monkeypatch.setattr(anaf, "open_start", unavailable)
+    code, headers, raw = _req(admins, "GET", "/anaf/start/" + "a" * 43)
+    assert code == 500 and "location" not in headers and "set-cookie" not in headers
+    assert (
+        "temporar indisponibilă" in raw.decode()
+        and anaf.STATE_BAD not in raw.decode()
+        and b"private diagnostic" not in raw
+    )
+
+
 def test_a_new_start_cancels_the_earlier_one(ledger, sec, admins, endpoint):
     iid = anaf_fake.setup(ledger)
     _, first, _ = _open(admins, _start(admins, iid)["done"]["url"])

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useLoaded } from "./Paging";
 import { getCompanies, historyType, postLogo, postCompany, postHistory, type CompanyResult } from "@/lib/api";
 import { cap, dayMonth, nOf } from "@/lib/format";
+import { href } from "@/lib/nav";
 import { PALETTES, pal } from "@/lib/palette";
 import type { CompaniesConfig, CompanyAccount, CompanyEntry, CompanyHistory, CompanyLookup } from "@/lib/types";
 import { BankAccountChoices, BankSources } from "./BankConnect";
@@ -329,7 +330,7 @@ export function EditCompany({ c, config, reload, onDone, only }: {
         disabled={busy} onReading={setReadingLogo} />
     </div>
     {c.aliases ? <CompanyNames c={c} config={config} reload={reload} /> : null}
-    <FirmIntegrations co={c.key} />
+    <FirmIntegrations co={c.key} unsaved={changed} />
     {bank}
     {history}
     </div>
@@ -338,13 +339,21 @@ export function EditCompany({ c, config, reload, onDone, only }: {
 
 /** Which ANAF connection reads the firm's e-Factura invoices and which inboxes file for it (the engine's `coverage`),
  * each opening its sheet; for whoever can change integrations. */
-function FirmIntegrations({ co }: { co: string }) {
+function FirmIntegrations({ co, unsaved }: { co: string; unsaved: boolean }) {
   const { data } = useIntegrations();
   const row = data?.coverage?.find((r) => r.firm === co);
   if (!data || !row) return null;
+  // Changing the active company can unmount the editor. Keep unsaved edits in the original tab.
+  const shortcut = (label: string, id?: string, at?: string) => {
+    const to = { co, tab: "setari", sec: "integrari", int: id } as const;
+    return unsaved
+      ? <a className={`${linkButtonStyle} wrap-anywhere [&>svg]:inline-block [&>svg]:size-4 [&>svg]:align-text-bottom`}
+          href={href(to, at)} target="_blank" rel="noopener noreferrer" title="Se deschide într-o filă nouă">{label}&nbsp;<I n="arrow-up-right" /></a>
+      : <L className={linkButtonStyle} to={to} at={at}>{label}</L>;
+  };
   const link = (id: string) => {
     const it = data.items.find((i) => i.id === id);
-    return it ? <L key={id} className={linkButtonStyle} to={{ co, tab: "setari", sec: "integrari", int: id }}>{it.name}</L> : null;
+    return it ? shortcut(it.name, id) : null;
   };
   const list = (ids: string[]) => ids.map((id, n) => <span key={id}>{n ? ", " : ""}{link(id)}</span>);
   return (
@@ -352,10 +361,10 @@ function FirmIntegrations({ co }: { co: string }) {
       <h3 className={partHeading} id={`int-${co}`}>Integrări</h3>
       <dl className={detailListStyle}>
         <dt>ANAF</dt>
-        <dd>{row.anaf ? link(row.anaf) : <L className={linkButtonStyle} to={{ co, tab: "setari", sec: "integrari" }} at="k-anaf">Configurează ANAF</L>}
+        <dd>{row.anaf ? link(row.anaf) : shortcut("Configurează ANAF", undefined, "k-anaf")}
           {row.anaf && row.anaf_also.length ? <span className="mt-1 block text-wait">Firma apare și în {list(row.anaf_also)}. Alege o singură conexiune pentru facturile din SPV.</span> : null}</dd>
         <dt>E-mail</dt>
-        <dd>{row.mail.length ? list(row.mail) : <L className={linkButtonStyle} to={{ co, tab: "setari", sec: "integrari" }} at="k-mail">Configurează e-mailul</L>}</dd>
+        <dd>{row.mail.length ? list(row.mail) : shortcut("Configurează e-mailul", undefined, "k-mail")}</dd>
       </dl>
     </section>
   );

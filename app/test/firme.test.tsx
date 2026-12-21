@@ -299,7 +299,12 @@ describe("Firme", () => {
     expect(part.getByText(/Firma apare și în/)).toHaveTextContent("Firma apare și în ANAF Studio. Alege o singură conexiune pentru facturile din SPV.");
     expect(part.getByRole("link", { name: "ANAF Studio" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari&int=anaf-2");
     expect(part.getByRole("link", { name: "Configurează e-mailul" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari#k-mail");
-    await userEvent.click(anafLink);
+    const name = p.getByLabelText("Nume în aplicație");
+    await userEvent.type(name, "A");
+    for (const link of part.getAllByRole("link")) expect(link).toHaveAttribute("target", "_blank");
+    expect(part.getByRole("link", { name: anaf.name })).toHaveAttribute("href", anafLink.getAttribute("href"));
+    await userEvent.type(name, "{End}{Backspace}");
+    await userEvent.click(part.getByRole("link", { name: anaf.name }));
     const dialog = within(await screen.findByRole("dialog", { name: anaf.name }));
     expect(window.location.search).toBe(`?co=STUDIO9&tab=setari&sec=integrari&int=${anaf.id}`);
     await userEvent.click(dialog.getByText("Setări avansate"));
