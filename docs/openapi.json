@@ -2628,7 +2628,11 @@
             "name": "group",
             "in": "query",
             "schema": {
-              "const": ""
+              "type": "string",
+              "enum": [
+                "",
+                "urgent"
+              ]
             }
           }
         ],
@@ -4557,15 +4561,15 @@
         "x-action-fields": {
           "settlement-withdraw": "id Effect: local; allowed in shadow.",
           "settlement-confirm": "id: 32-hex report ID; tx: 20-hex exact displayed credit ID; confirmed: yes. Local operation; v1 requires a write key owned by an active person (else 403 person_owned_key_required). Rechecks all evidence under lock. Effect: local; allowed in shadow.",
-          "emag-refund": "id: company-scoped order sheet ID; prepares a refund draft, never sends money. Effect: local; allowed in shadow.",
-          "emag-resolve": "id: company-scoped order sheet ID; acknowledges the current review. Effect: local; allowed in shadow.",
-          "mark-paid": "id; method: how the person paid, one of bank (the firm's account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method. Effect: local; allowed in shadow.",
+          "emag-refund": "id: company-scoped order sheet ID. Pass review from the task to refuse changed returns or invoices. Omit for the current review. Prepare a reversal draft and return its ID in done.id. Never sends money. Effect: local; allowed in shadow.",
+          "emag-resolve": "id: company-scoped order sheet ID. Pass review from the task to acknowledge only that review. Omit to acknowledge the current review. Effect: local; allowed in shadow.",
+          "mark-paid": "id; method: how the person paid, one of bank (the firm's account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Optional left is the exact two-decimal balance shown after credit notes and linked debits. If supplied, the invoice must still be open with that balance. The app always supplies it. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method. Effect: local; allowed in shadow.",
           "reopen": "id Effect: local; allowed in shadow.",
           "withdraw": "id, method, detail: as mark-paid. Takes the invoice out of the payment file and marks it paid. Effect: local; allowed in shadow.",
           "pack-prepare": "month: YYYY-MM. Freeze the company ZIP for download; an unsent stale version is replaced by a new one, a sent one never. Local in both modes. Effect: local; allowed in shadow.",
           "pack-sent": "month, version: exact prepared ZIP SHA-256; optional mark: the report's mark as shown, refused once the pack was sent or unsent since. Human confirms sending only that snapshot. Effect: local; allowed in shadow.",
-          "check": "No fields. Starts the tick; permitted in shadow mode, which the tick respects. Effect: local; allowed in shadow.",
-          "mail-answer": "In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1: the exact sender address goes the same way next time) Effect: local; allowed in shadow.",
+          "check": "No fields. Requests a scheduled run for the whole installation, including active automations. The scheduler respects the current mode. Effect: local; allowed in shadow.",
+          "mail-answer": "In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1 to save a rule for the exact sender in rule_address when available, rechecked against the inbox scope on save) Effect: local; allowed in shadow.",
           "issued-mark": "id, method (bank: payment order, cash, card, other), detail: for other, how it was collected (1 to 200 characters); else empty. Never proof: the invoice awaits a statement credit. Effect: local; allowed in shadow.",
           "issued-unmark": "id Effect: local; allowed in shadow.",
           "resolve-debit": "tx, target (one of its candidates[].id) Effect: local; allowed in shadow.",
@@ -5534,6 +5538,11 @@
                 "properties": {
                   "draft_id": {
                     "type": "string"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Copy this draft version only; stale_draft (409) if changed. Omit to copy the current draft. Whether supplied or omitted, repeating the same draft version, effective first month, day and payment term while a rule exists (active or paused) returns duplicate_recurrence (409). The app always supplies it."
                   },
                   "first_period": {
                     "type": "string",
@@ -6575,6 +6584,27 @@
                     "type": "integer",
                     "minimum": 1
                   },
+                  "client_region": {
+                    "type": "object",
+                    "properties": {
+                      "country": {
+                        "type": "string"
+                      },
+                      "vat_id": {
+                        "type": "string"
+                      },
+                      "county": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "country",
+                      "vat_id",
+                      "county"
+                    ],
+                    "additionalProperties": false,
+                    "description": "On an intra-community supply, fill the selected client's missing region together with the draft. A different country, VAT ID or existing region returns stale_client (409). No other client fields change."
+                  },
                   "advance_invoice": {
                     "type": "boolean"
                   },
@@ -7337,7 +7367,7 @@
             }
           }
         },
-        "description": "Echo the draft version read from the workspace. Existing-draft saves require it; issue always requires it. Stale versions return stale_draft (409).",
+        "description": "Echo the draft version read from the workspace. Existing-draft saves require it; issue always requires it. Stale versions return stale_draft (409). If another return changed the VAT in a reversal draft, stale_refund (409) keeps the draft and its reserved lines without allocating an invoice number.",
         "requestBody": {
           "required": true,
           "content": {
@@ -7524,6 +7554,16 @@
                       "type": "integer"
                     }
                   },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Refuse if the original invoice changed since the user reviewed it."
+                  },
+                  "remaining": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "After a partial reversal, reverse all remaining lines if their count still matches. Pass the original version and omit lines."
+                  },
                   "co": {
                     "type": "string"
                   }
@@ -7676,6 +7716,10 @@
                   "id": {
                     "type": "string"
                   },
+                  "attempt": {
+                    "type": "string",
+                    "description": "Pass spv.attempt to refuse a newer retry. If omitted, resolve the current attempt."
+                  },
                   "checked_in_spv": {
                     "type": "boolean"
                   },
@@ -7683,7 +7727,9 @@
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "pattern": "^[0-9]{1,30}$",
+                    "description": "Exact ANAF upload index, or null after confirming the invoice is absent."
                   },
                   "co": {
                     "type": "string"
@@ -10095,9 +10141,11 @@
         "claude-cli",
         "codex-cli"
       ],
-      "code": "Only for code: one authorization code, 1..2048 characters, sent to CLI stdin, never persisted or logged."
+      "code": "Only for code: one authorization code, 1..2048 characters, sent to CLI stdin, never persisted or logged.",
+      "attempt": "Required for code and cancel: opaque non-secret attempt id of the shown login; mismatch or non-waiting state returns 409 without touching another attempt."
     },
     "response": {
+      "attempt": "Opaque non-secret id generated per start and preserved in snapshots until replaced or logged out; empty when idle or for another provider",
       "provider": "CLI provider, or empty before login",
       "state": [
         "idle",
@@ -10498,7 +10546,7 @@
     "company-account-dates": "manage_firms",
     "company-alias-add": "manage_firms",
     "company-alias-remove": "manage_firms",
-    "statement-csv-format": "member",
+    "statement-csv-format": "manage_firms",
     "bank-setup": "connect_integrations",
     "bank-connect": "connect_integrations",
     "bank-disconnect": "connect_integrations",
@@ -10591,7 +10639,7 @@
     "company-account-dates": "{ \"key\": \"EXEMPLU\", \"account\": \"<account id>\", \"opened\": \"2024-03\" or \"2024-03-14\" or \"\", \"retired\": \"2026-10-31\" or \"\" } (key, account and at least one date; \"\" forgets a date, one left out is kept; a closing day after today is refused). The account payment files debit is never closed here.",
     "company-alias-add": "{ \"key\": \"EXEMPLU\", \"alias\": \"Exemplu Grup\" } (both required)",
     "company-alias-remove": "{ \"key\": \"EXEMPLU\", \"alias\": \"Exemplu Grup\" } (both required)",
-    "statement-csv-format": "account, co; column names from fiscalm.bank.csv.FIELDS plus date_format and decimal, all strings. App admin configuration.",
+    "statement-csv-format": "account, co; column names from fiscalm.bank.csv.FIELDS plus date_format and decimal, all strings. App admin configuration; returns done.mapping, an opaque 32-hex id for the follow-up CSV upload.",
     "bank-setup": "operation: prepare (generate key once, return public certificate and configured callback URLs; no network) or check (verify Enable Banking application). No private key or session is returned. Read-only banking allowed in shadow mode.",
     "bank-connect": "bank (catalogue ID), co; no other fields. App admin; starts read-only account consent.",
     "bank-disconnect": "bank (catalogue ID), co; no other fields. Stops future local bank reads and cancels pending consent choices. Keeps all history and statement imports; no provider call or remote revocation.",
@@ -11246,6 +11294,16 @@
               "type": "string"
             }
           },
+          "storno": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StornoPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spv": {
             "type": "object",
             "properties": {
@@ -11270,6 +11328,14 @@
                   "test"
                 ],
                 "description": "Effective ANAF environment; TEST has no fiscal value."
+              },
+              "attempt": {
+                "type": "string",
+                "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+              },
+              "can_search": {
+                "type": "boolean",
+                "description": "This attempt has a search window and ANAF is available for this firm and mode."
               },
               "upload_on": {
                 "type": [
@@ -11343,8 +11409,43 @@
           "local_id",
           "storno_of",
           "reversed_by",
+          "storno",
           "spv",
           "links"
+        ]
+      },
+      "StornoPreview": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "Original invoice version to pass to storno."
+          },
+          "total": {
+            "description": "Amount to reverse, including VAT, in the invoice currency.",
+            "type": "string",
+            "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+          },
+          "remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "After a partial return, pass this count to storno. Null for a full reversal."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "One-based remaining positions for display when there are at most five after a return."
+          }
+        },
+        "required": [
+          "version",
+          "total",
+          "remaining",
+          "lines"
         ]
       },
       "Document": {
@@ -13438,6 +13539,7 @@
                   "description": "Marked as paid from the firm's account or with its card, and the bank's record of every account, complete from five days before the invoice to a week past the mark, shows no such debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or mark it again as it was really paid."
                 },
                 "payment_file": {
+                  "description": "A payment file and the amount recorded for this item, independent of later credit notes. File membership does not prove payment.",
                   "anyOf": [
                     {
                       "type": "object",
@@ -13447,11 +13549,17 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "amount": {
+                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                          "type": "string",
+                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
                         }
                       },
                       "required": [
                         "id",
-                        "name"
+                        "name",
+                        "amount"
                       ]
                     },
                     {
@@ -13679,6 +13787,16 @@
                     "type": "string"
                   }
                 },
+                "storno": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/StornoPreview"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "spv": {
                   "type": "object",
                   "properties": {
@@ -13703,6 +13821,14 @@
                         "test"
                       ],
                       "description": "Effective ANAF environment; TEST has no fiscal value."
+                    },
+                    "attempt": {
+                      "type": "string",
+                      "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                    },
+                    "can_search": {
+                      "type": "boolean",
+                      "description": "This attempt has a search window and ANAF is available for this firm and mode."
                     },
                     "upload_on": {
                       "type": [
@@ -13757,6 +13883,7 @@
                 "local_id",
                 "storno_of",
                 "reversed_by",
+                "storno",
                 "spv"
               ]
             }
@@ -14850,6 +14977,10 @@
                 "reason": {
                   "type": "string"
                 },
+                "review": {
+                  "type": "string",
+                  "description": "Pass this value back to bind the decision to this eMAG task and invoice version."
+                },
                 "order_id": {
                   "type": [
                     "string",
@@ -14867,6 +14998,7 @@
                 "id",
                 "external_id",
                 "reason",
+                "review",
                 "order_id",
                 "draft_id"
               ]
@@ -17244,6 +17376,16 @@
                         "type": "string"
                       }
                     },
+                    "storno": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/StornoPreview"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "spv": {
                       "type": "object",
                       "properties": {
@@ -17268,6 +17410,14 @@
                             "test"
                           ],
                           "description": "Effective ANAF environment; TEST has no fiscal value."
+                        },
+                        "attempt": {
+                          "type": "string",
+                          "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                        },
+                        "can_search": {
+                          "type": "boolean",
+                          "description": "This attempt has a search window and ANAF is available for this firm and mode."
                         },
                         "upload_on": {
                           "type": [
@@ -17322,6 +17472,7 @@
                     "local_id",
                     "storno_of",
                     "reversed_by",
+                    "storno",
                     "spv"
                   ]
                 },
@@ -17889,6 +18040,7 @@
                               "description": "Marked as paid from the firm's account or with its card, and the bank's record of every account, complete from five days before the invoice to a week past the mark, shows no such debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or mark it again as it was really paid."
                             },
                             "payment_file": {
+                              "description": "A payment file and the amount recorded for this item, independent of later credit notes. File membership does not prove payment.",
                               "anyOf": [
                                 {
                                   "type": "object",
@@ -17898,11 +18050,17 @@
                                     },
                                     "name": {
                                       "type": "string"
+                                    },
+                                    "amount": {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
                                     }
                                   },
                                   "required": [
                                     "id",
-                                    "name"
+                                    "name",
+                                    "amount"
                                   ]
                                 },
                                 {
@@ -18412,6 +18570,7 @@
                                       "description": "Marked as paid from the firm's account or with its card, and the bank's record of every account, complete from five days before the invoice to a week past the mark, shows no such debit (and none is waiting as a debit to clarify): a task asks to take the mark back (reopen) or mark it again as it was really paid."
                                     },
                                     "payment_file": {
+                                      "description": "A payment file and the amount recorded for this item, independent of later credit notes. File membership does not prove payment.",
                                       "anyOf": [
                                         {
                                           "type": "object",
@@ -18421,11 +18580,17 @@
                                             },
                                             "name": {
                                               "type": "string"
+                                            },
+                                            "amount": {
+                                              "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                              "type": "string",
+                                              "pattern": "^-?[0-9]+\\.[0-9]{2}$"
                                             }
                                           },
                                           "required": [
                                             "id",
-                                            "name"
+                                            "name",
+                                            "amount"
                                           ]
                                         },
                                         {
@@ -18893,6 +19058,16 @@
                                 "type": "string"
                               }
                             },
+                            "storno": {
+                              "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/StornoPreview"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "spv": {
                               "type": "object",
                               "properties": {
@@ -18917,6 +19092,14 @@
                                     "test"
                                   ],
                                   "description": "Effective ANAF environment; TEST has no fiscal value."
+                                },
+                                "attempt": {
+                                  "type": "string",
+                                  "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                                },
+                                "can_search": {
+                                  "type": "boolean",
+                                  "description": "This attempt has a search window and ANAF is available for this firm and mode."
                                 },
                                 "upload_on": {
                                   "type": [
@@ -18971,6 +19154,7 @@
                             "local_id",
                             "storno_of",
                             "reversed_by",
+                            "storno",
                             "spv"
                           ]
                         }
@@ -20411,7 +20595,11 @@
             "type": "integer"
           },
           "group": {
-            "const": ""
+            "type": "string",
+            "enum": [
+              "",
+              "urgent"
+            ]
           },
           "data": {
             "type": "array",
@@ -20442,7 +20630,7 @@
           "highlights",
           "next_cursor"
         ],
-        "description": "Complete deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). The cursor is a nonnegative offset; reads are current, so refresh after writes. File questions are per-file Home tasks linking to their detail."
+        "description": "Deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). Set group=urgent to limit counts, highlights and paging to urgent tasks. The default group includes all tasks. The cursor is a nonnegative offset; reads are current, so refresh after writes. File questions are per-file Home tasks linking to their detail."
       },
       "StateSummary": {
         "type": "object",
@@ -21948,6 +22136,16 @@
                             "type": "string"
                           }
                         },
+                        "storno": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/StornoPreview"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "spv": {
                           "type": "object",
                           "properties": {
@@ -21972,6 +22170,14 @@
                                 "test"
                               ],
                               "description": "Effective ANAF environment; TEST has no fiscal value."
+                            },
+                            "attempt": {
+                              "type": "string",
+                              "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload."
+                            },
+                            "can_search": {
+                              "type": "boolean",
+                              "description": "This attempt has a search window and ANAF is available for this firm and mode."
                             },
                             "upload_on": {
                               "type": [
@@ -22026,6 +22232,7 @@
                         "local_id",
                         "storno_of",
                         "reversed_by",
+                        "storno",
                         "spv"
                       ]
                     },
@@ -22054,6 +22261,10 @@
               "total",
               "next_cursor"
             ]
+          },
+          "settlement_tx": {
+            "type": "string",
+            "description": "Open this transaction from the settlement sheet when it is in the firm's transaction list. A candidate is not proof of collection."
           },
           "transaction": {
             "type": "object",
@@ -23151,6 +23362,22 @@
             ],
             "additionalProperties": false
           },
+          "billing_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Original invoice number for a read-only reversal draft. Preview, issue or delete it. It cannot be edited or used for recurring invoices. Null on ordinary drafts."
+          },
+          "spv_scope": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_required"
+            ],
+            "description": "Only required drafts qualify for automatic submission after issue."
+          },
           "lines": {
             "type": "array",
             "items": {
@@ -24035,6 +24262,14 @@
             "required": [],
             "additionalProperties": false
           },
+          "spv_environment": {
+            "type": "string",
+            "enum": [
+              "prod",
+              "test"
+            ],
+            "description": "ANAF destination for outgoing invoices and submission status checks. This does not enable automatic submission."
+          },
           "auto_upload": {
             "type": "boolean"
           },
@@ -24497,6 +24732,22 @@
                     "vat_payer"
                   ],
                   "additionalProperties": false
+                },
+                "billing_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Original invoice number for a read-only reversal draft. Preview, issue or delete it. It cannot be edited or used for recurring invoices. Null on ordinary drafts."
+                },
+                "spv_scope": {
+                  "type": "string",
+                  "enum": [
+                    "required",
+                    "optional",
+                    "not_required"
+                  ],
+                  "description": "Only required drafts qualify for automatic submission after issue."
                 },
                 "lines": {
                   "type": "array",
@@ -25539,6 +25790,44 @@
               ]
             }
           },
+          "download_hold": {
+            "description": "A missing paying account, unsupported bank format or missing month of statements for this file. can_download also checks the file state and Live mode.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "account",
+                      "format"
+                    ]
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "const": "statement"
+                  },
+                  "month": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}$"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "month"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "can_add": {
             "type": "boolean"
           },
@@ -25617,6 +25906,7 @@
           "imported_at",
           "payments",
           "downloads",
+          "download_hold",
           "can_add",
           "can_rename",
           "can_remove",

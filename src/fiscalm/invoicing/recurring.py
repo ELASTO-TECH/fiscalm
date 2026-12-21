@@ -13,9 +13,19 @@ from fiscalm import bnr
 from fiscalm.invoicing import engine as i
 from fiscalm.ledger import Ledger
 
+_FIRST_MONTH = "Scrie luna de început în formatul AAAA-LL. Alege luna curentă sau o lună viitoare."
+
 
 def create(
-    L: Ledger, company: str, draft_id: str, day: int, due_days: int, today: str, first_period: str | None = None
+    L: Ledger,
+    company: str,
+    draft_id: str,
+    day: int,
+    due_days: int,
+    today: str,
+    first_period: str | None = None,
+    *,
+    version: int | None = None,
 ) -> str:
     """Copy a company's saved-client draft; later edits cannot change the template."""
     i._company(L, company)
@@ -31,33 +41,55 @@ def create(
             else (current.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         )
     if not isinstance(first_period, str):
-        raise i.InvoiceError("Prima perioadă trebuie scrisă în formatul AAAA-LL și nu poate fi în trecut.")
+        raise i.InvoiceError(_FIRST_MONTH)
     try:
         i._day(first_period + "-01")
         if first_period < today[:7]:
             raise ValueError
     except (ValueError, i.InvoiceError):
-        raise i.InvoiceError("Prima perioadă trebuie scrisă în formatul AAAA-LL și nu poate fi în trecut.") from None
+        raise i.InvoiceError(_FIRST_MONTH) from None
     with L.tx() as db:
+        if version is not None:
+            i._draft_version(L, draft_id, company, version)
         inv = i.invoice(L, draft_id, company=company)
         if default_period and inv["data"]["issue_date"][:7] == today[:7]:
             first_period = (current.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         client_id = L.get_meta("draft_client:" + draft_id)
+        if inv["data"].get("billing_ref"):
+            raise i.InvoiceError("Nu poți emite lunar o factură de stornare.")
         if inv["status"] != "draft" or not client_id:
-            raise i.InvoiceError("Regula are nevoie de o ciornă cu un client salvat.")
+            raise i.InvoiceError("Salvează ciorna cu un client înainte să activezi emiterea lunară.")
         # Fixed delivery/advance dates cannot safely repeat into another month.
         if inv["data"].get("delivery_date") or inv["data"].get("advance_invoice"):
-            raise i.InvoiceError("Regula necesită o ciornă fără avans sau dată de livrare.")
+            raise i.InvoiceError("Pentru emiterea lunară, alege o ciornă fără avans și fără dată de livrare.")
         template = {k: inv["data"][k] for k in ("currency", "notes", "supply_country") if k in inv["data"]}
         template["lines"] = [{k: v for k, v in line.items() if k != "net"} for line in inv["lines"]]
         if _dependencies(L, company, client_id, inv["series"]):
-            raise i.InvoiceError("Regula are nevoie de o ciornă cu un client și o serie existente.")
+            raise i.InvoiceError("Verifică dacă firma mai are clientul și seria din ciornă.")
         rid = uuid4().hex
+        _bind_draft(db, rid, company, f"{draft_id}:{inv['version']}", day, due_days, first_period)
         db.execute(
             "INSERT INTO invoice_recurrences(id,company,client_id,series,template,day,due_days,start_period) VALUES(?,?,?,?,?,?,?,?)",
             (rid, company, client_id, inv["series"], json.dumps(template), day, due_days, first_period),
         )
         return rid
+
+
+def _bind_draft(
+    db: sqlite3.Connection, rid: str, company: str, source: str, day: int, due_days: int, period: str
+) -> None:
+    """Hold the same write lock as the insert. A paused rule could still be resumed later."""
+    exists = db.execute(
+        """SELECT 1 FROM invoice_recurrences r JOIN meta m ON m.key='recurrence_source:'||r.id
+           WHERE r.company=? AND m.value=? AND r.day=? AND r.due_days=? AND r.start_period=?""",
+        (company, source, day, due_days, period),
+    ).fetchone()
+    if exists:
+        raise i.DraftConflict(
+            "duplicate_recurrence",
+            "Există deja o regulă identică pentru această ciornă. Verifică în Automatizări sau alege alt program.",
+        )
+    db.execute("INSERT INTO meta(key,value) VALUES(?,?)", ("recurrence_source:" + rid, source))
 
 
 def _missing(has_client: bool, has_series: bool) -> str | None:
@@ -84,8 +116,8 @@ def capabilities(paused: bool, missing: str | None) -> dict[str, bool]:
 _REFUSED = {
     "pause": "Regula este deja oprită.",
     "resume": "Regula este deja pornită.",
-    "missing_client": "Clientul regulii lipsește. Pentru o regulă nouă, alege un client existent.",
-    "missing_series": "Seria regulii nu mai există. După ce administratorul instalării reface aceeași serie, pornește regula.",
+    "missing_client": "Clientul nu mai există. Creează o regulă nouă dintr-o ciornă cu alt client.",
+    "missing_series": "Seria nu mai există. Adaugă din nou seria în Setări › Facturare, apoi pornește regula.",
 }
 
 
@@ -103,7 +135,10 @@ def change(L: Ledger, company: str, rid: str, op: str) -> None:
             raise i.InvoiceError(_REFUSED[missing or op])
         if op == "delete":
             db.execute("DELETE FROM invoice_recurrences WHERE id=? AND company=?", (rid, company))
-            db.execute("DELETE FROM meta WHERE key IN (?,?)", ("recurrence_skip:" + rid, "recurrence_issue:" + rid))
+            db.execute(
+                "DELETE FROM meta WHERE key IN (?,?,?)",
+                ("recurrence_skip:" + rid, "recurrence_issue:" + rid, "recurrence_source:" + rid),
+            )
         else:
             # The guard re-checks the state read above, so a racing change cannot flip it twice.
             db.execute(

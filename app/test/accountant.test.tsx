@@ -1,10 +1,10 @@
-import { screen, waitFor } from "@testing-library/react";
-import { renderSignedIn as render, choose, choicesOf } from "./helpers";
+import { act, screen, waitFor } from "@testing-library/react";
+import { renderSignedIn as render, answer, choose, choicesOf } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import App from "@/components/App";
 import { allowedInShadow } from "@/lib/api";
-import { at, fixture, json, server } from "./helpers";
+import { at, becomeVisible, fixture, json, server } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -27,12 +27,12 @@ it("opens the per-firm page and saves only the partner CUI and addresses in shad
   render(<App />);
   await userEvent.click(await screen.findByRole("link", { name: /Contabil/ }));
   expect(await screen.findByRole("heading", { name: "Contabil", level: 1 })).toBeInTheDocument();
-  const save = screen.getByRole("button", { name: "Salvează datele contabilului" });
-  expect(save).toBeDisabled();
-  expect(save).toHaveAccessibleDescription("Nicio modificare de salvat.");
+  expect(screen.queryByRole("button", { name: "Salvează datele contabilului" })).toBeNull();
+  expect(screen.queryByLabelText(/E-mail pentru dosarul/)).toBeNull();
   await choosePartner(p.cui!);
-  await userEvent.type(screen.getByLabelText("E-mailuri de la contabil"), "op@accountant.example");
-  await userEvent.type(screen.getByLabelText("Adresa la care trimiți dosarul"), "pack@accountant.example");
+  const save = screen.getByRole("button", { name: "Salvează datele contabilului" });
+  await userEvent.type(screen.getByLabelText(/Adresele de la care primești ordine de plată/), "op@accountant.example");
+  await userEvent.type(screen.getByLabelText(/E-mail pentru dosarul lunar/), "pack@accountant.example");
   await userEvent.click(save);
   await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(1));
   expect(calls.find((c) => c.method === "POST")?.body).toEqual({ co: "NORD", cui: p.cui, senders: "op@accountant.example", recipient: "pack@accountant.example" });
@@ -55,25 +55,28 @@ it("changing or clearing the role clears its addresses, while bank details stay 
   expect(screen.queryByRole("button", { name: "Confirmă contul" })).not.toBeInTheDocument();
   const other = s.partners.find((x) => x.cui && /^\d{2,10}$/.test(x.cui) && x.cui !== p.cui)!;
   await choosePartner(other.cui!);
-  expect(screen.getByLabelText("E-mailuri de la contabil")).toHaveValue("");
-  expect(screen.getByLabelText("Adresa la care trimiți dosarul")).toHaveValue("");
+  expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toHaveValue("");
+  expect(screen.getByLabelText(/E-mail pentru dosarul lunar/)).toHaveValue("");
   await choosePartner("");
-  expect(screen.getByLabelText("E-mailuri de la contabil")).toHaveValue("");
-  expect(screen.getByLabelText("Adresa la care trimiți dosarul")).toHaveValue("");
-  await userEvent.click(screen.getByRole("button", { name: "Salvează datele contabilului" }));
+  expect(screen.queryByLabelText(/Adresele de la care/)).toBeNull();
+  expect(screen.queryByLabelText(/E-mail pentru dosarul/)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Elimină contabilul" }));
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  expect(await answer()).toMatch(/Partenerul rămâne în listă/);
   await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toEqual({ co: "NORD", cui: "", senders: "", recipient: "" }));
 });
 
 it("shows the role to a member without allowing edits", async () => {
   const s = fixture();
   s.can_manage_companies = false;
+  s.accountant = { cui: "5009", senders: ["op@accountant.example"], recipient: "" };
   server({ state: () => json(s) });
   at("?co=NORD&tab=setari&sec=contabil");
   render(<App />);
   expect(await screen.findByText("Doar administratorii pot schimba datele contabilului.")).toBeInTheDocument();
   expect(screen.getByLabelText("Partener")).toBeDisabled();
-  expect(screen.getByLabelText("E-mailuri de la contabil")).toBeDisabled();
-  expect(screen.getByLabelText("Adresa la care trimiți dosarul")).toBeDisabled();
+  expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toBeDisabled();
+  expect(screen.getByLabelText(/E-mail pentru dosarul lunar/)).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Salvează datele contabilului" })).not.toBeInTheDocument();
 });
 
@@ -86,11 +89,17 @@ it("restores saved addresses when returning to the saved partner", async () => {
   at("?co=NORD&tab=setari&sec=contabil");
   render(<App />);
   await choosePartner(other.cui!);
-  expect(screen.getByLabelText("Adresa la care trimiți dosarul")).toHaveValue("");
+  const recipient = screen.getByLabelText(/E-mail pentru dosarul lunar/);
+  expect(recipient).toHaveValue("");
+  await userEvent.type(recipient, "other@example.test");
   await choosePartner(first.cui!);
-  expect(screen.getByLabelText("E-mailuri de la contabil")).toHaveValue("op@accountant.example");
-  expect(screen.getByLabelText("Adresa la care trimiți dosarul")).toHaveValue("pack@accountant.example");
-  expect(screen.getByRole("button", { name: "Salvează datele contabilului" })).toBeDisabled();
+  expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toHaveValue("op@accountant.example");
+  expect(screen.getByLabelText(/E-mail pentru dosarul lunar/)).toHaveValue("pack@accountant.example");
+  const save = screen.getByRole("button", { name: "Salvează datele contabilului" });
+  expect(save).toBeDisabled();
+  await choosePartner(other.cui!);
+  expect(recipient).toHaveValue("other@example.test");
+  expect(save).toBeEnabled();
 });
 
 it("keeps edits after a refused save and displays the refusal", async () => {
@@ -101,10 +110,10 @@ it("keeps edits after a refused save and displays the refusal", async () => {
   server({ state: () => json(s), onPost: () => json({ ok: false, message: "Adresele de e-mail nu sunt valide.", state: s }) });
   at("?co=NORD&tab=setari&sec=contabil");
   render(<App />);
-  await userEvent.type(await screen.findByLabelText("E-mailuri de la contabil"), "invalid");
+  await userEvent.type(await screen.findByLabelText(/Adresele de la care primești ordine de plată/), "invalid");
   await userEvent.click(screen.getByRole("button", { name: "Salvează datele contabilului" }));
   expect(await screen.findByText("Adresele de e-mail nu sunt valide.")).toBeInTheDocument();
-  expect(screen.getByLabelText("E-mailuri de la contabil")).toHaveValue("invalid");
+  expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toHaveValue("invalid");
 });
 
 it("keeps an unavailable saved partner visible by CUI", async () => {
@@ -118,7 +127,7 @@ it("keeps an unavailable saved partner visible by CUI", async () => {
   await waitFor(async () => expect((await choicesOf(partner)).map((o) => o.text)).toContain("CUI 88888888"));
   expect(screen.getByLabelText("Partener")).toHaveValue("88888888");
   await choosePartner("");
-  expect(screen.getByRole("button", { name: "Salvează datele contabilului" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Elimină contabilul" })).toBeEnabled();
 });
 
 it("pages and searches all accountant choices while retaining an off-page saved identity and exact POST", async () => {
@@ -137,13 +146,19 @@ it("pages and searches all accountant choices while retaining an off-page saved 
     await waitFor(async () => expect((await choicesOf(select)).some((o) => o.value === String(50000000 + i * 50))).toBe(true));
   }
   expect(screen.getByRole("button", { name: "Pagina următoare" })).toHaveFocus();
+  const reads = () => api.calls.filter(c => c.url.includes("api/browse"));
+  const before = reads().at(-1)!.url;
+  const seen = reads().length;
+  act(() => becomeVisible());
+  await waitFor(() => expect(reads().length).toBeGreaterThan(seen));
+  expect(reads().at(-1)!.url).toBe(before);
   await choosePartner("50000150");
-  expect(screen.getByLabelText("E-mailuri de la contabil")).toHaveValue("");
+  expect(screen.getByLabelText(/Adresele de la care primești ordine de plată/)).toHaveValue("");
   await userEvent.type(screen.getByLabelText("Caută partenerul"), "Partener 000");
   await waitFor(async () => expect((await choicesOf(select)).map((o) => o.text)).toContain("Partener 000 (CUI 50000000)"));
   expect(select).toHaveValue("50000150");
   expect(await choicesOf(select)).toHaveLength(4);
-  await userEvent.type(screen.getByLabelText("E-mailuri de la contabil"), "new@example.test");
+  await userEvent.type(screen.getByLabelText(/Adresele de la care primești ordine de plată/), "new@example.test");
   await userEvent.click(screen.getByRole("button", { name: "Salvează datele contabilului" }));
   await waitFor(() => expect(api.posts()[0]?.body).toEqual({ co: "NORD", cui: "50000150", senders: "new@example.test", recipient: "" }));
 });

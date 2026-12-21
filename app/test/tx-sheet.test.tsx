@@ -74,6 +74,12 @@ it("keeps invoice selections across API pages and clears choices locally when th
     expect(s.getAllByRole("checkbox", { name: /^Factura SYN/ })).toHaveLength(1);
     await u.click(s.getByRole("checkbox", { name: /Factura SYN 150/ }));
     expect(s.getByText("Facturile alese").nextSibling).toHaveTextContent("0,02 lei");
+    await u.click(s.getByText("Facturi alese în afara listei (1)"));
+    const outside = s.getByRole("button", { name: "Scoate factura SYN 000 din selecție" });
+    if (!round) {
+      await u.click(outside);
+      expect(s.getByText("Factura aleasă").nextSibling).toHaveTextContent("0,01 lei");
+    }
     if (!round) {
       const reads = api.calls.filter((c) => c.url.includes("transaction-choices")).length;
       await choose(s.getByRole("combobox", { name: "Plătitor" }), "");
@@ -122,8 +128,8 @@ it("searches every partner and pages prepared payments while posting the origina
   const s = await sheet(), u = userEvent.setup();
   await u.click(s.getByRole("radio", { name: "Factură" }));
   await u.type(s.getByRole("textbox", { name: "Caută partenerul" }), "Furnizor 150");
-  await waitFor(async () => expect((await choicesOf(s.getByRole("combobox", { name: "Beneficiar" }))).map((o) => o.text)).toContain("Furnizor 150"));
-  await choose(s.getByRole("combobox", { name: "Beneficiar" }), "NORD.pick-150");
+  await waitFor(async () => expect((await choicesOf(s.getByRole("combobox", { name: "Furnizorul facturii" }))).map((o) => o.text)).toContain("Furnizor 150"));
+  await choose(s.getByRole("combobox", { name: "Furnizorul facturii" }), "NORD.pick-150");
   for (let i = 0; i < 3; i++) {
     await u.click(within(s.getByRole("navigation", { name: "Plăți pregătite" })).getByRole("button", { name: "Pagina următoare" }));
     await waitFor(() => expect(s.queryByText("Se încarcă…")).toBeNull());
@@ -136,7 +142,10 @@ it("searches every partner and pages prepared payments while posting the origina
 it("proposes the one invoice the details name at its exact amount, confirmed in one tap", async () => {
   const full = fixture(), t = full.transactions.rows.find((r) => r.id === POPESCU)!, invoice = full.issued.find((r) => r.id === "5001")!;
   const other = full.partners.find((p) => p.id !== invoice.partner && p.roles.includes("client"))!;
-  // the bank text points to another client: the form follows the proposed invoice's partner, so it shows what it ticks
+  // The bank names another client and the proposed one falls after the first page of partners.
+  const owner = full.partners.find(p => p.id === invoice.partner)!;
+  owner.name = "Zori Exemplu";
+  full.partners.push(...Array.from({ length: 51 }, (_, i) => ({ ...other, id: `NORD.more-${i}`, name: `Firma ${i}` })));
   Object.assign(t, { details: `Plata factura ${invoice.number.replace(" ", "-")}`, amount: invoice.left, partner: other.id });
   const detail = detailResult(full, { kind: "transaction", id: POPESCU });
   expect(detail.transaction.choices.proposed.data.map((r: { id: string }) => r.id)).toEqual(["5001"]);
@@ -150,12 +159,35 @@ it("proposes the one invoice the details name at its exact amount, confirmed in 
   const s = await sheet();
   expect(s.getByRole("checkbox", { name: new RegExp(`Factura ${invoice.number}`) })).toBeChecked(); // the form starts from it too
   expect(s.getByRole("combobox", { name: "Plătitor" })).toHaveValue(invoice.partner);
-  await userEvent.click(s.getByRole("button", { name: `Confirmă: factura ${invoice.number}` }));
+  expect(s.getByRole("combobox", { name: "Plătitor" })).toHaveTextContent(owner.name);
+  const picked = s.getByRole("checkbox", { name: new RegExp(`Factura ${invoice.number}`) });
+  await userEvent.click(picked);
+  expect(s.queryByRole("button", { name: /^Asociază factura/ })).toBeNull();
+  expect(s.getByRole("button", { name: "Asociază tranzacția" })).toBeDisabled();
+  await userEvent.click(picked);
+  await userEvent.click(s.getByRole("button", { name: `Asociază factura ${invoice.number}` }));
   expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/tx-link", { co: "NORD", tx: POPESCU, invoices: "5001" }]]);
   expect(await screen.findByText("Tranzacția a fost asociată cu factura NRD 0042.")).toBeInTheDocument();
   // the sheet stays on the transaction and shows its explanation: no success sheet, no move to Acasă
   expect(await (await sheet()).findByRole("button", { name: "Schimbă explicația" })).toBeInTheDocument();
   expect(new URLSearchParams(location.search).get("tx")).toBe(POPESCU);
+});
+
+it("keeps the selected collector when the user chooses the proposed invoice through it", async () => {
+  const full = fixture(), t = full.transactions.rows.find((r) => r.id === POPESCU)!, invoice = full.issued.find((r) => r.id === "5001")!;
+  const payer = full.partners.find((p) => p.id !== invoice.partner && p.roles.includes("supplier"))!;
+  payer.held = [{ invoice: invoice.id, amount: invoice.left, currency: invoice.currency }];
+  Object.assign(t, { details: `Factura ${invoice.number}`, amount: invoice.left });
+  at(`?co=NORD&tab=tranzactii&tx=${POPESCU}`);
+  const api = renderApp({ state: () => json(summaryResult(full)), detail: (url) => json(detailResult(full, query(url))),
+    transactionChoices: (url) => json(choicesResult(full, query(url))), onPost: () => json({ ok: false, message: "Refuzat" }) });
+  const s = await sheet();
+  expect(s.getByRole("button", { name: /^Asociază factura/ })).toBeEnabled();
+  await choose(s.getByRole("combobox", { name: "Plătitor" }), payer.id);
+  await userEvent.click(await s.findByRole("checkbox", { name: new RegExp(`Factura ${invoice.number}`) }));
+  expect(s.queryByRole("button", { name: /^Asociază factura/ })).toBeNull();
+  await userEvent.click(s.getByRole("button", { name: "Asociază tranzacția" }));
+  expect(api.posts()[0].body).toEqual({ co: "NORD", tx: POPESCU, holder: payer.id, invoices: invoice.id, payment: "", reason: "", note: "", was: "", remember: "" });
 });
 
 it("starts from the AI integration's proposal: its invoices or its label preselected, confirmed by the person", async () => {
@@ -169,7 +201,7 @@ it("starts from the AI integration's proposal: its invoices or its label presele
     transactionChoices: (url) => json(choicesResult(full, query(url))), onPost: () => json({ ok: false, message: "Refuzat" }) });
   const s = await sheet();
   expect(s.getByText("Propunere")).toBeInTheDocument();
-  expect(s.queryByRole("button", { name: /^Confirmă/ })).toBeNull(); // several invoices: no one-tap settlement
+  expect(s.queryByRole("button", { name: /^Asociază factura/ })).toBeNull(); // several invoices: no one-tap settlement
   expect(s.getByRole("checkbox", { name: new RegExp(`Factura ${a.number}`) })).toBeChecked();
   expect(s.getByRole("checkbox", { name: new RegExp(`Factura ${b.number}`) })).toBeChecked();
   await userEvent.click(s.getByRole("button", { name: "Asociază tranzacția" }));
@@ -226,7 +258,7 @@ describe("a transaction's sheet", () => {
     expect(s.getByText("Tranzacția").nextSibling).toHaveTextContent("500,00 lei");
     expect(s.getByText("Factura aleasă").nextSibling).toHaveTextContent("4.800,00 lei");
     expect(s.getByText("Diferență").nextSibling).toHaveTextContent("4.300,00 lei mai puțin");
-    const why = within(s.getByRole("group", { name: "Motiv diferență" }));
+    const why = within(s.getByRole("group", { name: "Motivul diferenței" }));
     expect(why.getAllByRole("radio").map((r) => r.parentElement!.textContent)).toEqual(
       ["Comision curier sau procesator", "Comision bancar", "Rest de încasat", "Diferență de curs", "Altceva"]);
     await userEvent.click(why.getByRole("radio", { name: "Altceva" }));
@@ -262,7 +294,7 @@ describe("a transaction's sheet", () => {
     await userEvent.click(s.getByRole("button", { name: "Renunță" }));
     expect(s.getByRole("heading", { name: "Ce acoperă" })).toHaveFocus();
     await userEvent.click(s.getByRole("button", { name: "Anulează asocierea" }));
-    expect(await answer()).toBe("Anulezi asocierea? Tranzacția și ce acoperea revin la starea de dinainte.");
+    expect(await answer()).toMatch(/^Anulezi asocierea tranzacției de 500,00 lei din .*Facturile și plățile asociate revin la starea anterioară\.$/);
     await waitFor(() => expect(fake.posts()).toHaveLength(1));
     expect(fake.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/tx-unlink", { tx: POPESCU, was: "a1b2c3d4e5f60718", co: "NORD" }]]);
     expect(await screen.findByText("Asocierea a fost anulată.")).toBeInTheDocument();
@@ -277,20 +309,33 @@ describe("a transaction's sheet", () => {
     at(`?co=NORD&tab=tranzactii&tx=${NIMBUS}`);
     const fake = renderApp({ state: () => json(s0), detail: (url) => json(detailResult(s0, query(url), prepared)), transactionChoices: (url) => json(choicesResult(s0, query(url), prepared)) });
     const s = await sheet();
-    expect(s.getByRole("combobox", { name: "Beneficiar" })).toHaveValue("NORD.1003");
+    expect(s.getByRole("combobox", { name: "Furnizorul facturii" })).toHaveValue("NORD.1003");
     // the supplier's invoice is in euro, the card paid 37,00 USD: nothing of it fits
     expect(s.getByText("Partenerul nu are facturi deschise în lei.")).toBeInTheDocument();
     // only a prepared payment of the debit's own amount in lei is offered, not the rest of the file
     expect(s.getAllByRole("checkbox", { name: /lei$/ })).toHaveLength(1);
     await userEvent.click(s.getByRole("checkbox", { name: `${pay.payee}, ${pay.details || pay.ref} 173,45 lei` }));
     expect(s.getByText("Plata pregătită").nextSibling).toHaveTextContent("173,45 lei");
-    expect(s.queryByRole("group", { name: "Motiv diferență" })).toBeNull();
+    expect(s.queryByRole("group", { name: "Motivul diferenței" })).toBeNull();
+    await choose(s.getByRole("combobox", { name: "Furnizorul facturii" }), "");
+    expect(s.queryByText("Plata pregătită")).toBeNull();
+    expect(s.getByRole("button", { name: "Asociază tranzacția" })).toBeDisabled();
     // one paid with a fee is found by a search over the whole file, and the difference is named
     const other = prepared[0];
     await userEvent.type(s.getByRole("textbox", { name: "Caută plățile pregătite" }), other.payee);
     await userEvent.click(await s.findByRole("checkbox", { name: new RegExp(`^${other.payee}`) }));
-    expect(within(s.getByRole("group", { name: "Motiv diferență" })).queryByRole("radio", { name: "Rest de plătit" })).toBeNull();
+    expect(within(s.getByRole("group", { name: "Motivul diferenței" })).queryByRole("radio", { name: "Rest de plătit" })).toBeNull();
     await userEvent.click(s.getByRole("radio", { name: "Altceva" }));
+    const send = s.getByRole("button", { name: "Asociază tranzacția" });
+    expect(send).toBeDisabled();
+    await userEvent.type(s.getByRole("textbox", { name: "Descrierea diferenței" }), "altă plată");
+    const payment = s.getByRole("checkbox", { name: new RegExp(`^${other.payee}`) });
+    await userEvent.click(payment);
+    await userEvent.click(payment);
+    expect(s.getByRole("radio", { name: "Altceva" })).not.toBeChecked();
+    expect(send).toBeDisabled();
+    await userEvent.click(s.getByRole("radio", { name: "Altceva" }));
+    expect(s.getByRole("textbox", { name: "Descrierea diferenței" })).toHaveValue("");
     await userEvent.type(s.getByRole("textbox", { name: "Descrierea diferenței" }), "comision");
     await userEvent.click(s.getByRole("button", { name: "Asociază tranzacția" }));
     expect(fake.posts()[0].body).toEqual({ co: "NORD", tx: NIMBUS, invoices: "", payment: other.item_id, reason: "other",
@@ -386,15 +431,19 @@ describe("a transaction's sheet", () => {
     const fake = renderApp();
     const s = await sheet();
     await userEvent.click(s.getByRole("radio", { name: kind }));
-    if (body.kind === "label") { // incomplete: the engine's refusal names what is missing
-      await userEvent.click(s.getByRole("button", { name: button }));
-      expect(fake.posts().pop()!.body).toEqual({ co: "NORD", tx: NIMBUS, kind: "label", reason: "", note: "", who: "", was: "", remember: "name" });
+    const mark = s.getByRole("button", { name: button });
+    if (body.kind !== "transfer") expect(mark).toBeDisabled();
+    if (body.kind === "label") {
+      expect(mark).toHaveAccessibleDescription("Alege tipul tranzacției.");
+      await userEvent.click(s.getByRole("radio", { name: "Altceva" }));
+      expect(mark).toBeDisabled();
+      expect(mark).toHaveAccessibleDescription("Descrie tranzacția în nota pentru contabil.");
       await userEvent.click(s.getByRole("radio", { name: "Cheltuială personală" }));
       await userEvent.type(s.getByRole("textbox", { name: "Notă pentru contabil" }), "masă de protocol");
     }
     if (body.kind === "advance") await userEvent.type(s.getByRole("textbox", { name: "Administratorul sau asociatul" }), "Administrator Exemplu");
-    await userEvent.click(s.getByRole("button", { name: button }));
-    expect(fake.posts().at(-1)!.body).toEqual({ co: "NORD", tx: NIMBUS, ...body, was: "" });
+    await userEvent.click(mark);
+    expect(fake.posts().map(p => p.body)).toEqual([{ co: "NORD", tx: NIMBUS, ...body, was: "" }]);
   });
 
   it("names a receipt already uploaded, with no data yet, as a card payment's bon", async () => {
@@ -405,8 +454,12 @@ describe("a transaction's sheet", () => {
       transactionChoices: (url) => json(choicesResult(full, query(url))) });
     const s = await sheet();
     const picker = s.getByRole("region", { name: "Bonuri încărcate fără date" });
-    expect(within(picker).getAllByRole("button", { name: "Este bonul acestei plăți" })).toHaveLength(1);
-    await userEvent.click(within(picker).getByRole("button", { name: "Este bonul acestei plăți" }));
+    const attach = within(picker).getByRole("button", { name: "Asociază bonul" });
+    await userEvent.click(attach);
+    expect(await answer(false)).toContain("Asociezi acest bon cu plata de ");
+    expect(fake.posts()).toHaveLength(0);
+    await userEvent.click(attach);
+    await answer();
     expect(fake.posts().at(-1)!.body).toEqual({ co: "NORD", tx: NIMBUS, id: d.id });
     expect(fake.posts().at(-1)!.url).toContain("tx-receipt");
   });
@@ -432,7 +485,12 @@ describe("a transaction's sheet", () => {
     expect(s.getByRole("radio", { name: "Bon / chitanță" })).toBeChecked();
     expect(s.getByRole("button", { name: "Încarcă bonul" })).toBeInTheDocument();
     await userEvent.click(s.getByRole("radio", { name: "Factură" }));
-    expect(s.getByRole("link", { name: "Furnizor nou" })).toBeInTheDocument();
+    const add = s.getByRole("button", { name: "Adaugă un furnizor" });
+    await userEvent.click(add);
+    await screen.findByRole("dialog", { name: "Partener nou" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(add).toHaveFocus());
+    expect(new URLSearchParams(location.search).get("tx")).toBe(NIMBUS);
     // no prepared payment of this amount: no list, one way to search the file
     expect(s.queryByText("Plăți pregătite")).toBeNull();
     await userEvent.click(s.getByRole("button", { name: "Caută o plată pregătită" }));
@@ -466,7 +524,7 @@ describe("a transaction's sheet", () => {
     renderApp({ state: () => json(summaryResult(full)), detail: (url) => json(detailResult(full, query(url))),
       transactionChoices: (url) => json(choicesResult(full, query(url))) });
     // the bank's own fee line explained itself: the sheet says so, and it can be changed or undone like any other
-    expect((await sheet()).getByText("Explicată").nextSibling).toHaveTextContent("26 oct, după extrasul băncii");
+    expect((await sheet()).getByText("Explicată").nextSibling).toHaveTextContent("26 oct, conform extrasului");
     expect((await sheet()).getByRole("button", { name: "Anulează asocierea" })).toBeInTheDocument();
     await userEvent.click((await sheet()).getByRole("button", { name: "Schimbă explicația" }));
     expect((await sheet()).queryByRole("radio", { name: "Bon / chitanță" })).toBeNull(); // a bon can't replace an explanation
@@ -487,7 +545,7 @@ describe("a transaction's sheet", () => {
     expect(s.getByRole("link", { name: "cont 0001, 21 oct" })).toHaveAttribute("href", `?co=NORD&tab=tranzactii&tx=${NIMBUS}`);
     expect(s.queryByRole("button", { name: "Schimbă explicația" })).toBeNull(); // changed where it is recorded
     await userEvent.click(s.getByRole("button", { name: "Anulează asocierea" }));
-    await answer();
+    expect(await answer()).toContain("Ambele tranzacții revin în lista „De explicat”.");
     await waitFor(() => expect(fake.posts()).toHaveLength(1));
     expect(fake.posts()[0].body).toEqual({ tx: NIMBUS, was: "b1b2c3d4e5f60718", co: "NORD" });
   });
@@ -506,7 +564,7 @@ describe("a transaction's sheet", () => {
     const s = await sheet();
     if (direction === "debit" && card) await userEvent.click(s.getByRole("radio", { name: "Factură" }));
     expect(s.getByRole("checkbox", { name: "Salvează regula" })).toHaveAccessibleDescription(
-      `${noun}: regula se propune la tranzacțiile următoare.`); // an invoice stays a person's pick
+      `Pentru ${noun[0].toLowerCase()}${noun.slice(1)}, vei primi o propunere la următoarele tranzacții. Alegi factura de fiecare dată.`); // an invoice stays a person's pick
   });
 
   it("remembers an explanation for the transaction's card when asked, and deletes what is remembered", async () => {
@@ -521,18 +579,23 @@ describe("a transaction's sheet", () => {
     await userEvent.click(s.getByRole("radio", { name: "Fără document" }));
     await userEvent.click(s.getByRole("radio", { name: "Cheltuială personală" }));
     expect(s.getByRole("checkbox", { name: "Salvează regula" })).toHaveAccessibleDescription(
-      "Cardul ••••0001: regula explică automat tranzacțiile următoare și pe cele încă neexplicate.");
+      "Pentru cardul ••••0001, regula se aplică automat tranzacțiilor viitoare și celor încă neexplicate.");
     expect(s.getByRole("checkbox", { name: "Salvează regula" })).toBeChecked();
     await userEvent.click(s.getByRole("button", { name: "Marchează fără document" }));
     expect(fake.posts()[0].body).toMatchObject({ kind: "label", reason: "personal", remember: "card" });
     at("?co=NORD&tab=automatizari");
     window.dispatchEvent(new PopStateEvent("popstate"));
-    await userEvent.click(await screen.findByRole("button", { name: "Șterge asocierea" }));
+    const forget = await screen.findByRole("button", { name: "Șterge regula" });
+    await userEvent.click(forget);
+    expect(await answer(false)).toContain("Explicațiile deja salvate rămân neschimbate.");
+    expect(fake.posts()).toHaveLength(1);
+    await userEvent.click(forget);
+    await answer();
     expect(fake.posts()[1]).toMatchObject({ url: "/web/api/memory-forget", body: { id: "m1", co: "NORD" } });
   });
 });
 
-describe("Plată de lămurit", () => {
+describe("Verifică plata din extras", () => {
   it("shows a debit that fits several invoices and posts { co, tx, target } for the one the user picks", async () => {
     at("?co=STUDIO9&tab=sarcini");
     const s = fixture("STUDIO9");
@@ -547,7 +610,7 @@ describe("Plată de lămurit", () => {
     const api = server({ state: () => json(s),
       onPost: () => json({ ok: true, message: "Factura CX-1010 este confirmată ca plătită, cu plata de pe extras ca dovadă.", state: s }) });
     render(<App />);
-    const card = (await screen.findByText("Plată de lămurit")).closest(".task") as HTMLElement;
+    const card = (await screen.findByText("Verifică plata din extras")).closest(".task") as HTMLElement;
     expect(card).toHaveTextContent(
       "Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL. Alege ce ai plătit.");
     const chosen = "CX-1010 de la Contabil Expert SRL (CUI 9000012, nr. intern 204), 350,00 lei, din 21 oct";
@@ -570,7 +633,7 @@ describe("Plată de lămurit", () => {
     const s = fixture("STUDIO9");
     s.ambiguous[0].currency = "EUR";
     renderApp({ state: () => json(s) });
-    const card = (await screen.findByText("Plată de lămurit")).closest(".task") as HTMLElement;
+    const card = (await screen.findByText("Verifică plata din extras")).closest(".task") as HTMLElement;
     expect(card).toHaveTextContent("Plată de 350,00 EUR pe 25 oct către CONTABIL EXPERT SRL.");
   });
 
@@ -580,7 +643,7 @@ describe("Plată de lămurit", () => {
     s.live = false;
     s.ambiguous[0].can_resolve = canResolve;
     renderApp({ state: () => json(s) });
-    const row = (await screen.findByText("Plată de lămurit")).closest(".row") as HTMLElement;
+    const row = (await screen.findByText("Verifică plata din extras")).closest(".row") as HTMLElement;
     expect(row).toHaveTextContent("Plată de 350,00 lei pe 25 oct către CONTABIL EXPERT SRL.");
     expect(row.parentElement!.querySelectorAll("button")).toHaveLength(canResolve ? 2 : 0);
     if (!canResolve) expect(row).toHaveAttribute("href", expect.stringContaining(`tx=${s.ambiguous[0].tx}`));
@@ -612,11 +675,15 @@ it("offers the payer's invoices from history to track and says where an older in
     transactionChoices: (url) => json(choicesResult(s0, query(url))), onPost: () => tracked.promise });
   const s = await sheet();
   expect(s.getByText(/^Clientul nu are facturi de încasat în lei\./)).toHaveTextContent(
-    "Clientul nu are facturi de încasat în lei. Importă facturi emise înainte de fiscalm (XML sau PDF) în Facturi anterioare.");
-  expect(s.getByRole("link", { name: "Facturi anterioare" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#hist-NORD");
+    "Clientul nu are facturi de încasat în lei. Importă facturi din alt program");
+  expect(s.getByRole("link", { name: "Importă facturi din alt program" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#hist-NORD");
   const tracks = s.getAllByRole("button", { name: "Urmărește încasarea" });
   expect(tracks).toHaveLength(old.length);
   await userEvent.click(tracks[0]);
+  expect(await answer(false)).toContain("la „De încasat” cu suma integrală");
+  expect(api.posts()).toEqual([]);
+  await userEvent.click(tracks[0]);
+  expect(await answer()).toContain(old[0].number);
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   // no other payer can be chosen while the answer is pending: it selects the tracked invoice's partner
   expect(s.getByRole("combobox", { name: "Plătitor" })).toBeDisabled();
@@ -625,4 +692,5 @@ it("offers the payer's invoices from history to track and says where an older in
   // the sheet stays to link the payment and reads the invoices again, under the tracked invoice's partner
   await waitFor(() => expect(api.calls.filter((c) => c.url.includes("collection=invoices") && c.url.includes("partner=NORD.issued-9001"))).not.toHaveLength(0));
   expect(s.getByRole("combobox", { name: "Plătitor" })).toHaveValue("NORD.issued-9001");
+  expect(s.getByRole("combobox", { name: "Plătitor" })).toHaveTextContent(old[0].party_name);
 });

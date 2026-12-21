@@ -1,10 +1,12 @@
 "use client";
-import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
+import { Anchor, Button, Input, Label, Form, Actions, Panel, Textarea, buttonStyle, buttonTone, amountRowStyle, detailListStyle, rowStyle, rowTextStyle, rowIconStyle, statusStyle, statusTextStyle, noteLeftStyle } from "./Controls";
 // An invoice issued in fiscalm, in its sheet: where it stands in SPV, its files, sending it again, storno.
 // What can be done comes from the engine (can_upload, can_resolve, can_storno); the app only shows it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getDetail, invoiceFile, postInvoicing, type InvoicingOp } from "@/lib/api";
-import { dayMonth, type Tone } from "@/lib/format";
+import { andList, curOf, dayMonth, lei, nOf, type Tone } from "@/lib/format";
+import { editedTotal, invoiceDecimal, linePrice } from "@/lib/invoice-totals";
+import { useFirmLabel } from "./FirmScope";
 import type { InvoiceLine, InvoicingResult, Issued, SpvState } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import type { Ask } from "./Confirm";
@@ -80,14 +82,16 @@ export function IssuedSpv({ r }: { r: Issued }) {
   const on = st === "none" ? r.spv?.upload_on : null;
   const scheduled = on && on >= s.today ? `Se trimite în SPV pe ${dayMonth(on)}` : "";
   const label = spvTestLabel(r) || scheduled || statusLabel;
-  const upload = st === "none" || st === "not_required" ? "Trimite în SPV" : "Trimite din nou în SPV";
+  const test = r.spv?.environment === "test";
+  const target = test ? "la ANAF Test" : "în SPV";
+  const upload = `${st === "none" || st === "not_required" ? "Trimite" : "Trimite din nou"} ${target}`;
   const byLocal = (lid: string) => s.issued.find((x) => x.local_id === lid);
   const original = r.storno_of ? byLocal(r.storno_of) : undefined;
   const reversals = (r.reversed_by ?? []).map(byLocal).filter((x): x is Issued => !!x);
   return (
     <>
       <Panel className="my-4">
-        <dl className={`${detailListStyle} py-2`}><dt>SPV</dt><dd className={`st whitespace-normal wrap-anywhere ${tone} ${statusTextStyle} ${statusStyle[tone]}`}>{label}</dd></dl>
+        <dl className={`${detailListStyle} py-2`}><dt>{test ? "ANAF Test" : "SPV"}</dt><dd className={`st whitespace-normal wrap-anywhere ${tone} ${statusTextStyle} ${statusStyle[tone]}`}>{label}</dd></dl>
         {r.spv?.errors.slice(0, MAX_ERRORS).map((e, i) => <dl key={i} className={`${detailListStyle} py-2 text-danger`}><dt>Motiv</dt><dd>{e}</dd></dl>)}
         {original ? (
           <dl className={`${detailListStyle} py-2`}><dt>Stornare pentru</dt><dd><L to={{ iss: original.id }} label={`Factura ${original.number}`}>{original.number}</L></dd></dl>
@@ -101,16 +105,19 @@ export function IssuedSpv({ r }: { r: Issued }) {
       {allowed && r.can_upload ? (
         <Actions>
           <Button type="button" className="btn" disabled={busy}
-            onClick={() => send("upload", { id }, { text: `Trimiți factura ${r.number} în SPV?`, yes: upload })}>
+            onClick={() => send("upload", { id }, { text: `Trimiți factura ${r.number} ${target}?`, yes: upload })}>
             {upload}
           </Button>
         </Actions>
       ) : null}
       {allowed && !r.can_upload && ["none", "rejected", "error"].includes(st) && s.system.anaf.status !== "ok" ? (
-        manage ? <Actions><L to={{ tab: "setari", sec: "integrari" }} at="k-anaf" className="btn g">Conectează ANAF pentru a trimite</L></Actions>
-          : <p className={noteLeftStyle}>Conectează ANAF pentru a trimite</p>
+        manage ? <Actions><L to={{ tab: "setari", sec: "integrari" }} at="k-anaf" className="btn g">Conectează ANAF</L></Actions>
+          : <p className={noteLeftStyle}>Cere unui administrator să conecteze ANAF pentru a trimite factura.</p>
       ) : null}
-      {allowed && r.can_resolve ? <Resolve id={id} anaf={s.system.anaf.status === "ok"} /> : null}
+      {allowed && r.can_resolve && r.spv?.attempt ? (
+        <Resolve key={r.spv.attempt} id={id} number={r.number} test={test}
+          attempt={r.spv.attempt} canSearch={!!r.spv.can_search} />
+      ) : null}
     </>
   );
 }
@@ -132,7 +139,7 @@ export function IssuedDownloads({ r, children }: { r: Issued; children?: ReactNo
 }
 
 /** The invoice's files (unless `IssuedDownloads` already leads with them) and its storno. */
-export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean }) {
+export function IssuedFiles({ r, links = true, children }: { r: Issued; links?: boolean; children: ReactNode }) {
   const allowed = useCan("member");
   const s = useCompany();
   const id = r.local_id;
@@ -151,35 +158,49 @@ export function IssuedFiles({ r, links = true }: { r: Issued; links?: boolean })
           <span className={rowTextStyle}><b>XML e-Factura</b><small>Descarcă</small></span>
         </a>
       </Panel> : null}
-      {allowed && r.edit ? <EditUnsent key={id} r={r} id={id} edit={r.edit} /> : null}
-      {allowed && r.can_storno ? <Storno r={r} id={id} /> : null}
+      {children}
+      {allowed && r.can_storno && r.storno ? <Storno key={`storno-${id}`} r={r} id={id} preview={r.storno} /> : null}
     </>
   );
 }
 
 /** An upload whose outcome isn't known: fiscalm looks for it in SPV's list of sent invoices (with ANAF connected), or the
  * user looks and records what is there, so it is never sent twice. */
-function Resolve({ id, anaf }: { id: string; anaf: boolean }) {
+function Resolve({ id, number, test, attempt, canSearch }: {
+  id: string; number: string; test: boolean; attempt: string; canSearch: boolean;
+}) {
+  const where = test ? "la ANAF Test" : "în SPV";
   const { busy } = useApp();
   const send = useSend();
   const [index, setIndex] = useState("");
-  const ok = /^\d{1,20}$/.test(index.trim());
+  const value = index.trim();
+  // Never truncate a pasted index into a different, valid one. ANAF identifiers have up to 30 digits.
+  const ok = /^[0-9]{1,30}$/.test(value);
+  const invalid = !!value && !ok;
+  const save = () => {
+    if (busy || !ok) return;
+    void send("resolve-upload", { id, attempt, checked_in_spv: true, upload_id: value },
+      { text: `Ai verificat ${where} că indexul ${value} corespunde facturii ${number}?`, yes: "Salvează indexul" });
+  };
   return (
-    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
+    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <p className={`${noteLeftStyle} mb-3!`}>
-        Nu se știe dacă factura a ajuns în SPV. Verific-o în SPV înainte să o trimiți din nou.
+        Verifică factura {number} {where} înainte să o trimiți din nou.
       </p>
-      <Label htmlFor="spv-index">Indexul de încărcare din SPV</Label>
-      <p className={noteLeftStyle} id="spv-index-note">Îl găsești în SPV, în lista de mesaje e-Factura, la factura trimisă.</p>
-      <Input id="spv-index" value={index} onChange={(e) => setIndex(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={20}
-        aria-describedby="spv-index-note" />
+      {canSearch ? <Actions><Button type="button" className="btn" disabled={busy}
+        onClick={() => send("recover-upload", { id, attempt })}>Caută {where}</Button></Actions> : null}
+      <Label htmlFor="spv-index">Indexul de încărcare din {test ? "ANAF Test" : "SPV"}</Label>
+      <Input id="spv-index" className="tabular-nums aria-invalid:border-danger" disabled={busy} value={index} onChange={(e) => setIndex(e.target.value)} inputMode="numeric"
+        autoComplete="off" aria-invalid={invalid} aria-describedby="spv-index-note" />
+      <p className={`${noteLeftStyle} mt-2!`} id="spv-index-note" role={invalid ? "alert" : undefined}>
+        {invalid ? "Indexul trebuie să aibă între 1 și 30 de cifre." : "Îl găsești în lista de mesaje e-Factura, la factura trimisă."}
+      </p>
       <Actions>
-        {anaf ? <Button type="button" className="btn" disabled={busy} onClick={() => send("recover-upload", { id })}>Caută în SPV</Button> : null}
-        <Button type="button" className={anaf ? "btn g" : "btn"} disabled={busy || !ok}
-          onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: index.trim() })}>Salvează indexul</Button>
-        <Button type="button" className="btn g" disabled={busy}
-          onClick={() => send("resolve-upload", { id, checked_in_spv: true, upload_id: null },
-            { text: "Ai verificat că factura nu apare în SPV? O marchezi ca netrimisă și o poți trimite din nou.", yes: "Marchează ca netrimisă" })}>Marchează ca netrimisă</Button>
+        <Button type="submit" className={canSearch ? "btn g" : "btn"} disabled={busy || !ok}>Salvează indexul</Button>
+        {!value ? <Button type="button" className="btn g" disabled={busy}
+          onClick={() => send("resolve-upload", { id, attempt, checked_in_spv: true, upload_id: null },
+            { text: `Ai verificat că factura ${number} nu apare ${where}? Factura poate fi trimisă din nou, inclusiv automat dacă se aplică regula.`,
+              yes: "Marchează ca netrimisă", danger: true })}>Marchează ca netrimisă</Button> : null}
       </Actions>
     </Form>
   );
@@ -188,95 +209,118 @@ function Resolve({ id, anaf }: { id: string; anaf: boolean }) {
 /** An invoice SPV has no copy of yet (never sent, or rejected) changes in place: its note, due date and lines' text,
  * quantity and price (with VAT for a line priced that way). Lines go only when one changed, and only when the sheet has
  * them all; what isn't sent the engine keeps as issued, as it keeps number, issue date, client, VAT and currency. */
-function EditUnsent({ r, id, edit }: { r: Issued; id: string; edit: NonNullable<Issued["edit"]> }) {
+export function EditUnsent({ r, id, base, close }: {
+  r: Issued; id: string; base: NonNullable<Issued["edit"]>; close: () => void;
+}) {
   const { busy } = useApp();
   const send = useSend();
-  const [open, setOpen] = useState(false);
-  const [notes, setNotes] = useState(edit.notes);
-  const [due, setDue] = useState(edit.due_date);
-  const [lines, setLines] = useState<InvoiceLine[]>(edit.lines);
-  const [sending, setSending] = useState(false);
-  // The version and lines the form opened on: a save always goes against them, so a newer version read meanwhile is
-  // refused as stale (reopen to start from it), never overwritten with lines typed over an older one.
-  const [base, setBase] = useState(edit);
-  const opener = useRef<HTMLButtonElement>(null);
+  const firm = useFirmLabel();
+  const [notes, setNotes] = useState(base.notes);
+  const [due, setDue] = useState(base.due_date);
+  const [lines, setLines] = useState(base.lines);
+  const [conflict, setConflict] = useState(false);
   const first = useRef<HTMLInputElement>(null);
-  const wasOpen = useRef(false);
+  const save = useRef<HTMLButtonElement>(null);
+  const notice = useRef<HTMLParagraphElement>(null);
+  const stale = conflict || r.edit?.version !== base.version;
+  useEffect(() => { first.current?.focus(); }, []);
   useEffect(() => {
-    if (open) first.current?.focus();
-    else if (wasOpen.current) opener.current?.focus();
-    wasOpen.current = open;
-  }, [open]);
+    if (!busy && document.activeElement === document.body) (notice.current ?? save.current)?.focus();
+  }, [busy, stale]);
   const allLines = base.lines.length === base.line_count;
   const changed = JSON.stringify(lines) !== JSON.stringify(base.lines);
   const setLine = (i: number, patch: Partial<InvoiceLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const price = (l: InvoiceLine) => l.gross_unit_price ?? l.unit_price;
-  const complete = !!due && lines.every((l) => l.description.trim() && l.quantity.trim() && price(l).trim());
-  const start = () => { // what the engine holds now, not what was typed before a cancel
-    setBase(edit);
-    setNotes(edit.notes);
-    setDue(edit.due_date);
-    setLines(edit.lines);
-    setOpen(true);
-  };
+  const errors = allLines ? lines.map(editIssue) : [];
+  const dateError = !due ? "Alege data scadenței."
+    : r.issue_date && due < r.issue_date ? `Scadența nu poate fi înainte de ${dayMonth(r.issue_date)} ${r.issue_date.slice(0, 4)}.` : "";
+  const invalid = stale || !!dateError || errors.some(Boolean);
+  const updated = changed && !invalid ? editedTotal(lines) : null;
+  const total = updated ? `${lei(updated)} ${curOf(r.currency)}` : "";
+  const disabled = invalid || (!changed && due === base.due_date && notes === base.notes);
   const submit = async () => {
-    setSending(true);
-    try {
-      const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
-        { text: `Modifici factura ${r.number}? Numărul și data emiterii rămân aceleași.`, yes: "Salvează factura" });
-      if (res?.ok) setOpen(false); // refused: what was typed stays, to fix or save again
-    } finally {
-      setSending(false);
-    }
+    if (busy || disabled) return;
+    const rows: [string, string][] = [["Firmă", firm], ["Client", r.client], ["Scadență", `${dayMonth(due)} ${due.slice(0, 4)}`]];
+    if (total) rows.push(["Total estimat", total]);
+    else if (!changed) rows.push(["Total", `${lei(r.total)} ${curOf(r.currency)}`]);
+    const res = await send("issued-edit", { id, version: base.version, due_date: due, notes, ...(changed ? { lines } : {}) },
+      { text: `Modifici factura ${r.number}?`, yes: "Salvează factura",
+        details: { rows, note: "Numărul și data emiterii rămân aceleași." } });
+    if (res?.ok) close();
+    else if (res?.code === "stale_draft") setConflict(true);
   };
-  if (!open) {
-    return (
-      <Actions>
-        <Button ref={opener} type="button" className="btn" onClick={start}>Modifică factura</Button>
-      </Actions>
-    );
-  }
   return (
-    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
-      <fieldset disabled={sending || busy}>
-        <p className={`${noteLeftStyle} mb-3!`}>Factura nu a ajuns în SPV, așa că o poți modifica. Numărul și data emiterii rămân.</p>
-        {allLines ? lines.map((l, i) => (
-          <fieldset key={i} className="mb-3">
-            <legend className="font-semibold">Linia {i + 1}</legend>
-            <Label htmlFor={`edit-l${i}-d`}>Descriere</Label>
-            <Input id={`edit-l${i}-d`} ref={i === 0 ? first : undefined} value={l.description} autoComplete="off"
-              onChange={(e) => setLine(i, { description: e.target.value })} />
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
-                <Input id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
-                  onChange={(e) => setLine(i, { quantity: e.target.value })} />
-              </div>
-              <div>
-                <Label htmlFor={`edit-l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț unitar, cu TVA" : "Preț unitar, fără TVA"}</Label>
-                <Input id={`edit-l${i}-p`} value={price(l)} inputMode="decimal" autoComplete="off"
-                  onChange={(e) => setLine(i, l.gross_unit_price !== undefined ? { gross_unit_price: e.target.value } : { unit_price: e.target.value })} />
-              </div>
-            </div>
-          </fieldset>
-        )) : <p className={noteLeftStyle}>Factura are {base.line_count} linii; aici se modifică doar scadența și mențiunile.</p>}
+    <Form className="my-5 [&_[aria-invalid=true]]:border-danger" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <fieldset disabled={busy}>
+        <p className={`${noteLeftStyle} mb-3!`}>Numărul și data emiterii rămân aceleași.</p>
+        {allLines ? lines.map((l, i) => <EditLine key={i} l={l} i={i} error={errors[i]} first={first} change={patch => setLine(i, patch)} />)
+          : <p className={noteLeftStyle}>Factura are {nOf(base.line_count, "o linie", "linii")}. Poți modifica doar scadența și mențiunile.</p>}
         <Label htmlFor="edit-due">Scadența</Label>
-        <Input id="edit-due" ref={allLines ? undefined : first} type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+        <Input id="edit-due" ref={allLines ? undefined : first} type="date" min={r.issue_date ?? undefined} value={due}
+          aria-invalid={!!dateError || undefined} aria-describedby={dateError ? "edit-due-error" : undefined} onChange={(e) => setDue(e.target.value)} />
+        {dateError && <p id="edit-due-error" role="status" className="mt-2! text-sm text-danger">{dateError}</p>}
         <Label htmlFor="edit-notes">Mențiuni</Label>
         <Textarea id="edit-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} rows={3} />
+        {total ? <dl className={`${amountRowStyle} py-3`}><dt>Total estimat</dt><dd>{total}</dd></dl> : null}
+        {stale && <p ref={notice} tabIndex={-1} role="status" className="my-2! text-sm text-danger">
+          Factura s-a schimbat între timp. Revino la factură ca să vezi ce s-a salvat.
+        </p>}
         <Actions>
-          <Button type="button" className="btn" disabled={!complete} onClick={submit}>Salvează factura</Button>
-          <Button type="button" className="btn g" onClick={() => setOpen(false)}>Renunță</Button>
+          <Button ref={save} type="submit" className="btn" disabled={disabled}>Salvează factura</Button>
+          <Button type="button" className="btn g" onClick={close}>Renunță</Button>
         </Actions>
       </fieldset>
     </Form>
   );
 }
 
+function editIssue(l: InvoiceLine) {
+  if (!l.description.trim()) return { field: "description", text: "Completează descrierea." };
+  const qty = invoiceDecimal(l.quantity), price = invoiceDecimal(linePrice(l));
+  if (!qty) return { field: "quantity", text: "Scrie cantitatea ca număr, de exemplu 1,5." };
+  if (!qty.n) return { field: "quantity", text: "Cantitatea nu poate fi zero." };
+  if (!price) return { field: "price", text: "Scrie prețul ca număr, de exemplu 12,50." };
+  if (price.n < 0n) return { field: "price", text: "Prețul nu poate fi negativ." };
+}
+
+function EditLine({ l, i, error, first, change }: {
+  error: ReturnType<typeof editIssue>;
+  l: InvoiceLine; i: number; first: Ref<HTMLInputElement>; change: (patch: Partial<InvoiceLine>) => void;
+}) {
+  const errorId = `edit-l${i}-error`;
+  const mark = (field: string) => error?.field === field ? { "aria-invalid": true, "aria-describedby": errorId } : {};
+  return (
+    <fieldset className="@container mb-3">
+      <legend className="font-semibold">Linia {i + 1}</legend>
+      <Label htmlFor={`edit-l${i}-d`}>Descriere</Label>
+      <Input id={`edit-l${i}-d`} ref={i === 0 ? first : undefined} value={l.description} autoComplete="off"
+        {...mark("description")} onChange={(e) => change({ description: e.target.value })} />
+      <div className="grid grid-cols-1 items-end gap-3 @min-[19rem]:grid-cols-2">
+        <div>
+          <Label htmlFor={`edit-l${i}-q`}>Cantitate</Label>
+          <Input className="text-right tabular-nums" id={`edit-l${i}-q`} value={l.quantity} inputMode="decimal" autoComplete="off"
+            {...mark("quantity")} onChange={(e) => change({ quantity: e.target.value.trim() })} />
+        </div>
+        <div>
+          <Label htmlFor={`edit-l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț unitar, cu TVA" : "Preț unitar, fără TVA"}</Label>
+          <Input className="text-right tabular-nums" id={`edit-l${i}-p`} value={linePrice(l)} inputMode="decimal" autoComplete="off"
+            {...mark("price")} onChange={(e) => change(l.gross_unit_price !== undefined ? { gross_unit_price: e.target.value.trim() } : { unit_price: e.target.value.trim() })} />
+        </div>
+      </div>
+      {error && <p id={errorId} role="status" className="mt-2! text-sm text-danger">{error.text}</p>}
+    </fieldset>
+  );
+}
+
 /** Resolve the canonical storno identity from its response context or bounded detail. A failed ALL refresh keeps the
  * existing fallback to its company; navigation while the write/read is pending is never pulled back. */
-function Storno({ r, id }: { r: Issued; id: string }) {
+function Storno({ r, id, preview }: { r: Issued; id: string; preview: NonNullable<Issued["storno"]> }) {
   const s = useCompany();
+  const name = useFirmLabel();
+  const { version, remaining, lines } = preview;
+  const amount = `${lei(preview.total)} ${curOf(r.currency)}`;
+  const scope = lines.length ? `${lines.length === 1 ? "linia" : "liniile"} ${andList(lines.map(String))}`
+    : remaining ? `cele ${nOf(remaining, "o linie", "linii")} rămase` : "";
+  const effect = remaining ? `Se stornează doar ${scope}, în valoare de ${amount}.` : `Se stornează integral suma de ${amount}.`;
   const { busy, route, go, refresh } = useApp();
   const send = useSend();
   const [open, setOpen] = useState(false);
@@ -288,9 +332,17 @@ function Storno({ r, id }: { r: Issued; id: string }) {
     wasOpen.current = open;
   }, [open]);
   const submit = async () => {
+    if (busy || !reason.trim()) return;
     const at = window.location.href;
-    const res = await send("storno", { id, reason: reason.trim() },
-      { text: `Stornezi factura ${r.number}? Se emite o factură de stornare pentru toate liniile ei.`, yes: "Emite factura de stornare", danger: true });
+    const body = { id, reason: reason.trim(), version, ...(remaining ? { remaining } : {}) };
+    const res = await send("storno", body, {
+      text: `Stornezi factura ${r.number}?`, yes: "Emite factura de stornare", danger: true,
+      details: {
+        rows: [["Firmă", name], ["Client", r.client], ["Motiv", body.reason],
+          ["Total de stornat", amount]],
+        note: remaining ? `Se stornează doar ${scope}.` : "Factura se stornează integral.",
+      },
+    });
     if (!res?.ok || window.location.href !== at) return;
     setOpen(false);
     setReason("");
@@ -307,17 +359,22 @@ function Storno({ r, id }: { r: Issued; id: string }) {
   if (!open) {
     return (
       <Actions>
-        <Button ref={opener} type="button" variant="danger" onClick={() => setOpen(true)}>Stornează factura</Button>
+        <Button ref={opener} type="button" variant="danger" disabled={busy} onClick={() => { setReason(""); setOpen(true); }}>
+          {remaining ? "Stornează liniile rămase" : "Stornează factura"}
+        </Button>
       </Actions>
     );
   }
   return (
-    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => e.preventDefault()}>
+    <Form className="my-5 rounded-card bg-inset p-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <p className={noteLeftStyle}>{effect}</p>
       <Label htmlFor="storno-reason">Motivul stornării</Label>
-      <Input id="storno-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} autoComplete="off" autoFocus />
+      <Input id="storno-reason" disabled={busy} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200}
+        autoComplete="off" autoFocus aria-describedby="storno-note" />
+      <p id="storno-note" className={`${noteLeftStyle} pt-1.5`}>Motivul apare pe factura de stornare.</p>
       <Actions>
-        <Button type="button" variant="danger" disabled={busy || !reason.trim()} onClick={submit}>Emite factura de stornare</Button>
-        <Button type="button" className="btn g" onClick={() => setOpen(false)}>Renunță</Button>
+        <Button type="submit" variant="danger" disabled={busy || !reason.trim()}>Emite factura de stornare</Button>
+        <Button type="button" className="btn g" disabled={busy} onClick={() => setOpen(false)}>Renunță</Button>
       </Actions>
     </Form>
   );

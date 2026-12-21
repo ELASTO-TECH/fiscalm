@@ -2,9 +2,9 @@
 import { Button, Panel, Skeleton, bannerStyle, filterLinkStyle, sectionHeadingStyle } from "./Controls";
 import { useCallback, useState } from "react";
 import { getBrowse } from "@/lib/api";
-import { ListCount, ListTools, PageNav, usePage } from "./Paging";
+import { ClearFilters, ListCount, ListTools, PageNav, usePage } from "./Paging";
 import { cap, curOf, dm, lei, luna, nOf, phrase, type Tone } from "@/lib/format";
-import type { Route } from "@/lib/nav";
+import { openSheet, type Route } from "@/lib/nav";
 import type { CompanyEntry, State, Transaction, TransactionSaid } from "@/lib/types";
 import { Accounts, UploadMenu } from "./Accounts";
 import { HeldMoney } from "./Dashboard";
@@ -35,7 +35,7 @@ export function TxRow({ t, s, description }: { t: Transaction; s: State; descrip
 
 export function Tranzactii() {
   const s = useCompany();
-  const { route, go, view } = useApp();
+  const { route, hash, go, view } = useApp();
   const [query, setQuery] = useState("");
   // a month asked for in the link is kept even without transactions: the list then says so
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(route.month) ? route.month : "";
@@ -50,13 +50,15 @@ export function Tranzactii() {
   const companies = useCompanies();
   const c = companies.data?.companies.find((x) => x.key === s.co);
   const manage = useCan("manage_firms") && view.can_manage_companies === true;
-  const unfiltered = route.f === "" && !q && !month && !route.from && !route.to;
+  const upload = hash === "#incarca-extras" && !openSheet(route);
+  const filtered = q || month || from || to || route.f === "in" || route.f === "out";
+  const caughtUp = !filtered && !route.f && !!page.months.length;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-x-6 xl:grid-cols-[minmax(0,1fr)_300px]">
       <div className="col-span-full flex flex-wrap items-center justify-between gap-3">
         <Title>Tranzacții</Title>
-        {manage && c ? <UploadMenu key={c.key} c={c} accounts={c.accounts ?? []} reload={companies.reload} />
-          : manage && !companies.data && !companies.failed ? <Skeleton className="h-11 w-28 rounded-full min-[1100px]:h-[38px]" /> : null}
+        {manage && c ? <UploadMenu key={c.key} c={c} accounts={c.accounts ?? []} reload={companies.reload} statement={upload} />
+          : manage && !companies.data && !companies.failed ? <Skeleton className="h-11 w-52 rounded-control min-[1100px]:h-[38px]" /> : null}
       </div>
       <div className="min-w-0">
         <ListTools range={range} monthLabel={range ? "Perioada" : "Luna"} month={month} months={months} onMonth={pick}
@@ -72,8 +74,10 @@ export function Tranzactii() {
           <div className="divide-x-0 divide-y divide-solid divide-line/60">
             {page.data.map((row) => <TxRow key={row.id} t={row.transaction} s={s} description={row.said} />)}
           </div>
-          {!page.loading && !page.error && !page.total ? <Empty ok={!!page.months.length && unfiltered}
-            action={!page.months.length && unfiltered && manage && c ? <UploadMenu key={c.key} c={c} accounts={c.accounts ?? []} reload={companies.reload} label="Încarcă extrasul" /> : null} /> : null}
+          {!page.loading && !page.error && !page.total ? <Empty ok={caughtUp} action={filtered
+            ? <ClearFilters clear={() => setQuery("")} />
+            : caughtUp ? <L to={{ tab: "tranzactii", f: "all" }} className="btn">Vezi toate tranzacțiile</L>
+              : manage && c ? <L to={{ tab: "tranzactii" }} at="incarca-extras" className="btn">Încarcă extrasul</L> : null} /> : null}
         </Panel>
       </div>
       <aside className="min-w-0" aria-label="Conturi și extrase">

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import anaf_fake
 import pytest
 from firms import set_firms
 from scale_benchmark import NOW, build
@@ -180,6 +181,18 @@ def test_collection_filter_refusals(ledger, query, code):
     assert (error.value.status, error.value.code) == (400, code)
 
 
+def test_urgent_anaf_reconnect_survives_another_firms_retry(ledger, sec):
+    anaf_fake.connect(ledger, now=NOW)
+    ledger.set_meta("issued_last_error:NORD", "retry")
+    ledger.set_meta("efactura_last_error:STUDIO9", "reconnect")
+    ledger.set_meta("efactura_revoked:STUDIO9", "yes")
+    all_tasks = lists.task_page(ledger, "ALL", {}, NOW)
+    urgent = lists.task_page(ledger, "ALL", {"group": "urgent"}, NOW)
+    assert all_tasks["urgent"] == urgent["total"] == 1
+    assert urgent["data"] == [r for r in all_tasks["data"] if r["urgent"]]
+    assert urgent["data"][0]["company"] == "STUDIO9"
+
+
 def test_tasks_page_keeps_every_key_count_and_bounded_card_inputs(ledger):
     from scale_benchmark import NOW, build
 
@@ -204,6 +217,11 @@ def test_tasks_page_keeps_every_key_count_and_bounded_card_inputs(ledger):
     assert [r["key"] for r in rows] == list(expected)
     assert all(len(r["patch"].get("invoices", [])) <= 1 for r in rows)
     assert sum("late" in r["key"] for r in rows) == 300
+    urgent = [r for r in rows if r["urgent"]]
+    result = lists.task_page(ledger, "ALL", {"group": "urgent", "cursor": "50", "limit": "50"}, NOW)
+    assert result["total"] == result["urgent"] == len(urgent)
+    assert result["group"] == "urgent" and result["next_cursor"] == "100"
+    assert result["data"] == urgent[50:100] and result["highlights"] == urgent[:3]
     part = original["parts"][0]
     part["invoices"][0].update(
         status="linked", payment_state="in_file", credits=[{"id": "credit"}], amount_changed=True

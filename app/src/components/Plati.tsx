@@ -3,14 +3,17 @@
 // "Am importat în bancă". A file is made in Cheltuieli (Pune în fișier); this screen lists files, never invoices.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { actionRole, allowedInShadow, ApiError, Declined, FIXTURES, getPaymentFile, NO_ANSWER, postFile, SESSION_CHANGED, SESSION_ENDED, type FileAction, type FileActionName } from "@/lib/api";
-import { cap, curOf, dm, dmt, lei, nOf, type Tone } from "@/lib/format";
+import { cap, curOf, dm, dmt, lei, luna, nOf, type Tone } from "@/lib/format";
 import type { Co, FilePayment, PaymentFile, PaymentFileDetail, PaymentFileQuestion } from "@/lib/types";
 import { Actions, Button, Form, Input, Label, Panel, noteLeftStyle } from "./Controls";
 import { useApp, useCan, useCompany } from "./context";
-import { PAID_AWAITING, linkedState, type Sign } from "./derive";
+import { FILE_LIVE_ONLY, PAID_AWAITING, linkedState, type Sign } from "./derive";
+import { useCanFile } from "./AddToFile";
+import { choiceName } from "./FirmScope";
+import type { Ask } from "./Confirm";
 import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetLoading } from "./Sheets";
 import { LoadFailed, useRetryWhenBack } from "./Paging";
-import { Empty, I, L, Row, Spinner, Title } from "./ui";
+import { Empty, I, L, Row, Spinner, TONE_TEXT, Title } from "./ui";
 
 const KIND: Record<FilePayment["kind"], [string, string]> = { op: ["bank", "Taxă"], efactura: ["receipt", "Factură"] };
 
@@ -28,23 +31,30 @@ export function fileState(f: PaymentFile, today: string): [Tone, string, Sign | 
     const due = f.payment_count - f.skipped_count; // a payment no longer paid is never confirmed, and no longer waits
     return ["", f.confirmed_count ? `Importat, ${f.confirmed_count} din ${due} confirmate` : "Importat în bancă, se așteaptă extrasul", "≈"];
   }
+  if (f.question === "orphan") return ["late", "Fără plăți înregistrate", ""];
+  if (f.question === "missing") return ["soon", "Lipsește fișierul, import neconfirmat", ""];
   if (f.changed_since_download) return ["soon", "Deschis, modificat după descărcare", ""];
   return ["", f.downloaded_at ? `Deschis, descărcat pe ${dm(f.downloaded_at, today)}` : "Deschis", ""];
 }
 
 export function Plati() {
   const s = useCompany();
+  const canFile = useCanFile(s);
   return (
     <div className="min-w-0 max-w-none">
-      <Title>Fișiere de plăți</Title>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <Title className="mb-0!">Fișiere de plăți</Title>
+        {canFile && <L to={{ co: s.co, tab: "cheltuieli", f: "open" }} className="btn primary"><I n="plus" />Alege facturi de plătit</L>}
+      </div>
+      {canFile && !s.live && !allowedInShadow("payment_file_download") && <p className="mb-4 text-sm text-muted">În Sandbox pregătești fișierele de plăți. Le descarci doar în Live.</p>}
       <Panel padded={false}>
         {s.files.map((f) => {
           const [tone, state, sign] = fileState(f, s.today);
           return <Row key={f.id} icon="file-text" badge={sign ? "" : tone} sign={sign} title={f.name} sub={state} subcls={tone}
             val={`${lei(f.total)} ${curOf(f.currency)}`} vsub={`${nOf(f.payment_count, "o plată", "plăți")}, ${dm(f.created_at, s.today)}`}
-            to={{ tab: "plati", pf: String(f.id) }} />;
+            to={{ co: f.co, tab: "plati", pf: String(f.id) }} />;
         })}
-        {!s.files.length ? <Empty action={<L to={{ tab: "cheltuieli", f: "open" }} className="btn g">Alege facturi de plătit</L>} /> : null}
+        {!s.files.length ? <Empty /> : null}
       </Panel>
     </div>
   );
@@ -77,36 +87,95 @@ function useFile(id: number) {
 /** A file's sheet (`pf`): its payments, what changed since its download, Descarcă and Am importat în bancă while open,
  * the engine's questions about it, and its name. What the person may do is the engine's (`can_*`). */
 export function PaymentFileSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const { co, companies } = useCompany();
   const { file, error, reload } = useFile(Number(id));
   if (!file) {
     return <SheetLoading shape={SHEET_SHAPES.file} loading={!error} failed={error} onClose={onClose}
       status={error === GONE ? <p className={noteLeftStyle} role="alert">{error}</p> : <LoadFailed text={error} retry={reload} />} />;
+  }
+  // A file id is global. A pasted link can pair it with another firm.
+  if (file.co !== co) {
+    const owner = companies.find(c => c.key === file.co);
+    const title = "Fișierul aparține altei firme.";
+    return <Sheet onClose={onClose} label={title} cls="ask">
+      <CloseX onClose={onClose} />
+      <SheetHead title={title} />
+      {owner && <L to={{ co: owner.key, tab: "plati", pf: id }} className="btn primary w-full!">Deschide în {choiceName(owner, companies)}</L>}
+    </Sheet>;
   }
   return <FileBody key={file.id} f={file} reload={reload} onClose={onClose} />;
 }
 
 /** What this person may do with the file now: the engine's `can_*`, the role the action registry names, and the shared
  * mode policy (download, import and the missing file's answers are Live only). */
-function useMay(f: PaymentFileDetail, live: boolean) {
+function useMay(f: PaymentFileDetail, live: boolean, canManage: boolean) {
   const mode = (a: FileActionName) => live || allowedInShadow(a);
   const rename = useCan(actionRole("payment_file_rename")), remove = useCan(actionRole("payment_file_remove"));
   const del = useCan(actionRole("payment_file_delete")), download = useCan(actionRole("payment_file_download"));
   const imp = useCan(actionRole("payment_file_import"));
   const restore = useCan(actionRole("payment_file_restore")), imported = useCan(actionRole("payment_file_missing_import"));
+  const switchMode = useCan(actionRole("mode-switch")) && canManage;
   return {
     rename: rename && mode("payment_file_rename") && f.can_rename, remove: remove && mode("payment_file_remove") && f.can_remove,
     remove_file: del && mode("payment_file_delete") && f.can_delete, download: download && mode("payment_file_download") && f.can_download,
     import: imp && mode("payment_file_import") && f.can_import,
+    canDownload: download, canImport: imp, canAnswer: restore && imported,
+    answerInMode: mode("payment_file_restore") && mode("payment_file_missing_import"),
     answer: restore && imported && mode("payment_file_restore") && mode("payment_file_missing_import"),
+    switchMode,
   };
 }
 type May = ReturnType<typeof useMay>;
 
+function DownloadHold({ co, hold }: { co: Co; hold: NonNullable<PaymentFileDetail["download_hold"]> }) {
+  const s = useCompany();
+  const manage = useCan("manage_firms") && s.can_manage_companies;
+  const issue = hold.reason === "statement" ? `Lipsește extrasul din ${luna(hold.month)} pentru contul de plăți.`
+    : hold.reason === "account" ? "Firma nu are un cont pentru plăți."
+    : "fiscalm nu poate genera fișiere de plăți pentru banca acestui cont.";
+  return <div className="mb-4 rounded-card bg-wait/10 px-3 py-2.5 text-sm leading-relaxed" role="note">
+    <p className="m-0 text-wait">{issue}</p>
+    {manage && hold.reason === "statement" && <L className="btn g mt-2" to={{ co, tab: "tranzactii", month: hold.month }} at="incarca-extras">Încarcă extrasul</L>}
+    {manage && hold.reason === "account" && <L className="btn g mt-2" to={{ co, tab: "setari", sec: "firme" }} at={`conn-${co}`}>Bănci și conturi</L>}
+  </div>;
+}
+
+function ShadowNote({ f, may, live }: { f: PaymentFileDetail; may: May; live: boolean }) {
+  if (live || f.status !== "open" || f.question) return null;
+  const hasActive = f.payments.some((p) => p.state === "in_file");
+  const downloadBlocked = !allowedInShadow("payment_file_download") && may.canDownload && hasActive && f.download_hold?.reason !== "format";
+  const importBlocked = !allowedInShadow("payment_file_import") && may.canImport && f.downloads.length > 0 && !f.changed_since_download;
+  if (!downloadBlocked && !importBlocked) return null;
+  const text = downloadBlocked
+    ? may.canImport && !allowedInShadow("payment_file_import")
+      ? "Descarci fișierul și confirmi importul în bancă doar în Live."
+      : "Descarci fișierul doar în Live."
+    : "Confirmi importul în bancă doar în Live.";
+  return <p className={`${noteLeftStyle} mb-4!`}>
+    {text}{may.switchMode ? <>{" "}<L to={{ co: f.co, tab: "setari", sec: "mod" }} className="font-semibold text-ink underline">Setări › Mod</L></> : null}
+  </p>;
+}
+
+function removeQuestion(f: PaymentFileDetail, p: FilePayment): Ask {
+  const effect = p.state === "skipped" ? "" : p.ef_id ? " Factura rămâne de plătit." : " Plata se șterge din fiscalm.";
+  const copy = f.downloaded_at ? " Copia descărcată și plățile din bancă rămân neschimbate." : "";
+  return { text: `Scoți plata de ${lei(p.amount)} ${curOf(p.currency)} către ${p.payee} din „${f.name}”?${effect}${copy}`,
+    yes: "Scoate plata", danger: true };
+}
+
+function deleteQuestion(f: PaymentFileDetail): Ask {
+  const orphan = f.question === "orphan";
+  const where = orphan ? " din fiscalm și de pe server" : " din fiscalm";
+  const copy = f.downloaded_at ? " Copia descărcată și plățile din bancă rămân neschimbate."
+    : orphan ? " Plățile din bancă rămân neschimbate." : "";
+  return { text: `Ștergi fișierul „${f.name}”${where}?${copy}`, yes: "Șterge fișierul", danger: true };
+}
+
 function FileBody({ f, reload, onClose }: { f: PaymentFileDetail; reload: () => void; onClose: () => void }) {
   const s = useCompany(); const { run, busy } = useApp();
-  const may = useMay(f, s.live);
-  const send = useCallback(async (body: FileAction, after?: () => void) => {
-    const r = await run(f.co as Co, () => postFile(body), undefined, () => false);
+  const may = useMay(f, s.live, s.can_manage_companies === true);
+  const send = useCallback(async (body: FileAction, confirm?: Ask, after?: () => void) => {
+    const r = await run(f.co as Co, () => postFile(body), confirm, () => false);
     if (r?.ok) after?.();
     reload();
     return r;
@@ -116,24 +185,28 @@ function FileBody({ f, reload, onClose }: { f: PaymentFileDetail; reload: () => 
   return <Sheet onClose={busy ? () => undefined : onClose} label={f.name} cls={SHEET_SHAPES.file.cls}>
     <CloseX onClose={busy ? () => undefined : onClose} />
     <SheetHead title={f.name} sub={<>Creat pe {dm(f.created_at, s.today)}{f.imported_at ? `, importat în bancă pe ${dm(f.imported_at, s.today)}` : ""}.
-      {" "}{cap(nOf(f.payment_count, "o plată", "plăți"))}, {lei(f.total)} {curOf(f.currency)}. <span className={tone === "ok" ? "text-ok" : tone === "soon" ? "text-wait" : ""}>{state}</span></>} />
+      {" "}{cap(nOf(f.payment_count, "o plată", "plăți"))}, {lei(f.total)} {curOf(f.currency)}. <span className={tone ? TONE_TEXT[tone] : ""}>{state}</span></>} />
     {may.rename ? <Rename f={f} send={send} /> : null}
     {f.changed_since_download && f.downloaded_at ? <p className="mt-0 mb-4 rounded-card bg-wait/10 px-3 py-2.5 text-sm leading-relaxed text-wait" role="note">
-      Modificat după descărcarea din {dmt(f.downloaded_at, s.today)}. Descarcă versiunea nouă înainte de import.</p> : null}
+      Fișierul s-a schimbat după descărcarea din {dmt(f.downloaded_at, s.today)}. {may.download && "Descarcă versiunea nouă înainte de import."}</p> : null}
+    {f.download_hold && <DownloadHold co={f.co} hold={f.download_hold} />}
+    <ShadowNote f={f} may={may} live={s.live} />
     {/* Downloading again never locks the file: the history is shown, and the latest download is the one imported. */}
     {f.downloads.length > 1 ? <p className="mt-0 mb-4 text-sm leading-relaxed text-muted">
-      Descărcat de {f.downloads.length} ori: {f.downloads.map((d) => dmt(d.at, s.today)).join("; ")}.</p> : null}
+      Descărcat de {f.downloads.length} ori: {f.downloads.map((d) => dmt(d.at, s.today)).join("; ")}.
+      {f.status === "open" && !f.changed_since_download && !f.question && may.import
+        ? ` Importă în ${f.import_in ?? "aplicația băncii"} ultima descărcare (${dmt(f.downloads[0].at, s.today)}).` : ""}</p> : null}
     {f.questions.map((q, i) => <Question key={i} f={f} q={q} may={may} send={send} reload={reload} />)}
     <FileActions f={f} may={may} send={send} reload={reload} onDeleted={onClose} />
     <Panel padded={false}>
-      {f.payments.map((p) => <FilePaymentRow key={p.id} p={p} today={s.today} fresh={fresh} remove={may.remove
-        ? () => void send({ action: "payment_file_remove", file_id: f.id, payment_id: p.id }) : undefined} />)}
+      {f.payments.map((p) => <FilePaymentRow key={p.id} co={f.co} p={p} today={s.today} fresh={fresh} remove={may.remove && p.state !== "paid"
+        ? () => void send({ action: "payment_file_remove", file_id: f.id, payment_id: p.id }, removeQuestion(f, p)) : undefined} />)}
       {!f.payments.length ? <Empty /> : null}
     </Panel>
   </Sheet>;
 }
 
-type Send = (body: FileAction, after?: () => void) => Promise<unknown>;
+type Send = (body: FileAction, confirm?: Ask, after?: () => void) => Promise<unknown>;
 
 /** Redenumește, while the file is open: the name in place of the title, saved or left as it was. */
 function Rename({ f, send }: { f: PaymentFileDetail; send: Send }) {
@@ -145,17 +218,28 @@ function Rename({ f, send }: { f: PaymentFileDetail; send: Send }) {
     return <Button type="button" variant="quiet" className="btn -mt-3 mb-3 min-h-9! px-0! text-sm text-muted" onClick={() => { setName(f.name); setEditing(true); }}>
       <I n="pencil-simple" />Redenumește</Button>;
   }
-  return <Form className="mb-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void send({ action: "payment_file_rename", file_id: f.id, name: name.trim() }, () => setEditing(false)); }}>
+  const changed = !!name.trim() && name.trim() !== f.name;
+  return <Form className="mb-4" onSubmit={(e) => {
+    e.preventDefault();
+    if (changed && !busy) void send({ action: "payment_file_rename", file_id: f.id, name: name.trim() }, undefined, () => setEditing(false));
+  }}>
     {/* While the name is saved nothing can be typed: the field closes on the answer and would drop it. */}
     <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
-      <Label htmlFor={`${ids}-name`}>Nume</Label>
+      <Label htmlFor={`${ids}-name`}>Numele fișierului</Label>
       <Input id={`${ids}-name`} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" autoFocus />
       <Actions>
-        <Button type="submit" className="btn" disabled={busy || !name.trim() || name.trim() === f.name}>Salvează</Button>
+        <Button type="submit" className="btn" disabled={busy || !changed}>Salvează numele</Button>
         <Button type="button" className="btn g" disabled={busy} onClick={() => setEditing(false)}>Renunță</Button>
       </Actions>
     </fieldset>
   </Form>;
+}
+
+// The file total can include skipped payments. Show the time and submit the download ID.
+function importCheck(f: PaymentFileDetail, at: string | undefined, today: string): Ask {
+  const version = at ? ` descărcată pe ${dmt(at, today)}` : "";
+  return { text: `Ai importat în ${f.import_in ?? "aplicația băncii"} copia fișierului „${f.name}”${version}? După confirmare, fișierul nu mai poate fi modificat. Plățile se confirmă prin extras.`,
+    yes: "Confirmă importul" };
 }
 
 /** Descarcă (the first time, or again after a change) and Am importat în bancă for the download that is the file as it is
@@ -163,17 +247,18 @@ function Rename({ f, send }: { f: PaymentFileDetail; send: Send }) {
  * already be recorded. */
 function FileActions({ f, may, send, reload, onDeleted }: { f: PaymentFileDetail; may: May; send: Send; reload: () => void; onDeleted: () => void }) {
   const { busy } = useApp();
+  const { today } = useCompany();
   const download = useDownload(f, reload);
   const last = f.downloads[0];
   const again = !!last;
   if (!may.download && !may.import && !may.remove_file) return null;
   return <Actions className="mb-4" role="group" aria-label="Fișier de plăți">
     {may.import && last ? <Button type="button" className="btn" disabled={busy}
-      onClick={() => void send({ action: "payment_file_import", file_id: f.id, download_id: last.id })}><I n="check" />Am importat în bancă</Button> : null}
+      onClick={() => void send({ action: "payment_file_import", file_id: f.id, download_id: last.id }, importCheck(f, last.at, today))}><I n="check" />Am importat în bancă</Button> : null}
     {may.download ? <Button type="button" className={may.import ? "btn g" : "btn"} disabled={busy || download.busy} aria-busy={download.busy || undefined}
       onClick={() => void download.start()}>{download.busy ? <Spinner /> : <I n="download-simple" />}{again ? "Descarcă din nou" : "Descarcă fișierul"}</Button> : null}
     {may.remove_file ? <Button type="button" className="btn g" disabled={busy}
-      onClick={() => void send({ action: "payment_file_delete", file_id: f.id }, onDeleted)}>Șterge fișierul</Button> : null}
+      onClick={() => void send({ action: "payment_file_delete", file_id: f.id }, deleteQuestion(f), onDeleted)}>Șterge fișierul</Button> : null}
   </Actions>;
 }
 
@@ -222,20 +307,22 @@ function Question({ f, q, may, send, reload }: { f: PaymentFileDetail; q: Paymen
   const where = f.import_in ?? "aplicația băncii";
   const box = "mb-4 rounded-card border border-solid border-line p-4 text-sm leading-relaxed";
   if (q.kind === "orphan") {
-    return <p className={`${box} text-danger`} role="note">{q.name} nu e în evidența fiscalm. Verifică-l înainte să-l imporți în {where}.</p>;
+    return <p className={`${box} text-danger`} role="note">„{q.name}” nu are plăți înregistrate în fiscalm.{may.remove_file || may.canDownload ? ` Verifică fișierul înainte de importul în ${where}.` : ""}</p>;
   }
   return <div className={box}>
-    <p className="m-0 font-semibold">Fișierul a fost importat în {where}?</p>
-    <p className="mt-1 mb-0 text-muted">Fișierul ({nOf(q.count, "o plată", "plăți")}) nu mai este în fiscalm.{s.live ? "" : " Răspunzi în Live."}</p>
+    <p className="m-0 font-semibold">Fișierul descărcat lipsește din fiscalm.</p>
+    {!may.canAnswer ? <p className="mt-1 mb-0 text-muted">Importul în bancă nu a fost confirmat.</p>
+      : may.answerInMode ? <p className="mt-1 mb-0 text-muted">Ai importat fișierul în {where}?</p>
+      : <p className="mt-1 mb-0 text-muted">{FILE_LIVE_ONLY}{may.switchMode ? <>{" "}<L to={{ co: f.co, tab: "setari", sec: "mod" }} className="font-semibold text-ink underline">Setări › Mod</L></> : null}</p>}
     {may.answer ? <Actions>
-      <Button type="button" className="btn g" disabled={busy} onClick={() => void send({ action: "payment_file_missing_import", file_id: f.id, version: q.version })}>Da, l-am importat</Button>
+      <Button type="button" className="btn g" disabled={busy} onClick={() => void send({ action: "payment_file_missing_import", file_id: f.id, version: q.version }, importCheck(f, f.downloads[0]?.at, s.today))}>Da, l-am importat</Button>
       <Button type="button" className="btn" disabled={busy || restore.busy} onClick={() => void restore.start({ action: "payment_file_restore", file_id: f.id, version: q.version })}>Nu, refă fișierul</Button>
     </Actions> : null}
   </div>;
 }
 
 /** A payment of the file, where it is; one added after the file's download is marked Nouă while the file is open. */
-function FilePaymentRow({ p, today, fresh, remove }: { p: FilePayment; today: string; fresh: boolean; remove?: () => void }) {
+function FilePaymentRow({ co, p, today, fresh, remove }: { co: Co; p: FilePayment; today: string; fresh: boolean; remove?: () => void }) {
   const { busy } = useApp();
   const late = p.state === "in_file" && !!p.due && p.due < today; // still to pay, past its due day
   const [sub, tone, sign]: [string, Tone, Sign | ""] = p.state === "paid"
@@ -247,7 +334,7 @@ function FilePaymentRow({ p, today, fresh, remove }: { p: FilePayment; today: st
   // "Importată în bancă, se așteaptă extrasul. Nr. TE-101"; a payment still to pay reads "Nr. TE-101, scadentă 25 nov".
   const line = p.state === "in_file" || !sub ? [what(p), sub].filter(Boolean).join(", ") : `${sub}. ${what(p)}`;
   const row = <Row icon={KIND[p.kind][0]} title={p.payee} sub={line} subcls={tone} sign={sign} badge={late ? "late" : ""} mark={fresh && p.added_after_download ? "Nouă" : ""}
-    val={`${lei(p.amount)} ${curOf(p.currency)}`} to={p.ef_id ? { tab: "plati", inv: p.ef_id } : undefined} />;
+    val={`${lei(p.amount)} ${curOf(p.currency)}`} to={p.ef_id ? { co, tab: "plati", inv: p.ef_id } : undefined} />;
   if (!remove) return row;
   return <div className="flex min-w-0 items-center">
     <div className="min-w-0 flex-1">{row}</div>

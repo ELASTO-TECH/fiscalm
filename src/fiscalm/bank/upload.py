@@ -10,6 +10,7 @@ imported, and the answer names those still to come."""
 from __future__ import annotations
 
 import calendar
+import hmac
 import io
 import os
 import secrets
@@ -22,7 +23,7 @@ from pathlib import Path
 import pikepdf
 
 from fiscalm import companies
-from fiscalm.bank import catalogue as banks, intake, statements, wise
+from fiscalm.bank import catalogue as banks, csv as cs, intake, statements, wise
 from fiscalm.bank.camt import MAX_XML
 from fiscalm.ledger import Ledger, finance_home
 from fiscalm.pack import LUNI
@@ -45,14 +46,15 @@ TYPES = {
 ADDED = "Extrasul a fost încărcat."
 DUPLICATE = "Extrasul era deja încărcat."
 NOT_A_STATEMENT = "Fișierul nu este un extras de cont PDF, CAMT (XML), MT940, CSV sau o arhivă ZIP de extrase Wise."
-PICK_ACCOUNT = "Un extras CSV se încarcă pe un cont: trebuie ales contul din banca lui."
-NEEDS_COLUMNS = "E primul CSV al acestui cont: trebuie alese coloanele pentru dată, sumă și detalii."
+PICK_ACCOUNT = "Alege un cont activ pentru extrasul CSV sau adaugă contul în Setări › Bănci și conturi."
+NEEDS_COLUMNS = "Alege coloanele pentru dată, sumă și detalii din extrasul CSV."
+MAPPING_CHANGED = "Coloanele salvate pentru acest cont s-au schimbat între timp. Încarcă din nou extrasul."
 TOO_BIG = "Fișierul este prea mare pentru un extras."
 WRONG_COMPANY = "Extrasul nu este al acestei firme sau parola extraselor nu îl deschide."
 WRONG_BANK = "Extrasul are conturi de la altă bancă decât cea aleasă."
 STILL_MISSING = " Pentru aceeași lună mai lipsește extrasul pentru {accounts}."
 NOT_READ = "Extrasul nu a putut fi citit. Verifică fișierul, apoi încearcă din nou."
-NO_PASSWORD = "Parola extraselor acestei firme lipsește sau nu poate fi citită. Se adaugă în Setări › Firme › Bănci."
+NO_PASSWORD = "Parola extraselor lipsește sau nu poate fi citită. Introdu parola în Setări › Bănci și conturi."
 NOT_SAVED = "Extrasul nu a putut fi încărcat: {why}"
 
 
@@ -75,7 +77,6 @@ def kind_of(data: bytes, content_type: str) -> str:
     """'pdf', 'zip', 'xml', 'mt940' or 'csv', from the content; the declared type has to agree."""
     declared = TYPES.get((content_type or "").split(";")[0].strip().lower())
     head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
-    from fiscalm.bank.csv import MAX_CSV
     from fiscalm.bank.mt940 import MAX_MT940, looks_like
 
     found = (
@@ -93,7 +94,7 @@ def kind_of(data: bytes, content_type: str) -> str:
     )
     if not declared or found is None or found != declared:
         raise Refused(415, NOT_A_STATEMENT)
-    if len(data) > {"pdf": MAX_PDF, "zip": MAX_PDF, "xml": MAX_XML, "mt940": MAX_MT940, "csv": MAX_CSV}[found]:
+    if len(data) > {"pdf": MAX_PDF, "zip": MAX_PDF, "xml": MAX_XML, "mt940": MAX_MT940, "csv": cs.MAX_CSV}[found]:
         raise Refused(413, TOO_BIG)
     return found
 
@@ -138,7 +139,8 @@ def _confined(company: str) -> Path:
 
 STORED = "Un extras încărcat mai demult nu mai poate fi citit. Verifică arhiva."
 OTHER_ACCOUNT = (
-    "Extrasul are un cont care nu este al acestei firme. Încarcă-l la firma contului sau adaugă contul la Conturi."
+    "Un cont din extras nu este printre conturile active ale firmei. "
+    "Verifică firma sau conturile în Setări › Bănci și conturi."
 )
 PARTIAL = "Extrasul trebuie să cuprindă toată luna (1–{last} {month}). Încarcă extrasul lunii încheiate."
 RESTATE = "Extrasul nu are toate zilele sau soldurile lunii. Descarcă din bancă extrasul lunii întregi, într-un singur fișier."
@@ -147,12 +149,21 @@ RESTATE = "Extrasul nu are toate zilele sau soldurile lunii. Descarcă din banc�
 KNOWN = (
     (  # first: the column names it lists come from the file and may contain any other key
         "CSV columns not found",
-        "Fișierul CSV nu are coloanele alese pentru acest cont. Descarcă-l din bancă în același format.",
+        "Coloanele din fișier diferă de cele salvate pentru acest cont. Alege din nou coloanele.",
     ),
+    (
+        "CSV selected column appears more than once",
+        "O coloană salvată pentru acest cont apare de mai multe ori în fișier. Verifică fișierul descărcat din bancă.",
+    ),
+    (
+        "CSV headers cannot be chosen",
+        "Fișierul CSV nu are suficiente coloane distincte care pot fi alese. Verifică fișierul descărcat din bancă.",
+    ),
+    ("CSV has too many columns", "Fișierul CSV are prea multe coloane. Verifică fișierul descărcat din bancă."),
     ("holder is not the selected company", WRONG_COMPANY),
     (
         "add the firm's Wise account",
-        "Pentru extrasele Wise, adaugă întâi contul Wise al firmei (IBAN-ul lui) în Setări › Firme › Bănci.",
+        "Adaugă contul Wise al firmei în Setări › Bănci și conturi, apoi încarcă extrasul.",
     ),
     ("Wise statement: a line", "Extrasul Wise are rânduri care nu pot fi citite. Descarcă-l din nou din Wise."),
     ("Wise statement: account IBAN missing", "Extrasul Wise nu arată IBAN-ul contului. Descarcă-l din nou din Wise."),
@@ -230,31 +241,57 @@ def _refusal(e: statements.StatementError) -> str:
     return _say([str(e)])
 
 
-def accept(L: Ledger, company: str, bank: str, data: bytes, content_type: str, account: str = "") -> dict:
+def _csv_preview(data: bytes, account: str, *, replace: bool = False) -> dict:
+    try:
+        sample = cs.preview(data)
+    except statements.StatementError as e:
+        raise Refused(422, _refusal(e)) from None
+    return sample | {"account": account} | ({"replace": True} if replace else {})
+
+
+def _csv_account(
+    L: Ledger, company: str, bank: str, data: bytes, account: str, expected_mapping: str
+) -> tuple[str, dict]:
+    acct = cs.account_by_id(company, account) if account else None
+    if not acct or (bank and acct.bank != bank):
+        raise Refused(400, PICK_ACCOUNT)
+    mapping = cs.saved_mapping(L, company, acct.iban)
+    if mapping is None:
+        if expected_mapping:
+            raise Refused(409, MAPPING_CHANGED)
+        raise Refused(409, NEEDS_COLUMNS, _csv_preview(data, account))
+    try:
+        mapping = cs.check_mapping(mapping)
+    except statements.StatementError as e:
+        raise Refused(422, _refusal(e)) from None
+    if expected_mapping and not hmac.compare_digest(cs.mapping_id(company, acct.iban, mapping), expected_mapping):
+        raise Refused(409, MAPPING_CHANGED)
+    return (acct.iban, mapping)
+
+
+def accept(
+    L: Ledger,
+    company: str,
+    bank: str,
+    data: bytes,
+    content_type: str,
+    account: str = "",
+    expected_mapping: str = "",
+) -> dict:
     """Import one uploaded statement for `company` (and `bank`, "" for any of its banks). Returns the import's result
     with a Romanian `message`; raises Refused for what is never imported."""
     if company not in companies.all(L) or (bank and bank not in banks.BY_ID):
         raise Refused(400, NOT_A_STATEMENT)
+    if expected_mapping and not cs.MAPPING_ID.fullmatch(expected_mapping):
+        raise Refused(400, NOT_A_STATEMENT)
     kind = kind_of(data, content_type)
+    if expected_mapping and kind != "csv":
+        raise Refused(400, NOT_A_STATEMENT)
     if kind == "zip":
         return accept_pdfs(L, company, bank, _unzip(data))
     if kind == "pdf" and bank and not banks.BY_ID[bank].reads_pdf:
         raise Refused(422, pdf_support())
-    csv_account = None
-    if kind == "csv":  # a CSV names no account: it is uploaded on one, read with the columns picked for it
-        from fiscalm.bank import csv as cs
-
-        acct = cs.account_by_id(company, account) if account else None
-        if not acct or (bank and acct.bank != bank):
-            raise Refused(400, PICK_ACCOUNT)
-        mapping = cs.saved_mapping(L, company, acct.iban)
-        if mapping is None:
-            try:
-                sample = cs.preview(data)
-            except statements.StatementError as e:
-                raise Refused(422, _refusal(e)) from None
-            raise Refused(409, NEEDS_COLUMNS, sample | {"account": account})
-        csv_account = (acct.iban, mapping)
+    csv_account = _csv_account(L, company, bank, data, account, expected_mapping) if kind == "csv" else None
     staging = _confined(company)
     try:
         # fiscalm names the file; nothing from the request reaches a path. The BT parser reads the month from a
@@ -262,7 +299,7 @@ def accept(L: Ledger, company: str, bank: str, data: bytes, content_type: str, a
         path = _write(staging / f"upload-allmerge.{kind}", data)
         if kind == "pdf" and not _wise(data):
             return _answer(_pdfs(L, company, bank, staging, [path]), company)
-        return _answer(_ingest(L, [path], company, bank, csv_account)[0], company)
+        return _answer(_ingest(L, [path], company, bank, csv_account, data)[0], company)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -325,7 +362,14 @@ def _wise(data: bytes) -> bool:
         return False
 
 
-def _ingest(L: Ledger, paths: list[Path], company: str, bank: str, csv_account=None) -> list[dict]:
+def _ingest(
+    L: Ledger,
+    paths: list[Path],
+    company: str,
+    bank: str,
+    csv_account: tuple[str, dict] | None = None,
+    data: bytes = b"",
+) -> list[dict]:
     """Statements stored as they came (CAMT, MT940, CSV, Wise PDFs), through the import every statement takes; several
     are checked together before the first is stored (`intake.ingest_all`)."""
     try:
@@ -333,6 +377,11 @@ def _ingest(L: Ledger, paths: list[Path], company: str, bank: str, csv_account=N
     except intake.StoredStatementUnavailable as e:
         raise Refused(409, _refusal(e)) from None
     except statements.StatementError as e:
+        # Only a missing header on the submitted CSV calls for new choices. An overlap, duplicate header or bad amount stays refused.
+        if csv_account and isinstance(e, cs.MissingColumns):
+            raise Refused(
+                422, _refusal(e), _csv_preview(data, cs.account_id(company, csv_account[0]), replace=True)
+            ) from None
         raise Refused(422, _refusal(e)) from None
 
 

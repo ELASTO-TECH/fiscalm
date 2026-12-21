@@ -18,7 +18,7 @@ async function page(options: Parameters<typeof renderApp>[0] = {}) {
 }
 
 describe("Firme", () => {
-  it("is the first thing in Setări › Configurare", async () => {
+  it("is available under Setări › Administrare with the configured firms count", async () => {
     at("?co=NORD&tab=setari");
     renderApp({ companies: () => json(config()) });
     expect(await screen.findByText(`fiscalm ${fixture().system.version}`)).toBeInTheDocument();
@@ -164,7 +164,7 @@ describe("Firme", () => {
     const { api, p } = await page({ companies: () => json(config()), onPost: () => answer({ key: "STUDIO9", name: "Studio 9", palette: "green" }, "Firma a fost actualizată.") });
     await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
     const form = within(p.getByRole("form", { name: "Modifică STUDIO9" }));
-    const save = form.getByRole("button", { name: "Salvează" });
+    const save = form.getByRole("button", { name: "Salvează numele și culoarea" });
     expect(save).toBeDisabled(); // nothing changed yet
     await userEvent.clear(form.getByLabelText("Nume în aplicație"));
     await userEvent.type(form.getByLabelText("Nume în aplicație"), "Studio 9");
@@ -176,14 +176,51 @@ describe("Firme", () => {
     await waitFor(() => expect(p.getByRole("button", { name: "Modifică STUDIO9" })).toHaveFocus());
   });
 
+  it("keeps the name draft separate from the edited firm's invoice logo", async () => {
+    at("?co=NORD&tab=setari&sec=firme");
+    const s = fixture();
+    const { api, p } = await page({ companies: () => json(config()), state: () => json(s), onPost: () => {
+      s.companies.find(c => c.key === "STUDIO9")!.logo = "a".repeat(64);
+      return json({ ok: true, message: "", state: null });
+    } });
+    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
+    const field = p.getByLabelText("Nume în aplicație");
+    await userEvent.type(field, " nou");
+    const picker = p.getByLabelText("Sigla firmei");
+    expect(picker.closest("form")).toBeNull();
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "logo.png", { type: "image/png" });
+    await userEvent.upload(picker, file);
+    expect(await p.findByAltText("Sigla actuală")).toHaveAttribute("src", `/web/invoicing/logo?co=STUDIO9&sha=${"a".repeat(64)}`);
+    expect(api.posts()).toEqual([expect.objectContaining({ url: "/web/api/invoicing/logo?co=STUDIO9", type: "image/png", raw: file })]);
+    expect(field).toHaveValue("STUDIO9 nou");
+  });
+
+  it("never sends a pending logo selection after leaving its firm", async () => {
+    at("?co=NORD&tab=setari&sec=firme");
+    const { api, p } = await page({ companies: () => json(config()) });
+    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
+    await userEvent.type(p.getByLabelText("Nume în aplicație"), " nou");
+    const save = p.getByRole("button", { name: "Salvează numele și culoarea" });
+    expect(save).toBeEnabled();
+    const slow = deferred<ArrayBuffer>();
+    const file = new File(["pending"], "image.png", { type: "image/png" });
+    vi.spyOn(file, "slice").mockReturnValue({ arrayBuffer: () => slow.promise } as Blob);
+    await userEvent.upload(p.getByLabelText("Sigla firmei"), file);
+    expect(save).toBeDisabled();
+    await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
+    await act(async () => slow.resolve(new Uint8Array([137, 80, 78, 71]).buffer));
+    expect(api.posts()).toEqual([]);
+    expect(p.getByRole("form", { name: "Modifică NORD" })).toBeVisible();
+  });
+
   it("works before the install goes live (configuration only): adding stays possible", async () => {
     at("?co=NORD&tab=setari&sec=firme");
     const s = fixture();
     s.live = false; // the company shown is in shadow mode
     const { api, p } = await page({ companies: () => json(config()), state: () => json(s), onPost: () => answer(found) });
-    // the shadow banner says Sandbox in one line, with the way to Setări › Mod
-    expect(screen.getByText("Sandbox:").parentElement).toHaveTextContent("Sandbox: facturile se trimit doar la ANAF Test. Treci în Live");
-    expect(screen.getByRole("link", { name: "Treci în Live" })).toHaveAttribute("href", expect.stringContaining("sec=mod"));
+    // The banner opens mode settings without suggesting an immediate switch to Live.
+    expect(screen.getByText("Sandbox").parentElement).toHaveTextContent("Facturile se trimit doar la ANAF Test.");
+    expect(screen.getByRole("link", { name: "Mod, Live sau Sandbox" })).toHaveAttribute("href", expect.stringContaining("sec=mod"));
     await userEvent.click(p.getByRole("button", { name: "Adaugă o firmă" }));
     await userEvent.type(p.getByLabelText("CUI"), "33333330{Enter}");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
@@ -231,8 +268,8 @@ describe("Firme", () => {
     cfg.companies[1] = { ...cfg.companies[1], has_ron_account: false, iban_last4: "" };
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => answer({ key: "STUDIO9", has_ron_account: true, iban_last4: "0000" }, "Contul firmei a fost salvat.") });
     await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
-    const bank = within(p.getByRole("form", { name: "Contul în lei pentru STUDIO9" }));
-    expect(bank.getByText("Nu are încă un cont în lei.")).toBeInTheDocument();
+    const bank = within(p.getByRole("form", { name: "Contul pentru plăți al firmei STUDIO9" }));
+    expect(bank.getByLabelText("IBAN")).toHaveAccessibleDescription(/Fișierele de plăți.*doar din linia de comandă/);
     await userEvent.type(bank.getByLabelText("IBAN"), "ro49 aaaa 1b31 0075 9384 0000{Enter}"); // Enter saves this form only
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/company-bank", method: "POST", body: { key: "STUDIO9", iban: "RO49AAAA1B31007593840000" } });
@@ -245,20 +282,44 @@ describe("Firme", () => {
     at("?co=NORD&tab=setari&sec=firme");
     const d = fixtureIntegrations();
     const anaf = d.items.find((i) => i.kind === "anaf")!, mail = d.items.find((i) => i.kind === "mail")!;
+    anaf.firm_scope = "all";
     d.items.push({ ...anaf, id: "anaf-2", name: "ANAF Studio" });
     d.coverage = [{ firm: "NORD", anaf: null, anaf_also: [], mail: [mail.id] },
       { firm: "STUDIO9", anaf: anaf.id, anaf_also: ["anaf-2"], mail: [] }];
-    const { p } = await page({ companies: () => json(config()), integrations: () => json(d) });
-    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
-    const part = within(await p.findByRole("region", { name: "Integrări" }));
-    expect(part.getByRole("link", { name: anaf.name })).toHaveAttribute("href", expect.stringContaining(`int=${anaf.id}`));
-    expect(part.getByText(/Este și în/)).toHaveTextContent("Este și în ANAF Studio. Lasă firma într-una singură.");
-    expect(part.getByRole("link", { name: "Nicio adresă" })).toBeInTheDocument();
-    await userEvent.click(p.getByRole("button", { name: "Renunță" }));
+    const cfg = config();
+    cfg.companies[1] = { ...cfg.companies[1], aliases: [] };
+    const { p } = await page({ companies: () => json(cfg), integrations: () => json(d) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const nord = within(await p.findByRole("region", { name: "Integrări" }));
-    expect(nord.getByRole("link", { name: "Neconectat" })).toBeInTheDocument();
-    expect(nord.getByRole("link", { name: mail.name })).toBeInTheDocument();
+    expect(nord.getByRole("link", { name: "Configurează ANAF" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-anaf");
+    expect(nord.getByRole("link", { name: mail.name })).toHaveAttribute("href", `?co=NORD&tab=setari&sec=integrari&int=${mail.id}`);
+    await userEvent.click(p.getByRole("button", { name: "Renunță" }));
+    await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
+    const part = within(await p.findByRole("region", { name: "Integrări" }));
+    const anafLink = part.getByRole("link", { name: anaf.name });
+    expect(anafLink).toHaveAttribute("href", `?co=STUDIO9&tab=setari&sec=integrari&int=${anaf.id}`);
+    expect(part.getByText(/Firma apare și în/)).toHaveTextContent("Firma apare și în ANAF Studio. Alege o singură conexiune pentru facturile din SPV.");
+    expect(part.getByRole("link", { name: "ANAF Studio" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari&int=anaf-2");
+    expect(part.getByRole("link", { name: "Configurează e-mailul" })).toHaveAttribute("href", "?co=STUDIO9&tab=setari&sec=integrari#k-mail");
+    const alias = p.getByLabelText("Nume din documente");
+    await userEvent.type(alias, "Studio Nou");
+    for (const link of part.getAllByRole("link")) {
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    await userEvent.click(anafLink);
+    expect(location.search).toBe("?co=NORD&tab=setari&sec=firme");
+    expect(alias).toHaveValue("Studio Nou");
+    // Open the new tab's destination in jsdom, which has a single window.
+    act(() => { at(anafLink.getAttribute("href")!); window.dispatchEvent(new PopStateEvent("popstate")); });
+    const dialog = within(await screen.findByRole("dialog", { name: anaf.name }));
+    expect(window.location.search).toBe(`?co=STUDIO9&tab=setari&sec=integrari&int=${anaf.id}`);
+    await userEvent.click(dialog.getByText("Setări avansate"));
+    expect(dialog.getByRole("link", { name: "Automatizări" })).toHaveAttribute("href", "?co=STUDIO9&tab=automatizari");
+    expect(dialog.getByLabelText("Toate firmele")).toBeChecked();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("heading", { level: 1, name: "Integrări" })).toBeVisible();
   });
 
   it("marks the account payments leave from on its bank, and never offers to replace it from the app", async () => {
@@ -271,9 +332,9 @@ describe("Firme", () => {
     const { p } = await page({ companies: () => json(cfg) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const list = within(p.getByRole("list", { name: "Conturi" }));
-    const rows = list.getAllByRole("listitem").map((li) => li.textContent?.split("Date cont")[0]); // each with its Date cont
-    expect(rows).toEqual(["RON ••••0001Plățile pleacă de aici", "EUR ••••0002"]);
-    expect(p.queryByRole("form", { name: "Contul în lei pentru NORD" })).toBeNull();
+    const rows = list.getAllByRole("listitem").map((li) => li.textContent?.split("Deschiderea și închiderea contului")[0]); // before each account’s dates editor
+    expect(rows).toEqual(["RON ••••0001Cont pentru plăți", "EUR ••••0002"]);
+    expect(p.queryByRole("form", { name: "Contul pentru plăți al firmei NORD" })).toBeNull();
   });
 
   it("the engine's refusal is shown and the IBAN kept to fix; Enter in the name saves only the name", async () => {
@@ -283,7 +344,7 @@ describe("Firme", () => {
     const { api, p } = await page({ companies: () => json(cfg), onPost: (c: Call) => (c.url.endsWith("company-bank")
       ? json({ ok: false, message: "IBAN-ul nu este valid.", done: null, state: null }) : answer({ key: "STUDIO9" }, "Firma a fost actualizată.")) });
     await userEvent.click(p.getByRole("button", { name: "Modifică STUDIO9" }));
-    const bank = within(p.getByRole("form", { name: "Contul în lei pentru STUDIO9" }));
+    const bank = within(p.getByRole("form", { name: "Contul pentru plăți al firmei STUDIO9" }));
     await userEvent.type(bank.getByLabelText("IBAN"), "RO00{Enter}");
     expect(await screen.findByText("IBAN-ul nu este valid.")).toBeInTheDocument();
     expect(bank.getByLabelText("IBAN")).toHaveValue("RO00");
@@ -319,7 +380,7 @@ describe("Firme", () => {
     expect(p.queryByRole("region", { name: "Bănci și conturi" })).toBeNull();
     expect(p.queryByRole("button", { name: "Bănci și conturi" })).toBeNull();
     expect(p.queryByRole("button", { name: "Facturi anterioare" })).toBeNull();
-    expect(p.queryByRole("form", { name: /^Contul în lei pentru|^Adaugă un cont pentru/ })).toBeNull();
+    expect(p.queryByRole("form", { name: /^Contul pentru plăți al firmei|^Adaugă un cont pentru/ })).toBeNull();
   });
 
   it("adds an account by IBAN in Bănci și conturi, at any bank and currency, and points to Tranzacții for balances", async () => {
@@ -334,9 +395,10 @@ describe("Firme", () => {
     const conn = within(p.getByRole("region", { name: "Bănci și conturi" }));
     expect(conn.getByRole("button", { name: "Conectează banca" })).toBeInTheDocument();
     expect(conn.getByRole("link", { name: "Tranzacții" })).toHaveAttribute("href", "?co=NORD&tab=tranzactii");
-    await userEvent.click(conn.getByText("Adaugă un cont"));
+    await userEvent.click(conn.getByText("Adaugă un cont pentru facturi și extrase"));
     const form = within(p.getByRole("form", { name: "Adaugă un cont pentru NORD" }));
     await userEvent.type(form.getByLabelText("IBAN-ul contului nou"), "RO71INGBUSD0000000000007");
+    expect(form.getByLabelText("IBAN-ul contului nou")).toHaveAccessibleDescription("Acest cont nu intră în fișierele de plăți.");
     expect(form.getByLabelText("Moneda")).toHaveValue("EUR"); // another bank's layout says nothing: the firm has lei
     await userEvent.clear(form.getByLabelText("IBAN-ul contului nou"));
     await userEvent.type(form.getByLabelText("IBAN-ul contului nou"), "ro71 btrl usdcrt 0000000007");
@@ -362,7 +424,7 @@ describe("Firme", () => {
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const closed = within(p.getByRole("list", { name: "Conturi închise" }));
     expect(closed.getByText("Altă bancă, deschis din 03.2024, închis pe 31.10.2026")).toBeInTheDocument();
-    await userEvent.click(closed.getByText("Date cont"));
+    await userEvent.click(closed.getByText("Deschiderea și închiderea contului"));
     const form = within(p.getByRole("form", { name: "Datele contului EUR ••••0002" }));
     expect(form.getByRole("button", { name: "Salvează datele" })).toBeDisabled(); // nothing changed yet
     await userEvent.clear(form.getByLabelText(/Deschis din/));
@@ -398,7 +460,7 @@ describe("Firme", () => {
     const { p } = await page({ companies: () => json(current), onPost: (c: Call) => (c.url.endsWith("company-account-dates")
       ? pending.promise : json({ ok: true, message: "", state: null, done: { offers: [] } })) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
-    await userEvent.click(within(p.getByRole("list", { name: "Conturi" })).getAllByText("Date cont")[1]);
+    await userEvent.click(within(p.getByRole("list", { name: "Conturi" })).getAllByText("Deschiderea și închiderea contului")[1]);
     const before = within(p.getByRole("form", { name: "Datele contului EUR ••••0002" }));
     await userEvent.type(before.getByLabelText("Închis pe"), "2026-10-31");
     await userEvent.click(before.getByRole("button", { name: "Salvează datele" }));
@@ -429,8 +491,8 @@ describe("Firme", () => {
     const form = within(p.getByRole("form", { name: "Parola extraselor de la Banca Transilvania" }));
     const field = form.getByLabelText("Parola extraselor PDF") as HTMLInputElement;
     expect(field.type).toBe("password");
-    expect(form.getByText("Lipsește: extrasele PDF nu se pot citi.")).toBeInTheDocument();
-    expect(form.queryByRole("button", { name: "Anulează" })).toBeNull();
+    expect(form.getByText("Introdu parola pentru a deschide extrasele PDF.")).toBeInTheDocument();
+    expect(form.queryByRole("button", { name: "Renunță" })).toBeNull();
     await userEvent.type(field, "parola-inventata");
     await userEvent.click(form.getByRole("button", { name: "Salvează" }));
     const sent = () => api.posts().filter((c) => c.url.endsWith("company-statement-password")); // the editor also lists bank offers
@@ -460,7 +522,7 @@ describe("Firme", () => {
     expect(p.getByLabelText("Parola extraselor PDF")).toHaveValue("prima-a-doua");
   });
 
-  it("shows a saved statement password only as its state, and Anulează closes its field without saving", async () => {
+  it("shows a saved statement password only as its state, and Renunță closes its field without saving", async () => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], banks: [{ bank: "bt", name: "Banca Transilvania", connect: "ready", connection: null, statement_password: true }], accounts: [
@@ -470,14 +532,18 @@ describe("Firme", () => {
     expect(p.getByText("Parola e salvată.")).toBeInTheDocument();
     expect(p.queryByLabelText("Parola extraselor PDF")).toBeNull();
     await userEvent.click(p.getByRole("button", { name: "Schimbă parola" }));
-    await userEvent.type(p.getByLabelText("Parola extraselor PDF"), "alta-parola");
-    await userEvent.click(p.getByRole("button", { name: "Anulează" }));
+    const form = within(p.getByRole("form", { name: "Parola extraselor de la Banca Transilvania" }));
+    await userEvent.type(form.getByLabelText("Parola extraselor PDF"), "alta-parola");
+    await userEvent.click(form.getByRole("button", { name: "Renunță" }));
     expect(p.queryByLabelText("Parola extraselor PDF")).toBeNull();
     expect(p.getByRole("button", { name: "Schimbă parola" })).toHaveFocus();
     expect(api.posts().filter((c) => c.url.endsWith("company-statement-password"))).toEqual([]);
   });
 
-  it.each([["export.zip", "application/zip", "2026-03-17", "2026-03-01"], ["unpaid.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null, "-01-01"]])("imports history with a start date and the original file (%s)", async (name, type, first, proposed) => {
+  it.each([
+    ["export.zip", "application/zip", "2026-03-17", "2026-03-01"], ["scan.PDF", "application/pdf", null, "-01-01"],
+    ["unpaid.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", null, "-01-01"],
+  ])("imports history with a start date and the original file (%s)", async (name, type, first, proposed) => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], history: { start: null, first_statement: first, issued: 0, received: 0 } };
@@ -491,12 +557,14 @@ describe("Firme", () => {
     expect(button).toBeEnabled();
     await userEvent.clear(date);
     expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(/Alege data de început pentru a putea importa facturile\.$/);
-    expect(section.getByText("Facturi vechi, încă neîncasate")).toBeInTheDocument();
+    expect(button).toHaveAccessibleDescription(/Alege data de început\.$/);
+    expect(section.getByText("Facturi neîncasate din SmartBill")).toBeInTheDocument();
     await userEvent.type(date, "2099-01-01"); // after today: refused before any upload
     expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/în viitor/);
     await userEvent.clear(date);
     await userEvent.type(date, "2026-10-01");
+    expect(date).toHaveAccessibleDescription(/din 1 octombrie 2026.*data nu se mai poate schimba/);
     expect(button).toBeEnabled();
     const input = section.getByRole("button", { name: "Importă facturi" }).closest("section")!
       .querySelector("input[type=file]") as HTMLInputElement;
@@ -507,7 +575,7 @@ describe("Firme", () => {
     expect(await screen.findByText(done)).toBeInTheDocument();
   });
 
-  it("reviews uncertain PDF fields in one table and posts the exact answer", async () => {
+  it.each(["NORD", "STUDIO9"])("reviews an uncertain PDF for %s and confirms a change of firm", async (target) => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], history: { start: "2026-10-01", issued: 0, received: 0 } };
@@ -515,21 +583,65 @@ describe("Firme", () => {
       total: "119.00", currency: "RON", party_name: "Firma Exemplu SRL", party_tax_id: "77777777", reason: "unreadable" };
     let pending = true;
     const { api, p } = await page({ companies: () => json(cfg), historyReview: () => json({ rows: pending ? [row] : [] }),
-      onPost: () => { pending = false; return answer(null); } });
+      onPost: () => { pending = false; return json({ ok: true, message: "", state: fixture() }); } });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const table = within(await screen.findByRole("region", { name: "Documente de verificat" }));
     expect(table.getByRole("link", { name: "scan.pdf" })).toHaveAttribute("href", `/web/history-document?co=NORD&sha=${row.sha}`);
-    await choose(table.getByLabelText("Rolul firmei"), "received");
-    await userEvent.click(table.getByRole("button", { name: "Confirmă factura" }));
+    const submit = table.getByRole("button", { name: "Confirmă factura" });
+    if (target !== "NORD") {
+      await choose(table.getByLabelText("Firma"), target);
+      expect(submit).toBeDisabled();
+    }
+    await choose(table.getByLabelText("Tipul facturii"), "received");
+    const total = table.getByLabelText("Total");
+    await userEvent.clear(total);
+    await userEvent.type(total, "119,935");
+    expect(submit).toBeDisabled();
+    await userEvent.type(total, "{Backspace}{Backspace}");
+    await userEvent.click(submit);
+    if (target !== "NORD") {
+      const question = await screen.findByRole("dialog", { name: /119,90 lei.*STUDIO9/ });
+      await userEvent.click(within(question).getByRole("button", { name: "Renunță" }));
+      expect(api.posts()).toHaveLength(0);
+      await userEvent.click(submit);
+      await userEvent.click(await screen.findByRole("button", { name: "Adaugă în istoric" }));
+    }
     await waitFor(() => expect(api.posts()[0]).toEqual({ url: "/web/api/history-review", method: "POST", body: {
-      co: "NORD", sha: row.sha, target: "NORD", direction: "received", number: "TEST-9", issue_date: "2023-10-01",
-      total: "119.00", currency: "RON", party_name: "Firma Exemplu SRL", party_tax_id: "77777777",
+      co: "NORD", sha: row.sha, target, direction: "received", number: "TEST-9", issue_date: "2023-10-01",
+      total: "119.90", currency: "RON", party_name: "Firma Exemplu SRL", party_tax_id: "77777777",
     } }));
+  });
+
+  it("retries the PDF list and confirms exclusion for the source firm without sending edits", async () => {
+    at("?co=NORD&tab=setari&sec=firme#hist-NORD");
+    const row = { sha: "b".repeat(64), name: "anexă.pdf", direction: "", number: "", issue_date: "", total: "", currency: "",
+      party_name: "", party_tax_id: "", reason: "unreadable" };
+    let failed = true;
+    const cfg = config();
+    cfg.companies[0].history = { start: "2026-10-01", issued: 0, received: 0 };
+    const rows = [row, { ...row, name: "document.pdf", sha: "c".repeat(64), number: "NEXT" }];
+    const api = renderApp({ companies: () => json(cfg), historyReview: () => failed ? json({}, 503) : json({ rows }),
+      onPost: () => { rows.shift(); return json({ ok: true, message: "", state: fixture() }); } });
+    await screen.findByText("Documentele de verificat nu s-au putut încărca.");
+    failed = false;
+    await userEvent.click(screen.getByRole("button", { name: "Reîncearcă" }));
+    const exclude = await screen.findByRole("button", { name: "Exclude din import" });
+    await choose(screen.getByLabelText("Firma"), "STUDIO9");
+    await userEvent.click(exclude);
+    const confirm = await screen.findByRole("dialog", { name: /anexă.pdf.*NORD.*ignorat/ });
+    expect(within(confirm).getByRole("button", { name: "Renunță" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(api.posts()).toHaveLength(0);
+    await userEvent.click(exclude);
+    await userEvent.click(await screen.findByRole("button", { name: "Exclude documentul" }));
+    await waitFor(() => expect(api.posts().map((p) => p.body)).toEqual([{ co: "NORD", sha: row.sha, direction: "none" }]));
+    expect(await screen.findByDisplayValue("NEXT")).toBeVisible();
   });
 
   it("after the first import the start date is the firm's and only shown, with what is in history", async () => {
     at("?co=NORD&tab=setari&sec=firme");
     const cfg = config();
+    cfg.limits.history_pdf_mb = 1;
     cfg.companies[0] = { ...cfg.companies[0], history: { start: "2026-10-01", issued: 21, received: 1 } };
     const { api, p } = await page({ companies: () => json(cfg) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
@@ -540,8 +652,10 @@ describe("Firme", () => {
     expect(section.getByRole("link", { name: "o factură primită" })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
     const input = section.getByRole("button", { name: "Importă facturi" }).closest("section")!
       .querySelector("input[type=file]") as HTMLInputElement;
+    await userEvent.upload(input, new File([new Uint8Array(1024 ** 2 + 1)], "scan.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText("Alege un PDF de cel mult 1 MB.")).toBeVisible();
     await userEvent.upload(input, new File(["x"], "poza.png", { type: "image/png" }), { applyAccept: false });
-    expect(await screen.findByText("Se acceptă XML, o arhivă ZIP cu facturi sau lista SmartBill de facturi neîncasate ca XLSX.")).toBeInTheDocument();
+    expect(await screen.findByText("Alege o factură XML sau PDF, o arhivă ZIP ori lista de facturi neîncasate din SmartBill (XLSX).")).toBeInTheDocument();
     expect(api.posts()).toHaveLength(0);
   });
 
@@ -552,9 +666,8 @@ describe("Firme", () => {
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => answer({ key: "NORD", aliases: ["Atelier Nord"] }, "Numele a fost adăugat.") });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const names = within(p.getByRole("region", { name: "Alte nume ale firmei" }));
-    expect(names.getByText("Un document este al firmei când are pe el CUI-ul ei, denumirea de la ANAF sau unul dintre aceste nume."))
-      .toBeInTheDocument();
-    const input = names.getByLabelText("Nume nou");
+    const input = names.getByLabelText("Nume din documente");
+    expect(input).toHaveAccessibleDescription(/CUI-ul și denumirea de la ANAF/);
     expect(input).toHaveValue("Atelier Nord"); // prefilled from the legal name, its legal form dropped
     await userEvent.clear(input);
     await userEvent.type(input, "  Nord   (Atelier.*) ");
@@ -573,13 +686,13 @@ describe("Firme", () => {
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => answer({ key: "NORD", aliases: ["Atelier Nord"] }, "Numele a fost șters.") });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const names = within(p.getByRole("region", { name: "Alte nume ale firmei" }));
-    expect(names.getByLabelText("Nume nou")).toHaveValue("");
+    expect(names.getByLabelText("Nume din documente")).toHaveValue("");
     await userEvent.click(names.getByRole("button", { name: "Șterge numele Nord Ateliere" }));
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/company-alias-remove", method: "POST",
       body: { key: "NORD", alias: "Nord Ateliere" } });
     expect(await screen.findByText("Numele a fost șters.")).toBeInTheDocument();
-    await waitFor(() => expect(names.getByLabelText("Nume nou")).toHaveFocus());
+    await waitFor(() => expect(names.getByLabelText("Nume din documente")).toHaveFocus());
   });
 
   it("with the last free place taken the form goes and the focus moves to the heading", async () => {
@@ -593,12 +706,12 @@ describe("Firme", () => {
     const { p } = await page({ companies: () => (n++ ? later.promise : json(cfg)), onPost: () => answer({ key: "NORD", aliases: full.companies[0].aliases }, "Numele a fost adăugat.") });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const names = within(p.getByRole("region", { name: "Alte nume ale firmei" }));
-    await userEvent.type(names.getByLabelText("Nume nou"), "Nord Ateliere{Enter}");
+    await userEvent.type(names.getByLabelText("Nume din documente"), "Nord Ateliere{Enter}");
     expect(await screen.findByText("Numele a fost adăugat.")).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 120));
-    expect(names.getByLabelText("Nume nou")).toBeInTheDocument(); // still the old list
+    expect(names.getByLabelText("Nume din documente")).toBeInTheDocument(); // still the old list
     await act(async () => later.resolve(json(full)));
-    await waitFor(() => expect(names.queryByLabelText("Nume nou")).toBeNull());
+    await waitFor(() => expect(names.queryByLabelText("Nume din documente")).toBeNull());
     await waitFor(() => expect(p.getByRole("heading", { name: "Alte nume ale firmei" })).toHaveFocus());
   });
 
@@ -609,9 +722,9 @@ describe("Firme", () => {
     const { p } = await page({ companies: () => json(cfg), onPost: () => json({ ok: false, message: "Numele aparține altei firme.", next: null, done: null, state: null }) });
     await userEvent.click(p.getByRole("button", { name: "Modifică NORD" }));
     const names = within(p.getByRole("region", { name: "Alte nume ale firmei" }));
-    await userEvent.type(names.getByLabelText("Nume nou"), "Studio{Enter}");
+    await userEvent.type(names.getByLabelText("Nume din documente"), "Studio{Enter}");
     expect(await screen.findByText("Numele aparține altei firme.")).toBeInTheDocument();
-    expect(names.getByLabelText("Nume nou")).toHaveValue("Studio");
+    expect(names.getByLabelText("Nume din documente")).toHaveValue("Studio");
   });
 
   it("an older engine that doesn't list other names shows no such section", async () => {

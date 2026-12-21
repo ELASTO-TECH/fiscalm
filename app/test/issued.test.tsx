@@ -1,6 +1,6 @@
 // An invoice issued in fiscalm, in its sheet, against a fake engine: where it stands in SPV, its files, sending it
 // again, recording what SPV shows when an upload's outcome is unknown, and a full storno that opens the new invoice.
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderSignedIn as render, answer } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,7 +29,7 @@ function withLocal(patch: Partial<Issued>, live = true): State {
 
 /** Before and after a full storno of the first invoice: after it, NRD 0045 reverses it. */
 function stornoWorld() {
-  const s = withLocal({ can_storno: true });
+  const s = withLocal({ can_storno: true, storno: { version: 2, total: "900.00", remaining: null, lines: [] } });
   const after = withLocal({ can_storno: false, reversed_by: ["inv-2"] });
   const storno: Issued = { ...after.issued[1], id: "local:inv-2", number: "NRD 0045", total: "-900.00", owed: "0.00",
     origin: "fiscalm", local_id: "inv-2", storno_of: "inv-1", reversed_by: [], can_storno: false, can_upload: false,
@@ -152,12 +152,41 @@ describe("Issued in fiscalm", () => {
     expect(d.getByLabelText("Descriere")).toHaveFocus();
     await userEvent.type(d.getByLabelText("Mențiuni"), "Plătit din proiect");
     await userEvent.clear(d.getByLabelText("Preț unitar, fără TVA"));
-    await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150");
-    await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
-    expect(await answer()).toBe("Modifici factura NRD 0044? Numărul și data emiterii rămân aceleași.");
+    await userEvent.type(d.getByLabelText("Preț unitar, fără TVA"), "150{Enter}");
+    const confirm = await screen.findByRole("dialog", { name: "Modifici factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Gamma GmbH.*Total estimat.*181,50 EUR.*Numărul și data emiterii rămân aceleași\./);
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/issued-edit", method: "POST", body: { co: "NORD", id: "inv-1", version: 3,
       due_date: "2026-11-30", notes: "Plătit din proiect", lines: [{ ...line, unit_price: "150" }] } });
+  });
+
+  it("keeps conflicting actions out of the editor and returns to the saved invoice on Escape", async () => {
+    const s = unsent();
+    Object.assign(s.issued[0], { issue_date: "2026-10-30", can_storno: true, can_upload: true,
+      storno: { version: 3, total: "900.00", remaining: null, lines: [] } });
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    const edit = d.getByRole("button", { name: "Modifică factura" });
+    await userEvent.click(edit);
+    expect(d.queryByRole("button", { name: /Trimite în SPV|Stornează factura/ })).toBeNull();
+    const save = d.getByRole("button", { name: "Salvează factura" });
+    expect(save).toBeDisabled();
+    const due = d.getByLabelText("Scadența");
+    fireEvent.change(due, { target: { value: "2026-10-29" } });
+    expect(save).toBeDisabled();
+    expect(due).toHaveAccessibleDescription(/30 octombrie 2026/);
+    fireEvent.change(due, { target: { value: "2026-10-30" } });
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await answer(false);
+    expect(save).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(edit).toHaveFocus();
+    expect(d.getByRole("button", { name: "Stornează factura" })).toBeEnabled();
+    await userEvent.click(edit);
+    expect(d.getByLabelText("Scadența")).toHaveValue("2026-11-30");
+    expect(api.posts()).toEqual([]);
   });
 
   it.each([["a note alone", [line], 1], ["an invoice with more lines than the sheet holds", [line], 51]] as const)(
@@ -169,28 +198,52 @@ describe("Issued in fiscalm", () => {
     if (count > 1) expect(d.queryByLabelText("Descriere")).toBeNull();
     await userEvent.type(d.getByLabelText("Mențiuni"), "Notă");
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    const confirm = await screen.findByRole("dialog", { name: "Modifici factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/Total 900,00 EUR/);
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "Notă" });
   });
 
+  it.each([["Preț unitar, fără TVA", "12,3,4"], ["Preț unitar, fără TVA", "-1"], ["Cantitate", "0"]])(
+    "flags %s before confirming an invalid value of %s", async (label, value) => {
+      const s = unsent();
+      const api = server({ state: () => json(s) });
+      const d = await sheetFor(s);
+      await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+      const field = d.getByLabelText(label);
+      fireEvent.change(field, { target: { value } });
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription(/\S/);
+      expect(d.getByRole("button", { name: "Salvează factura" })).toBeDisabled();
+      expect(api.posts()).toEqual([]);
+    });
+
   it("a line priced with VAT is edited with VAT; a refusal keeps what was typed", async () => {
     const gross = { ...line, unit_price: "0.024793388430", gross_unit_price: "0.03" };
     const s = unsent([gross]);
-    const api = server({ state: () => json(s), onPost: () => json({ ok: false, message: "Factura a fost modificată. Trebuie reîncărcată înainte de a continua.", state: s }) });
+    const reply = deferred<Response>();
+    const api = server({ state: () => json(s), onPost: () => reply.promise });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
     await userEvent.clear(d.getByLabelText("Preț unitar, cu TVA"));
     await userEvent.type(d.getByLabelText("Preț unitar, cu TVA"), "0.05");
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
+    expect(await screen.findByRole("dialog", { name: /^Modifici factura/ })).toHaveTextContent("0,05 EUR");
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    expect(api.posts()[0].body).toMatchObject({ lines: [{ ...gross, gross_unit_price: "0.05" }] });
+    expect(d.getByLabelText("Preț unitar, cu TVA")).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(d.getByLabelText("Mențiuni")).toBeDisabled();
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30",
+      notes: "", lines: [{ ...gross, gross_unit_price: "0.05" }] });
+    reply.resolve(json({ ok: false, code: "stale_draft", message: "Factura a fost modificată. Trebuie reîncărcată înainte de a continua.", state: s }));
     expect(await screen.findByText(/Trebuie reîncărcată/)).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByLabelText("Preț unitar, cu TVA")).toHaveValue("0.05");
+    expect(d.getByRole("button", { name: "Salvează factura" })).toBeDisabled();
   });
 
-  it("a save goes against the version the form opened on, even after a newer one is read", async () => {
+  it("keeps a refused edit to copy but does not resubmit it over a newer version", async () => {
     const s = unsent();
     const newer = unsent([{ ...line, unit_price: "200" }]);
     newer.issued[0].edit!.version = 4;
@@ -202,10 +255,14 @@ describe("Issued in fiscalm", () => {
     await userEvent.click(d.getByRole("button", { name: "Salvează factura" }));
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Salvează factura" }));
-    await answer();
-    await waitFor(() => expect(api.posts()).toHaveLength(2));
-    expect(api.posts()[1].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "A" });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", version: 3, due_date: "2026-11-30", notes: "A" });
+    await d.findByRole("status");
+    expect(d.getByRole("button", { name: "Salvează factura" })).toBeDisabled();
+    expect(d.getByLabelText("Mențiuni")).toHaveValue("A");
+    await userEvent.click(d.getByRole("button", { name: "Renunță" }));
+    await userEvent.click(d.getByRole("button", { name: "Modifică factura" }));
+    expect(d.getByLabelText("Preț unitar, fără TVA")).toHaveValue("200");
+    expect(api.posts()).toHaveLength(1);
   });
 
   it("an invoice SPV refused isn't owed: the list shows its total, the sheet says it won't be collected", async () => {
@@ -235,7 +292,7 @@ describe("Issued in fiscalm", () => {
   });
 
   it("an upload in flight too long reads as unknown, in the list and the sheet, with the form to settle it", async () => {
-    const s = withLocal({ spv: { state: "uploading", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "uploading", errors: [], at: null, attempt: "first" }, can_resolve: true });
     server({ state: () => json(s) });
     at("?co=NORD&tab=vanzari");
     render(<App />);
@@ -305,13 +362,23 @@ describe("Issued in fiscalm", () => {
     expect(d.queryByLabelText("Indexul de încărcare din SPV")).toBeNull();
   });
 
+  it.each([["none", "Trimite"], ["rejected", "Trimite din nou"]] as const)("names ANAF Test before upload in %s", async (state, verb) => {
+    const s = withLocal({ can_upload: true, spv: { environment: "test", state, errors: [], at: null } }, false);
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    expect(d.getByText("ANAF Test", { selector: "dt" })).toBeVisible();
+    await userEvent.click(d.getByRole("button", { name: `${verb} la ANAF Test` }));
+    expect(await answer(false)).toBe("Trimiți factura NRD 0044 la ANAF Test?");
+    expect(api.posts()).toEqual([]);
+  });
+
   it("without an ANAF connection, sending isn't offered: the sheet leads to connecting ANAF", async () => {
     const s = withLocal({ can_upload: false, spv: { state: "none", errors: [], at: null } });
     s.system.anaf = { ...s.system.anaf, status: "not_set_up", authorized: false };
     server({ state: () => json(s) });
     const d = await sheetFor(s);
     expect(d.queryByRole("button", { name: /Trimite/ })).toBeNull();
-    expect(d.getByRole("link", { name: "Conectează ANAF pentru a trimite" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
+    expect(d.getByRole("link", { name: "Conectează ANAF" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
   });
 
   it("offers to record what SPV shows only when the engine says it may, never from the state alone", async () => {
@@ -330,33 +397,55 @@ describe("Issued in fiscalm", () => {
     expect(d.getAllByText(/^Eroare \d+$/)).toHaveLength(10);
   });
 
+  it("names the test destination on an uncertain submission without contacting ANAF", async () => {
+    const s = withLocal({ spv: { environment: "test", state: "unknown", errors: [], at: null, attempt: "first", can_search: true }, can_resolve: true });
+    s.system.anaf.status = "ok";
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    expect(d.getByLabelText("Indexul de încărcare din ANAF Test")).toBeVisible();
+    expect(d.getByRole("button", { name: "Caută la ANAF Test" })).toBeVisible();
+    expect(api.posts()).toEqual([]);
+  });
+
   it("an unknown outcome is settled by what SPV shows, never by sending blindly", async () => {
-    const s = withLocal({ spv: { state: "unknown", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "unknown", errors: [], at: null, attempt: "first" }, can_resolve: true });
+    s.system.anaf.status = "ok"; // no known time for this attempt, so no search window
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Am notat indexul.", state: s }) });
     const d = await sheetFor(s);
     expect(d.getByText("Rezultat necunoscut")).toBeInTheDocument();
-    expect(d.queryByRole("button", { name: /Trimite/ })).toBeNull();
+    expect(d.queryByRole("button", { name: /Trimite|Caută în SPV/ })).toBeNull();
     const save = d.getByRole("button", { name: "Salvează indexul" });
-    await userEvent.type(d.getByLabelText("Indexul de încărcare din SPV"), "12ab");
-    expect(save).toBeDisabled(); // digits only
-    await userEvent.clear(d.getByLabelText("Indexul de încărcare din SPV"));
-    await userEvent.type(d.getByLabelText("Indexul de încărcare din SPV"), " 4200001 ");
+    const field = d.getByLabelText("Indexul de încărcare din SPV");
+    const id = "123456789012345678901234567890";
+    for (const bad of ["12ab", id + "1"]) {
+      await userEvent.clear(field);
+      await userEvent.type(field, bad + "{Enter}");
+      expect(field).toHaveValue(bad);
+      expect(save).toBeDisabled();
+      expect(field).toHaveAccessibleDescription(/30 de cifre/);
+      expect(d.queryByRole("button", { name: "Marchează ca netrimisă" })).toBeNull();
+    }
+    await userEvent.clear(field);
+    await userEvent.type(field, " " + id + " {Enter}");
+    expect(await answer(false)).toContain(id);
+    expect(api.posts()).toEqual([]);
     await userEvent.click(save);
+    expect(await answer()).toContain("NRD 0044");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/resolve-upload", method: "POST",
-      body: { co: "NORD", id: "inv-1", checked_in_spv: true, upload_id: "4200001" } });
+      body: { co: "NORD", id: "inv-1", attempt: "first", checked_in_spv: true, upload_id: id } });
   });
 
   it("with ANAF connected, an unknown outcome is looked up in SPV by fiscalm", async () => {
-    const s = withLocal({ spv: { state: "unknown", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "unknown", errors: [], at: null, attempt: "first", can_search: true }, can_resolve: true });
     s.system.anaf.status = "ok";
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Factura a fost găsită în SPV.", state: s }) });
     await userEvent.click((await sheetFor(s)).getByRole("button", { name: "Caută în SPV" }));
-    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/invoicing/recover-upload", method: "POST", body: { co: "NORD", id: "inv-1" } }]));
+    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/invoicing/recover-upload", method: "POST", body: { co: "NORD", id: "inv-1", attempt: "first" } }]));
   });
 
   it("'marked as not sent' asks first and sends upload_id null", async () => {
-    const s = withLocal({ spv: { state: "unknown", errors: [], at: null }, can_resolve: true });
+    const s = withLocal({ spv: { state: "unknown", errors: [], at: null, attempt: "first" }, can_resolve: true });
     const api = server({ state: () => json(s), onPost: () => json({ ok: true, message: "Gata.", state: s }) });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Marchează ca netrimisă" }));
@@ -365,7 +454,7 @@ describe("Issued in fiscalm", () => {
     await userEvent.click(d.getByRole("button", { name: "Marchează ca netrimisă" }));
     await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", checked_in_spv: true, upload_id: null });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", attempt: "first", checked_in_spv: true, upload_id: null });
   });
 
   it("a storno takes a reason, asks first, and opens the new invoice, linked both ways", async () => {
@@ -378,10 +467,12 @@ describe("Issued in fiscalm", () => {
     expect(emit).toBeDisabled(); // a reason first
     await userEvent.type(d.getByLabelText("Motivul stornării"), "Comandă anulată");
     await userEvent.click(emit);
-    expect(await answer()).toBe("Stornezi factura NRD 0044? Se emite o factură de stornare pentru toate liniile ei.");
+    const confirm = await screen.findByRole("dialog", { name: "Stornezi factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/NORD.*Client Gamma GmbH.*900,00 EUR.*integral/);
+    await answer();
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/invoicing/storno", method: "POST",
-      body: { co: "NORD", id: "inv-1", reason: "Comandă anulată" } });
+      body: { co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 2 } });
     await waitFor(() => expect(window.location.search).toContain("iss=local%3Ainv-2"));
     const made = within(await screen.findByRole("dialog", { busy: false }));
     expect(made.getByText("Trimisă, se așteaptă răspunsul ANAF")).toBeInTheDocument();
@@ -447,7 +538,7 @@ describe("Issued in fiscalm", () => {
       onPost: () => { now = after; return json({ ok: true, message: "Factura a fost stornată.", id: "inv-2", state: summaryResult(after) }); } });
     await storno(within(await screen.findByRole("dialog", { busy: false })));
     await waitFor(() => expect(window.location.search).toContain("iss=local%3Ainv-2"));
-    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", reason: "Comandă anulată" });
+    expect(api.posts()[0].body).toEqual({ co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 2 });
     expect(within(await screen.findByRole("dialog", { busy: false })).getByText("Stornare pentru")).toBeInTheDocument();
   });
 
@@ -476,14 +567,32 @@ describe("Issued in fiscalm", () => {
     expect(window.location.search).toContain(`iss=${s.issued[0].id}`);
   });
 
-  it("closing the storno form puts the focus back on its button", async () => {
-    const { s } = stornoWorld();
-    server({ state: () => json(s) });
+  it("reverses only the original positions still available after a partial return", async () => {
+    const s = withLocal({ can_storno: true, reversed_by: ["inv-2"],
+      storno: { version: 1, total: "35.50", remaining: 2, lines: [2, 4] } });
+    const api = server({ state: () => json(s) });
+    const d = await sheetFor(s);
+    await userEvent.click(d.getByRole("button", { name: "Stornează liniile rămase" }));
+    await userEvent.type(d.getByLabelText("Motivul stornării"), "Retur{Enter}");
+    const confirm = await screen.findByRole("dialog", { name: "Stornezi factura NRD 0044?" });
+    expect(confirm).toHaveAccessibleDescription(/Retur.*35,50 EUR.*2 și 4/);
+    await answer();
+    await waitFor(() => expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", id: "inv-1", reason: "Retur", version: 1, remaining: 2 }]));
+  });
+
+  it("closing a storno clears its reason and restores focus, and submitting binds the editable version", async () => {
+    const s = unsent();
+    s.issued[0].can_storno = true;
+    s.issued[0].storno = { version: 3, total: "900.00", remaining: null, lines: [] };
+    const api = server({ state: () => json(s) });
     const d = await sheetFor(s);
     await userEvent.click(d.getByRole("button", { name: "Stornează factura" }));
     expect(d.getByLabelText("Motivul stornării")).toHaveFocus();
+    await userEvent.type(d.getByLabelText("Motivul stornării"), "Renunț");
     await userEvent.click(d.getByRole("button", { name: "Renunță" }));
     expect(d.getByRole("button", { name: "Stornează factura" })).toHaveFocus();
+    await storno(d);
+    await waitFor(() => expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", id: "inv-1", reason: "Comandă anulată", version: 3 }]));
   });
 
   it("a link made with fiscalm's id still opens the invoice after sync gave it SPV's id", async () => {
@@ -502,7 +611,7 @@ describe("Collection marking", () => {
     render(<App />);
     await userEvent.click(await screen.findByRole("link", { name: /Client Alfa SRL.*nr\. NRD 0042/ }));
     const sheet = within(await screen.findByRole("dialog", { busy: false }));
-    const group = within(sheet.getByRole("group", { name: "Cum a fost încasată?" }));
+    const group = within(sheet.getByRole("group", { name: "Cum ai încasat factura?" }));
     expect(group.getAllByRole("radio").map((r) => r.closest("label")?.querySelector(".font-semibold")?.textContent)).toEqual(["Ordin de plată (OP)", "Numerar", "Card", "Altă metodă"]);
     const mark = sheet.getByRole("button", { name: "Marchează ca încasată" });
     expect(mark).toBeDisabled(); // no way is chosen for the person
@@ -512,12 +621,13 @@ describe("Collection marking", () => {
     await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/issued-mark", method: "POST", body: { co: "NORD", id: "5001", method: "card", detail: "" } }]));
   });
 
-  it("keeps the sent way while the mark is on its way", async () => {
-    at("?co=NORD&tab=vanzari&iss=5001");
+  it("keeps the method and invoice's company while marking from Toate firmele", async () => {
+    at("?co=ALL&tab=vanzari&iss=5001");
     const reply = deferred<Response>();
     const api = server({ onPost: () => reply.promise });
     render(<App />);
     const sheet = within(await screen.findByRole("dialog", { busy: false }));
+    expect(sheet.getByRole("group", { name: "Cum ai încasat factura?" })).toHaveTextContent("NORD");
     await userEvent.click(sheet.getByRole("radio", { name: /^Card/ }));
     await userEvent.click(sheet.getByRole("button", { name: "Marchează ca încasată" }));
     await waitFor(() => expect(sheet.getByRole("radio", { name: /^Ordin de plată/ })).toBeDisabled());
@@ -527,7 +637,8 @@ describe("Collection marking", () => {
   });
 
   it("a fresh invoice leads with its PDF; collecting it waits behind Marchează ca încasată…", async () => {
-    const s = withLocal({ status: "open", due_date: "2026-11-26", days_overdue: 0, can_mark: true });
+    const s = withLocal({ status: "open", due_date: "2026-11-26", days_overdue: 0, can_mark: true,
+      covered: "250.00", owed: "650.00", left: "650.00" });
     const api = server({ state: () => json(s) });
     at(`?co=NORD&tab=vanzari&iss=${s.issued[0].id}`);
     render(<App />);
@@ -538,7 +649,14 @@ describe("Collection marking", () => {
     expect(sheet.querySelector("a.btn, button.btn")).toHaveTextContent("Descarcă PDF");
     expect(d.queryByRole("radio", { name: /^Ordin de plată/ })).toBeNull();
     await userEvent.click(d.getByRole("button", { name: "Marchează ca încasată…" }));
-    expect(d.getByRole("group", { name: "Cum a fost încasată?" })).toHaveFocus();
+    expect(d.getByRole("group", { name: "Cum ai încasat factura?" })).toHaveFocus();
+    expect(d.getByText(/Marchezi doar restul/)).toHaveTextContent("650,00 EUR");
+    await userEvent.click(d.getByRole("radio", { name: /^Card/ }));
+    await userEvent.click(d.getByRole("button", { name: "Renunță" }));
+    expect(d.getByRole("button", { name: "Marchează ca încasată…" })).toHaveFocus();
+    expect(api.posts()).toEqual([]);
+    await userEvent.click(d.getByRole("button", { name: "Marchează ca încasată…" }));
+    expect(d.getByRole("radio", { name: /^Card/ })).not.toBeChecked();
     await userEvent.click(d.getByRole("radio", { name: /^Ordin de plată/ }));
     await userEvent.click(d.getByRole("button", { name: "Marchează ca încasată" }));
     await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/issued-mark", method: "POST", body: { co: "NORD", id: s.issued[0].id, method: "bank", detail: "" } }]));
@@ -556,13 +674,18 @@ describe("Collection marking", () => {
     expect(sheet).toHaveTextContent("Rest de încasat4.800,00 lei");
     // The state comes right under the amount, before the actions and the facts.
     const text = sheet.textContent ?? "";
-    expect(text.indexOf("De încasat")).toBeLessThan(text.indexOf("Cum a fost încasată?"));
-    expect(text.indexOf("Cum a fost încasată?")).toBeLessThan(text.indexOf("Număr"));
+    expect(text.indexOf("De încasat")).toBeLessThan(text.indexOf("Cum ai încasat factura?"));
+    expect(text.indexOf("Cum ai încasat factura?")).toBeLessThan(text.indexOf("Număr"));
+    await userEvent.click(within(sheet).getByRole("button", { name: "Renunță" }));
+    const reopen = within(sheet).getByRole("button", { name: "Marchează ca încasată…" });
+    expect(reopen).toHaveFocus();
+    await userEvent.click(reopen);
+    expect(within(sheet).getByRole("group", { name: "Cum ai încasat factura?" })).toHaveFocus();
     await userEvent.click(within(sheet).getByRole("radio", { name: /^Altă metodă/ })); // only another way needs a note
-    expect(within(sheet).getByLabelText("Cum a fost încasată")).toHaveFocus();
+    expect(within(sheet).getByLabelText("Metoda de încasare")).toHaveFocus();
     const mark = within(sheet).getByRole("button", { name: "Marchează ca încasată" });
     expect(mark).toBeDisabled();
-    await userEvent.type(within(sheet).getByLabelText("Cum a fost încasată"), "Cec");
+    await userEvent.type(within(sheet).getByLabelText("Metoda de încasare"), "Cec");
     await userEvent.click(mark);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/issued-mark", method: "POST", body: { co: "NORD", id: "5001", method: "other", detail: "Cec" } });
@@ -571,6 +694,7 @@ describe("Collection marking", () => {
     const marked = await screen.findByRole("dialog", { busy: false });
     expect(marked).toHaveTextContent("ÎncasareAltă metodă: compensare cu factura lor");
     expect(marked).toHaveTextContent("Rămâne în curs de confirmare până apare dovada încasării.");
+    expect(within(marked).getByText("În curs de confirmare", { selector: "dt" }).nextElementSibling).toHaveTextContent("650,00 lei");
     await userEvent.click(within(marked).getByRole("button", { name: "Anulează marcarea" }));
     await waitFor(() => expect(api.posts()[1].body).toEqual({ co: "NORD", id: "5005" }));
   });

@@ -57,7 +57,7 @@ SHADOW = "Disponibil doar în modul Live."
 BAD = "Cererea nu a putut fi procesată."
 STALE_DOWNLOAD = "Fișierul s-a schimbat între timp. Descarcă-l din nou."
 ERROR = "Operațiunea nu a reușit. Încearcă din nou peste un minut."
-AUTOPAY_ON = "De acum, facturile de la {name} se pun automat în fișierul de plăți."
+AUTOPAY_ON = "Facturile eligibile de la {name} intră automat în fișierul de plăți."
 AUTOPAY_OFF = "Facturile de la {name} nu se mai pun automat în fișierul de plăți."
 AUTOPAY_UNKNOWN = "Firma nu are facturi de la acest furnizor."
 NOT_MAILED_ON = "Documentele de la {name} nu se mai pun în dosarul pentru contabil."
@@ -156,17 +156,17 @@ def _statement_csv_format(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     if not acct:
         return _res(False, "Lipsește contul pentru care sunt coloanele.")
     try:
-        cs.save_mapping(L, co, acct.iban, {k: v for k, v in args.items() if k in keys})
+        saved = cs.save_mapping(L, co, acct.iban, {k: v for k, v in args.items() if k in keys})
     except StatementError:
         return _res(
             False,
             "Configurarea CSV nu este validă. Verifică în CSV coloanele de dată, detalii și sumă (sau debit și credit). Verifică și formatul datei și separatorul zecimal.",
         )
-    return _res(True, "Coloanele au fost salvate.")
+    return _res(True, "Coloanele au fost salvate.", done={"mapping": cs.mapping_id(co, acct.iban, saved)})
 
 
 def _account_dates(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
-    """Setări › Firme › Bănci și conturi, Date cont: when an account (current or closed) was open. Only the dates sent
+    """Setări › Firme › Bănci și conturi, Deschiderea și închiderea contului: when an account (current or closed) was open. Only the dates sent
     change; one left out keeps what is recorded, so a form opened before another person's change never undoes it."""
     given = set(args) - {"co"}
     if not {"key", "account"} <= given <= {"key", "account", "opened", "retired"} or len(given) == 2:
@@ -298,7 +298,7 @@ def _upload_link_create(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
             ctx.log("public address invalid (FISCALM_PUBLIC_URL)")
             return _res(
                 False,
-                "Linkul Bondrop nu se poate crea: adresa publică a instalării nu este bună. "
+                "Linkul Bondrop nu a fost creat. Adresa publică pentru fiscalm nu este validă. "
                 "Cere-i administratorului serverului să o corecteze.",
             )
         done = upload_links.action(L, co, ctx.action, args)
@@ -373,9 +373,9 @@ def _rule_supplier_autopay(L: Ledger, co: str, args: dict, ctx: Context) -> dict
         return _res(True, AUTOPAY_OFF.format(name=done["name"]), done={"cui": ctx.get("cui"), "on": False})
     n = done["waiting"]
     more = (
-        " O factură deschisă intră la următoarea verificare."
+        " O factură poate intra la următoarea verificare."
         if n == 1
-        else f" {n_of(n, 'factură deschisă', 'facturi deschise')} intră la următoarea verificare."
+        else f" {n_of(n, 'factură', 'facturi')} pot intra la următoarea verificare."
         if n
         else ""
     )
@@ -386,11 +386,17 @@ def _emag_resolve(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     try:
         if args.get("co", co) != co:
             return _res(False, BAD)
-        if ctx.action == "emag-resolve":
-            emag_sync.resolve(L, co, ctx.get("id"))
-            return _res(True, "Marcată ca rezolvată.")
-        emag_sync.refund(L, co, ctx.get("id"), date.today().isoformat())
-        return _res(True, "Ciorna de stornare a fost pregătită.")
+        task_id = ctx.get("id")
+        with L.tx():
+            if "review" in args:
+                tasks = emag_sync.tasks(L, co, task_id=task_id)
+                if not tasks or tasks[0]["review"] != args["review"]:
+                    return _res(False, "Sarcina s-a schimbat între timp. Reîncarcă pagina.")
+            if ctx.action == "emag-resolve":
+                emag_sync.resolve(L, co, task_id)
+                return _res(True, "Sarcina a fost închisă.")
+            refund = emag_sync.refund(L, co, task_id, ctx.at.date().isoformat())
+            return _res(True, "Ciorna de stornare a fost pregătită.", done={"id": refund["refund_draft_id"]})
     except (AuthorizationRefused, APIError):
         raise
     except Exception:
@@ -407,7 +413,12 @@ def _settlement_withdraw(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
         ok = L.withdraw_report(str(args.get("id", "")), co)
         if ok:
             recheck_pending(L, co)
-    return _res(ok, "Raportul a fost șters." if ok else "Raportul nu poate fi șters: verifică dacă este deja încasat.")
+    return _res(
+        ok,
+        "Raportul a fost retras."
+        if ok
+        else "Raportul nu poate fi retras. Verifică dacă decontarea a fost deja confirmată.",
+    )
 
 
 def _settlement_format_delete(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -429,7 +440,7 @@ def _settlement_format_senders(L: Ledger, co: str, args: dict, ctx: Context) -> 
     except ValueError as e:
         return _res(False, str(e))
     ctx.log(f"web: {audit.actor.get() or 'app'} settlement-format-senders company={co} senders={len(done)}")
-    return _res(True, "Adresele au fost salvate." if done else "Rapoartele nu se mai iau din mail.")
+    return _res(True, "Adresele au fost salvate." if done else "Importul prin e-mail s-a oprit pentru acest format.")
 
 
 def check(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -438,9 +449,9 @@ def check(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
         _tick()
     except OSError:
         ctx.log("web: manual check refused: the tick request could not be written")
-        return _res(False, "Verificarea nu a putut porni.")
+        return _res(False, "Cererea de sincronizare nu a putut fi salvată.")
     ctx.log("web: manual check requested")
-    return _res(True, "Verificarea a pornit. Rezultatul apare peste un minut, la reîncărcarea paginii.")
+    return _res(True, "Cererea de sincronizare a fost înregistrată.")
 
 
 def invoice_action(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -475,6 +486,16 @@ PAID_METHOD_RO = {
 }
 
 
+def _same_open_balance(L: Ledger, co: str, mid: str, shown: str) -> bool:
+    """Compare the app's two-decimal balance with the net invoice less linked debits, under the marking lock."""
+    row = L.efactura(mid)
+    if not row or row["company"] != co or row["status"] != "open" or row["parse_error"] or not row["total"]:
+        return False
+    item = f"efactura {mid}"
+    left = links.need(L, co)(item) - ledger.covered(L, co).get(item, 0)
+    return left > 0 and api.money(left) == shown
+
+
 def _mark_paid(L: Ledger, co: str, mid: str, ctx: Context) -> dict:
     """mark-paid (an open invoice) or withdraw (one in the payment file), with how the person paid: the marking stays
     awaiting a statement or a mail whatever the method."""
@@ -484,7 +505,11 @@ def _mark_paid(L: Ledger, co: str, mid: str, ctx: Context) -> dict:
         return _res(False, PAID_METHOD_RO[e.code])
     note = f"{USER} already paid (page)"
     if ctx.action == "mark-paid":
-        ok = L.mark_efactura_paid(mid, note, how=how)
+        # A filter may have hidden the row before a credit or a linked debit arrived.
+        with L.tx():
+            if "left" in ctx.args and not _same_open_balance(L, co, mid, ctx.get("left")):
+                return _res(False, "Factura s-a schimbat. Verifică restul de plată în Cheltuieli.")
+            ok = L.mark_efactura_paid(mid, note, how=how)
         return _res(
             ok, "Factura a fost marcată ca plătită." if ok else "Factura nu a putut fi marcată. Reîncarcă pagina."
         )
@@ -520,8 +545,8 @@ def issued_mark(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 COLLECTED_METHOD_RO = {
-    "method": "Alege cum a fost încasată.",
-    "detail": "Scrie cum a fost încasată.",
+    "method": "Alege metoda de încasare.",
+    "detail": "Scrie cum ai încasat factura.",
     "long": f"Textul poate avea cel mult {efactura.PAID_DETAIL_MAX} de caractere.",
 }
 
@@ -622,7 +647,7 @@ def memory_forget(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     """Forget what was remembered for an account, a card or a merchant: its next transactions propose nothing from it.
     Available in both modes."""
     ok = L.forget(co, ctx.get("id"))
-    return _res(ok, "Asocierea a fost ștearsă." if ok else "Asocierea nu mai există.")
+    return _res(ok, "Regula a fost ștearsă." if ok else "Regula nu mai există.")
 
 
 def tx_receipt(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -720,9 +745,9 @@ def mail_answer(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     except mail_invoices.AnswerError as e:
         out = _res(False, str(e))
     else:
-        same = " Regula se aplică documentelor viitoare de la acest expeditor." if ctx.get("remember") == "1" else ""
+        same = " Regula se aplică documentelor viitoare de la acest expeditor." if done.get("remembered") else ""
         if done["status"] == "not-invoice":
-            out = _res(True, "Documentul a fost marcat: nu este factură. Nu intră în dosar." + same)
+            out = _res(True, "Documentul a fost exclus din dosarul contabilului." + same)
         elif done["status"] == "op-ignored":
             out = _res(True, "Ordinul de plată nu a fost importat.")
         elif done["status"] in ("op-added", "op-duplicate"):
@@ -921,7 +946,7 @@ def company_action(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
 
 
 def _statement_password(L: Ledger, args: dict, ctx: Context) -> dict:
-    """A firm's statement password at one of its banks (Setări › Firme › Bănci). Write-only: the log names the firm and
+    """A firm's statement password at one of its banks (Setări › Bănci și conturi). Write-only: the log names the firm and
     the bank, never the value."""
     if set(args) != {"key", "bank", "password"} or args["key"] not in companies.all(L):
         raise cc.CompanyError(cc.BAD)
@@ -1305,8 +1330,8 @@ ACTIONS = {
     'settlement-format-senders': Action(_settlement_format_senders, 'partner signature senders', role='manage_firms', strings=True, public=False, description="partner, signature: one of the partner's report_formats; senders: newline-separated exact addresses (at most ten, empty to stop). Mailed CSV/XLSX reports in that format from those addresses are imported, read-only."),
     'settlement-confirm': Action(_settlement_confirm, 'id tx confirmed', actor=True, public_description='id: 32-hex report ID; tx: 20-hex exact displayed credit ID; confirmed: yes. Local operation; v1 requires a write key owned by an active person (else 403 person_owned_key_required). Rechecks all evidence under lock.'),
     'order-discard': Action(_order_discard, 'id', public=False, actor=True, description='co, id: company-scoped order sheet ID. App-only local configuration.'),
-    'emag-refund': Action(_emag_resolve, 'id', public_description='id: company-scoped order sheet ID; prepares a refund draft, never sends money.'),
-    'emag-resolve': Action(_emag_resolve, 'id', public_description='id: company-scoped order sheet ID; acknowledges the current review.'),
+    'emag-refund': Action(_emag_resolve, 'id review', public_description='id: company-scoped order sheet ID. Pass review from the task to refuse changed returns or invoices. Omit for the current review. Prepare a reversal draft and return its ID in done.id. Never sends money.'),
+    'emag-resolve': Action(_emag_resolve, 'id review', public_description='id: company-scoped order sheet ID. Pass review from the task to acknowledge only that review. Omit to acknowledge the current review.'),
     'payment_file_restore': Action(_file_restore, 'file_id version', effect='payment_file', public=False, errors=(PaymentFileError, ValueError), schema={'type':'object','properties':{'file_id':{'type':'integer'},'version':{'type':'string'}},'required':['file_id','version']}),
     'payment_file_missing_import': Action(_file_missing_import, 'file_id version', effect='payment_file', public=False, errors=(PaymentFileError, ValueError), schema={'type':'object','properties':{'file_id':{'type':'integer'},'version':{'type':'string'}},'required':['file_id','version']}),
     'payment_file_create': Action(_file_create, 'name invoice_ids accounts amounts', effect='local', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'name': {'type': 'string'}, 'invoice_ids': {'type': 'array', 'items': {'type': ['string', 'integer']}}, 'accounts': ACCOUNT_PICKS, 'amounts': AMOUNTS_SHOWN}, 'required': ['name', 'invoice_ids']}),
@@ -1316,17 +1341,17 @@ ACTIONS = {
     'payment_file_delete': Action(_file_delete, 'file_id', effect='local', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'file_id': {'type': 'integer'}}, 'required': ['file_id']}),
     'payment_file_download': Action(_file_download, 'file_id', effect='payment_file', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'file_id': {'type': 'integer'}}, 'required': ['file_id']}),
     'payment_file_import': Action(_file_import, 'file_id download_id', effect='payment_file', public=False, errors=(PaymentFileError, efactura.ApproveError, ValueError), schema={'type': 'object', 'properties': {'file_id': {'type': 'integer'}, 'download_id': {'type': 'integer'}}, 'required': ['file_id', 'download_id']}),
-    'mark-paid': Action(invoice_action, 'id method detail', strings=True, public_description='id; method: how the person paid, one of bank (the firm\'s account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method.'),
+    'mark-paid': Action(invoice_action, 'id method detail left', strings=True, public_description='id; method: how the person paid, one of bank (the firm\'s account), card (a firm card), cash, own (their own money) or other; detail: card: one of firm_cards (required once the firm has one), own: who paid, other: a short note, both required, at most 200 characters; empty for bank and cash. Optional left is the exact two-decimal balance shown after credit notes and linked debits. If supplied, the invoice must still be open with that balance. The app always supplies it. Records a fact only: the invoice stays marked, awaiting a statement or a mail, whatever the method.'),
     'reopen': Action(invoice_action, 'id', public_description='id'),
     'withdraw': Action(invoice_action, 'id method detail', strings=True, public_description='id, method, detail: as mark-paid. Takes the invoice out of the payment file and marks it paid.'),
     'pack-prepare': Action(pack_action, 'month', public_description='month: YYYY-MM. Freeze the company ZIP for download; an unsent stale version is replaced by a new one, a sent one never. Local in both modes.'),
     'pack-sent': Action(pack_action, 'month version mark', public_description='month, version: exact prepared ZIP SHA-256; optional mark: the report\'s mark as shown, refused once the pack was sent or unsent since. Human confirms sending only that snapshot.'),
     'pack-unsent': Action(pack_action, 'month version mark', public=False, description='month, version: the sent ZIP SHA-256; mark: the report\'s mark as shown. Undoes pack-sent: the snapshot is prepared again and the documents only it covers are unsent. Local operation.'),
-    'check': Action(check, '', public_description='No fields. Starts the tick; permitted in shadow mode, which the tick respects.'),
+    'check': Action(check, '', public_description='No fields. Requests a scheduled run for the whole installation, including active automations. The scheduler respects the current mode.'),
     'document-correct': Action(document_correct, 'id amount currency date number', public=False, strings=True, actor=True, description='Correct receipt/document metadata only. amount: exact two-decimal string; currency: engine currency code; date and number optional, except the date of an upload that has none. Refuses settled proof, sent accountant packs, an upload tied to an invoice or to a card part, and one whose file is gone; records actor, time and previous values. Never settles money.'),
     'document-sent': Action(document_sent, 'id sent', public=False, strings=True, actor=True, description='A receipt that already reached the accountant outside fiscalm: sent "1" keeps it out of every pack to come, "0" takes that back. Only an unsent receipt a pack would carry is marked; only a mark made here is undone, never a document a sent pack froze. Sends nothing.'),
     'upload-assign': Action(upload_assign, 'key who', public=False, strings=True, description='Assign an unassigned upload to a configured firm. First answer wins.'),
-    'mail-answer': Action(mail_answer, 'key who total remember', public_description='In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1: the exact sender address goes the same way next time)'),
+    'mail-answer': Action(mail_answer, 'key who total remember', public_description='In v1 who must equal the URL company or none (else wrong_company). key (a to_check[].key this co is offered for), who (one of its companies, or none: not an invoice), optional total (the index into its totals as a digit string, needed when it has several), optional remember (1 to save a rule for the exact sender in rule_address when available, rechecked against the inbox scope on save)'),
     'rule-pause': Action(_rule_pause, 'id', role='manage_rules', public=False, description='id (company-qualified rule id)'),
     'rule-resume': Action(_rule_pause, 'id', role='manage_rules', public=False, description='id (company-qualified rule id)'),
     'rule-supplier-autopay': Action(_rule_supplier_autopay, 'cui on', role='manage_rules', public=False, description="cui (a partner's, from the state), on (1/0)"),
@@ -1367,7 +1392,7 @@ ACTIONS = {
     'company-account-dates': Action(_account_dates, 'key account opened retired', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "account": "<account id>", "opened": "2024-03" or "2024-03-14" or "", "retired": "2026-10-31" or "" } (key, account and at least one date; "" forgets a date, one left out is kept; a closing day after today is refused). The account payment files debit is never closed here.'),
     'company-alias-add': Action(company_action, 'key alias', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "alias": "Exemplu Grup" } (both required)'),
     'company-alias-remove': Action(company_action, 'key alias', role='manage_firms', firm=False, public=False, strings=True, description='{ "key": "EXEMPLU", "alias": "Exemplu Grup" } (both required)'),
-    'statement-csv-format': Action(_statement_csv_format, 'account date_format decimal date amount debit credit description counterparty counterparty_iban reference', public=False, strings=True, description='account, co; column names from fiscalm.bank.csv.FIELDS plus date_format and decimal, all strings. App admin configuration.'),
+    'statement-csv-format': Action(_statement_csv_format, 'account date_format decimal date amount debit credit description counterparty counterparty_iban reference', role='manage_firms', public=False, strings=True, description='account, co; column names from fiscalm.bank.csv.FIELDS plus date_format and decimal, all strings. App admin configuration; returns done.mapping, an opaque 32-hex id for the follow-up CSV upload.'),
     'bank-setup': Action(_bank_setup, 'operation', role='connect_integrations', firm=False, public=False, description='operation: prepare (generate key once, return public certificate and configured callback URLs; no network) or check (verify Enable Banking application). No private key or session is returned. Read-only banking allowed in shadow mode.'),
     'bank-connect': Action(_bank_connect, 'bank', public=False, role='connect_integrations', actor=True, description='bank (catalogue ID), co; no other fields. App admin; starts read-only account consent.'),
     'bank-disconnect': Action(_bank_disconnect, 'bank', public=False, role='connect_integrations', actor=True, description='bank (catalogue ID), co; no other fields. Stops future local bank reads and cancels pending consent choices. Keeps all history and statement imports; no provider call or remote revocation.'),

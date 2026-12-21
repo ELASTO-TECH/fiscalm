@@ -3,7 +3,8 @@ import { Button, Input, Select, Skeleton, SkeletonRows, filterBarStyle } from ".
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Page } from "@/lib/types";
 import { cap, integer, luna } from "@/lib/format";
-import { I } from "./ui";
+import { useApp } from "./context";
+import { I, L } from "./ui";
 
 /** Keep one response, discard stale reads, and reset cursors whenever the reader's filters or company change. `scope` keeps the
  * months across reads; `query` names the rows' question (firm, screen, filters, search; the scope by default): while the same
@@ -59,16 +60,17 @@ export function usePage<T>(read: (cursor: string, signal?: AbortSignal) => Promi
  * the same `key` brought stays, for the caller to mark as old). It reads again when `key` changes (another firm or person:
  * unknown again), when `fresh` changes (the app's state moved on) and on `reload` (Reîncearcă); meanwhile the data stays on
  * screen. Only the latest read answers; `current` says the data is that read's. */
-export function useLoaded<T>(read: () => Promise<T>, key: unknown, fresh?: unknown) {
+export function useLoaded<T>(read: (signal: AbortSignal) => Promise<T>, key: unknown, fresh?: unknown) {
   const reader = useRef(read);
   useLayoutEffect(() => { reader.current = read; });
   const [n, setN] = useState(0);
   const [got, setGot] = useState<{ key: unknown; fresh: unknown; n: number; data: T | undefined; failed: boolean }>();
   useEffect(() => {
     let live = true;
-    reader.current().then((data) => { if (live) setGot({ key, fresh, n, data, failed: false }); },
+    const controller = new AbortController();
+    reader.current(controller.signal).then((data) => { if (live) setGot({ key, fresh, n, data, failed: false }); },
       () => { if (live) setGot((old) => ({ key, fresh, n, data: old && old.key === key ? old.data : undefined, failed: true })); });
-    return () => { live = false; };
+    return () => { live = false; controller.abort(); };
   }, [key, fresh, n]);
   const mine = got?.key === key ? got : undefined;
   const reload = useCallback(() => setN((x) => x + 1), []);
@@ -136,6 +138,16 @@ export function ListCount({ page, text }: { page: ReturnType<typeof usePage>; te
   return page.loading && !page.refreshing ? <p className={listCountStyle} aria-hidden="true"><Skeleton className="h-3.5 w-24" /></p> : null;
 }
 
+/** Clear both local fields and URL filters without leaving the current firm or expense category. */
+export function ClearFilters({ clear }: { clear: () => void }) {
+  const { route } = useApp();
+  return <L to={{ tab: route.tab, side: route.side, f: route.tab === "tranzactii" ? "all" : "" }}
+    className="btn" onGo={() => {
+      clear();
+      document.querySelector<HTMLElement>("main h1")?.focus();
+    }}>Șterge filtrele</L>;
+}
+
 export function ListTools({ filters, month, months, range, onMonth, monthLabel = "Luna", query, onQuery, label, count }: {
   filters: ReactNode; month?: string; months?: string[]; range?: string; onMonth?: (month: string) => void; monthLabel?: string;
   query: string; onQuery: (query: string) => void; label: string; count?: ReactNode;
@@ -153,7 +165,7 @@ export function ListTools({ filters, month, months, range, onMonth, monthLabel =
         ) : null}
         <label className={`${listSearchStyle} relative block [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:top-1/2 [&>svg]:left-4 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted`}>
           <I n="magnifying-glass" />
-          <Input className="rounded-full! pl-10 max-[1100px]:placeholder:text-sm" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={label}
+          <Input className="pl-10 max-[1100px]:placeholder:text-sm" type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={label}
             aria-label={label} autoComplete="off" enterKeyHint="search" />
         </label>
         {count}

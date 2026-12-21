@@ -52,13 +52,14 @@ from fiscalm.storage import read_file
 MAX_FILE = 100 * 1024 * 1024  # the file given: a few years of a small firm's invoices, zipped
 MAX_ENTRIES = 20_000  # entries of the outer ZIP, counted before anything is inflated
 MAX_INFLATED = 400 * 1024 * 1024  # every byte actually inflated, all members together
-MAX_MEMBER = 12 * 1024 * 1024  # one XML (efactura.MAX_XML is 10 MB) or one message ZIP
+MAX_MEMBER = 12 * 1024 * 1024  # one PDF, XML (efactura.MAX_XML is 10 MB) or message ZIP
 UNREADABLE_SHOWN = 50
 IMPORTED = "history-import"  # upload_id of a tracked row this import stored: where it came from
 
 MESSAGES = {
     "unpaid_refused": "{reason}",
     "bad_unpaid": "Unsupported unpaid report; use SmartBill XLSX Facturi neincasate.",
+    "pdf_too_big": f"Choose a PDF up to {MAX_MEMBER // 1024**2} MB.",
     "too_big": "The file is too large (100 MB, or 400 MB once unzipped, at most): import it one year at a time.",
     "unsupported_file": "The file is not one fiscalm reads: an e-Factura or SAGA XML, a PDF, a ZIP of these or of "
     "SPV messages, or a SmartBill unpaid XLSX.",
@@ -79,12 +80,13 @@ MESSAGES = {
 MESSAGES_RO = {
     "unpaid_refused": "{reason}",
     "bad_unpaid": "Lista nu poate fi citită. Se acceptă XLSX SmartBill Facturi neîncasate, cu Rest de încasat.",
+    "pdf_too_big": f"Alege un PDF de cel mult {MAX_MEMBER // 1024**2} MB.",
     "too_big": "Fișierul este prea mare: cel mult 100 MB, sau 400 MB dezarhivat. Importă câte un an.",
-    "unsupported_file": "Fișierul nu este o factură e-Factura (XML) sau o arhivă ZIP cu facturi e-Factura.",
+    "unsupported_file": "Alege o factură XML sau PDF, o arhivă ZIP ori lista de facturi neîncasate din SmartBill (XLSX).",
     "bad_zip": "Arhiva ZIP nu poate fi citită. Exportă din nou din programul anterior sau din SPV.",
     "too_many": "Arhiva are prea multe fișiere. Importă câte un an.",
     "unsafe_zip": "Arhiva are un fișier criptat, o legătură sau un nume nepermis. Nu s-a importat nimic.",
-    "no_invoices": "Fișierul nu conține nicio factură e-Factura.",
+    "no_invoices": "Fișierul nu conține facturi care pot fi importate.",
     "other_firm": "Unele facturi nu sunt ale acestei firme, de exemplu {number}. Nu s-a importat nimic. "
     "Importă separat exportul fiecărei firme, la firma respectivă.",
     "bad_start": "Data de început lipsește sau nu este o dată.",
@@ -126,7 +128,7 @@ def done_ro(res: Result) -> str:
         *([_n(res.review, "un document de verificat", "documente de verificat")] if res.review else []),
         *([f"{_n(old, 'o factură', 'facturi')} în istoric"] if old else []),
         *([_n(tracked, "o factură urmărită", "facturi urmărite")] if tracked else []),
-        *([f"{_n(res.duplicates, 'o factură era', 'facturi erau')} deja în fiscalm"] if res.duplicates else []),
+        *([_n(res.duplicates, "un duplicat ignorat", "duplicate ignorate")] if res.duplicates else []),
         *(
             [f"{_n(res.unreadable_count, 'un fișier nu s-a', 'fișiere nu s-au')} putut citi"]
             if res.unreadable_count
@@ -135,7 +137,7 @@ def done_ro(res: Result) -> str:
     ]
     prefix = (
         "Importul s-a încheiat: "
-        if res.records
+        if res.records or res.review
         else "Facturile au fost importate: "
         if old or tracked
         else "Nicio factură nouă: "
@@ -228,7 +230,7 @@ def _wrap(xml: bytes, sha: str) -> bytes:
 
 def _pdf(data: bytes, name: str) -> Found:
     if len(data) > MAX_MEMBER:
-        raise Refused("too_big")
+        raise Refused("pdf_too_big")
     return Found(None, hashlib.sha256(data).hexdigest(), data, _shown(name))
 
 

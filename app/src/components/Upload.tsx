@@ -1,7 +1,7 @@
 "use client";
 import { ActionColumn, Actions, Button, Panel, bannerLateStyle, noteLeftStyle, surfaceStyle } from "./Controls";
 // The public receipt page (/u/<id>.<secret>): anyone holding the link photographs receipts or picks PDFs and sends them
-// into one company's inbox. It shows nothing of the company but its name and the link's label.
+// for a firm or for all firms. Only the public destination and label are shown.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { nOf } from "@/lib/format";
 import { batches, checkFile, failure, linkInfo, sendFiles, uploadBase, type FileCheck, type LinkInfo } from "@/lib/upload";
@@ -10,8 +10,8 @@ import { I } from "./ui";
 type Picked = { key: number; file: File; url: string; status: "checking" | FileCheck };
 const warnings: Record<Picked["status"], string> = {
   checking: "", ready: "",
-  large: "Peste 15 MB, nu se poate trimite",
-  unsupported: "Nu e fotografie sau PDF, nu se poate trimite",
+  large: "Depășește 15 MB. Alege un fișier mai mic.",
+  unsupported: "Alege o fotografie JPEG, PNG sau HEIC ori un PDF.",
   unreadable: "Fișierul nu s-a putut citi. Alege-l din nou.",
 };
 
@@ -66,8 +66,10 @@ function Shell({ children }: { children: ReactNode }) {
 function Sender({ base, info }: { base: string; info: LinkInfo }) {
   const [picked, setPicked] = useState<Picked[]>([]);
   const [busy, setBusy] = useState<{ done: number; of: number } | null>(null);
-  const [error, setError] = useState("");
-  const [sent, setSent] = useState(0);
+  const [outcome, setOutcome] = useState<{ sent: number; stopped: number | null } | null>(null);
+  const closed = outcome?.stopped === 404;
+  const error = outcome && outcome.stopped !== null ? failure(outcome.stopped) : "";
+  const sent = outcome?.sent ?? 0;
   const camera = useRef<HTMLInputElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
@@ -75,6 +77,10 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
   const banner = useRef<HTMLParagraphElement>(null);
   const n = useRef(0);
   const urls = useRef(new Set<string>());
+  // The alert only exists after React commits the response. A timer can focus the empty status first.
+  useEffect(() => {
+    if (outcome) (banner.current ?? result.current)?.focus();
+  }, [outcome]);
   // The tab names the feature and, once the link is known, the firm it sends to.
   useEffect(() => {
     document.title = `Bondrop, ${info.company}`;
@@ -91,9 +97,8 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
   };
 
   const add = (list: FileList | null) => {
-    if (!list?.length) return;
-    setError("");
-    setSent(0);
+    if (!list?.length || closed || busy) return;
+    setOutcome(null);
     const more: Picked[] = [...list].map((file) => {
       const url = file.type.startsWith("image/") ? URL.createObjectURL(file) : "";
       if (url) urls.current.add(url);
@@ -106,24 +111,23 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
       });
     }
   };
-  const remove = (key: number, i: number) => {
-    setPicked((p) => {
-      const gone = p.find((x) => x.key === key);
-      if (gone) drop(gone);
-      return p.filter((x) => x.key !== key);
-    });
-    // Focus goes to the next file's button, or back to choosing files.
-    setTimeout(() => (document.querySelectorAll<HTMLButtonElement>("[data-upload-remove]")[i] ?? choose.current)?.focus());
+  const remove = (item: Picked, i: number) => {
+    const buttons = document.querySelectorAll<HTMLButtonElement>("[data-upload-remove]");
+    (buttons[i + 1] ?? buttons[i - 1] ?? choose.current ?? banner.current)?.focus();
+    drop(item);
+    setPicked((p) => p.filter((x) => x.key !== item.key));
   };
 
   const ready = picked.filter((p) => p.status === "ready");
   const checking = picked.some((p) => p.status === "checking");
+  const invalid = !checking && !busy && !closed ? picked.length - ready.length : 0;
   const send = async () => {
+    if (busy || closed || checking || !ready.length) return;
     const groups = batches(ready.map((p) => p.file));
     const total = groups.reduce((a, g) => a + g.length, 0);
     let done = 0;
     let stop: number | null = null; // the status that stopped sending
-    setError("");
+    setOutcome(null);
     setBusy({ done, of: total });
     const arrived = (g: File[]) => {
       done += g.length;
@@ -156,16 +160,15 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
       if (stop !== null) break;
     }
     setBusy(null);
-    setSent(done);
-    if (stop !== null) setError(failure(stop));
-    setTimeout(() => (banner.current ?? result.current)?.focus());
+    setOutcome({ sent: done, stopped: stop });
   };
 
-  const status = sent && !error ? `${delivered(sent)}.` : busy ? `Se trimit… ${busy.done} din ${busy.of}` : "";
+  const status = busy ? `Se trimit… ${busy.done} din ${busy.of}`
+    : checking ? "Se verifică fișierele…" : sent && !error ? `${delivered(sent)}.` : "";
   return (
     <Shell>
       <h1>{info.company}</h1>
-      <p className={noteLeftStyle}>Bonurile fotografiate și facturile PDF ajung direct în contabilitatea firmei.</p>
+      {!closed && <p className={noteLeftStyle}>Încarcă bonuri sau facturi. Alege fotografii ori PDF-uri de cel mult 15 MB fiecare.</p>}
       <p className="mt-2 mb-6 text-sm text-muted">{info.label}</p>
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
         add(e.target.files);
@@ -175,12 +178,12 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
         add(e.target.files);
         e.target.value = "";
       }} />
-      <Panel className="grid gap-3">
+      {!closed && <Panel className="grid gap-3">
         <Button type="button" className={BIG} disabled={!!busy} onClick={() => camera.current?.click()}><I n="camera" />Fotografiază un bon</Button>
         <Button ref={choose} type="button" variant="secondary" className={BIG} disabled={!!busy} onClick={() => files.current?.click()}>
           <I n="image" />Alege fișiere
         </Button>
-      </Panel>
+      </Panel>}
       {/* One live region, always there, so what changes in it is read out. */}
       <p ref={result} className={`my-4 flex items-center gap-2 text-sm font-medium ${sent && !error ? "text-ok" : "text-muted"}`} role="status" tabIndex={-1}>
         {sent && !error ? <I n="check-circle:fill" /> : null}{status}
@@ -191,39 +194,43 @@ function Sender({ base, info }: { base: string; info: LinkInfo }) {
           <ul className={`my-5 list-none divide-x-0 divide-y divide-solid divide-line p-0 ${surfaceStyle}`} aria-label="Fișiere alese">
             {picked.map((p, i) => (
               <li key={p.key} className="flex items-center gap-3 p-4">
-                <Thumb url={p.url} pdf={p.file.type === "application/pdf"} />
+                <Thumb url={p.status === "ready" ? p.url : ""} pdf={p.file.type === "application/pdf"} />
                 <span className="min-w-0 flex-1 text-sm leading-relaxed">
                   <b className="block font-medium wrap-anywhere">{p.file.name}</b>
                   <small className={`block text-xs ${warnings[p.status] ? "text-danger" : "text-muted"}`}>
                     {warnings[p.status] || size(p.file.size)}
                   </small>
                 </span>
-                <Button type="button" data-upload-remove variant="quiet" className="size-11 p-0" disabled={!!busy} aria-label={`Scoate ${p.file.name}`} onClick={() => remove(p.key, i)}>
+                <Button type="button" data-upload-remove variant="quiet" className="size-11 p-0" disabled={!!busy} aria-label={`Scoate ${p.file.name}`} onClick={() => remove(p, i)}>
                   <I n="x" />
                 </Button>
               </li>
             ))}
           </ul>
-          <Button type="button" className={`${BIG} w-full`} disabled={!!busy || checking || !ready.length} onClick={send}>
-            {busy ? "Se trimit…" : `Trimite ${nOf(ready.length, "fișierul", "fișiere")}`}
-          </Button>
+          {invalid > 0 && <p id="rejected-files" className="my-3 text-sm text-danger" role="status">
+            {nOf(invalid, "Un fișier nu se poate trimite.", "fișiere nu se pot trimite.")}
+          </p>}
+          {!closed && (ready.length > 0 || checking) && <Button type="button" className={`${BIG} w-full`}
+            disabled={!!busy || checking} aria-describedby={invalid ? "rejected-files" : undefined} onClick={send}>
+            {busy ? "Se trimit…" : checking ? "Trimite" : `Trimite ${nOf(ready.length, "fișierul", "fișiere")}`}
+          </Button>}
         </>
       ) : null}
     </Shell>
   );
 }
 
-/** A preview of a chosen photo; an icon for a PDF or a photo the browser can't show (HEIC in most browsers). */
 /** "A fost trimis un fișier", "Au fost trimise 3 fișiere": what reached the engine, the verb of the button. */
 function delivered(n: number): string {
   return `${n === 1 ? "A fost trimis" : "Au fost trimise"} ${nOf(n, "un fișier", "fișiere")}`;
 }
 
+/** Show the entire receipt or an icon if the browser cannot preview the file. */
 function Thumb({ url, pdf }: { url: string; pdf: boolean }) {
   const [broken, setBroken] = useState(false);
   if (!url || broken) return <span className="grid size-12 shrink-0 place-items-center rounded-control bg-inset text-muted"><I n={pdf ? "file-text" : "image"} /></span>;
   // eslint-disable-next-line @next/next/no-img-element -- a local preview of the chosen file
-  return <img src={url} alt="" width={48} height={48} className="size-12 shrink-0 rounded-control object-cover" decoding="async" loading="lazy" onError={() => setBroken(true)} />;
+  return <img src={url} alt="" width={48} height={48} className="size-12 shrink-0 rounded-control bg-inset object-contain" decoding="async" loading="lazy" onError={() => setBroken(true)} />;
 }
 
 function size(b: number): string {

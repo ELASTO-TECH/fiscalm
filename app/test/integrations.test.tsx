@@ -5,6 +5,7 @@ import { renderSignedIn as render, answer, choose, choicesOf } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
+import { READ_RETRY_DELAY } from "@/lib/api";
 import { at, becomeVisible, deferred, fixture, type Call, fixtureIdentity, fixtureIntegrations, json, server, renderApp } from "./helpers";
 
 /** The fixture's integration ids, by kind (the engine numbers them). */
@@ -39,10 +40,10 @@ describe("Integrări", () => {
     expect(claude).toHaveTextContent("Anthropic (cheie API), claude-opus-5-5");
     expect(claude).not.toHaveTextContent("Implicită"); // one of its kind: nothing to choose between
     expect(screen.queryByRole("region", { name: "Webhook" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Adaugă: Webhook" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Webhook/ })).toBeNull();
     expect(within(screen.getByRole("region", { name: "Arhivă Google Drive" })).getByRole("link", { name: /Arhiva documentelor/ }))
       .toHaveTextContent(/Google Drive, firma NORD$/);
-    expect(screen.queryByRole("region", { name: "Bancă" })).toBeNull(); // a firm's bank is set in Firme › Bănci
+    expect(screen.queryByRole("region", { name: "Bancă" })).toBeNull(); // a firm's bank is set in Bănci și conturi
     expect(within(screen.getByRole("region", { name: "ANAF e-Factura" })).getByRole("link", { name: /Expiră curând/ }))
       .toHaveTextContent(/Expiră curând, până pe 16 nov\. ANAF Producție\. Toate firmele$/);
   });
@@ -53,8 +54,8 @@ describe("Integrări", () => {
     const shop = within(await screen.findByRole("region", { name: "Magazin online" }));
     expect(screen.queryByRole("region", { name: "Serviciu AI" })).toBeNull();
     expect(shop.queryByText("Niciun element")).toBeNull();
-    await userEvent.click(shop.getByRole("link", { name: "Adaugă: Magazin online" }));
-    expect(await screen.findByRole("dialog", { name: "Adaugă: Magazin online" })).toBeVisible();
+    await userEvent.click(shop.getByRole("link", { name: /^Conectează un magazin/ }));
+    expect(await screen.findByRole("dialog", { name: "Conectează un magazin" })).toBeVisible();
   });
 
   it("names the default when a kind has several, and the ones switched off", async () => {
@@ -80,7 +81,7 @@ describe("Integrări", () => {
     const key = within(sheet()).getByLabelText("Cheie API") as HTMLInputElement; // Anthropic: required (the engine's rule)
     expect(key.type).toBe("password");
     expect(key.value).toBe("");
-    expect(key.placeholder).toBe("Salvată. Lasă gol pentru a o păstra.");
+    expect(key).toHaveAccessibleDescription(/păstrezi valoarea salvată/);
     const model = within(sheet()).getByLabelText("Model (opțional)");
     await userEvent.clear(model);
     await userEvent.type(model, "claude-sonnet-5-5");
@@ -100,9 +101,10 @@ describe("Integrări", () => {
     at("?co=NORD&tab=setari&sec=integrari");
     const api = renderApp({ onPost: () => json({ ok: true, message: "Integrarea a fost adăugată.", state: fixture() }) });
     await page();
-    await userEvent.click(screen.getByRole("link", { name: "Adaugă: Arhivă Google Drive" }));
+    await userEvent.click(screen.getByRole("link", { name: /^Adaugă o arhivă Google Drive/ }));
     expect(within(sheet()).queryByText("Integrare nouă")).not.toBeInTheDocument();
-    const add = within(sheet()).getByRole("button", { name: "Adaugă integrarea" });
+    const add = within(sheet()).getByRole("button", { name: "Adaugă arhiva" });
+    expect(within(sheet()).getByText("NORD")).toBeVisible();
     expect(add).toBeDisabled();
     expect(within(sheet()).queryByLabelText("Firmă")).toBeNull(); // the firm on screen, sent without asking
     await userEvent.type(within(sheet()).getByLabelText("Remote rclone"), "arhiva:");
@@ -139,7 +141,7 @@ describe("Integrări", () => {
     await userEvent.type(f.getByLabelText("Model"), "qwen3");
     await userEvent.type(f.getByLabelText("Cheie API (opțional)"), "typed-then-hidden");
     await choose(f.getByLabelText("Serviciu"), "claude-cli");
-    await userEvent.click(f.getByRole("button", { name: "Adaugă integrarea" }));
+    await userEvent.click(f.getByRole("button", { name: "Adaugă serviciul" }));
     expect(api.posts()[0].body).toEqual({ co: "NORD", kind: "ai", name: "Serviciu AI", f_provider: "claude-cli", f_model: "qwen3" });
   });
 
@@ -241,11 +243,11 @@ describe("Integrări", () => {
       { firm: "STUDIO9", anaf: anaf.id, anaf_also: ["anaf-2"], mail: [] }];
     const api = renderApp({ integrations: () => json(d), onPost: () => json({ ok: true, message: "Integrarea a fost adăugată.", state: fixture() }) });
     const region = within(await screen.findByRole("region", { name: "ANAF e-Factura" }));
-    expect(region.getByRole("status")).toHaveTextContent("NORD nu este în nicio conexiune ANAF.");
-    expect(region.getByRole("status")).toHaveTextContent("STUDIO9 este în 2 conexiuni ANAF: ANAF e-Factura, ANAF Studio. Se citește prin ANAF e-Factura.");
+    expect(region.getByRole("status")).toHaveTextContent("Lipsește conexiunea ANAF pentru NORD.");
+    expect(region.getByRole("status")).toHaveTextContent("Pentru STUDIO9, facturile din SPV se citesc prin ANAF e-Factura. Firma apare și în ANAF Studio.");
     expect(region.getByRole("link", { name: /^ANAF Studio/ })).toHaveTextContent(/ANAF Producție\. STUDIO9$/);
     expect(region.getByRole("link", { name: /^ANAF Studio/ })).not.toHaveTextContent("Implicită"); // the engine picks per firm
-    await userEvent.click(screen.getByRole("link", { name: "Adaugă: ANAF e-Factura" }));
+    await userEvent.click(screen.getByRole("link", { name: "Configurează ANAF e-Factura" }));
     expect(within(sheet()).getByLabelText("Nume")).toHaveValue("ANAF e-Factura 3");
     await userEvent.type(within(sheet()).getByLabelText("Client ID"), "client-2");
     await userEvent.type(within(sheet()).getByLabelText("Client secret"), "synthetic-secret-2");
@@ -298,20 +300,20 @@ describe("Integrări", () => {
   it("a section that isn't a Setări page falls back to Setări", async () => {
     at("?co=NORD&tab=setari&sec=nope");
     renderApp();
-    expect(await screen.findByRole("heading", { name: "Configurare" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Setări" })).toBeInTheDocument();
   });
 });
 
 it("saves a firm's archive destination and a fixed layout", async () => {
   at("?co=NORD&tab=setari&sec=integrari&int=new:storage");
   const api = renderApp();
-  await screen.findByRole("dialog", { name: "Adaugă: Arhivă Google Drive" });
+  await screen.findByRole("dialog", { name: "Adaugă o arhivă Google Drive" });
   const form = within(sheet());
   await userEvent.type(form.getByLabelText("Remote rclone"), "drive:");
   await userEvent.type(form.getByLabelText("ID dosar Google Drive"), "folder");
   await choose(form.getByLabelText("Organizarea documentelor"), "quarter");
   expect((await choicesOf(form.getByLabelText("Organizarea documentelor"))).map((o) => o.text)).toContain("Pe luni și tipuri de documente");
-  await userEvent.click(form.getByRole("button", { name: "Adaugă integrarea" }));
+  await userEvent.click(form.getByRole("button", { name: "Adaugă arhiva" }));
   expect(api.posts()[0].body).toEqual({ co: "NORD", kind: "storage", name: "Arhivă Google Drive",
     f_company: "NORD", f_remote: "drive:", f_root: "folder", f_layout: "quarter" });
 });
@@ -342,7 +344,7 @@ it.each([["claude-cli", "code"], ["claude-cli", "cancel"], ["claude-cli", "add"]
   const data = fixtureIntegrations();
   data.items.find((i) => i.kind === "ai")!.config = { provider };
   let state = "idle";
-  const result = () => ({ provider, state, url: state === "waiting" ? "https://claude.ai/login" : "", code: state === "waiting" && provider === "codex-cli" ? "ABCD-EFGH" : "", needs_code: state === "waiting" && provider === "claude-cli", readiness: state === "connected" ? "ready" : "not_logged_in" });
+  const result = () => ({ attempt: state === "idle" ? "" : "att-1", provider, state, url: state === "waiting" ? "https://claude.ai/login" : "", code: state === "waiting" && provider === "codex-cli" ? "ABCD-EFGH" : "", needs_code: state === "waiting" && provider === "claude-cli", readiness: state === "connected" ? "ready" : "not_logged_in" });
   const api = renderApp({ integrations: () => json(data), cliStatus: () => json(result()), onPost: (c) => {
     if (!c.url.includes("integration-cli")) return json({ ok: true, message: "" });
     state = c.body?.op === "start" ? "waiting" : c.body?.op === "code" ? "connected" : "cancelled";
@@ -350,7 +352,7 @@ it.each([["claude-cli", "code"], ["claude-cli", "cancel"], ["claude-cli", "add"]
   } });
   const name = provider === "claude-cli" ? "Claude Code" : "Codex";
   if (op === "add") await choose(await screen.findByLabelText("Serviciu"), provider);
-  expect(screen.queryByRole("button", { name: "Adaugă integrarea" })).toBeNull(); // the login adds it
+  expect(screen.queryByRole("button", { name: "Adaugă serviciul" })).toBeNull(); // the login adds it
   await userEvent.click(await screen.findByRole("button", { name: `Conectează ${name}` }));
   const link = await screen.findByRole("link", { name: `Deschide pagina ${provider === "claude-cli" ? "Claude" : "OpenAI"}` });
   expect(link).toHaveAttribute("href", "https://claude.ai/login");
@@ -359,7 +361,7 @@ it.each([["claude-cli", "code"], ["claude-cli", "cancel"], ["claude-cli", "add"]
   if (op !== "cancel") {
     await userEvent.type(screen.getByLabelText(/lipește-l aici/), "pasted-code");
     await userEvent.click(screen.getByRole("button", { name: "Confirmă" }));
-    expect(api.posts()[1].body).toEqual({ op: "code", provider, code: "pasted-code" });
+    expect(api.posts()[1].body).toEqual({ op: "code", provider, code: "pasted-code", attempt: "att-1" });
   }
   if (op === "add") {
     await waitFor(() => expect(api.posts()[2]?.body).toEqual({ co: "NORD", kind: "ai", name: "Serviciu AI", f_provider: provider, f_model: "" }));
@@ -368,10 +370,168 @@ it.each([["claude-cli", "code"], ["claude-cli", "cancel"], ["claude-cli", "add"]
     expect(await screen.findByRole("button", { name: `Deconectează ${name}` })).toBeInTheDocument();
   } else {
     await userEvent.click(screen.getByRole("button", { name: "Anulează" }));
-    expect(api.posts()[1].body).toEqual({ op: "cancel", provider });
+    expect(api.posts()[1].body).toEqual({ op: "cancel", provider, attempt: "att-1" });
     expect(await screen.findByText("Autentificarea a fost anulată.")).toBeInTheDocument();
   }
   expect(api.posts()[0].body).toEqual({ op: "start", provider });
+});
+
+const cliSnap = (over: Record<string, unknown> = {}) => ({
+  attempt: "", provider: "", state: "idle", url: "", code: "", needs_code: false, ...over,
+});
+
+it("recovers a failed login check in place without submitting an incomplete AI form", async () => {
+  at("?co=NORD&tab=setari&sec=integrari&int=new:ai");
+  const cliStatus = vi.fn(() => json(cliSnap({ readiness: "not_logged_in" }))).mockImplementationOnce(() => json({}, 500));
+  const api = renderApp({ cliStatus });
+  await choose(await screen.findByLabelText("Serviciu"), "claude-cli");
+  const form = within(sheet());
+  expect(await form.findByRole("alert")).not.toHaveTextContent(/Verifică din nou/);
+  const model = form.getByLabelText("Model (opțional)");
+  await userEvent.type(model, "model-test{Enter}");
+  expect(api.posts()).toEqual([]);
+  await userEvent.click(form.getByRole("button", { name: "Verifică din nou" }));
+  await waitFor(() => expect(form.getByRole("button", { name: "Conectează Claude Code" })).toBeEnabled());
+  expect(sheet().contains(document.activeElement)).toBe(true);
+  expect(cliStatus).toHaveBeenCalledTimes(2);
+  expect(model).toHaveValue("model-test");
+  expect(form.queryByRole("alert")).toBeNull();
+  await userEvent.type(model, "{Enter}");
+  expect(api.posts()).toEqual([]);
+});
+
+describe("CLI login polling and attempts", () => {
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("keeps active login, typed code and actions usable across a lost poll and failed code submission", async () => {
+    at("?co=NORD&tab=setari&sec=integrari&int=new:ai");
+    const provider = "claude-cli";
+    const waiting = cliSnap({ attempt: "att-1", provider, state: "waiting", url: "https://claude.ai/login", needs_code: true });
+    let poll = 0, phase: "idle" | "waiting" | "cancelled" = "idle";
+    const cliStatus = vi.fn(() => phase === "waiting" && ++poll === 1 ? json({}, 500)
+      : json(phase === "waiting" ? waiting : cliSnap({ attempt: phase === "idle" ? "" : "att-1", provider, state: phase, readiness: "not_logged_in" })));
+    const api = renderApp({ cliStatus, onPost: (c) => c.body?.op === "start" ? (phase = "waiting", json({ ok: true, ...waiting }))
+      : c.body?.op === "code" ? json({ ok: false }, 409)
+      : (phase = "cancelled", json({ ok: true, ...cliSnap({ attempt: "att-1", provider, state: "cancelled" }) })) });
+    await choose(await screen.findByLabelText("Serviciu"), provider);
+    const form = within(sheet());
+    await userEvent.click(await form.findByRole("button", { name: "Conectează Claude Code" }));
+    expect(await form.findByRole("link", { name: "Deschide pagina Claude" })).toHaveFocus();
+    const input = form.getByLabelText(/lipește-l aici/);
+    await userEvent.type(input, "  typed-code ");
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(await form.findByRole("alert")).toHaveTextContent(/Starea autentificării/);
+    expect(input).toHaveValue("  typed-code ");
+    await userEvent.click(form.getByRole("button", { name: "Verifică din nou" }));
+    await waitFor(() => expect(form.queryByRole("alert")).toBeNull());
+    expect(input).toHaveValue("  typed-code ");
+    expect(api.posts()).toHaveLength(1);
+    await userEvent.click(form.getByRole("button", { name: "Confirmă" }));
+    expect(await form.findByRole("alert")).toHaveTextContent(/Codul nu a fost acceptat/);
+    expect(input).toHaveValue("  typed-code ");
+    expect(input).toHaveFocus();
+    await userEvent.click(form.getByRole("button", { name: "Anulează" }));
+    expect(await form.findByRole("button", { name: "Conectează Claude Code" })).toBeEnabled();
+    expect(api.posts().map((c) => c.body)).toEqual([
+      { op: "start", provider },
+      { op: "code", provider, code: "typed-code", attempt: "att-1" },
+      { op: "cancel", provider, attempt: "att-1" },
+    ]);
+  });
+
+  it("drops late login answers after switching provider, blocks conflicting starts, and refuses auto-add on unseen replacement", async () => {
+    at("?co=NORD&tab=setari&sec=integrari&int=new:ai");
+    const late = deferred<Response>();
+    const idle = cliSnap({ readiness: "not_logged_in" });
+    const cliStatus = vi.fn()
+      .mockImplementationOnce(() => json(cliSnap({ attempt: "other-codex", provider: "codex-cli", state: "waiting", url: "https://auth.openai.com/x", code: "ABCD-EFGH" })))
+      .mockImplementationOnce(() => json(idle))
+      .mockImplementationOnce(() => json(idle))
+      // Another tab cancelled our codex attempt, started a replacement, and finished it before our next read.
+      .mockImplementation(() => json(cliSnap({ attempt: "replacement-2", provider: "codex-cli", state: "connected", readiness: "ready" })));
+    const api = renderApp({ cliStatus, onPost: (c) => c.body?.op === "code" ? late.promise
+      : c.body?.op === "start" ? json({ ok: true, ...cliSnap({ attempt: c.body.provider === "claude-cli" ? "att-claude" : "att-codex",
+        provider: c.body.provider, state: "waiting",
+        url: c.body.provider === "claude-cli" ? "https://claude.ai/login" : "",
+        needs_code: c.body.provider === "claude-cli" }) })
+      : json({ ok: true, message: "" }) });
+    await choose(await screen.findByLabelText("Serviciu"), "claude-cli");
+    const form = within(sheet());
+    expect(await form.findByText(/Autentificarea Codex este deja în curs/)).toBeInTheDocument();
+    expect(form.queryByRole("button", { name: "Conectează Claude Code" })).toBeNull();
+    expect(form.queryByRole("button", { name: "Adaugă serviciul" })).toBeNull();
+    await userEvent.click(form.getByRole("button", { name: "Verifică din nou" }));
+    await userEvent.click(await form.findByRole("button", { name: "Conectează Claude Code" }));
+    await userEvent.type(await form.findByLabelText(/lipește-l aici/), "late-code{Enter}");
+    await choose(form.getByLabelText("Serviciu"), "codex-cli");
+    await userEvent.click(await form.findByRole("button", { name: "Conectează Codex" }));
+    late.resolve(json({ ok: true, ...cliSnap({ attempt: "att-claude", provider: "claude-cli", state: "connected", readiness: "ready" }) }));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(await form.findByRole("button", { name: "Adaugă serviciul" })).toBeEnabled();
+    expect(api.posts().map((c) => c.body)).toEqual([
+      { op: "start", provider: "claude-cli" },
+      { op: "code", provider: "claude-cli", code: "late-code", attempt: "att-claude" },
+      { op: "start", provider: "codex-cli" },
+    ]);
+  });
+
+  it("clears typed code and copied state on a replaced attempt while binding stale cancel to the shown attempt", async () => {
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(() => Promise.resolve()) } });
+    try {
+      at("?co=NORD&tab=setari&sec=integrari&int=new:ai");
+      const provider = "claude-cli";
+      const first = cliSnap({ attempt: "att-1", provider, state: "waiting", url: "https://claude.ai/login-1", needs_code: true });
+      const second = cliSnap({ attempt: "att-2", provider, state: "waiting", url: "https://claude.ai/login-2", needs_code: true });
+      const cliStatus = vi.fn()
+        .mockImplementationOnce(() => json(cliSnap({ readiness: "not_logged_in" })))
+        .mockImplementationOnce(() => json(second))
+        .mockImplementation(() => json(cliSnap({ attempt: "att-2", provider, state: "connected", readiness: "ready" })));
+      const api = renderApp({ cliStatus, onPost: (c) => c.body?.op === "start" ? json({ ok: true, ...first })
+        : json({ ok: false }, 409) });
+      await choose(await screen.findByLabelText("Serviciu"), provider);
+      const form = within(sheet());
+      await userEvent.click(await form.findByRole("button", { name: "Conectează Claude Code" }));
+      await userEvent.click(await form.findByRole("button", { name: "Copiază linkul" }));
+      expect(await form.findByRole("button", { name: "Link copiat" })).toBeInTheDocument();
+      const input = form.getByLabelText(/lipește-l aici/);
+      await userEvent.type(input, "stale-code");
+      await userEvent.click(form.getByRole("button", { name: "Anulează" }));
+      expect(await form.findByRole("alert")).toHaveTextContent(/nu s-a putut anula/);
+      await vi.advanceTimersByTimeAsync(1100);
+      await waitFor(() => expect(form.getByRole("link", { name: "Deschide pagina Claude" })).toHaveAttribute("href", "https://claude.ai/login-2"));
+      expect(input).toHaveValue("");
+      expect(form.getByRole("button", { name: "Copiază linkul" })).toBeInTheDocument();
+      expect(form.queryByRole("alert")).toBeNull();
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(await form.findByRole("button", { name: "Adaugă serviciul" })).toBeEnabled();
+      expect(api.posts().map((c) => c.body)).toEqual([
+        { op: "start", provider },
+        { op: "cancel", provider, attempt: "att-1" },
+      ]);
+    } finally {
+      if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+});
+
+it("requires a separate add when a login was already in progress on opening the form", async () => {
+  at("?co=NORD&tab=setari&sec=integrari&int=new:ai");
+  const provider = "claude-cli";
+  let waiting = true;
+  const result = () => json(cliSnap({ attempt: "other-tab", provider, state: waiting ? "waiting" : "connected",
+    needs_code: waiting, readiness: waiting ? undefined : "ready" }));
+  const api = renderApp({ cliStatus: result, onPost: (c) => {
+    if (!c.url.includes("integration-cli")) return json({ ok: true, message: "" });
+    waiting = false;
+    return result();
+  } });
+  await choose(await screen.findByLabelText("Serviciu"), provider);
+  await userEvent.type(await screen.findByLabelText(/2\. Copiază codul/), "test{Enter}");
+  expect(await screen.findByRole("button", { name: "Adaugă serviciul" })).toBeEnabled();
+  expect(api.posts().map((c) => c.body)).toEqual([{ provider, op: "code", code: "test", attempt: "other-tab" }]);
 });
 
 it("shows the install command for a missing CLI and keeps AI read-only for non-admins", async () => {
@@ -404,6 +564,43 @@ it("never reuses administrative integration data after another account mounts th
   expect(api.calls.some(c => /api\/(integrations|backup)/.test(c.url))).toBe(false);
 });
 
+it.each([
+  ["integrations", "late-503"],
+  ["integrations", "retry-timer"],
+  ["backup", "late-503"],
+  ["backup", "retry-timer"],
+] as const)("aborts a stale admin %s read (%s) instead of retrying under another account", async (route, mode) => {
+  at("?co=NORD&tab=setari");
+  const started = deferred<void>();
+  const pending = deferred<Response>();
+  const firstApi = server({ [route]: () => { started.resolve(); return pending.promise; } });
+  const first = render(<App />);
+  await screen.findByRole("link", { name: /^Integrări/ });
+  await started.promise;
+  expect(firstApi.calls.filter(c => c.url.endsWith(`/api/${route}`))).toHaveLength(1);
+  vi.useFakeTimers();
+  if (mode === "retry-timer") {
+    await act(async () => {
+      pending.resolve(json({}, 503));
+      await vi.advanceTimersByTimeAsync(READ_RETRY_DELAY / 2);
+    });
+    expect(firstApi.calls.filter(c => c.url.endsWith(`/api/${route}`))).toHaveLength(1);
+  }
+  first.unmount();
+  const identity = fixtureIdentity("readonly");
+  identity.me.id = "fixture-another-user";
+  const api = server();
+  render(<App />, { identity });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByRole("heading", { name: "Setări" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /^Integrări/ })).not.toBeInTheDocument();
+  await act(async () => {
+    if (mode === "late-503") pending.resolve(json({}, 503));
+    await vi.advanceTimersByTimeAsync(READ_RETRY_DELAY + 1);
+  });
+  expect(api.calls.filter(c => /api\/(integrations|backup)/.test(c.url))).toEqual([]);
+});
+
 it("honours the server's integration capability for a member when no administrator exists", async () => {
   const identity = fixtureIdentity("member"); identity.me.can.manage_integrations = true;
   at("?co=NORD&tab=setari&sec=integrari"); const api = server(); render(<App />, { identity });
@@ -423,14 +620,14 @@ it("a new inbox asks the address, explains the app password, and saves only afte
   const form = within(await screen.findByRole("dialog", { name: "Adaugă o adresă de e-mail" }));
   expect(form.queryByLabelText(/Parola/)).toBeNull();
   await userEvent.type(form.getByLabelText("Adresa de e-mail"), "facturi.nord@gmail.com");
-  await userEvent.click(form.getByRole("button", { name: "Continuă" }));
+  await userEvent.click(form.getByRole("button", { name: "Verifică adresa" }));
   expect(await form.findByText("Cont Gmail")).toBeInTheDocument();
   expect(form.getByRole("link", { name: /Creează parola în Gmail/ })).toHaveAttribute("href", GMAIL.app_password_url);
   expect(form.queryByRole("button", { name: "Salvează" })).toBeNull();
   await userEvent.type(form.getByLabelText("Parola de aplicație"), "parola-exemplu");
   await userEvent.click(form.getByRole("button", { name: "Testează conexiunea" }));
   expect(await form.findByText("Gmail nu acceptă parola contului.")).toBeInTheDocument();
-  expect(form.getByRole("button", { name: "Salvează oricum" })).toBeEnabled();
+  expect(form.getByRole("button", { name: "Salvează setările" })).toBeEnabled();
   await userEvent.click(form.getByRole("button", { name: "Testează conexiunea" }));
   expect(await form.findByText("Conexiune verificată.")).toBeInTheDocument();
   await userEvent.click(form.getByRole("button", { name: "Salvează" }));
@@ -478,7 +675,7 @@ it("Proton is said calmly, with the forwarding tip, and nothing to test", async 
   renderApp({ onPost: mailEngine({ ...GMAIL, provider: "Proton Mail", app_password_required: false, app_password_url: "", supported: false, method: "imap" }, []) });
   const form = within(await screen.findByRole("dialog", { name: "Adaugă o adresă de e-mail" }));
   await userEvent.type(form.getByLabelText("Adresa de e-mail"), "facturi@proton.me{Enter}");
-  expect(await form.findByRole("status")).toHaveTextContent(/Proton Mail nu se poate conecta direct.*redirecționează spre ea/);
+  expect(await form.findByRole("status")).toHaveTextContent(/Proton Mail nu se poate conecta direct.*Redirecționează facturile și extrasele către ea/);
   expect(form.queryByRole("alert")).toBeNull();
   expect(form.queryByLabelText(/Parola/)).toBeNull();
   expect(form.queryByRole("button", { name: /Testează|Salvează/ })).toBeNull();
@@ -600,10 +797,10 @@ it("lists each inbox with how its reading goes, and tests a saved one by its id"
     { ...mail, id: "mail-3", name: "arhiva@exemplu.ro", enabled: false });
   const api = renderApp({ integrations: () => json(d), onPost: mailEngine({}, ["wrong_password"]) });
   const inboxes = within(await screen.findByRole("region", { name: "Cont de e-mail" }));
-  expect(inboxes.getByRole("link", { name: /E-mail/ })).toHaveTextContent("Conectată. Citită pe 27 oct, 09:10");
+  expect(inboxes.getByRole("link", { name: /E-mail/ })).toHaveTextContent("Ultima sincronizare pe 27 oct, 09:10");
   expect(inboxes.getByRole("link", { name: /office@/ })).toHaveTextContent("Serverul nu a răspuns la timp.");
   expect(inboxes.getByRole("link", { name: /arhiva@/ })).toHaveTextContent("Oprită");
-  expect(screen.getByRole("link", { name: "Adaugă: Cont de e-mail" })).toHaveTextContent("Adaugă încă o adresă");
+  expect(inboxes.getByRole("link", { name: "Adaugă încă o adresă" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari&int=new%3Amail");
   await userEvent.click(inboxes.getByRole("link", { name: /office@/ }));
   await userEvent.click(within(sheet()).getByRole("button", { name: "Testează conexiunea" }));
   expect(await within(sheet()).findByText("Parola nu este corectă.")).toBeInTheDocument();
@@ -645,7 +842,7 @@ it("with one firm, an inbox has no Firme choice, and a saved scope of no firm st
 it("a new shop asks its platform first, then only that platform's fields, for the firm on screen", async () => {
   at("?co=NORD&tab=setari&sec=integrari&int=new:shop");
   const api = renderApp();
-  await screen.findByRole("dialog", { name: "Adaugă: Magazin online" });
+  await screen.findByRole("dialog", { name: "Conectează un magazin" });
   const form = within(sheet());
   const labels = () => form.getAllByLabelText(/./).filter((e) => e.id.startsWith("int-")).map((e) => e.id.slice(4));
   expect(labels()).toEqual(["platform"]);
@@ -658,7 +855,7 @@ it("a new shop asks its platform first, then only that platform's fields, for th
   await userEvent.type(form.getByLabelText("Domeniu Shopify"), "exemplu.myshopify.com");
   await userEvent.type(form.getByLabelText("Token Admin API"), "token-exemplu");
   await userEvent.type(form.getByLabelText("Secret Shopify"), "secret-exemplu");
-  await userEvent.click(form.getByRole("button", { name: "Adaugă integrarea" }));
+  await userEvent.click(form.getByRole("button", { name: "Adaugă magazinul" }));
   expect(api.posts()[0].body).toEqual({ co: "NORD", kind: "shop", name: "Magazin online", f_platform: "shopify", f_company: "NORD",
     f_series: "WEB", f_shop_domain: "exemplu.myshopify.com", f_admin_token: "token-exemplu",
     f_shopify_secret: "secret-exemplu", f_fiscalm_url: "https://fiscalm.example.com" });

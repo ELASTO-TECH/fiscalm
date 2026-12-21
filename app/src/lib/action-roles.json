@@ -86,7 +86,7 @@
   "company-account-dates": "manage_firms",
   "company-alias-add": "manage_firms",
   "company-alias-remove": "manage_firms",
-  "statement-csv-format": "member",
+  "statement-csv-format": "manage_firms",
   "bank-setup": "connect_integrations",
   "bank-connect": "connect_integrations",
   "bank-disconnect": "connect_integrations",

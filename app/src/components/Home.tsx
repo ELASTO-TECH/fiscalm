@@ -3,12 +3,13 @@ import { UPLOAD_LABEL, useExpenseUpload } from "./ExpenseUpload";
 import { Button, buttonStyle, buttonTone, leadStyle, noteLeftStyle, surfaceStyle } from "./Controls";
 import { CodTasks, SettlementTasks } from "./Settlements";
 import { useCallback, useState, type ReactElement, type ReactNode } from "react";
-import { FIXTURES, actionRole, getCandidates, packFile, post } from "@/lib/api";
+import { FIXTURES, actionRole, allowedInShadow, getCandidates, packFile, post } from "@/lib/api";
 import { cap, curOf, daysTo, dm, dmt, lei, luna, lunaName, nOf, phrase, weekday } from "@/lib/format";
 import { FirmStatementUpload } from "./Accounts";
+import { choiceName } from "./FirmScope";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type MailProof, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { anafExpiringSoon, findIssued, openInvoices, PAID_HOW, refusalReason, REPORT_LABEL } from "./derive";
+import { anafExpiringSoon, FILE_LIVE_ONLY, findIssued, openInvoices, PAID_HOW, refusalReason, packLabel } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard, Overview } from "./Dashboard";
@@ -25,24 +26,22 @@ const packToSend = (s: State) => s.reports.find((r) => r.status === "ready" || r
 /** "Descarcă dosarul": a ready month is prepared on the person's tap (pack-prepare, local) and the ZIP of the version it
  * froze is downloaded; a prepared one downloads as it is, unless the month changed since (`stale`): then the tap prepares
  * a new version, and the old one is never offered. */
-function PackDownload({ month, className = `${buttonStyle} ${buttonTone.primary}`, children = "Descarcă dosarul" }: {
-  month: string; className?: string; children?: ReactNode;
-}) {
+function PackDownload({ r }: { r: Report }) {
   const { run, busy } = useApp();
   const s = useCompany();
   const canPrepare = useCan(actionRole("pack-prepare"));
-  const r = s.reports.find((x) => x.month === month);
-  if (!r) return null;
-  if (r.status !== "ready" && r.version && !r.stale) return <a className={className} href={packFile(s.co, month, r.version)}>{children}</a>;
+  const { month, version, stale } = r;
+  const className = `${buttonStyle} ${buttonTone.primary}`;
+  if (r.status !== "ready" && version && !stale) return <a className={className} href={packFile(s.co, month, version)}>Descarcă dosarul</a>;
   if (!canPrepare) return null;
   const download = async () => {
     const res = await run(s.co, () => post("pack-prepare", { co: s.co, month }), undefined, () => false);
-    const version = res?.ok ? res.state?.reports.find((x) => x.month === month)?.version : null;
-    if (!version || FIXTURES) return;
+    const prepared = res?.ok && res.state?.co === s.co ? res.state.reports.find((x) => x.month === month) : null;
+    if (!prepared?.version || prepared.stale || FIXTURES) return;
     const link = document.createElement("a");
-    link.href = packFile(s.co, month, version); document.body.append(link); link.click(); link.remove();
+    link.href = packFile(s.co, month, prepared.version); document.body.append(link); link.click(); link.remove();
   };
-  return <button type="button" className={className} disabled={busy} onClick={download}>{children}</button>;
+  return <button type="button" className={className} disabled={busy} onClick={download}>{stale ? "Actualizează și descarcă" : "Descarcă dosarul"}</button>;
 }
 
 export function PackButtons({ month }: { month: string }) {
@@ -54,19 +53,25 @@ export function PackButtons({ month }: { month: string }) {
   const open = r.status !== "ready" && !r.stale ? [] : r.bank?.open_debits ?? [];
   const unexplained = open.reduce((n, o) => n + o.count, 0);
   const total = open.map((o) => `${lei(o.total)} ${curOf(o.currency)}`).join(" + ");
+  const firm = s.companies.find((c) => c.key === s.co);
   const prepared = r.status === "prepared" && r.version && r.prepared_at ? `Pregătit pe ${dmt(r.prepared_at, s.today)}. ` : "";
   return <>
     {prepared || r.stale || unexplained > 0 || r.held > 0 || r.late > 0 ? <p className={`${noteLeftStyle} w-full pl-11 lg:pl-0 [&_a]:font-semibold [&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4`}>
-      {prepared}{r.stale ? "Între timp s-au schimbat tranzacții sau documente. " : null}
+      {prepared}{r.stale ? "După pregătirea dosarului s-au schimbat documente sau tranzacții. " : null}
       {unexplained > 0 ? <L to={{ co: s.co, tab: "tranzactii", month }}>{`${cap(nOf(unexplained, "o plată fără document", "plăți fără document"))}, ${total}`}</L> : null}
       {unexplained > 0 && r.held > 0 ? ". " : null}
       {r.held > 0 ? <L to={{ co: s.co, tab: "cheltuieli", side: "bonuri" }}>{cap(nOf(r.held, "un document în afara dosarului", "documente în afara dosarului"))}</L> : null}
       {(unexplained > 0 || r.held > 0) && r.late > 0 ? ". " : null}
       {r.late > 0 ? <L to={{ co: s.co, tab: "rapoarte", month }}>{cap(nOf(r.late, "un document dintr-o lună anterioară", "documente din luni anterioare"))}</L> : null}
     </p> : null}
-    <PackDownload month={month}>{r.stale ? "Pregătește din nou" : undefined}</PackDownload>
-    {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }} label="Marchează ca trimis" cls="btn g" /> : null}
-    {r.status === "sent" && r.version ? <Act action="pack-unsent" body={{ month, version: r.version, mark: r.mark }} label="Anulează marcarea" cls="btn g" /> : null}
+    <PackDownload r={r} />
+    {r.status === "prepared" && r.version ? <Act action="pack-sent" body={{ month, version: r.version, mark: r.mark }}
+      label={r.stale ? "Am trimis versiunea anterioară" : "Marchează ca trimis"} cls="btn g"
+      confirm={r.stale ? {
+        text: `Ai trimis deja dosarul pe ${luna(month)} pentru ${firm ? choiceName(firm, s.companies) : s.co}? Marchezi ca trimise doar documentele din versiunea anterioară.`,
+        yes: "Marchează ca trimis",
+      } : undefined} /> : null}
+    {r.status === "sent" && r.version ? <Act action="pack-unsent" body={{ month, version: r.version, mark: r.mark }} label="Anulează marcarea ca trimis" cls="btn g" /> : null}
   </>;
 }
 
@@ -75,7 +80,8 @@ function PackTask({ r, title, co }: { r: Report; title: string; co?: string }) {
   const sends = useCan(actionRole("pack-sent"));
   const body = !sends ? r.status === "ready" ? "Doar un membru sau un administrator poate pregăti dosarul."
     : "Doar un membru sau un administrator poate marca dosarul ca trimis."
-    : r.status === "ready" ? "Descarcă-l și trimite-l contabilului." : "Trimite-l contabilului prin e-mail.";
+    : r.stale ? "Dacă nu l-ai trimis încă, descarcă dosarul actualizat."
+      : r.status === "ready" ? "Descarcă dosarul și trimite-l contabilului." : "După ce îl trimiți contabilului, marchează dosarul ca trimis.";
   return <Task co={co} icon="paper-plane-tilt" title={title} body={body}><PackButtons month={r.month} /></Task>;
 }
 
@@ -83,7 +89,7 @@ function PackTask({ r, title, co }: { r: Report; title: string; co?: string }) {
 export const ambiguousBody = (a: Ambiguous, today: string) =>
   `Plată de ${lei(a.amount)} ${curOf(a.currency)} pe ${dm(a.date, today)} către ${a.counterparty || a.description}. ${(a.candidate_count ?? a.candidates.length) > 1
     ? "Alege ce ai plătit."
-    : "Verifică dacă este plata corectă."}`;
+    : "Verifică dacă suma și beneficiarul corespund."}`;
 
 /** Include invoice identifiers on paged lists since a duplicate can be on another page.
  * A payment id contains the full IBAN. Only its separately masked account suffix can be shown. */
@@ -171,8 +177,8 @@ function ReminderText({ t }: { t: ReminderTask }) {
  * (credit-pick); until then every one of them stays to pay. */
 function creditQuestionCard(s: State, r: Invoice, own: string | undefined): ReactElement {
   const amount = `${lei(r.total.replace("-", ""))} ${curOf(r.currency)}`;
-  return <Task co={own} key={`${s.co}cq${r.id}`} icon="warning-circle" title={`${r.supplier}: ce factură anulează stornarea?`}
-    body={`Factura de stornare ${r.number}, de ${amount}, nu spune ce factură anulează. Până alegi, nu anulează niciuna.`}>
+  return <Task co={own} key={`${s.co}cq${r.id}`} icon="warning-circle" title={`Verifică stornarea de la ${r.supplier}`}
+    body={`Stornarea ${r.number} de ${amount} se potrivește cu mai multe facturi. Alege factura pe care o anulează sau „Niciuna”. Până alegi, facturile rămân de plată.`}>
     <div className="grid w-full gap-2">
       {r.credit_question?.map((c) => <Act key={c.id} action="credit-pick" body={{ id: r.id, target: c.id }} cls="btn g"
         label={`Factura ${c.number}, din ${dm(c.date, s.today)}`}
@@ -186,8 +192,9 @@ function creditQuestionCard(s: State, r: Invoice, own: string | undefined): Reac
 function reminderCard(s: State, t: ReminderTask, own: string | undefined): ReactElement {
   const r = findIssued(s, t.id)?.[0];
   return <Task co={own} key={`${s.co}rem${t.id}`} icon="envelope-simple"
-    title={r ? `${r.client}: încasare restantă` : "Încasare restantă"} late
-    body={t.warning ?? "Copiază textul și trimite-l clientului din e-mail."}>
+    title={r ? `Încasare restantă de la ${r.client}` : "Încasare restantă"} late
+    body={t.warning ?? (r ? `Factura ${r.number}, ${lei(r.owed)} ${curOf(r.currency)} de încasat.` : "Copiază mesajul și trimite-l clientului prin e-mail.")}>
+    {r ? <L to={{ co: s.co, iss: r.id }} className="btn g">Vezi factura</L> : null}
     <ReminderText t={t} />
   </Task>;
 }
@@ -199,7 +206,7 @@ function partnerCard(s: State, t: PartnerTask, own?: string): ReactElement {
   const p = s.partners.find((x) => x.id === t.id);
   return (
     <Task co={own} key={`${s.co}${t.kind}${t.id}`} icon="warning-circle" title={t.label}
-      body={(p ? `${p.name}, v` : "V") + `erificat la ANAF pe ${dm(t.checked_at, s.today)}. ${t.detail}`}>
+      body={`${p ? `${p.name}, verificat` : "Verificat"} la ANAF pe ${dm(t.checked_at, s.today)}. ${t.detail}`}>
       {p ? <L to={{ p: t.id }} className="btn g">Vezi partenerul</L> : null}
     </Task>
   );
@@ -212,21 +219,54 @@ function DraftLink({ co, id }: { co: string; id: string }) {
 
 /** A connection's task: Setări › Integrări at that kind's section, for whoever can change integrations. */
 export function IntegrationLink({ kind, children }: { kind: "anaf" | "mail"; children: ReactNode }) {
-  return useCan("manage_integrations") ? <L to={{ tab: "setari", sec: "integrari" }} at={`k-${kind}`} className="btn g">{children}</L> : null;
+  const { co } = useCompany();
+  return useCan("manage_integrations") ? <L to={{ co, tab: "setari", sec: "integrari" }} at={`k-${kind}`} className="btn g">{children}</L> : null;
 }
 
-export type TaskOpts = { tag?: boolean };
+export type FileTaskAccess = { download: boolean; import: boolean; answer: boolean; delete: boolean };
+const NO_FILE_ACCESS: FileTaskAccess = { download: false, import: false, answer: false, delete: false };
+
+export function useFileTaskAccess(): FileTaskAccess {
+  const download = useCan(actionRole("payment_file_download"));
+  const imp = useCan(actionRole("payment_file_import"));
+  const restore = useCan(actionRole("payment_file_restore"));
+  const imported = useCan(actionRole("payment_file_missing_import"));
+  const del = useCan(actionRole("payment_file_delete"));
+  return { download, import: imp, answer: restore && imported, delete: del };
+}
+
+export type TaskOpts = { tag?: boolean; fileAccess?: FileTaskAccess };
 
 /** A payment file's task, answered on its sheet: a question about it (an unknown file in its folder is urgent), whether
- * its current download was imported, or that it waits to be downloaded (again, after a change). */
-function fileCard(s: State, f: PaymentFile, own?: string): ReactElement {
+ * its current download was imported, or that it waits to be checked or downloaded again after a change. */
+function fileCard(s: State, f: PaymentFile, access: FileTaskAccess, own?: string): ReactElement {
   const where = f.import_in ?? "aplicația băncii";
-  const [title, body, late] = f.question === "orphan" ? [`Un fișier necunoscut lângă ${f.name}`, `Verifică-l înainte să-l imporți în ${where}.`, true]
-    : f.question === "missing" ? [`${f.name} a fost importat în ${where}?`, `Fișierul nu mai este în fiscalm.${s.live ? "" : " Răspunzi în Live."}`, false]
-    : f.downloaded_at && !f.changed_since_download ? [`${f.name} a fost importat în ${where}?`, `Descărcat pe ${dmt(f.downloaded_at, s.today)}.`, false]
-    : [`${f.name}: de descărcat`, `${cap(nOf(f.payment_count, "o plată", "plăți"))}, ${lei(f.total)} ${curOf(f.currency)}. Se importă în ${where}.`, false];
+  const late = f.question === "orphan";
+  const pending = f.payment_count - f.confirmed_count - f.skipped_count;
+  const total = pending === f.payment_count
+    ? `${cap(nOf(pending, "o plată", "plăți"))}, ${lei(f.total)} ${curOf(f.currency)}.`
+    : `${cap(nOf(pending, "o plată", "plăți"))} de verificat.`;
+  const name = `„${f.name}”`;
+  const answerInMode = s.live || (allowedInShadow("payment_file_restore") && allowedInShadow("payment_file_missing_import"));
+  let title = `Fișier de plăți ${name}`, body = total;
+  if (late) {
+    title = access.delete ? `Verifică fișierul ${name}` : `Fișier fără plăți ${name}`;
+    body = access.delete
+      ? `Fișierul există pe disc, dar nu are plăți înregistrate în fiscalm. Verifică-l înainte de importul în ${where}.`
+      : "Fișierul există pe disc, fără plăți înregistrate în fiscalm.";
+  } else if (f.question === "missing") {
+    title = `Lipsește fișierul ${name}`;
+    body = !access.answer ? "Importul în bancă nu a fost confirmat."
+      : answerInMode ? `Verifică dacă l-ai importat în ${where}.` : FILE_LIVE_ONLY;
+  } else if (f.downloaded_at && !f.changed_since_download) {
+    title = access.import ? `Ai importat ${name} în ${where}?` : `Import neconfirmat pentru ${name}`;
+    body = `Descărcat pe ${dmt(f.downloaded_at, s.today)}.`;
+  } else if (f.changed_since_download) {
+    title = `Fișierul ${name} s-a schimbat după descărcare`;
+    if (access.download) body = `${total} Verifică fișierul înainte de importul în ${where}.`;
+  }
   return <Task co={own} key={`${s.co}pf${f.id}`} icon={late ? "warning-circle" : "tray-arrow-down"} title={title} body={body} late={late}>
-    <L to={{ co: s.co, tab: "plati", pf: String(f.id) }} className="btn g">Vezi fișierul</L>
+    <L to={{ co: f.co, tab: "plati", pf: String(f.id) }} className="btn g">Vezi fișierul</L>
   </Task>;
 }
 
@@ -239,7 +279,7 @@ export type Card = { node: ReactElement; urgent: boolean };
 /** Every task card of a company. tag: Toate firmele,
  * where a company's own card carries its name and is keyed by it (the cards about mail and connections are the same for
  * both). A card is urgent when its Task is `late`, so the red mark and the count can't disagree. */
-export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
+export function taskCards(s: State, { tag = false, fileAccess = NO_FILE_ACCESS }: TaskOpts = {}): Card[] {
   const out: Card[] = [];
   const add = (node: ReactElement) => out.push({ node, urgent: !!(node.props as { late?: boolean }).late });
   const { co, today, live } = s;
@@ -247,28 +287,33 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   for (const node of SettlementTasks({ s, co: own })) add(node);
   for (const node of CodTasks({ s, co: own })) add(node);
   // As the engine's tasks.references: a file with a question, or (Live) an open file with payments to download or import.
-  for (const f of s.files.filter((f) => f.question || (live && f.status === "open" && f.payment_count > 0))) add(fileCard(s, f, own));
+  for (const f of s.files) {
+    if (f.question || (live && f.status === "open" && f.payment_count > f.confirmed_count + f.skipped_count)) {
+      add(fileCard(s, f, fileAccess, own));
+    }
+  }
   for (const r of openInvoices(s).filter((r) => r.due_date && r.due_date < today)) {
     const n = -(daysTo(r.due_date, today) ?? 0);
     add(
-      <Task co={own} key={`${co}late${r.id}`} icon="warning-circle" title={`${r.supplier}: plată restantă`} late
-        body={`${r.number}, restantă de ${nOf(n, "o zi", "zile")}`}>
+      <Task co={own} key={`${co}late${r.id}`} icon="warning-circle" title={`Plată restantă către ${r.supplier}`} late
+        body={`Factura ${r.number}, ${lei(r.left)} ${curOf(r.currency)} de plată. Scadența a trecut de ${nOf(n, "o zi", "zile")}.`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );
   }
   for (const r of s.invoices.filter((r) => r.unproved)) {
-    const how = r.paid_method ? PAID_HOW[r.paid_method] : "";
+    const how = r.paid_method ? ` ${PAID_HOW[r.paid_method]}` : "";
+    const when = r.paid_at ? ` pe ${dm(r.paid_at, today)}` : "";
     add(
-      <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`${r.supplier}: plată negăsită în extras`}
-        body={`Factura ${r.number} de ${lei(r.total)} ${curOf(r.currency)} este marcată ca plătită ${how} pe ${dm(r.paid_at?.slice(0, 10), today)}, dar plata nu apare în extras. Anulează marcarea dacă nu a fost plătită așa.`}>
+      <Task co={own} key={`${co}unp${r.id}`} icon="warning-circle" title={`Plata către ${r.supplier} nu apare în extras`}
+        body={`Factura ${r.number} este marcată ca plătită${how}${when}. Verifică plata de ${lei(r.left)} ${curOf(r.currency)}. Anulează marcarea dacă e greșită.`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );
   }
   for (const a of s.ambiguous) {
     add(
-      <Task co={own} key={`${co}amb${a.tx}`} icon="warning-circle" title="Plată de lămurit" body={ambiguousBody(a, today)}>
+      <Task co={own} key={`${co}amb${a.tx}`} icon="warning-circle" title="Verifică plata din extras" body={ambiguousBody(a, today)}>
         {a.can_resolve ? <ResolveBtns a={a} today={today} /> : null}
       </Task>,
     );
@@ -289,9 +334,9 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   }
   for (const r of s.invoices.filter((r) => r.credit_question?.length)) add(creditQuestionCard(s, r, own));
   for (const r of s.invoices.filter((r) => r.amount_changed)) {
-    add(<Task co={own} key={`${co}credit${r.id}`} icon="warning-circle" title="Plată în fișier, cu factură de stornare" late
-      body={r.payment_state === "imported" ? "Suma importată în bancă nu mai este restul de plată. Verifică plata în bancă."
-        : "Verifică plata în bancă. Fișierul nu se mai descarcă până lămurești situația."}>
+    add(<Task co={own} key={`${co}credit${r.id}`} icon="warning-circle" title="Stornarea a schimbat suma de plată" late
+      body={r.payment_state === "imported" ? "Suma importată în bancă diferă de restul de plată. Verifică plata la bancă."
+        : "Verifică plata la bancă. Suma din fișier nu mai corespunde facturii, iar descărcarea e blocată."}>
       <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
     </Task>);
   }
@@ -312,8 +357,8 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const { month, count } = s.statement_hold;
     add(
       <Task co={own} key={`${co}stm`} icon="bank" title={`Lipsește extrasul din ${luna(month)}`}
-        body={`${cap(nOf(count, "o plată automată așteaptă", "plăți automate așteaptă"))} extrasul, pentru a evita plățile duble. Apoi intră în fișierul de plăți.`}>
-        <FirmStatementUpload co={co} />
+        body={`${cap(nOf(count, "o plată așteaptă", "plăți așteaptă"))} verificarea extrasului, pentru a evita plata dublă.`}>
+        <FirmStatementUpload co={co} month={month} />
       </Task>,
     );
   }
@@ -321,13 +366,13 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
     const name = lunaName(r.month);
     if (r.status === "ready" || r.status === "prepared") {
       // the pack's state names the task, as in Rapoarte: "De pregătit" is prepared by the download, "De trimis" waits for the person
-      add(<PackTask co={own} key={`${co}pk${r.month}`} r={r} title={`Dosarul pe ${name}: ${REPORT_LABEL[r.status][1].toLowerCase()}`} />);
+      add(<PackTask co={own} key={`${co}pk${r.month}`} r={r} title={`Dosarul pe ${name}: ${packLabel(r)[1].toLowerCase()}`} />);
     }
   }
   for (const m of s.to_check) {
     add(
-      <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : m.reason === "op-sender" ? "Ordin de plată din e-mail de verificat" : "Factură din e-mail de verificat"}
-        body={m.reason === "upload-firm" ? "Document încărcat" : `${m.supplier || m.subject}. ${questionLine(m)}`}>
+      <Task key={`m${m.key}`} icon="envelope-simple" title={m.reason === "upload-firm" ? "Alege firma pentru document" : m.reason === "op-sender" ? "Verifică ordinul de plată primit prin e-mail" : "Verifică factura primită prin e-mail"}
+        body={m.reason === "upload-firm" ? "Documentul încărcat nu este încă atribuit unei firme." : [m.supplier || m.subject, questionLine(m)].filter(Boolean).join(". ")}>
         <L to={{ mail: m.key }} className="btn g">Vezi documentul</L>
       </Task>,
     );
@@ -335,7 +380,7 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   for (const d of s.documents) {
     if (!d.held || (d.unread !== "unreadable" && d.unread !== "no_ai") || !d.files.length) continue;
     add(
-      <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Document de completat" body="Adaugă data și suma.">
+      <Task co={own} key={`${co}doc${d.id}`} icon="receipt" title="Completează datele documentului" body="Adaugă data și suma.">
         <L to={{ co, doc: d.id }} className="btn g">Vezi documentul</L>
       </Task>,
     );
@@ -353,29 +398,28 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   }
   for (const task of s.order_tasks ?? []) {
     if (task.kind !== "order_vat_review" || !task.draft_id) continue;
-    add(<Task co={own} key={`${co}ordvat${task.order_id}`} icon="warning-circle" title="Comandă cu TVA 0% de verificat"
-      body="Confirmă sau schimbă tratamentul TVA al liniilor cu 0% din ciornă, apoi emite factura.">
+    add(<Task co={own} key={`${co}ordvat${task.order_id}`} icon="warning-circle" title="Verifică TVA pentru această comandă"
+      body="Verifică pozițiile cu TVA 0% din ciornă înainte să emiți factura.">
       <DraftLink co={co} id={task.draft_id} />
     </Task>);
   }
   for (const node of bankTasks(s, own)) add(node);
   const a = s.system.anaf;
   if (anafExpiringSoon(a)) {
-    add(<Task key="anaf-exp" icon="link-simple" title={`Conexiunea ANAF expiră pe ${dm(a.expires, today)}`}
+    add(<Task co={own} key={`anaf-exp-${co}`} icon="link-simple" title={`Conexiunea ANAF expiră pe ${dm(a.expires, today)}`}
       body="Fără ea nu se mai citesc facturile din e-Factura. Autorizează din nou cu certificatul digital.">
       <IntegrationLink kind="anaf">Reconectează ANAF</IntegrationLink>
     </Task>);
   }
   if (a.status === "error") {
-    add(<Task key="anaf-err" icon="link-simple" title="Eroare la citirea facturilor din ANAF" late={a.reconnect}
+    add(<Task co={own} key={`anaf-err-${co}`} icon="link-simple" title="Nu s-au putut citi facturile din SPV" late={a.reconnect}
       body={a.reconnect ? "Pot lipsi facturi noi. Reconectează ANAF cu certificatul digital."
-        : (a.last_sync ? `Ultima citire a facturilor: ${dmt(a.last_sync, today)}. ` : "")
-        + "Pot lipsi facturi noi. Citirea se reia la următoarea verificare."}>
+        : "Pot lipsi facturi noi. Citirea se reia la următoarea verificare."}>
       <IntegrationLink kind="anaf">{a.reconnect ? "Reconectează ANAF" : "Vezi conexiunea ANAF"}</IntegrationLink>
     </Task>);
   }
   if (a.status === "expired") {
-    add(<Task key="anaf-off" icon="link-simple" title="Conexiunea ANAF a expirat" late
+    add(<Task co={own} key={`anaf-off-${co}`} icon="link-simple" title="Conexiunea ANAF a expirat" late
       body="Facturile noi din e-Factura nu se mai citesc până la o nouă autorizare cu certificatul digital.">
       <IntegrationLink kind="anaf">Reconectează ANAF</IntegrationLink>
     </Task>);
@@ -383,12 +427,12 @@ export function taskCards(s: State, { tag = false }: TaskOpts = {}): Card[] {
   if (s.system.mail.stale) {
     add(<Task key="mail" icon="envelope-simple" title="Sincronizare e-mail întârziată" late={s.system.mail.reconnect}
       body={`Ultima citire a mesajelor: ${dmt(s.system.mail.last_ok, today)}. Pot lipsi documente.`}>
-      <IntegrationLink kind="mail">Vezi integrarea</IntegrationLink>
+      <IntegrationLink kind="mail">Verifică adresa de e-mail</IntegrationLink>
     </Task>);
   }
   for (const r of s.unreadable) {
-    add(<Task co={own} key={`${co}u${r.id}`} icon="warning-circle" title="Factură e-Factura ilizibilă" late
-      body={`${r.listed ? `Primită pe ${dm(r.listed, today)}. ` : ""}Consult-o direct în SPV.`}>
+    add(<Task co={own} key={`${co}u${r.id}`} icon="warning-circle" title="Factura din e-Factura nu a putut fi citită" late
+      body={`${r.listed ? `Primită pe ${dm(r.listed, today)}. ` : ""}Verifică factura în SPV.`}>
       <a className={`${buttonStyle} ${buttonTone.secondary}`} href={ANAF_PORTAL} target="_blank" rel="noopener noreferrer">Deschide SPV</a>
     </Task>);
   }
@@ -422,7 +466,9 @@ function CompanyActions({ starting }: { starting: boolean }) {
       <NewInvoice className={quickActionStyle}><I n="plus" />Factură nouă</NewInvoice>
       <UploadTile />
       {!starting && <L className={quickActionStyle} to={{ tab: "cheltuieli", f: "open" }}><I n="list-checks" />Pregătește plățile</L>}
-      {rp ? <PackDownload month={rp.month} className={quickActionStyle}><I n="paper-plane-tilt" />Dosar pentru contabil</PackDownload> : null}
+      {rp ? <L to={{ tab: "rapoarte", month: rp.month }} at="pachet" className={quickActionStyle}>
+        <I n="file-text" /><span>Dosar pentru contabil <small className="block font-normal text-muted">{cap(luna(rp.month))}</small></span>
+      </L> : null}
     </div>
   );
 }
@@ -465,12 +511,12 @@ export const taskAnchor = (key: string) => `task-${encodeURIComponent(key)}`;
 type TaskLine = { key: string; title: string; body: string; late: boolean };
 
 /** Complete server counts and the already-selected three task highlights, each as its card would say it. */
-export function homeTasks(view: View): { total: number; brief: TaskLine[]; urgent: number } {
+export function homeTasks(view: View, fileAccess: FileTaskAccess = NO_FILE_ACCESS): { total: number; brief: TaskLine[]; urgent: number } {
   const ss = parts(view);
   const { total, urgent, highlights } = view.task_summary;
   return { total, urgent, brief: highlights.flatMap((entry) => {
     const source = ss.find((s) => s.co === entry.company);
-    const node = source ? taskCards(cardState(source, entry.patch), { tag: ss.length > 1 }).find((c) => String(c.node.key) === entry.key)?.node : null;
+    const node = source ? taskCards(cardState(source, entry.patch), { tag: ss.length > 1, fileAccess }).find((c) => String(c.node.key) === entry.key)?.node : null;
     if (!node) return [];
     const { title, co, body } = node.props as { title: string; co?: string; body?: string };
     return [{ key: entry.key, title, body: [co, body].filter(Boolean).join(". "), late: entry.urgent }];
@@ -482,10 +528,12 @@ function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urg
   if (!all) return null;
   return (
     <section className={`${surfaceStyle} @container flex flex-1 flex-col overflow-hidden`} aria-labelledby="atentie">
-      <div className="flex items-center justify-between gap-1 px-3 py-1 @min-[340px]:px-4 min-[1100px]:py-2">
-        <h2 id="atentie" className="m-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-semibold @min-[340px]:text-base">Necesită atenție
-          {urgent ? <span className="rounded-full bg-danger/8 px-2 text-xs font-medium leading-5 text-danger">{nOf(urgent, "una urgentă", "urgente")}</span> : null}</h2>
-        <L to={{ tab: "sarcini" }} className="flex min-h-11 shrink-0 items-center gap-1 font-medium text-muted no-underline hover:text-ink min-[1100px]:min-h-9 [&_svg]:hidden @min-[340px]:[&_svg]:block [&_svg]:size-4">{`Toate (${all})`}<I n="arrow-right" /></L>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 px-3 py-1 @min-[340px]:px-4 min-[1100px]:py-2">
+        <h2 id="atentie" className="m-0 py-1 text-sm font-semibold @min-[340px]:text-base">Necesită atenție</h2>
+        <div className="ml-auto flex flex-wrap items-center gap-x-4 text-[13px] font-medium">
+          {urgent ? <L to={{ tab: "sarcini", f: "urgent" }} className="inline-flex min-h-11 items-center text-danger underline underline-offset-4 min-[1100px]:min-h-9">Urgente ({urgent})</L> : null}
+          <L to={{ tab: "sarcini" }} className="flex min-h-11 items-center gap-1 text-muted no-underline hover:text-ink min-[1100px]:min-h-9 [&_svg]:hidden @min-[340px]:[&_svg]:block [&_svg]:size-4">{`Toate (${all})`}<I n="arrow-right" /></L>
+        </div>
       </div>
       <ul className="asks m-0 grid flex-1 list-none p-0">
         {brief.map((t) => <li key={t.key} className="task border-0 border-t border-solid border-line">
@@ -505,7 +553,7 @@ function Attention({ brief, all, urgent }: { brief: TaskLine[]; all: number; urg
 
 export function Home() {
   const { view, route } = useApp();
-  const { total, brief, urgent } = homeTasks(view);
+  const { total, brief, urgent } = homeTasks(view, useFileTaskAccess());
   const admin = useCan("manage_firms");
   const setup = admin && view.co !== "ALL" && "setup" in view && !view.setup?.hidden ? view.setup : null;
   const starting = setup?.empty && !total && !route.per;

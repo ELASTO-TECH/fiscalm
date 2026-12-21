@@ -16,6 +16,7 @@ from fiscalm.api import (
     search as searching,
     sessions,
     state as api,
+    tasks,
     transaction_choices,
 )
 from fiscalm.api.v1 import ROUTES
@@ -129,6 +130,7 @@ def schemas() -> dict:
         "local_id": NULL_STRING,
         "storno_of": NULL_STRING,
         "reversed_by": STRINGS,
+        "storno": {"anyOf": [ref("StornoPreview"), {"type": "null"}]},
         "spv": {
             **obj(
                 {
@@ -138,6 +140,14 @@ def schemas() -> dict:
                     "environment": {
                         "enum": ["prod", "test"],
                         "description": "Effective ANAF environment; TEST has no fiscal value.",
+                    },
+                    "attempt": {
+                        **STRING,
+                        "description": "Opaque identifier of the unresolved submission. Pass to resolve-upload.",
+                    },
+                    "can_search": {
+                        "type": "boolean",
+                        "description": "This attempt has a search window and ANAF is available for this firm and mode.",
                     },
                     "upload_on": {
                         **NULL_STRING,
@@ -615,7 +625,11 @@ def schemas() -> dict:
             obj(
                 received
                 | {
-                    "payment_file": {"anyOf": [obj({"id": INTEGER, "name": STRING}), {"type": "null"}]},
+                    "payment_file": {
+                        "description": "A payment file and the amount recorded for this item, independent of later "
+                        "credit notes. File membership does not prove payment.",
+                        "anyOf": [obj({"id": INTEGER, "name": STRING, "amount": MONEY}), {"type": "null"}],
+                    },
                     "amount_changed": BOOL,
                 }
             )
@@ -725,6 +739,10 @@ def schemas() -> dict:
             obj(
                 {
                     **strings("id", "external_id", "reason"),
+                    "review": {
+                        **STRING,
+                        "description": "Pass this value back to bind the decision to this eMAG task and invoice version.",
+                    },
                     "order_id": {"type": ["string", "null"]},
                     "draft_id": {"type": ["string", "null"]},
                 }
@@ -858,6 +876,20 @@ def schemas() -> dict:
         "Company": entity(company),
         "Received": entity(received),
         "Issued": entity(issued),
+        "StornoPreview": obj(
+            {
+                "version": INTEGER | {"description": "Original invoice version to pass to storno."},
+                "total": MONEY | {"description": "Amount to reverse, including VAT, in the invoice currency."},
+                "remaining": {
+                    "type": ["integer", "null"],
+                    "description": "After a partial return, pass this count to storno. Null for a full reversal.",
+                },
+                "lines": array(INTEGER)
+                | {
+                    "description": "One-based remaining positions for display when there are at most five after a return."
+                },
+            }
+        ),
         "Document": entity(document),
         "Payment": entity({**payment, **strings("id", "company", "status", "month")}),
         "Report": entity({"company": STRING, **report}),
@@ -1094,7 +1126,7 @@ def schemas() -> dict:
         {
             "total": INTEGER,
             "urgent": INTEGER,
-            "group": {"const": ""},
+            "group": {"type": "string", "enum": list(tasks.GROUPS)},
             "data": array(ref("TaskEntry")),
             "highlights": array(ref("TaskEntry")),
             "next_cursor": NULL_STRING,
@@ -1103,7 +1135,8 @@ def schemas() -> dict:
     out["TaskPage"]["properties"]["data"]["maxItems"] = 200
     out["TaskPage"]["properties"]["highlights"]["maxItems"] = 3
     out["TaskPage"]["description"] = (
-        "Complete deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). "
+        "Deduplicated task counts, one bounded page, and the first three urgent tasks (otherwise first three). "
+        "Set group=urgent to limit counts, highlights and paging to urgent tasks. The default group includes all tasks. "
         "The cursor is a nonnegative offset; reads are current, so refresh after writes. File questions are per-file Home tasks linking to their detail."
     )
     counts = {"type": "object", "additionalProperties": INTEGER}
@@ -1252,6 +1285,10 @@ def schemas() -> dict:
             ),
         }
     )
+    out["StateDetail"]["properties"]["settlement_tx"] = {
+        **STRING,
+        "description": "Open this transaction from the settlement sheet when it is in the firm's transaction list. A candidate is not proof of collection.",
+    }
     out["StateDetail"]["properties"]["transaction"] = obj(
         {
             "said": {"anyOf": [said, {"type": "null"}]},
@@ -1386,6 +1423,14 @@ def schemas() -> dict:
                 )
             ),
             "downloads": array(obj({"id": INTEGER, "version": STRING, "at": STRING})),
+            "download_hold": {
+                "description": "A missing paying account, unsupported bank format or missing month of statements for this file. can_download also checks the file state and Live mode.",
+                "oneOf": [
+                    obj({"reason": {"enum": ["account", "format"]}}),
+                    obj({"reason": {"const": "statement"}, "month": {"type": "string", "pattern": r"^\d{4}-\d{2}$"}}),
+                    {"type": "null"},
+                ],
+            },
             **{k: BOOL for k in ("can_add", "can_rename", "can_remove", "can_delete", "can_download", "can_import")},
             "questions": array(
                 {
@@ -1514,7 +1559,11 @@ def openapi() -> dict:
                 *({"name": n, "in": "query", "schema": {"type": "string", "format": "date"}} for n in ("from", "to")),
             ],
         }.get(route.resource, [])
-        params += [{"name": "group", "in": "query", "schema": {"const": ""}}] if route.resource == "state_tasks" else []
+        params += (
+            [{"name": "group", "in": "query", "schema": {"type": "string", "enum": list(tasks.GROUPS)}}]
+            if route.resource == "state_tasks"
+            else []
+        )
         response = {
             "description": "Success",
             "content": {
@@ -1608,6 +1657,11 @@ def openapi() -> dict:
                     "Echo the draft version read from the workspace. Existing-draft saves require it; "
                     "issue always requires it. Stale versions return stale_draft (409)."
                 )
+                if op == "issue":
+                    operation["description"] += (
+                        " If another return changed the VAT in a reversal draft, stale_refund (409) keeps the "
+                        "draft and its reserved lines without allocating an invoice number."
+                    )
             operation["requestBody"] = {
                 "required": True,
                 "content": {
@@ -1824,8 +1878,10 @@ def openapi() -> dict:
                 "op": ["start", "code", "cancel", "logout"],
                 "provider": ["claude-cli", "codex-cli"],
                 "code": "Only for code: one authorization code, 1..2048 characters, sent to CLI stdin, never persisted or logged.",
+                "attempt": "Required for code and cancel: opaque non-secret attempt id of the shown login; mismatch or non-waiting state returns 409 without touching another attempt.",
             },
             "response": {
+                "attempt": "Opaque non-secret id generated per start and preserved in snapshots until replaced or logged out; empty when idle or for another provider",
                 "provider": "CLI provider, or empty before login",
                 "state": ["idle", "waiting", "connected", "failed", "expired", "cancelled", "invalid_url"],
                 "url": "Only HTTPS on the selected provider's allowlisted domains; no userinfo, fragment or token query parameters",

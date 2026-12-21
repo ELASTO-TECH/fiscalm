@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 from firms import iban as bank_iban, set_firm
 from pdf_fake import bt_statement
 from test_api import (
+    _api,
     _req,  # noqa: F401
     server as server,
 )
@@ -20,7 +22,7 @@ from fiscalm.api import actions
 from fiscalm.bank import coverage, csv as cs, intake as statement_intake, statements, upload as su
 from fiscalm.bank.mt940 import parse_mt940
 from fiscalm.efactura import inbox as efactura
-from fiscalm.ledger import finance_home
+from fiscalm.ledger import Ledger, finance_home
 
 ING = "RO00INGB0000000000000009"
 RON, EUR = "RO24BTRLRONCRT0000000001", "RO71BTRLEURCRT0000000001"
@@ -152,8 +154,10 @@ def test_the_first_csv_asks_for_columns_then_imports_and_reads_again(ledger):
     assert not ledger.documents(kind="statement")
     r = actions.act("statement-csv-format", "NORD", {"co": "NORD", "account": rid(RON)} | M_SIGNED)
     assert r["ok"] and r["message"] == "Coloanele au fost salvate."
+    assert r["done"] == {"mapping": cs.mapping_id("NORD", RON, M_SIGNED)}
+    assert cs.MAPPING_ID.fullmatch(r["done"]["mapping"])
     # BT also holds NORD's EUR account: a CSV of one account is partial, so it doesn't owe the other one
-    assert su.accept(ledger, "NORD", "bt", SIGNED, "text/csv", rid(RON))["status"] == "added"
+    assert su.accept(ledger, "NORD", "bt", SIGNED, "text/csv", rid(RON), r["done"]["mapping"])["status"] == "added"
 
 
 def test_a_csv_of_a_bank_with_one_account_is_imported_and_its_stored_copy_reads_again(ledger, monkeypatch):
@@ -197,6 +201,164 @@ def test_http_first_csv_answers_with_the_columns(server, ledger):
     )
     r = json.loads(raw)
     assert code == 409 and not r["ok"] and r["csv"]["columns"][0] == "Data" and len(r["csv"]["rows"]) == 2
+
+
+def test_a_renamed_csv_column_offers_a_new_choice_without_changing_the_account(server, ledger):
+    columns(RON)
+    changed = SIGNED.replace(b"Suma", b"Valoare")
+    endpoint = f"/web/api/statement-upload?co=NORD&account={rid(RON)}"
+    code, _, raw = _req(server, "POST", endpoint, changed, {"Content-Type": "text/csv"})
+    r = json.loads(raw)
+    assert code == 422 and not r["ok"]
+    assert r["csv"] == cs.preview(changed) | {"account": rid(RON), "replace": True}
+    assert cs.saved_mapping(ledger, "NORD", RON) == M_SIGNED
+    assert not ledger.documents(kind="statement")
+
+    choice = M_SIGNED | {"co": "NORD", "account": rid(RON), "amount": "Valoare"}
+    saved = actions.act("statement-csv-format", "NORD", choice)
+    assert saved["ok"] and cs.MAPPING_ID.fullmatch(saved["done"]["mapping"])
+    assert su.accept(ledger, "NORD", "", changed, "text/csv", rid(RON), saved["done"]["mapping"])["status"] == "added"
+
+
+def test_reupload_refuses_when_mapping_changes_on_another_connection_and_requires_admin(server, ledger):
+    csv_bytes = b"Data;Detalii;Suma;Sold\n18.09.2026;Exemplu;-12,00;-900,00\n"
+    base = {
+        "co": "NORD",
+        "account": rid(RON),
+        "date": "Data",
+        "date_format": "%d.%m.%Y",
+        "decimal": ",",
+        "description": "Detalii",
+    }
+
+    # Non-admin (member) cannot save CSV column mappings.
+    assert actions.ACTIONS["statement-csv-format"].role == "manage_firms"
+    code, refused = _api(server, "statement-csv-format", base | {"amount": "Suma"}, user="member")
+    assert code == 403 and not refused["ok"] and cs.saved_mapping(ledger, "NORD", RON) is None
+
+    # Tab A saves Suma, then an independent connection saves Sold before A's follow-up upload.
+    code, saved_a = _api(server, "statement-csv-format", base | {"amount": "Suma"})
+    assert code == 200 and saved_a["ok"]
+    id_a = saved_a["done"]["mapping"]
+    assert cs.MAPPING_ID.fullmatch(id_a) and "Suma" not in id_a and RON not in id_a
+    with closing(Ledger(ledger.path)) as other:
+        cs.save_mapping(
+            other, "NORD", RON, {k: v for k, v in (base | {"amount": "Sold"}).items() if k not in ("co", "account")}
+        )
+
+    code, _, raw = _req(
+        server,
+        "POST",
+        f"/web/api/statement-upload?co=NORD&account={rid(RON)}&mapping={id_a}",
+        csv_bytes,
+        {"Content-Type": "text/csv"},
+    )
+    reply = json.loads(raw)
+    assert code == 409 and not reply["ok"] and reply["message"] == su.MAPPING_CHANGED and "csv" not in reply
+    assert not ledger.documents(kind="statement")
+    assert ledger.db.execute("SELECT count(*) FROM statement_txs").fetchone()[0] == 0
+    assert ledger.db.execute("SELECT count(*) FROM settled_tx").fetchone()[0] == 0
+
+    # Re-saving Suma yields the same deterministic id and imports 12.00 (never Sold's 900.00).
+    code, saved_again = _api(server, "statement-csv-format", base | {"amount": "Suma"})
+    assert code == 200 and saved_again["done"]["mapping"] == id_a
+    code, _, raw = _req(
+        server,
+        "POST",
+        f"/web/api/statement-upload?co=NORD&account={rid(RON)}&mapping={id_a}",
+        csv_bytes,
+        {"Content-Type": "text/csv"},
+    )
+    assert code == 200 and json.loads(raw)["ok"]
+    (doc,) = ledger.documents(kind="statement")
+    assert [t.amount for t in statements.parse(Path(doc["path"]), "NORD").txs] == [Decimal("12.00")]
+
+
+@pytest.mark.parametrize(
+    "query,body,ctype",
+    [
+        (f"co=NORD&account={rid(RON)}&mapping=bad", SIGNED, "text/csv"),
+        (f"co=NORD&account={rid(RON)}&mapping=", SIGNED, "text/csv"),
+        (f"co=NORD&mapping={'a' * 32}", SIGNED, "text/csv"),
+        (f"co=NORD&account={rid(RON)}&mapping={'a' * 32}", b"<Document/>", "application/xml"),
+        (f"co=NORD&report=1&mapping={'a' * 32}", b"Ref,Gross,Fee\nT1,10,1\n", "text/csv"),
+    ],
+)
+def test_csv_mapping_query_is_narrowly_validated_and_csv_only(server, ledger, query, body, ctype):
+    code, _, raw = _req(server, "POST", f"/web/api/statement-upload?{query}", body, {"Content-Type": ctype})
+    assert code == 400 and not json.loads(raw)["ok"] and not ledger.documents(kind="statement")
+
+
+@pytest.mark.parametrize(
+    "csv_bytes",
+    [
+        b"Data;Detalii;Suma; Suma \n18.09.2026;Exemplu;-12,00;-900,00\n",
+        b"Data;Detalii;Suma; Suma \n18.09.2026;Exemplu;-900,00;-12,00\n",
+        b"Data; Data ;Detalii;Valoare\n18.09.2026;19.09.2026;Exemplu;-12,00\n",
+    ],
+)
+def test_duplicate_selected_headings_are_refused_and_never_treated_as_renamed(ledger, csv_bytes):
+    m = {"date": "Data", "date_format": "%d.%m.%Y", "decimal": ",", "amount": "Suma", "description": "Detalii"}
+    cs.save_mapping(ledger, "NORD", RON, m)
+    with pytest.raises(statements.StatementError) as parsed:
+        cs.parse_csv(csv_bytes, "NORD", RON, m)
+    assert not isinstance(parsed.value, cs.MissingColumns)
+    with pytest.raises(su.Refused) as refused:
+        su.accept(ledger, "NORD", "", csv_bytes, "text/csv", rid(RON))
+    assert refused.value.status == 422 and not refused.value.extra
+    assert not ledger.documents(kind="statement")
+
+
+def test_preview_offers_only_unambiguous_bounded_choices_and_protects_archived_evidence(ledger):
+    long_h = "X" * (cs.MAX_HEADER + 1)
+    with_extras = f"Data;Note;Detalii; Note ;{long_h};Suma\n02.10.2026;a;Chirie;b;extra;-12,00\n".encode()
+    sample = cs.preview(with_extras)
+    assert sample["columns"] == ["Data", "Detalii", "Suma"]
+    assert sample["rows"] == [["02.10.2026", "Chirie", "-12,00"]]
+    assert sample["detected"] == {"dates": {"Data": "%d.%m.%Y"}, "decimals": {"Suma": ","}}
+
+    m = {"date": "Data", "date_format": "%d.%m.%Y", "decimal": ",", "amount": "Suma", "description": "Detalii"}
+    assert actions.act("statement-csv-format", "NORD", {"co": "NORD", "account": rid(RON)} | m)["ok"]
+    assert su.accept(ledger, "NORD", "", with_extras, "text/csv", rid(RON))["status"] == "added"
+    (doc,) = ledger.documents(kind="statement")
+    assert [t.amount for t in statements.parse(Path(doc["path"]), "NORD").txs] == [Decimal("12.00")]
+
+    # Archived evidence with an oversized selected header still re-reads, while new mappings reject > MAX_HEADER.
+    archived = f"Data;Detalii;{long_h}\n03.10.2026;Chirie;-25,00\n".encode()
+    assert cs.parse_csv(archived, "NORD", RON, m | {"amount": long_h}).txs[0].amount == Decimal("25.00")
+    assert not actions.act(
+        "statement-csv-format", "NORD", {"co": "NORD", "account": rid(RON)} | m | {"amount": long_h}
+    )["ok"]
+
+
+@pytest.mark.parametrize(
+    "bad_csv",
+    [
+        b"Data;Detalii;Suma; Suma \n18.09.2026;Exemplu;-12,00;-900,00\n",
+        f"Data;Detalii;{'S' * (cs.MAX_HEADER + 1)}\n18.09.2026;Exemplu;-12,00\n".encode(),
+        (
+            ";".join(f"C{i}" for i in range(cs.MAX_COLUMNS + 1))
+            + "\n"
+            + ";".join("1" for _ in range(cs.MAX_COLUMNS + 1))
+            + "\n"
+        ).encode(),
+    ],
+)
+def test_unrepresentable_csv_is_refused_without_preview_on_first_and_replacement_upload(ledger, bad_csv):
+    # First upload (no saved mapping)
+    with pytest.raises(su.Refused) as first:
+        su.accept(ledger, "NORD", "", bad_csv, "text/csv", rid(RON))
+    assert first.value.status == 422 and not first.value.extra
+    # Replacement upload (saved header missing, new file unrepresentable)
+    cs.save_mapping(
+        ledger,
+        "NORD",
+        RON,
+        {"date": "Data", "date_format": "%d.%m.%Y", "decimal": ",", "amount": "OldAmount", "description": "Detalii"},
+    )
+    with pytest.raises(su.Refused) as replace:
+        su.accept(ledger, "NORD", "", bad_csv, "text/csv", rid(RON))
+    assert replace.value.status == 422 and not replace.value.extra
 
 
 @pytest.mark.parametrize(
@@ -249,8 +411,9 @@ def test_csvs_of_one_account_add_up_day_by_day_and_never_cover_a_month(ledger):
     overlapping = (
         SIGNED.replace(b"02.10.2026", b"10.10.2026").replace(b"15.10.2026", b"22.10.2026").replace(b"R1", b"R9")
     )
-    with pytest.raises(su.Refused):
+    with pytest.raises(su.Refused) as refused:
         su.accept(ledger, "NORD", "", overlapping, "text/csv", rid(RON))
+    assert not refused.value.extra  # changing columns cannot resolve overlapping days
     # each CSV covers the days from its first line to its last, without the balances that prove them complete
     october = (date(2026, 10, 1), date(2026, 10, 31))
     assert coverage.gaps(ledger, "NORD", RON, *october) == [

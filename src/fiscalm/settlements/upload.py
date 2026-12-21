@@ -72,8 +72,9 @@ AI_COLUMNS = (
 DATE_COLUMNS = ("data plata", "data platii", "data decont", "data decontarii", "data", "payout date", "date")
 DELIMITERS = (",", ";", "\t")
 PREVIEW_ROWS, PREVIEW_CELL = 5, 80
+REPORT_AGE = timedelta(days=366)
 
-ASK = "Format nou: alege cine a trimis raportul și verifică coloanele."
+ASK = "Alege curierul sau procesatorul și verifică datele din raport."
 PICK_PAYER = "Verifică partenerul și data, apoi încarcă raportul."
 NOT_THIS_PAYER = "Partenerul ales nu se potrivește cu acest raport. Încarcă din nou fișierul."
 CONFLICT = "Un alt raport pentru aceeași plată este deja încărcat. Verifică decontarea în Sarcini."
@@ -87,7 +88,6 @@ REVOKED = "Expeditorul sau căsuța de mail nu mai este acceptat pentru acest pa
 SAID = (TO_CHECK, TO_CONFIRM, WAITING, COLLECTED)  # from least to most settled
 NOT_KNOWN = "Fișierul nu este un extras de cont sau un raport de decontare pe care fiscalm îl poate citi."
 TOO_BIG = "Fișierul este prea mare pentru un raport de decontare."
-BAD_DATE = "Alege data raportului: ziua plății, cel mult azi și nu mai veche de un an."
 BAD_PAYER = "Descrierea partenerului nu este completă: alege cine a trimis raportul, suma, comisionul și numărul facturii, al comenzii sau AWB-ul."
 WRONG_COLUMNS = "Coloanele alese nu sunt în acest fișier. Încarcă din nou fișierul și alege coloanele lui."
 NOT_READ = "Raportul nu a putut fi citit: {why}"
@@ -206,8 +206,9 @@ def _report_date(value: str, today: date) -> str:
         d = date.fromisoformat(value) if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) else None
     except ValueError:
         d = None
-    if d is None or d > today or d < today - timedelta(days=366):
-        raise Refused(400, BAD_DATE)
+    first = today - REPORT_AGE
+    if d is None or not first <= d <= today:
+        raise Refused(400, f"Alege data plății între {first:%d.%m.%Y} și {today:%d.%m.%Y}.")
     return d.isoformat()
 
 
@@ -422,7 +423,7 @@ def accept_report(
     kind, delimiter, rows = _format(data, content_type)
     header = rows[0]
     sig = _signature(kind, delimiter, header)
-    described = _choose(L, company, sig, rows, partner, description)
+    described = _choose(L, company, sig, rows, partner, description, today)
     if day_from_file:  # read from the very description the lines are read with (checked again under the lock)
         report_date = _file_day(described["mapping"], rows)
     when = _report_date(report_date, today)
@@ -503,6 +504,7 @@ def _choose(
     rows: list[list[str]],
     partner: str,
     description: object,
+    today: date,
 ) -> dict:
     known = [
         {"partner": r["partner"], **json.loads(r["data"])}
@@ -521,7 +523,9 @@ def _choose(
         described = _partner(description, rows[0])
         described["partner"] = partner_id(company, described["cui"] or None, described["name"])
     else:
-        raise Refused(409, PICK_PAYER if known else ASK, _preview(L, rows, known, _context(L, company)))
+        form = _preview(L, rows, known, _context(L, company))
+        form.update(date_min=(today - REPORT_AGE).isoformat(), date_max=today.isoformat())
+        raise Refused(409, PICK_PAYER if known else ASK, form)
     return described
 
 

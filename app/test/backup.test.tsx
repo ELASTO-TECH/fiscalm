@@ -8,7 +8,7 @@ it("shows the last backup and a download for administrators", async () => {
   renderApp({ backup: () => json({ last_backup: "2026-11-03T02:00:00Z" }) });
   const link = await screen.findByRole("link", { name: "Descarcă copia de siguranță" });
   expect(link).toHaveAttribute("href", "/web/backup");
-  expect(screen.getByText(/Ultima copie:/)).toBeInTheDocument();
+  expect(screen.getByText(/Ultima copie din/)).toBeInTheDocument();
 });
 
 it("shows the empty backup state", async () => {
@@ -47,7 +47,7 @@ it("shows no old backup or download while a retry after a failed refresh is read
   const retry = deferred<Response>(); reply = () => retry.promise;
   await userEvent.click(within(alert).getByRole("button", { name: "Reîncearcă" }));
   expect(screen.queryByRole("link", { name: "Descarcă copia de siguranță" })).toBeNull();
-  expect(screen.queryByText(/Ultima copie:/)).toBeNull();
+  expect(screen.queryByText(/Ultima copie din/)).toBeNull();
   await act(async () => retry.resolve(json({ last_backup: null })));
   expect(await screen.findByText("Nu există încă o copie de siguranță.")).toBeInTheDocument();
 });

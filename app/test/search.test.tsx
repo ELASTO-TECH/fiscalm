@@ -32,7 +32,9 @@ describe("search", () => {
     expect(titles("BENZIN")).toEqual([["Parteneri", ["Benzinaria Nord"]], ["Bonuri și chitanțe", ["Benzinaria Nord"]]]);
     expect(titles("1012")).toEqual([["Parteneri", ["Brico Nord SRL"]], ["Facturi primite", ["Brico Nord SRL"]]]);
     expect(titles("plati")).toEqual([["Secțiuni", ["Fișiere de plăți"]]]);
-    expect(titles("chei api")).toEqual([["Secțiuni", ["Linkuri și chei API"]]]);
+    expect(titles("chei api")).toEqual([["Secțiuni", ["Chei API"]]]);
+    expect(titles("linkuri si chei api")).toEqual([["Secțiuni", ["Linkuri și chei API"]]]);
+    expect(titles("linkuri che")).toEqual([["Secțiuni", ["Linkuri și chei API"]]]);
     expect(titles("sarcini")).toEqual([["Secțiuni", ["Sarcini"]]]);
     expect(titles("automatizari")).toEqual([["Secțiuni", ["Automatizări"]]]);
     expect(titles("alfa nrd")).toEqual([["Facturi emise", ["Client Alfa SRL"]]]); // every word must match
@@ -73,8 +75,19 @@ describe("search", () => {
 
   it("shows only sections below two characters, and every section with no query", () => {
     expect(titles("a")).toEqual([["Secțiuni", ["Acasă", "Sarcini", "Vânzări", "Bonuri și chitanțe", "Fișiere de plăți", "Tranzacții", "Parteneri",
-      "Rapoarte", "Automatizări", "Setări", "Firme", "Integrări", "Linkuri și chei API", "Bondrop", "Serii de facturi", "Cont", "Utilizatori"]]]);
-    expect(find(fixture(), "")[0].hits).toHaveLength(19);
+      "Rapoarte", "Automatizări", "Setări", "Firme", "Integrări", "Linkuri și chei API", "Bondrop", "Facturare", "Contabil", "Live sau Sandbox", "Cont", "Utilizatori"]]]);
+    expect(find(fixture(), "")[0].hits).toHaveLength(21);
+  });
+
+  it("uses explicit firm destinations and requires the right capabilities for settings shortcuts", () => {
+    const view = fixtureAll();
+    view.can_manage_companies = true;
+    const admin = fixtureIdentity().me.can;
+    expect(search(view, "ex", admin).flatMap(g => g.hits).filter(h => h.at?.startsWith("conn-"))).toEqual([]);
+    expect(search(view, "iban", admin)[0].hits.map(h => [h.to.co, h.at])).toEqual([["NORD", "conn-NORD"], ["STUDIO9", "conn-STUDIO9"]]);
+    expect(search(view, "import studio9", admin)[0].hits.map(h => h.at)).toEqual(["hist-STUDIO9"]);
+    for (const q of ["iban", "gmail", "sandbox", "spv"]) expect(search(view, q, { read: true })).toEqual([]);
+    expect(search(view, "gmail", { manage_integrations: true })[0].hits[0].at).toBe("k-mail");
   });
 
   it("finds Bondrop as a section, opening Setări › Linkuri și chei API", () => {
@@ -101,9 +114,9 @@ describe("Search account capabilities", () => {
     const dialog = within(screen.getByRole("dialog", { name: "Caută" }));
     const titles = dialog.getAllByRole("option").map(el => el.textContent);
     for (const name of ["Firme", "Integrări", "Utilizatori"]) expect(titles.includes(name + "Setări")).toBe(role === "admin");
-    expect(titles.includes("BondropSetări")).toBe(role !== "readonly");
+    expect(titles.includes("BondropSetări")).toBe(role === "admin");
     expect(dialog.getByRole("option", { name: "Cont, Setări" })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=cont");
-    expect(dialog.getByRole("option", { name: "Linkuri și chei API, Setări" })).toBeVisible();
+    expect(dialog.getByRole("option", { name: role === "admin" ? "Linkuri și chei API, Setări" : "Chei API, Setări" })).toBeVisible();
   });
 
   it("honors explicit integration capability without deriving it from role or company metadata", () => {
@@ -116,6 +129,19 @@ describe("Search account capabilities", () => {
 });
 
 describe("Caută on a phone", () => {
+  it.each([
+    ["spv", "integrari", "k-anaf"], ["cheie api", "acces", "h-tokens"], ["linkuri bonuri", "acces", "h-links"],
+  ])("opens the right setting with Enter for %s", async (query, sec, at) => {
+    renderApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Caută" }));
+    await typeQuery(screen.getByRole("combobox", { name: "Caută" }), query);
+    const url = `?co=NORD&tab=setari&sec=${sec}#${at}`;
+    expect(screen.getByRole("option")).toHaveAttribute("href", url);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(document.getElementById(at)).toHaveFocus());
+    expect(location.search + location.hash).toBe(url);
+  });
+
   it("opens from the header, moves with the arrows, opens a result with Enter and gives focus back on Escape", async () => {
     renderApp();
     await screen.findByRole("region", { name: "De plătit" });
@@ -278,7 +304,7 @@ describe("Caută on the desktop", () => {
     await screen.findByRole("searchbox", { name: "Caută partener sau CUI" });
     const button = within(container.querySelector(".spine") as HTMLElement).getByRole("button", { name: /^Caută/ });
     expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
-    expect(button.previousElementSibling).toHaveAccessibleName("Nou");
+    expect(button.previousElementSibling).toHaveAccessibleName("Adaugă");
     await userEvent.keyboard("{Meta>}k{/Meta}");
     expect(screen.getByRole("dialog", { name: "Caută" })).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toHaveFocus();

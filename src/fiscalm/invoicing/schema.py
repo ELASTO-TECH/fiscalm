@@ -111,6 +111,15 @@ BODIES = {
     "recurrence-create": object_schema(
         {
             "draft_id": TEXT,
+            "version": VERSION
+            | {
+                "description": (
+                    "Copy this draft version only; stale_draft (409) if changed. Omit to copy the current draft. "
+                    "Whether supplied or omitted, repeating the same draft version, effective first month, day "
+                    "and payment term while a rule exists (active or paused) returns duplicate_recurrence (409). "
+                    "The app always supplies it."
+                )
+            },
             "first_period": {"type": "string", "pattern": r"^[0-9]{4}-(0[1-9]|1[0-2])$"},
             "day": {"type": "integer", "minimum": 1, "maximum": 31},
             "due_days": {"type": "integer", "minimum": 0, "maximum": 365},
@@ -138,6 +147,14 @@ BODIES = {
         {k: TEXT for k in ("id", "series", "client_id", "issue_date", "due_date", "currency", "notes", "delivery_date")}
         | {
             "version": VERSION,
+            "client_region": object_schema(
+                {"country": TEXT, "vat_id": TEXT, "county": TEXT}, ["country", "vat_id", "county"]
+            )
+            | {
+                "description": "On an intra-community supply, fill the selected client's missing region together "
+                "with the draft. A different country, VAT ID or existing region returns stale_client (409). "
+                "No other client fields change."
+            },
             "advance_invoice": BOOL,
             "advance_payment_date": {"type": ["string", "null"]},
             "supply_country": TEXT,
@@ -168,10 +185,34 @@ BODIES = {
     "draft-delete": object_schema({"id": TEXT, "version": VERSION}, ["id"]),
     "issue": object_schema({"id": TEXT, "version": VERSION}, ["id", "version"]),
     "storno": object_schema(
-        {"id": TEXT, "reason": TEXT, "lines": {"type": "array", "items": {"type": "integer"}}}, ["id", "reason"]
+        {
+            "id": TEXT,
+            "reason": TEXT,
+            "lines": {"type": "array", "items": {"type": "integer"}},
+            "version": VERSION | {"description": "Refuse if the original invoice changed since the user reviewed it."},
+            "remaining": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "After a partial reversal, reverse all remaining lines if their count still matches. "
+                "Pass the original version and omit lines.",
+            },
+        },
+        ["id", "reason"],
     ),
     "resolve-upload": object_schema(
-        {"id": TEXT, "checked_in_spv": BOOL, "upload_id": {"type": ["string", "null"]}},
+        {
+            "id": TEXT,
+            "attempt": {
+                **TEXT,
+                "description": "Pass spv.attempt to refuse a newer retry. If omitted, resolve the current attempt.",
+            },
+            "checked_in_spv": BOOL,
+            "upload_id": {
+                "type": ["string", "null"],
+                "pattern": "^[0-9]{1,30}$",
+                "description": "Exact ANAF upload index, or null after confirming the invoice is absent.",
+            },
+        },
         ["id", "checked_in_spv", "upload_id"],
     ),
     "auto-upload": object_schema({"on": BOOL}, ["on"]),
@@ -232,6 +273,16 @@ def response_schemas() -> dict:
             "version": VERSION,
             "client_id": nullable,
             "client": profile,
+            "billing_ref": nullable
+            | {
+                "description": "Original invoice number for a read-only reversal draft. Preview, issue or delete it. "
+                "It cannot be edited or used for recurring invoices. Null on ordinary drafts."
+            },
+            "spv_scope": {
+                "type": "string",
+                "enum": ["required", "optional", "not_required"],
+                "description": "Only required drafts qualify for automatic submission after issue.",
+            },
             "lines": array(LINE),
             "delivery_date": nullable,
             "iban": {
@@ -297,6 +348,12 @@ def response_schemas() -> dict:
                 "today": TEXT,
                 "seller": {"anyOf": [seller, {"type": "null"}]},
                 "seller_prefill": object_schema(seller["properties"] | {"vat_payer": {"type": ["boolean", "null"]}}),
+                "spv_environment": {
+                    "type": "string",
+                    "enum": ["prod", "test"],
+                    "description": "ANAF destination for outgoing invoices and submission status checks. "
+                    "This does not enable automatic submission.",
+                },
                 "auto_upload": BOOL,
                 "upload_after_days": {
                     "type": ["integer", "null"],

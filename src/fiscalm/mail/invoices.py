@@ -1158,17 +1158,25 @@ def offered(data: dict, firms: Collection[str] | None = None) -> list[str]:
     return [c for c in data["companies"] if c in configured]
 
 
+def _rule_address(address: str, data: dict, allowed: Collection[str]) -> str | None:
+    """Only an invoice question within the inbox's current scope can set a rule for the exact sender."""
+    if not address or not allowed or data["reason"] in ("op-sender", "outside-scope"):
+        return None
+    return address if all(co in allowed for co in data["firms"]) else None
+
+
 def questions(L: Ledger) -> list[dict]:
     """The open questions, oldest first, each with `data["companies"]` as offered now."""
     out = []
     firms = companies.all(L)  # One consistent registry for this read, not a new connection per document.
     for r in L.db.execute("SELECT * FROM mail_questions WHERE answered_at IS NULL ORDER BY created_at, sha"):
         data = json.loads(r["data"])
+        allowed = account_firms(L, r["account"], firms)
         out.append(
             dict(r)
             | {
-                "data": data
-                | {"companies": offered(data, [co for co in firms if co in account_firms(L, r["account"], firms)])}
+                "data": data | {"companies": offered(data, allowed)},
+                "rule_address": _rule_address(r["address"], data, allowed),
             }
         )
     return out
@@ -1216,22 +1224,17 @@ def answer(
         ).rowcount
         if not done:
             raise AnswerError("Documentul nu mai așteaptă un răspuns.")
-        if (
-            remember
-            and q["address"]
-            and data["reason"] != "outside-scope"
-            and allowed
-            and all(co in allowed for co in data["firms"])
-        ):
+        address = _rule_address(q["address"], data, allowed) if remember else None
+        if address:
             db.execute(
                 "INSERT OR REPLACE INTO mail_senders(address,company,by,at) VALUES(?,?,?,?)",
-                (q["address"], None if who == "none" else who, by, now()),
+                (address, None if who == "none" else who, by, now()),
             )
         filed = _insert(db, *filing, who, tuple(picked) if picked else None, path) if filing else False
     _drop(Path(q["path"]))
     if who == "none":
-        return {"status": "not-invoice"}
-    return {"status": "filed" if filed else "duplicate", "company": who}
+        return {"status": "not-invoice", "remembered": bool(address)}
+    return {"status": "filed" if filed else "duplicate", "company": who, "remembered": bool(address)}
 
 
 def _answer_op(L: Ledger, q, who: str, by: str | None) -> dict:

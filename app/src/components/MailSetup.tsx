@@ -20,11 +20,11 @@ export function mailLine(it: Integration, today: string): [string, Tone] {
   if (r?.code === "reconnect_required") return ["Reconectează contul Microsoft", "late"];
   if (r?.ok === false) {
     // The read's kind in the words of a failed test (the engine stores only connection and folder kinds).
-    const why = FAILED[r.code as Exclude<MailTestCode, "ok">]?.(it.name, it.config.read_folder || "INBOX")[0] ?? "Ultima citire nu a reușit.";
-    return [`${why}${r.last_ok ? ` Citită ultima dată pe ${dmt(r.last_ok, today)}` : ""}`, "soon"];
+    const why = FAILED[r.code as Exclude<MailTestCode, "ok">]?.(it.name, it.config.read_folder || "INBOX")[0] ?? "Sincronizarea a eșuat.";
+    return [`${why}${r.last_ok ? ` Ultima sincronizare pe ${dmt(r.last_ok, today)}` : ""}`, "soon"];
   }
-  if (r?.last_ok) return [`Conectată. Citită pe ${dmt(r.last_ok, today)}`, "ok"];
-  return ["Încă necitită", ""];
+  if (r?.last_ok) return [`Ultima sincronizare pe ${dmt(r.last_ok, today)}`, "ok"];
+  return ["Contul nu s-a sincronizat încă", ""];
 }
 
 /** A failed test in words: what went wrong and the next step. `p`: the provider's name. */
@@ -153,6 +153,7 @@ export function MailSheet({ item, fresh, loadError, actions, onClose }: {
       <SheetHead title={item ? item.name : "Adaugă o adresă de e-mail"}
         sub={line ? <span className={`inline-block rounded-badge px-1.5 py-0.5 text-xs font-medium ${statePillStyle[tone]}`}>{line}</span> : undefined} />
       {loadError}
+      {!item && <p className={noteLeftStyle}>Acces doar pentru citire. Mesajele rămân neschimbate.</p>}
       <Form onSubmit={(e) => { e.preventDefault(); submit(); }} autoComplete="off">
         <Label htmlFor="mail-address">Adresa de e-mail</Label>
         <Input id="mail-address" type="email" inputMode="email" value={address} maxLength={254} spellCheck={false} data-autofocus
@@ -162,7 +163,7 @@ export function MailSheet({ item, fresh, loadError, actions, onClose }: {
         {p ? <Found p={p} /> : null}
         {p && !p.supported ? <Unsupported p={p} /> : null}
         {switching ? <div className={`${bannerStyle} mt-4 mb-0`} role="status"><b>Un cont Microsoft se adaugă ca adresă nouă.</b>
-          <p className="mt-1 text-muted">Închide și alege Adaugă încă o adresă.</p></div> : null}
+          <p className="mt-1 text-muted">Închide fereastra și alege „Adaugă încă o adresă”.</p></div> : null}
         {ms && permitted ? <MicrosoftConnect key={address.trim()} address={address.trim()} id={item?.id} again={!!item} scope={item ? {} : firms}
           urgent={!item || item.reading?.code === "reconnect_required"} disabled={!fresh || busy || !!noFirm}
           onCreated={() => setCreated(true)} onConnected={setLinked} /> : null}
@@ -172,20 +173,21 @@ export function MailSheet({ item, fresh, loadError, actions, onClose }: {
           {p.app_password_required ? <AppPassword p={p} /> : null}
           <Label htmlFor="mail-password">{p.app_password_required ? "Parola de aplicație" : "Parola"}</Label>
           <Input id="mail-password" type="password" value={password} maxLength={4096} autoComplete="new-password" spellCheck={false}
-            placeholder={item?.secrets.password ? "Salvată. Lasă gol pentru a o păstra." : undefined}
+            aria-describedby={item?.secrets.password && !linkChanged ? "mail-saved" : undefined}
             onChange={(e) => change(() => setPassword(e.target.value))} />
+          {item?.secrets.password && !linkChanged && <p id="mail-saved" className={noteLeftStyle}>Lasă câmpul gol ca să păstrezi parola salvată.</p>}
           <Advanced s={s} imap set={(k, v) => change(() => setS((x) => ({ ...x, [k]: v })))} />
         </> : null}
         {trouble ? <p className={noteLeftStyle} role="alert">{trouble}</p> : null}
         {result && p ? <Result r={result} p={p} folder={s.read_folder || "INBOX"} /> : null}
         {permitted ? <Actions>
-          {!p ? <Button type="submit" disabled={!fresh || !!pending}>{pending === "detect" ? "Se verifică adresa…" : "Continuă"}</Button> : null}
+          {!p ? <Button type="submit" disabled={!fresh || !!pending}>{pending === "detect" ? "Se verifică adresa…" : "Verifică adresa"}</Button> : null}
           {imap ? <Button type="button" variant={needsTest ? "primary" : "secondary"} disabled={!fresh || !!pending || busy || noPassword}
             aria-describedby={why.id} onClick={() => void test()}>{pending === "test" ? "Se testează…" : ok ? "Testează din nou" : "Testează conexiunea"}</Button> : null}
           {(imap && !needsTest) || (ms && (item || linked)) ? <Button type="submit" disabled={!fresh || busy || !!pending || !dirty || !!noFirm}
             aria-describedby={why.id}>Salvează</Button> : null}
           {imap && needsTest && result ? <Button type="button" variant="secondary" disabled={!fresh || busy || !!pending || noPassword || !!noFirm}
-            onClick={() => void save()}>Salvează oricum</Button> : null}
+            onClick={() => void save()}>Salvează setările</Button> : null}
           {why.line}
         </Actions> : null}
       </Form>
@@ -209,8 +211,7 @@ function AppPassword({ p }: { p: MailProvider }) {
   const url = safeUrl(p.app_password_url);
   return <div className={`${bannerStyle} mt-4 mb-0 space-y-2`}>
     <b>{p.provider} cere o parolă de aplicație.</b>
-    <p>Parola contului nu merge aici. Creează o parolă de aplicație și copiaz-o mai jos. Dacă pagina nu are opțiunea,
-      activează întâi verificarea în doi pași.</p>
+    <p>Dacă lipsește opțiunea, activează întâi verificarea în doi pași.</p>
     {url ? <Anchor href={url} target="_blank" rel="noopener noreferrer">Creează parola în {p.provider}<I n="arrow-up-right" /></Anchor> : null}
   </div>;
 }
@@ -219,8 +220,7 @@ function AppPassword({ p }: { p: MailProvider }) {
 function Unsupported({ p }: { p: MailProvider }) {
   return <div className={`${bannerStyle} mt-4 mb-0 space-y-2`} role="status">
     <b>{p.provider || "Această adresă"} nu se poate conecta direct.</b>
-    <p className="text-muted">Fă o adresă separată pentru documente, de exemplu facturi.firma@gmail.com, și redirecționează spre ea
-      facturile și extrasele din căsuța principală. Apoi adaug-o aici.</p>
+    <p className="text-muted">Creează o adresă separată pentru documente. Redirecționează facturile și extrasele către ea, apoi adaugă noua adresă.</p>
   </div>;
 }
 
@@ -242,7 +242,7 @@ function Advanced({ s, imap, set }: { s: Settings; imap: boolean; set: (k: keyof
   </>;
   return <details className="mt-4">
     <Summary>Setări avansate {imap ? <span className="font-normal text-muted">{s.host ? `${s.host}, port 993` : "port 993"}</span> : null}</Summary>
-    {imap ? <>{field("host", "Server IMAP")}{field("username", "Utilizator")}{field("read_folder", "Dosar citit")}</> : null}
+    {imap ? <>{field("host", "Server IMAP")}{field("username", "Utilizator")}{field("read_folder", "Dosar de e-mail")}</> : null}
     {field("own_addresses", "Alte adrese proprii (separate prin virgulă)")}
   </details>;
 }

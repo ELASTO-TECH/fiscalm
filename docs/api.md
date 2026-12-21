@@ -10,7 +10,8 @@ uv run python -c 'import json; from fiscalm.api.schema import openapi; print(jso
 
 ## Authentication
 
-Create a token for an account, from the command line or in the app (Setări › Linkuri și chei API; before the first company, Setări › Cont):
+Create a token for your account in **Setări › Chei API**. Administrators use **Setări › Linkuri și chei API**.
+Before you add a company, use **Setări › Cont**. You can also manage tokens from the command line.
 
 ```sh
 fiscalm token create --user admin --name 'Reporting script' --scope read
@@ -123,5 +124,5 @@ Upload links can accept documents for every configured firm: pass `all_firms: tr
 when creating a link, or use `fiscalm upload-link create --all-firms --label Phone`.
 The upload page identifies this scope as « Toate firmele ». The next tick reads the
 buyer using the same ownership evidence as mail intake. Unclear documents remain
-in install-level staging, outside every firm's inbox, until a person answers
-« Pentru ce firmă e documentul? » in Sarcini. Assignment then starts normal receipt processing.
+in install-level staging, outside every firm's inbox, until someone selects a firm
+in Sarcini under « Alege firma pentru document ». Assignment then starts normal receipt processing.

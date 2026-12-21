@@ -180,7 +180,10 @@ def detail(full: dict, shell: dict, tx: dict, offset: int, limit: int) -> dict:
     if offset > len(covered):
         fail(400, "invalid_cursor", "This cursor is no longer in the transaction's covered rows.")
     other = explanation.get("other") if explanation.get("kind") == "transfer" else None
+    choices = transaction_choices.project(full, {"id": tx["id"]})["pages"] if tx["can_link"] else {}
     partners = {link.get("partner"), tx.get("partner")}
+    if choices:
+        partners.update(r["partner"] for r in choices["proposed"]["data"])
     state = shell | {
         "transactions": shell["transactions"]
         | {"rows": [bounded(tx), *(bounded(t) for t in full["transactions"]["rows"] if t["id"] == other)]},
@@ -193,7 +196,7 @@ def detail(full: dict, shell: dict, tx: dict, offset: int, limit: int) -> dict:
             "said": descriptor,
             "parts_count": len(link.get("parts", [])),
             "payments_count": len(link.get("payments", [])),
-            "choices": transaction_choices.project(full, {"id": tx["id"]})["pages"] if tx["can_link"] else {},
+            "choices": choices,
         },
         "related": {
             "data": covered[offset : offset + limit],

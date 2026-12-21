@@ -1,25 +1,29 @@
 "use client";
-import { Button, Input, Select, Label, Form, Textarea, Actions, Panel, formTypography, surfaceStyle, sectionHeadingStyle, detailListStyle, buttonStyle, buttonTone, bannerStyle, noteLeftStyle } from "./Controls";
+import { Button, Input, Select, Label, Form, Textarea, Actions, Panel, formTypography, surfaceStyle, sectionHeadingStyle, amountRowStyle, detailListStyle, buttonStyle, buttonTone, bannerStyle, noteLeftStyle } from "./Controls";
 // Factură nouă: the sheet that drafts and issues an invoice (POST api/invoicing/<op>). The engine decides everything that
 // matters (numbers, VAT, totals, rates, what SPV gets); the form collects the fields, saves the draft and shows the
 // totals the engine computed for it.
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, LOGO_MAX, draftPreview, getInvoicing, getPartnerPages, logoUrl, postCompany, postInvoicing, postLogo, type InvoicingOp } from "@/lib/api";
-import { BankAccountForm, useSend } from "./Companies";
-import { imageKind } from "@/lib/logo";
-import { curOf, dayMonth, daysAfter, dm, fromCents, lei } from "@/lib/format";
+import { ApiError, draftPreview, getInvoicing, getPartnerPages, postCompany, postInvoicing, type InvoicingOp } from "@/lib/api";
+import { BankAccountForm, PAYMENT_ACCOUNT_NOTE, useSend } from "./Companies";
+import { CompanyLogoEditor } from "./CompanyLogo";
+import { curOf, dayMonth, daysAfter, decimal, dm, lei, lookupCui } from "@/lib/format";
+import { linePrice, liveTotals } from "@/lib/invoice-totals";
 import type { Address, Client, Draft, InvoiceLine, InvoiceAccount, Invoicing, InvoicingResult, Partner, Seller } from "@/lib/types";
 import { useApp, useCan, useCompany, type After } from "./context";
 import { useConfirm, type Ask } from "./Confirm";
-import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton } from "./Sheets";
+import { useFirmLabel } from "./FirmScope";
+import { CloseX, SHEET_SHAPES, Sheet, SheetHead, SheetSkeleton, useSheetButton } from "./Sheets";
 import { RepeatMonthly } from "./Recurring";
 import { ProductField, ProductSheet, lineFrom, productFrom } from "./ProductForm";
 import { PageNav, usePage } from "./Paging";
-import { Row, Summary } from "./ui";
+import { I, L, Row, Summary } from "./ui";
 
 /** The invoice form's series choice that opens the new series' fields instead of choosing one. */
 const NEW_SERIES = "+new";
+const firstNumber = (value: string) => /^[1-9]\d{0,11}$/.test(value);
+const NUMBER_NOTE = "Scrie un număr pozitiv de cel mult 12 cifre, fără zero la început.";
 
 const invoiceFormStyle = `${formTypography} my-5 min-w-0 [&_fieldset]:min-w-0 [&_fieldset]:border-0 [&_fieldset]:p-0 [&_legend]:mb-3 [&_legend]:text-base [&_legend]:font-semibold [&_[aria-invalid=true]]:border-danger`;
 
@@ -69,8 +73,6 @@ const LINE_KEYS = ["description", "quantity", "unit", "unit_price", "vat_categor
 const lineOut = (l: InvoiceLine) => ({ ...Object.fromEntries(LINE_KEYS.map((k) => [k, l[k]])),
   ...(l.gross_unit_price !== undefined ? { unit_price: l.gross_unit_price, gross_unit_price: l.gross_unit_price } : {}),
   ...(l.product_id ? { product_id: l.product_id } : {}) });
-/** The price a person types on a line: the amount with VAT on a line priced with VAT (a shop order's), else the net. */
-const linePrice = (l: InvoiceLine) => l.gross_unit_price ?? l.unit_price;
 /** "100.00", or "121.00 cu TVA" on a line priced with VAT. */
 const priceText = (l: InvoiceLine) => (l.gross_unit_price !== undefined ? `${l.gross_unit_price} cu TVA` : l.unit_price);
 
@@ -130,7 +132,7 @@ type Lacking = Map<string, string>;
 /** The control of a field: its element by id, else the first control of the group standing for it (`data-field`). */
 function controlOf(id: string): HTMLElement | null {
   const el = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[data-field="${id}"]`);
-  const field = "input, select, textarea, [role=combobox]";
+  const field = "input, select, textarea, [role=combobox], [role=note][tabindex]";
   return el?.matches(field) ? el : el?.querySelector<HTMLElement>(`${field}, a[href]`) ?? null;
 }
 
@@ -188,8 +190,16 @@ function emptyLine(inv: Invoicing): InvoiceLine {
 /** A request through the app's one-at-a-time flow, keeping the invoicing data it returns. */
 export function useInvoicingRun(co: string, set: (d: Invoicing) => void) {
   const { run } = useApp();
+  // Back can close a sheet mid-request. Keep the global refresh, but leave the new view and its form alone.
+  const owner = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    owner.current = co;
+    return () => { owner.current = null; };
+  }, [co]);
   return useCallback(async (op: InvoicingOp, body: Record<string, unknown>, confirm?: Ask, after?: After<InvoicingResult>) => {
-    const r = await run(co, () => postInvoicing(op, { ...body, co }), confirm, after);
+    const r = await run(co, () => postInvoicing(op, { ...body, co }), confirm,
+      reply => owner.current === co ? after?.(reply) : false);
+    if (owner.current !== co) return null;
     if (r?.invoicing) set(r.invoicing);
     return r;
   }, [co, run, set]);
@@ -198,7 +208,8 @@ export function useInvoicingRun(co: string, set: (d: Invoicing) => void) {
 /** The sheet: the company's details first if it has none on its invoices, else the invoice form. */
 export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
-  const { route } = useApp();
+  const { route, busy } = useApp();
+  const firm = useFirmLabel();
   const identity = id === "1" ? route.for : "";
   const readPartner = useCallback(async (_cursor: string, signal?: AbortSignal) => {
     try {
@@ -223,46 +234,58 @@ export function NewInvoiceSheet({ id, onClose }: { id: string; onClose: () => vo
     && sellerMissing(data, data.seller_prefill).every((p) => p === "iban" || p === "bank");
   if (lacksOnlyAccount && !accountOnly) setAccountOnly(true);
   const ready = !!data?.seller || accountOnly;
-  // The control that switched the seller's form in or out is gone: focus goes to the form's first field, or back to that control.
-  const focusAfter = useRef("");
-  const seller = (on: boolean) => {
-    if (on !== editSeller) focusAfter.current = on ? "seller-legal_name" : "inv-edit-seller";
-    setEditSeller(on);
-  };
+  const wasEditing = useRef(false);
   useEffect(() => {
-    if (!focusAfter.current) return;
-    (document.getElementById(focusAfter.current) ?? document.getElementById("inv-client"))?.focus();
-    focusAfter.current = "";
+    if (wasEditing.current && !editSeller) document.getElementById("inv-edit-seller")?.focus();
+    wasEditing.current = editSeller;
   }, [editSeller]);
   // Only a client of this company: a supplier, another company's partner or an unknown id chooses nothing.
   const partner = source.data[0];
   const unsaved = useRef(false);
-  const label = id === "1" ? "Factură nouă" : "Ciornă de factură";
+  const sellerUnsaved = useRef(false);
+  const draft = data?.drafts.find(d => d.id === id);
+  // Keep the editable form if another tab removes its draft while the user is typing.
+  const [opened, setOpened] = useState("");
+  if (draft && !draft.billing_ref && opened !== id) setOpened(id);
+  const label = id === "1" ? "Factură nouă" : draft?.billing_ref ? "Ciornă de stornare" : "Ciornă de factură";
   const { ask, dialog } = useConfirm();
   // Escape, the backdrop and the close button all come here: unsaved edits are not dropped without asking.
   const close = async () => {
-    if (unsaved.current && !(await ask({ text: "Închizi fără să salvezi? Modificările nu se păstrează.", yes: "Închide fără salvare", danger: true }))) return;
+    if (busy && (!ready || editSeller || draft?.billing_ref)) return;
+    if ((unsaved.current || sellerUnsaved.current) && !(await ask({ text: "Închizi fără să salvezi? Modificările nu se păstrează.", yes: "Închide fără salvare", danger: true }))) return;
     onClose();
   };
   // A reload or leaving the page asks too, through the browser's own question.
   useEffect(() => {
     const leaving = (e: BeforeUnloadEvent) => {
-      if (unsaved.current) e.preventDefault();
+      if (unsaved.current || sellerUnsaved.current) e.preventDefault();
     };
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
+  if (data && draft?.billing_ref) return <Sheet onClose={close} label={label} busy={busy}>
+    <CloseX onClose={close} />
+    <SheetHead title={label} sub={`${firm}, factura ${draft.billing_ref}`} />
+    <RefundDraft key={draft.id} firm={firm} inv={data} set={set} draft={draft} />
+  </Sheet>;
+  if (data && id !== "1" && !draft && opened !== id) return <Sheet onClose={onClose} label={label}>
+    <CloseX onClose={onClose} />
+    <SheetHead title="Ciorna nu mai există" />
+    <p className={noteLeftStyle}>Verifică în Vânzări dacă factura a fost emisă.</p>
+    <Actions><L to={{ tab: "vanzari" }} className="btn">Vezi facturile</L></Actions>
+  </Sheet>;
   return (
     <Sheet onClose={close} label={label} cls="page">
       <CloseX onClose={close} />
-      <SheetHead title={label} sub={<span className="font-normal text-muted">{s.companies.find((c) => c.key === s.co)?.name ?? s.co}</span>} />
+      <SheetHead title={label} sub={<span className="font-normal text-muted">{firm}</span>} />
       {failed && !data ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
       {(!data && !failed) || source.loading ? <SheetSkeleton shape={SHEET_SHAPES.form} /> : source.error ? <PageNav page={source} /> : null}
-      {data && (!ready || editSeller) ? <Setup key={data.accounts.length} inv={data} set={set} editing={editSeller} onDone={() => seller(false)} /> : null}
+      {data && (!ready || editSeller) ? <SellerForm key={data.accounts.length} inv={data} set={set} editing={editSeller} unsavedRef={sellerUnsaved} onDone={() => setEditSeller(false)} /> : null}
       {data && ready && !editSeller ? <SeriesBehind inv={data} set={set} /> : null}
-      {data && ready && !editSeller && !source.loading && !source.error ? (
-        <InvoiceForm key={id + (partner?.id ?? "")} inv={data} set={set} draftId={id === "1" ? "" : id} unsavedRef={unsaved}
-          onEditSeller={() => seller(true)} partner={partner} anyClient={!identity} />
+      {/* Switching to company details must leave the unsaved invoice and any client being added intact. */}
+      {data && ready && !source.loading && !source.error ? (
+        <div hidden={editSeller}><InvoiceForm key={id + (partner?.id ?? "")} inv={data} set={set} draftId={id === "1" ? "" : id} unsavedRef={unsaved}
+          onEditSeller={() => setEditSeller(true)} partner={partner} anyClient={!identity} /></div>
       ) : null}
       {dialog}
     </Sheet>
@@ -276,14 +299,15 @@ export function SeriesForm({ inv, set, onDone }: { inv: Invoicing; set: (d: Invo
   const send = useInvoicingRun(inv.co, set);
   const { busy } = useApp();
   const id = useId();
-  const [code, setCode] = useState("");
-  const [start, setStart] = useState("1");
+  const [code, setCode] = useState(inv.series_new?.code ?? "");
+  const [start, setStart] = useState(String(inv.series_new?.next_number ?? 1));
+  const invalid = !firstNumber(start);
   const add = async () => {
-    const r = await send("series-create", { code, start: Number(start) }, undefined, () => false);
-    if (r?.ok) onDone(code);
+    const r = await send("series-create", { code: code.trim(), start: Number(start) }, undefined, () => false);
+    if (r?.ok) onDone(code.trim());
   };
   return <div role="group" aria-labelledby={`${id}-h`} className="col-span-full mt-4 rounded-card border border-solid border-line bg-inset p-4 sm:p-5">
-    <h3 id={`${id}-h`} className="mt-0 mb-3">Serie nouă</h3>
+    <h3 id={`${id}-h`} className="mt-0 mb-3">Adaugă o serie</h3>
     <div className="grid grid-cols-2 gap-x-4">
       <div>
         <Label htmlFor={`${id}-code`}>Serie</Label>
@@ -292,12 +316,14 @@ export function SeriesForm({ inv, set, onDone }: { inv: Invoicing; set: (d: Invo
       </div>
       <div>
         <Label htmlFor={`${id}-start`}>Primul număr</Label>
-        <Input id={`${id}-start`} value={start} inputMode="numeric" disabled={busy} aria-describedby={`${id}-note`} onChange={(e) => setStart(e.target.value)} />
+        <Input id={`${id}-start`} value={start} inputMode="numeric" disabled={busy} aria-invalid={invalid || undefined} aria-describedby={`${id}-note`} onChange={(e) => setStart(e.target.value)} />
       </div>
     </div>
-    <p id={`${id}-note`} className={noteLeftStyle}>După prima factură emisă, numerotarea seriei nu se mai schimbă.</p>
+    <p id={`${id}-note`} className={invalid ? "mt-2 text-sm text-danger" : noteLeftStyle}>
+      {invalid ? NUMBER_NOTE : "Alege următorul număr liber. După ce emiți o factură, numerotarea seriei nu se mai schimbă."}
+    </p>
     <Actions>
-      <Button type="button" disabled={busy || !code} onClick={() => void add()}>Adaugă seria</Button>
+      <Button type="button" disabled={busy || !code.trim() || invalid} onClick={() => void add()}>Adaugă seria</Button>
       <Button type="button" variant="secondary" disabled={busy} onClick={() => onDone(null)}>Renunță</Button>
     </Actions>
   </div>;
@@ -327,28 +353,31 @@ function SeriesBehind({ inv, set }: { inv: Invoicing; set: (d: Invoicing) => voi
 }
 
 /** What the invoice form holds, by field. */
-type FormValues = { clientId: string; series: string; currency: string; dueDate: string; lines: InvoiceLine[];
+type FormValues = { clientId: string; region: string; series: string; currency: string; dueDate: string; lines: InvoiceLine[];
   delivery: string; advance: boolean; advanceDate: string; notes: string; iban: string };
 
 /** The form for a saved draft (or a new invoice). A client no longer on the list (deleted, or added again under a new
  * id) is left unpicked: the user picks it again and the rest of the draft stays. The engine refuses the old id; the app
  * never guesses the new one. */
 function formOf(inv: Invoicing, d: Draft | undefined): FormValues {
-  return { clientId: d && inv.clients.some((c) => c.id === d.client_id) ? d.client_id : "",
+  return { clientId: d && inv.clients.some((c) => c.id === d.client_id) ? d.client_id : "", region: "",
     series: d?.series ?? (inv.series.find((x) => x.default) ?? inv.series[0])?.code ?? inv.series_new?.code ?? "", currency: d?.currency ?? "RON",
     dueDate: d?.due_date ?? "", lines: d?.lines.length ? d.lines : [emptyLine(inv)], delivery: d?.delivery_date ?? "",
     advance: !!d?.advance_invoice, advanceDate: d?.advance_payment_date ?? "", notes: d?.notes ?? "",
     iban: d?.iban ?? "" };
 }
 
+const invoiceUnit = (inv: Invoicing, code: string) => inv.units.find((u) => u.code === code)?.label ?? code;
+
 /** The form's fields by their label: the value compared after a reload, and how the user's own value reads. */
 const FIELDS: [string, (f: FormValues) => unknown, (f: FormValues, inv: Invoicing) => string][] = [
   ["Client", (f) => f.clientId, (f, inv) => inv.clients.find((c) => c.id === f.clientId)?.name ?? ""],
+  ["Regiune", (f) => f.region, (f) => f.region],
   ["Serie", (f) => f.series, (f) => f.series],
   ["Monedă", (f) => f.currency, (f) => f.currency],
   ["Scadență", (f) => f.dueDate, (f, inv) => (f.dueDate ? dm(f.dueDate, inv.today) : "")],
   ["Produse și servicii", (f) => f.lines.map(lineOut), (f, inv) => f.lines.map((l) => [l.description,
-    `${l.quantity} ${inv.units.find((u) => u.code === l.unit)?.label ?? l.unit} × ${priceText(l)}`, choiceOf(inv, l)?.label ?? ""]
+    `${l.quantity} ${invoiceUnit(inv, l.unit)} × ${priceText(l)}`, choiceOf(inv, l)?.label ?? ""]
     .filter(Boolean).join(", ")).join("; ")],
   ["Data livrării", (f) => f.delivery, (f, inv) => (f.delivery ? dm(f.delivery, inv.today) : "")],
   ["Factură de avans", (f) => [f.advance, f.advance ? f.advanceDate : ""],
@@ -362,15 +391,27 @@ const differing = (a: FormValues, b: FormValues) =>
   FIELDS.filter(([, v]) => JSON.stringify(v(a)) !== JSON.stringify(v(b))).map(([label]) => label);
 
 /** What invoicing needs once per company: its details on the invoice (address, IBAN, VAT status). */
-function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d: Invoicing) => void; editing?: boolean; onDone?: () => void }) {
+export function SellerForm({ inv, set, editing = false, unsavedRef, onDone }: {
+  inv: Invoicing; set: (d: Invoicing) => void; editing?: boolean; unsavedRef: { current: boolean }; onDone: () => void;
+}) {
   const s = useCompany();
   const send = useInvoicingRun(s.co, set);
-  const { busy } = useApp();
+  const [readingLogo, setReadingLogo] = useState(false);
+  const busy = useApp().busy || readingLogo;
   const canAddAccount = useCan("manage_firms") && s.can_manage_companies === true;
   const sendCompany = useSend(() => { getInvoicing(s.co).then(set, () => undefined); });
   const [seller, setSeller] = useState<Omit<Seller, "vat_payer"> & { vat_payer: boolean | null }>(() => inv.seller ? {
     ...inv.seller, iban: accountOf(inv, inv.seller.iban)?.iban ?? "" } : structuredClone(inv.seller_prefill));
   const [showAll, setShowAll] = useState(editing);
+  const original = useRef(seller);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    unsavedRef.current = JSON.stringify(seller) !== JSON.stringify(original.current);
+    return () => { unsavedRef.current = false; };
+  }, [seller, unsavedRef]);
+  useEffect(() => {
+    if (editing) (document.getElementById("seller-legal_name") ?? document.getElementById(`co-${s.co}-iban`))?.focus();
+  }, [editing, s.co]);
   const [requested] = useState(() => new Set([...sellerMissing(inv, seller), ...(inv.required?.seller_if_vat_payer ?? []).filter((p) => !given(seller, p))]));
   // After a press with fields missing, each one says so until it is filled in. Required is what the engine's lists say.
   const need = new Set(sellerRequired(inv, seller));
@@ -381,7 +422,7 @@ function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d:
     .filter((id) => id !== "seller-bank" || (inv.accounts.length && !bankOf));
   const { tried, unshown, complete } = useRefusal(missing);
   const lacking: Lacking = new Map(tried ? missing.map((id) => [id, id === "seller-vat" ? "Lipsește alegerea: firma este sau nu plătitoare de TVA."
-    : id === "seller-iban" && !inv.accounts.length ? NO_ACCOUNT : id === "seller-iban" ? "Lipsește contul." : FILL]) : []);
+    : id === "seller-iban" ? "Alege contul pentru factură." : FILL]) : []);
   const field = (k: keyof typeof seller, label: string, opt = false, auto = "off") => (
     (showAll || requested.has(k)) && <Field id={`seller-${k}`} label={label} opt={opt} req={need.has(k)} value={String(seller[k] ?? "")}
       onChange={(v) => setSeller({ ...seller, [k]: v })} auto={auto} lacking={lacking} />
@@ -392,20 +433,24 @@ function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d:
   );
   const vat = marked(lacking, "seller-vat");
   const saveSeller = async () => {
-    if (!complete()) return;
+    if (busy || !complete()) return;
     const r = await send("seller-save", { seller: sellerOut(seller) }, undefined, () => false);
-    if (r?.ok) onDone?.();
+    if (r?.ok) {
+      unsavedRef.current = false;
+      onDone();
+    } else requestAnimationFrame(() => saveButton.current?.focus());
   };
   if (!inv.accounts.length && canAddAccount) return <BankAccountForm
     c={{ key: s.co, name: s.companies.find((c) => c.key === s.co)?.name ?? s.co }}
-    busy={busy} send={sendCompany} title="Contul pe factură" />;
+    busy={busy} send={sendCompany} unsavedRef={unsavedRef} title="Contul pe factură" />;
   return (
     <>
-      {editing && inv.seller ? <LogoField inv={inv} set={set} /> : null}
+      {editing && inv.seller ? <CompanyLogoEditor company={s.co} logo={inv.seller.logo} unavailable={inv.seller.logo_unavailable}
+        disabled={busy} onReading={setReadingLogo} onSaved={set} /> : null}
       {!inv.seller || editing ? (
-        <Form className={invoiceFormStyle} onSubmit={(e) => e.preventDefault()} aria-labelledby="setup-seller" noValidate>
-          <h3 id="setup-seller" className="mt-0 mb-4 text-base font-semibold">{showAll ? "Datele firmei pe factură" : "Completează pentru facturare"}</h3>
-          <div className="grid gap-x-4 sm:grid-cols-2">
+        <Form className={invoiceFormStyle} onSubmit={(e) => { e.preventDefault(); void saveSeller(); }} aria-labelledby="setup-seller" noValidate>
+          <h3 id="setup-seller" className="mt-0 mb-4 text-base font-semibold">{showAll ? "Datele firmei pe factură" : "Completează datele firmei"}</h3>
+          <fieldset className="m-0 grid gap-x-4 sm:grid-cols-2" disabled={busy}>
             {field("legal_name", "Denumire", false, "organization")}
             {field("cui", "CUI")}
             {field("reg_com", "Nr. Registrul Comerțului", true)}
@@ -429,18 +474,18 @@ function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d:
                 address={seller.address} onChange={(address) => setSeller({ ...seller, address })} /> : null}
             {addr("postal_code", "Cod poștal", true, "postal-code")}
             {showAll || requested.has("iban") ? <div className="col-span-full">
-            <AccountPick inv={inv} co={s.co} iban={seller.iban} lacking={lacking} need={need.has("iban")}
+            <AccountPick inv={inv} iban={seller.iban} lacking={lacking} need={need.has("iban")}
               onPick={(a) => setSeller({ ...seller, iban: a?.iban ?? "", bank: a ? a.bank_name || (seller.iban === a.iban ? seller.bank : "") : "" })} />
             </div> : null}
             {inv.accounts.length && !bankOf ? field("bank", "Banca") : null}
             {field("email", "E-mail", true, "email")}
-          </div>
+          </fieldset>
           <Actions>
             {/* Enabled with fields missing: a press says which, by each of them, and goes to the first. The engine checks again. */}
-            <Button type="button" className="btn" disabled={busy} onClick={saveSeller}
+            <Button ref={saveButton} type="submit" className="btn" disabled={busy}
               aria-describedby={unshown ? "seller-unshown" : undefined}>{showAll ? "Salvează datele firmei" : "Continuă"}</Button>
-            {!showAll ? <Button type="button" className="btn g" onClick={() => setShowAll(true)}>Modifică datele firmei</Button> : null}
-            {editing ? <Button type="button" className="btn g" onClick={onDone}>Renunță</Button> : null}
+            {!showAll ? <Button type="button" className="btn g" disabled={busy} onClick={() => setShowAll(true)}>Modifică datele firmei</Button> : null}
+            {editing ? <Button type="button" className="btn g" disabled={busy} onClick={onDone}>Renunță</Button> : null}
           </Actions>
           <Unshown id="seller-unshown" on={unshown} />
         </Form>
@@ -449,66 +494,72 @@ function Setup({ inv, set, editing = false, onDone }: { inv: Invoicing; set: (d:
   );
 }
 
-/** The logo printed on the company's invoices: shown, replaced or removed. The engine checks the image (type, size,
- * dimensions); the app only stops what is plainly not a PNG or JPEG or too heavy, before sending it. */
+const CHECK_DRAFT = "Ciorna s-a schimbat sau nu a putut fi citită. Reîncarcă ciorna și verifică totalul înainte de emitere.";
 
-function LogoField({ inv, set }: { inv: Invoicing; set: (d: Invoicing) => void }) {
-  const s = useCompany();
-  const { busy, run } = useApp();
-  const send = useInvoicingRun(s.co, set);
-  const input = useRef<HTMLInputElement>(null);
-  const [problem, setProblem] = useState("");
-  const logo = inv.seller?.logo ?? null;
-  const broken = !logo && !!inv.seller?.logo_unavailable;
-  const button = useRef<HTMLButtonElement>(null);
-  const upload = async (file: File | undefined) => {
-    setProblem("");
-    if (!file) return;
-    // The type from the first bytes: a browser may give none, or image/jpg, for a real JPEG. The engine checks it again.
-    const kind = await imageKind(file);
-    if (!kind) return setProblem("Se acceptă o imagine PNG sau JPEG.");
-    if (file.size > LOGO_MAX) return setProblem("Imaginea poate avea cel mult 512 KB.");
-    // With no answer, the app reads its state again and the invoicing data follows (useInvoicing), so nothing to do here.
-    const r = await run(s.co, () => postLogo(s.co, file, kind), undefined, () => false);
-    if (r?.invoicing) set(r.invoicing);
-    if (r && !r.ok) setProblem(r.message); // the engine's reason, next to the control as well as in the toast
-    setTimeout(() => button.current?.focus()); // the button was disabled while sending
+function issueNotice(inv: Invoicing, draft: Draft) {
+  if (!inv.live) return "Factura primește număr în Sandbox. Nu se trimite automat la ANAF.";
+  if (draft.spv_scope !== "required") return "Factura nu se trimite automat în SPV.";
+  const to = inv.spv_environment === "test" ? "la ANAF Test" : "în SPV";
+  const days = inv.upload_after_days;
+  if (days === null) return `Factura nu se trimite automat ${to}.`;
+  const when = days === 0 ? "" : days === 1 ? " peste o zi" : ` peste ${days} zile`;
+  return `Se trimite automat ${to}${when}.`;
+}
+
+function issueQuestion(inv: Invoicing, draft: Draft, firm: string): Ask {
+  const refund = draft.billing_ref;
+  const rows: [string, string][] = [["Firmă", firm], ["Client", draft.client.name]];
+  if (refund) rows.push(["Factura inițială", refund]);
+  // Another invoice can take the next number while the question is open.
+  rows.push(["Serie", draft.series], ["Total", `${lei(draft.totals.total)} ${curOf(draft.currency)}`]);
+  return {
+    text: refund ? "Emiți factura de stornare?" : "Emiți factura?",
+    yes: refund ? "Emite factura de stornare" : "Emite factura",
+    danger: !!refund,
+    details: { rows, note: issueNotice(inv, draft) },
   };
-  return (
-    <fieldset className={`logo m-0 mb-6 p-5 ${surfaceStyle}`}>
-      <legend className="mt-0 mb-4 text-base font-semibold">Sigla pe factură</legend>
-      {logo ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a token-scoped URL from the engine, not an optimisable asset
-        <img className="mt-1 mb-2 box-content block rounded-control bg-white p-1.5" src={logoUrl(s.co, logo.sha)} alt="Sigla actuală" width={Math.round(logo.width * Math.min(48 / logo.height, 168 / logo.width))}
-          height={Math.round(logo.height * Math.min(48 / logo.height, 168 / logo.width))} />
-      ) : broken ? (
-        <p className={noteLeftStyle} role="alert">Sigla nu mai poate fi citită. Până o încarci din nou sau o elimini, facturile nu se pot emite.</p>
-      ) : <p className={noteLeftStyle}>Fără siglă, pe factură apare numele firmei.</p>}
-      <p className={noteLeftStyle} id="logo-hint">PNG sau JPEG, cel mult 512 KB, între 32 și 1200 de pixeli pe latură. Apare sus în stânga pe facturi și se salvează imediat.</p>
-      <Input ref={input} type="file" accept="image/png,image/jpeg" hidden
-        onChange={(e) => {
-          void upload(e.target.files?.[0]);
-          e.target.value = "";
-        }} />
-      {problem ? <p className={noteLeftStyle} role="alert">{problem}</p> : null}
-      <Actions>
-        <Button ref={button} type="button" className="btn g" disabled={busy} aria-describedby="logo-hint" onClick={() => input.current?.click()}>
-          {logo || broken ? "Înlocuiește sigla" : "Încarcă o siglă"}
-        </Button>
-        {logo || broken ? (
-          <Button type="button" className="btn g" disabled={busy}
-            onClick={async () => {
-              const r = await send("logo-remove", {}, { text: "Elimini sigla? Facturile noi vor avea numele firmei în locul ei.", yes: "Elimină sigla", danger: true }, () => false);
-              if (r?.ok) setProblem("");
-              else if (r) setProblem(r.message);
-              setTimeout(() => button.current?.focus()); // its own button may be gone, and was disabled while sending
-            }}>
-            Elimină sigla
-          </Button>
-        ) : null}
-      </Actions>
-    </fieldset>
-  );
+}
+
+/** A shop return reserves specific lines. Issue that version directly, even on a later day. */
+function RefundDraft({ inv, draft, set, firm }: { inv: Invoicing; draft: Draft; set: (d: Invoicing) => void; firm: string }) {
+  const { busy } = useApp();
+  const send = useInvoicingRun(inv.co, set);
+  const [conflict, setConflict] = useState("");
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (conflict) alert.current?.focus(); }, [conflict]);
+  const { id, version, client, billing_ref: original, currency } = draft;
+  const total = `${lei(draft.totals.total)} ${curOf(currency)}`;
+  const issue = issueQuestion(inv, draft, firm);
+  return <>
+    <Panel>
+      <dl className={`${detailListStyle} py-2`}><dt>Client</dt><dd>{client.name}</dd></dl>
+      {draft.order_number ? <dl className={`${detailListStyle} py-2`}><dt>Comandă</dt><dd>{draft.order_number}</dd></dl> : null}
+      {draft.lines.map((l, i) => <dl key={i} className={`${amountRowStyle} py-2`}>
+        <dt>{l.description}</dt>
+        <dd>{decimal(l.quantity)} × {decimal(linePrice(l), 2)} {curOf(currency)}/{invoiceUnit(inv, l.unit)}
+          <small className="block text-muted">{l.gross_unit_price !== undefined ? "cu TVA" : "fără TVA"}</small>
+        </dd>
+      </dl>)}
+      <dl className={`${amountRowStyle} py-2`}><dt>TVA</dt><dd>{lei(draft.totals.vat)} {curOf(currency)}</dd></dl>
+      <dl className={`${amountRowStyle} py-2`}><dt>Totalul stornării</dt><dd className="font-semibold">{total}</dd></dl>
+    </Panel>
+    {conflict ? <p ref={alert} role="alert" tabIndex={-1} className={`${noteLeftStyle} mt-3!`}>{conflict}</p>
+      : <p className={`${noteLeftStyle} mt-3!`}>{draft.issue_date === inv.today
+        ? "Verifică totalul înainte de emitere. Nu poți modifica liniile din retur."
+        : "Factura se emite cu data curentă. În PDF vezi data ciornei."}</p>}
+    <Actions>
+      <a className={`${buttonStyle} ${buttonTone.secondary}`} href={draftPreview(inv.co, id)} target="_blank" rel="noopener noreferrer">Previzualizare PDF</a>
+      <Button type="button" className="btn" disabled={busy || !!conflict} onClick={async () => {
+        const result = await send("issue", { id, version },
+          issue,
+          x => x.id ? { co: inv.co, tab: "vanzari", iss: x.id } : undefined);
+        if (result?.code === "stale_refund") setConflict(result.message);
+      }}>{issue.yes}</Button>
+      <Button type="button" variant="quiet" disabled={busy} onClick={() => void send("draft-delete", { id, version },
+        { text: `Ștergi ciorna de stornare pentru ${original} (${firm})? Factura inițială rămâne neschimbată.`, yes: "Șterge ciorna", danger: true },
+        () => ({ co: inv.co, tab: "vanzari" }))}>Șterge ciorna</Button>
+    </Actions>
+  </>;
 }
 
 function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, anyClient }: {
@@ -518,6 +569,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
 }) {
   const s = useCompany();
   const { busy, run } = useApp();
+  const firm = useFirmLabel();
   const send = useInvoicingRun(s.co, set);
   const saved: Draft | undefined = inv.drafts.find((d) => d.id === draftId);
   // A firm without an account on its invoices: its IBAN is written here and saved as the firm's account with the first save.
@@ -543,7 +595,8 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const [clientId, setClientId] = useState(saved ? init.clientId : forClient);
   // The new client's form, while open, stands for the client: the invoice's own buttons save it first.
   const [adding, setAdding] = useState(!inv.clients.length || (!!partner && !forClient));
-  const saveClient = useRef<(() => Promise<string | null>) | null>(null);
+  const [region, setRegion] = useState("");
+  const saveClient = useRef<SaveClient | null>(null);
   // A new invoice proposes the due date after the usual term and the lines of the client's latest invoice, until the
   // user changes them; the engine says what is usual, the form never sends a proposal the user hasn't seen.
   const [proposing, setProposing] = useState({ due: !saved, lines: !saved });
@@ -570,8 +623,8 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const [dirty, setDirty] = useState(!saved);
   const [notIssued, setNotIssued] = useState(false);
   // Repetă lunar's fields, open under the saved draft (as the engine holds it now).
-  const [repeat, setRepeat] = useState(false);
-  const repeatDraft = repeat && id && !dirty ? inv.drafts.find((d) => d.id === id) : undefined;
+  const [repeat, setRepeat] = useState<Draft | null>(null);
+  const repeatButton = useSheetButton(!!repeat);
   const [focusLine, setFocusLine] = useState<number | null>(null);
   // Produs nou, over the invoice, for this line: the form stays as it is under it and the line takes the saved product.
   const [newProduct, setNewProduct] = useState<number | null>(null);
@@ -588,14 +641,18 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const rev = useRef(0);
   const [version, setVersion] = useState(saved?.version);
   // The engine refused a save, issue or delete because the draft changed elsewhere: its message, until the draft is reloaded.
-  const [stale, setStale] = useState("");
+  const [staleMessage, setStale] = useState("");
+  useLayoutEffect(() => {
+    // A refusal can remove the focused control. Wait until its replacement is in the DOM.
+    if (staleMessage && document.activeElement === document.body) document.getElementById("inv-stale")?.focus();
+  }, [staleMessage]);
   // After a reload that replaced what the user had typed: their version, so nothing they wrote is lost without them seeing it.
   const [reloaded, setReloaded] = useState<{ mine: FormValues; theirs: [string, string][]; changed: string[]; typed: boolean; untouched: boolean } | null>(null);
   const [reloadProblem, setReloadProblem] = useState("");
   // One reload at a time: a second click, or a second answer, can't replace what the first one set aside.
   const [reloading, setReloading] = useState(false);
   const reloadingRef = useRef(false);
-  const values = (): FormValues => ({ clientId, series, currency, dueDate, lines, delivery, advance, advanceDate, notes, iban: account });
+  const values = (): FormValues => ({ clientId, region, series, currency, dueDate, lines, delivery, advance, advanceDate, notes, iban: account });
   // The form as it is on screen now, for a reload's answer: the fields stay editable while it is on its way.
   const latest = useRef({ values: values(), dirty });
   useLayoutEffect(() => {
@@ -603,6 +660,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   });
   const fill = (f: FormValues) => {
     setClientId(f.clientId);
+    setRegion(f.region);
     setSeries(f.series);
     setCurrency(f.currency);
     setDueDate(f.dueDate);
@@ -617,13 +675,16 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     if (r?.code === "stale_draft") setStale(r.message);
   };
   const draft = inv.drafts.find((d) => d.id === id);
+  // A background refresh must never pair this form's prices with another version's total or preview.
+  const stale = staleMessage || (version !== undefined && draft?.version !== version ? CHECK_DRAFT : "");
   // A draft saved on another day is saved again with today's date before it is issued.
   const redate = !!draft && draft.issue_date !== issueDate;
   const needsDelivery = lines.some((l) => choiceOf(inv, l)?.needs_delivery_date);
   // An intra-community supply (K) needs fields of the client's that the engine checks only at issue: said here, before that.
   const picked = inv.clients.find((x) => x.id === clientId);
-  const clientLacksForK = !!picked && lines.some((l) => l.vat_category === "K")
-    && (inv.required?.client_if_k ?? []).some((p) => !given(picked, p));
+  const needsRegion = lines.some((l) => l.vat_category === "K") && !!inv.required?.client_if_k?.includes("address.county");
+  const showRegion = !adding && picked && picked.country !== "RO" && needsRegion && !given(picked, "address.county");
+  const clientLacksForK = showRegion && !region.trim();
   const change = <T,>(f: (v: T) => void) => (v: T) => {
     f(v);
     rev.current += 1;
@@ -635,8 +696,12 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
     setProposing((p) => ({ ...p, lines: false }));
     change(setLines)(next);
   };
-  const pickClient = (cid: string) => {
+  const selectClient = (cid: string) => {
+    setRegion("");
     change(setClientId)(cid);
+  };
+  const pickClient = (cid: string) => {
+    selectClient(cid);
     if (proposing.due) setDueDate(dueAfter(cid, issueDate));
     if (proposing.lines) {
       setLines(linesOf(cid));
@@ -659,7 +724,8 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const missing: [string, string][] = [
     ...(clientId || adding ? [] : [["inv-client", "Lipsește clientul."] as [string, string]]),
     ...(series ? [] : [["inv-series", "Lipsește seria."] as [string, string]]),
-    ...(creating && !/^[1-9]\d*$/.test(start) ? [["inv-start", FILL] as [string, string]] : []),
+    ...(creating && !firstNumber(start) ? [["inv-start", NUMBER_NOTE] as [string, string]] : []),
+    ...(inv.invoice_accounts && account && !accountKnown ? [["inv-account", "Alege contul pentru factură."] as [string, string]] : []),
     ...(needsAccount && !iban.trim() ? [["inv-iban", FILL] as [string, string]] : []),
     ...(needsBank && !bank.trim() ? [["inv-bank", FILL] as [string, string]] : []),
     ...(dueDate ? [] : [["inv-due", PICK_DATE] as [string, string]]),
@@ -673,14 +739,15 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const req = (id: string, also?: string) => ({ "aria-required": true, ...marked(lacking, id, also) });
   const body = (client: string) => ({ ...(id ? { id, version } : {}), series, client_id: client, issue_date: issueDate, due_date: dueDate, currency,
     lines: lines.map(lineOut), notes, ...(showsDelivery ? { delivery_date: delivery } : {}),
+    ...(showRegion && region.trim() ? { client_region: { country: picked.country, vat_id: picked.vat_id, county: region.trim() } } : {}),
     advance_invoice: advance, advance_payment_date: advance && advanceDate ? advanceDate : null,
     ...(saved?.supply_country ? { supply_country: saved.supply_country } : {}), ...(account ? { iban: account } : {}) });
   /** Save; `clean` says nothing changed while the save was on its way (only then is what's saved what's on screen). */
-  const save = async () => {
+  const save = async (issuing = false) => {
     const failed = { ok: false, id: null, clean: false, invoicing: null, version };
     // What is on screen now is what goes: an edit from here on stays unsaved. Choosing the client just saved is one edit.
     const before = rev.current;
-    const client = adding ? await saveClient.current?.() : clientId;
+    const client = adding ? await saveClient.current?.(issuing) : clientId;
     if ((adding && !client) || !complete() || !client) return failed;
     if (needsAccount) {
       const a = await run("ALL", () => postCompany("company-bank", { key: s.co, iban: iban.replace(/\s+/g, "").toUpperCase() }), undefined, () => false);
@@ -697,17 +764,23 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       if (!(await send("seller-save", { seller }, undefined, () => false))?.ok) return failed;
     }
     const sent = before + (adding ? 1 : 0);
-    const made = creating ? await send("series-create", { code: series, start: Number(start) }, undefined, () => false) : null;
-    if (made && !made.ok) return failed;
+    if (creating) {
+      const made = await send("series-create", { code: series, start: Number(start) }, undefined, () => false);
+      if (!made?.ok) return failed;
+    }
     const r = await send("draft-save", body(client), undefined, () => false);
     const clean = rev.current === sent;
     refused(r);
     if (r?.ok && r.id) {
+      setRepeat(null);
       setId(r.id);
       setVersion(r.version);
       setReloaded(null);
       setDirty(!clean);
-      if (clean) unsavedRef.current = false;
+      if (clean) {
+        setRegion("");
+        unsavedRef.current = false;
+      }
     }
     return { ok: !!r?.ok, id: r?.id ?? null, clean, invoicing: r?.invoicing ?? null, version: r?.version };
   };
@@ -715,17 +788,17 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   const issue = async () => {
     setNotIssued(false);
     if (!adding && !complete()) return;
-    const r = dirty || !id || adding || redate ? await save() : { ok: true, id, clean: true, invoicing: inv, version };
+    const r = dirty || !id || adding || redate ? await save(true) : { ok: true, id, clean: true, invoicing: inv, version };
     if (!r.ok || !r.id) return;
     if (!r.clean) return setNotIssued(true); // an edit made during the save is not on the saved draft: nothing is issued
-    const d = (r.invoicing ?? inv).drafts.find((x) => x.id === r.id);
-    const who = d?.client.name ?? inv.clients.find((c) => c.id === clientId)?.name ?? ""; // the client the draft was saved with
-    const total = d ? `, ${lei(d.totals.total)} ${curOf(d.currency)}` : "";
-    // The series, not a number: another issue may take the next number between this question and the answer.
-    const confirmText = `Emiți factura în seria ${series} către ${who}${total}?`
-      + (inv.upload_after_days === null ? "" : inv.upload_after_days === 0 ? " Se trimite automat în SPV."
-        : ` Se trimite automat în SPV peste ${inv.upload_after_days === 1 ? "o zi" : `${inv.upload_after_days} zile`}.`);
-    refused(await send("issue", { id: r.id, version: r.version }, { text: confirmText, yes: "Emite factura" },
+    // The workspace read can fail after a successful save, or already show a different session's edit.
+    const d = r.invoicing?.drafts.find((x) => x.id === r.id);
+    if (!r.invoicing || !d || d.version !== r.version) {
+      setDirty(true);
+      unsavedRef.current = true;
+      return setStale(CHECK_DRAFT);
+    }
+    refused(await send("issue", { id: r.id, version: r.version }, issueQuestion(r.invoicing, d, firm),
       (x) => (x.id ? { co: s.co, tab: "vanzari", iss: x.id } : undefined)));
   };
   /** Reads the draft again and shows it as saved now, with its new version. What the user has on screen when the answer
@@ -752,6 +825,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       const changed = differing(mine, now);
       fill(now);
       setVersion(d.version);
+      setRepeat(null);
       setStale("");
       setDirty(false);
       unsavedRef.current = typed && changed.length > 0; // their text is only aside now: closing still asks
@@ -775,22 +849,22 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
   return (
     <Form className={invoiceFormStyle} onSubmit={(e) => e.preventDefault()} noValidate>
       <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(240px,0.65fr)] min-[1100px]:mx-auto min-[1100px]:max-w-[1280px] min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] min-[1100px]:gap-10">
-        <div className="min-w-0">
-          <ClientPicker inv={inv} set={set} value={clientId} onChange={pickClient} onSaved={change(setClientId)} lacking={lacking} adding={adding}
+        <div className="@container min-w-0">
+          <ClientPicker inv={inv} set={set} value={clientId} onChange={pickClient} onSaved={selectClient} lacking={lacking} adding={adding} needsRegion={needsRegion}
             onEdit={() => { unsavedRef.current = true; }}
-            setAdding={setAdding} bind={(f) => { saveClient.current = f; }} prefill={partner && !forClient ? asClient(partner) : undefined} notice={gone === null ? undefined
+            setAdding={(on) => { setRepeat(null); setAdding(on); }} bind={(f) => { saveClient.current = f; }} prefill={partner && !forClient ? asClient(partner) : undefined} notice={gone === null ? undefined
             : `Clientul ciornei${gone ? `, ${gone},` : ""} nu mai este în lista de clienți. Alege-l din nou sau adaugă-l. Restul ciornei rămâne neschimbat.`} />
-          <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+          <div className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 @min-[20rem]:grid-cols-2">
             <div>
               <Label htmlFor="inv-series">Serie</Label>
               {creating ? (
                 <Input id="inv-series" {...req("inv-series")} value={series} maxLength={20} autoComplete="off" spellCheck={false}
                   onChange={(e) => change(setSeries)(e.target.value.toUpperCase())} />
               ) : (
-                <Select id="inv-series" {...req("inv-series")} value={series} disabled={addingSeries}
+                <Select wrapLabel id="inv-series" {...req("inv-series")} value={series} disabled={addingSeries}
                   onChange={(e) => (e.target.value === NEW_SERIES ? setAddingSeries(true) : change(setSeries)(e.target.value))}>
                   {inv.series.map((x) => <option key={x.code} value={x.code}>{x.code} (nr. {x.next_number})</option>)}
-                  <option value={NEW_SERIES}>Serie nouă…</option>
+                  <option value={NEW_SERIES}>Adaugă o serie…</option>
                 </Select>
               )}
               <Err lacking={lacking} id="inv-series" />
@@ -823,10 +897,11 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
             {inv.invoice_accounts && (choosable.length > 1 || !accountKnown) ? (
               <div className="col-span-full">
                 <Label htmlFor="inv-account">Cont</Label>
-                <Select id="inv-account" value={accountKnown ? account : ""} onChange={(e) => change(setChosenIban)(e.target.value)}>
+                <Select wrapLabel id="inv-account" {...req("inv-account")} value={accountKnown ? account : ""} onChange={(e) => change(setChosenIban)(e.target.value)}>
                   {!accountKnown ? <option value="">Alege contul</option> : null}
                   {choosable.map((a) => <option key={a.iban} value={a.iban}>{accountLabel(a)}</option>)}
                 </Select>
+                <Err lacking={lacking} id="inv-account" />
               </div>
             ) : null}
             <div>
@@ -841,8 +916,9 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
             {needsAccount ? (
               <div className="col-span-full">
                 <Label htmlFor="inv-iban">IBAN-ul firmei</Label>
-                <Input id="inv-iban" {...req("inv-iban")} value={iban} maxLength={42} autoComplete="off" spellCheck={false}
+                <Input id="inv-iban" {...req("inv-iban", "inv-iban-note")} value={iban} maxLength={42} autoComplete="off" spellCheck={false}
                   data-1p-ignore data-lpignore="true" data-bwignore="true" onChange={(e) => change(setIban)(e.target.value)} />
+                <p id="inv-iban-note" className={noteLeftStyle}>{PAYMENT_ACCOUNT_NOTE}</p>
                 <Err lacking={lacking} id="inv-iban" />
               </div>
             ) : null}
@@ -858,32 +934,32 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       <fieldset className="m-0 mt-6">
         <legend>Produse și servicii</legend>
         {lines.map((l, i) => (
-          <div className={`mb-4 min-w-0 bg-inset p-4 ${surfaceStyle}`} key={i} role="group" aria-label={`Linia ${i + 1}`}>
+          <div className={`@container mb-4 min-w-0 bg-inset p-4 ${surfaceStyle}`} key={i} role="group" aria-label={`Linia ${i + 1}`}>
             <Label htmlFor={`l${i}-d`}>Produs sau serviciu</Label>
             <ProductField id={`l${i}-d`} {...req(`l${i}-d`)} value={l.description} linked={!!l.product_id} maxLength={inv.line_description_max} products={products}
               units={inv.units} onType={(description) => setLine(i, { description, ...(named(l.product_id) === description ? {} : { product_id: null }) })}
               onPick={(p) => editLines(lines.map((x, j) => (j === i ? lineFrom(p, x, currency) : x)))} onNew={() => setNewProduct(i)} />
             <Err lacking={lacking} id={`l${i}-d`} />
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] gap-3">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(7.5rem,1fr)] gap-3 @min-[26rem]:grid-cols-[minmax(0,1fr)_minmax(8rem,1fr)_minmax(0,1.4fr)]">
               <div>
                 <Label htmlFor={`l${i}-q`}>Cantitate</Label>
-                <Input id={`l${i}-q`} {...req(`l${i}-q`)} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                <Input className="text-right tabular-nums" id={`l${i}-q`} {...req(`l${i}-q`)} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
                 <Err lacking={lacking} id={`l${i}-q`} />
               </div>
               <div>
-                <Label htmlFor={`l${i}-u`}>UM</Label>
+                <Label htmlFor={`l${i}-u`}>Unitate de măsură</Label>
                 <Select id={`l${i}-u`} aria-required value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })}>
                   {inv.units.map((u) => <option key={u.code} value={u.code}>{u.label}</option>)}
                 </Select>
               </div>
-              <div>
+              <div className="col-span-2 @min-[26rem]:col-span-1">
                 <Label htmlFor={`l${i}-p`}>{l.gross_unit_price !== undefined ? "Preț cu TVA" : "Preț unitar"}</Label>
-                <Input id={`l${i}-p`} {...req(`l${i}-p`)} inputMode="decimal" value={linePrice(l)} onChange={(e) => setPrice(i, e.target.value)} />
+                <Input className="text-right tabular-nums" id={`l${i}-p`} {...req(`l${i}-p`)} inputMode="decimal" value={linePrice(l)} onChange={(e) => setPrice(i, e.target.value)} />
                 <Err lacking={lacking} id={`l${i}-p`} />
               </div>
             </div>
             <Label htmlFor={`l${i}-v`}>TVA</Label>
-            <Select id={`l${i}-v`} {...req(`l${i}-v`)} value={choiceOf(inv, l)?.key ?? ""} onChange={(e) => {
+            <Select wrapLabel id={`l${i}-v`} {...req(`l${i}-v`)} value={choiceOf(inv, l)?.key ?? ""} onChange={(e) => {
               const o = inv.vat.choices.find((x) => x.key === e.target.value);
               if (o) setLine(i, { vat_category: o.category, vat_rate: o.rate, exemption: o.exemption });
             }}>
@@ -930,13 +1006,23 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
       <Textarea id="inv-notes" value={notes} maxLength={300} rows={2} onChange={(e) => change(setNotes)(e.target.value)} />
       </div>
         <aside className="min-w-0 md:sticky md:top-0 md:self-start min-[1100px]:rounded-panel min-[1100px]:bg-inset min-[1100px]:p-8" aria-label="Totaluri și emitere">
-          <Paper inv={inv} series={series} clientId={adding ? "" : clientId} adding={adding} dueDate={dueDate} lines={lines}>
-            <TotalsCard inv={inv} draft={dirty || redate ? undefined : draft} lines={lines} currency={currency} />
+          <Paper inv={inv} series={series} clientId={clientId} adding={adding} dueDate={dueDate} lines={lines}>
+            <TotalsCard inv={inv} draft={dirty || redate || stale ? undefined : draft} lines={lines} currency={currency} />
           </Paper>
+          {showRegion ? (
+            <div className="mt-4">
+              <Label htmlFor="client-county">Regiune <span className="font-normal text-muted wrap-anywhere">({picked.name})</span></Label>
+              <Input id="client-county" value={region} readOnly={busy} onChange={(e) => change(setRegion)(e.target.value)}
+                autoComplete="off" aria-describedby="inv-k-region" />
+              <p id="inv-k-region" className={noteLeftStyle}>{clientLacksForK
+                ? "Pentru o livrare intracomunitară, completează regiunea clientului înainte de emitere."
+                : "Regiunea se salvează și în Parteneri."}</p>
+            </div>
+          ) : null}
           <Actions>
             {/* An unchanged draft saves too: the engine asks for that when the client's details changed since the draft was saved.
               With fields missing both stay enabled: a press says which, by each of them, and goes to the first. */}
-            <Button type="button" className="btn g" disabled={busy || !!stale} onClick={save}
+            <Button type="button" className="btn g" disabled={busy || !!stale} onClick={() => void save()}
               aria-describedby={[stale ? "inv-stale" : "", unshown ? "inv-unshown" : ""].filter(Boolean).join(" ") || undefined}>Salvează ciorna</Button>
             <Button type="button" className="btn" disabled={busy || clientLacksForK || !!stale} onClick={issue}
               aria-describedby={[stale ? "inv-stale" : "", clientLacksForK ? "inv-k-region" : "",
@@ -945,12 +1031,9 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
           <Unshown id="inv-unshown" on={unshown} />
         </aside>
       </div>
-      {clientLacksForK ? (
-        <p id="inv-k-region" className={noteLeftStyle} role="status">Pentru o livrare intracomunitară, completează și regiunea din adresa clientului. Adaugă din nou clientul, cu regiunea completată.</p>
-      ) : null}
       {stale ? (
         <div className={noteLeftStyle} role="alert">
-          <p id="inv-stale">{stale}</p>
+          <p id="inv-stale" tabIndex={-1}>{stale}</p>
           <Button type="button" className="btn g" disabled={busy || reloading} aria-busy={reloading} onClick={reload}>Reîncarcă ciorna</Button>
           {reloadProblem ? <p>{reloadProblem}</p> : null}
         </div>
@@ -975,7 +1058,7 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
         <p className={noteLeftStyle} role="alert">Factura nu a fost emisă: s-a modificat în timp ce se salva. Verifică totalurile, apoi emite din nou factura.</p>
       ) : null}
 
-      {id && !dirty ? (
+      {id && !dirty && !adding && !stale ? (
         <Actions>
           <a className={`${buttonStyle} ${buttonTone.secondary}`} href={draftPreview(s.co, id)} target="_blank" rel="noopener noreferrer">Previzualizare PDF</a>
           <Button type="button" className="btn g" disabled={busy}
@@ -983,60 +1066,23 @@ function InvoiceForm({ inv, set, draftId, unsavedRef, onEditSeller, partner, any
               () => ({ co: s.co, tab: "vanzari" })))}>
             Șterge ciorna
           </Button>
-          <Button type="button" className="btn g" aria-expanded={repeat} aria-controls="repeat" onClick={() => setRepeat(!repeat)}>
-            Repetă lunar
+          <Button id="repeat-h" ref={repeatButton} type="button" variant="secondary" disabled={busy} aria-expanded={!!repeat} aria-controls={repeat ? "repeat" : undefined}
+            onClick={() => {
+              if (repeat) return setRepeat(null);
+              if (!draft || draft.version !== version) return setStale("Reîncarcă ciorna înainte să activezi emiterea lunară.");
+              setRepeat(draft);
+            }}>
+            Repetă lunar <I n={repeat ? "caret-down:bold" : "caret-right:bold"} />
           </Button>
         </Actions>
       ) : null}
-      {repeatDraft ? <RepeatMonthly draft={repeatDraft} onDone={() => setRepeat(false)} /> : null}
-      {!inv.seller ? null : <Button type="button" id="inv-edit-seller" variant="quiet" onClick={onEditSeller}>Modifică datele firmei de pe factură</Button>}
+      {repeat && !dirty && !adding && !stale ? <RepeatMonthly draft={repeat} onDone={(result) => {
+        setRepeat(null);
+        refused(result);
+      }} /> : null}
+      {!inv.seller ? null : <Button type="button" id="inv-edit-seller" variant="quiet" disabled={busy} onClick={onEditSeller}>Modifică datele firmei de pe factură</Button>}
     </Form>
   );
-}
-
-/** A decimal as the engine reads it ("12,5", "3.25"), scaled to an integer: null for anything else. */
-function scaled(v: string): { n: bigint; scale: number } | null {
-  const m = v.trim().match(/^([+-]?)(\d*)(?:[.,](\d*))?$/);
-  if (!m || !(m[2] + (m[3] ?? ""))) return null;
-  const fraction = m[3] ?? "";
-  const n = BigInt((m[2] || "0") + fraction);
-  return { n: m[1] === "-" ? -n : n, scale: fraction.length };
-}
-
-/** n / 10^scale rounded half away from zero to cents, as the engine's ROUND_HALF_UP does. */
-function toCents(n: bigint, scale: number): bigint {
-  if (scale <= 2) return n * 10n ** BigInt(2 - scale);
-  const d = 10n ** BigInt(scale - 2);
-  const q = (n < 0n ? -n : n) * 2n + d;
-  const r = q / (2n * d);
-  return n < 0n ? -r : r;
-}
-
-type LiveTotals = { net: string; total: string; byVat: { category: string; rate: string; vat: string }[] };
-
-/** The totals of the lines on screen, in exact decimals, for display only: each line's net rounded to cents, VAT per
- * category and rate on the sum of its nets. Null when a line can't be read, or its price includes VAT (the engine's own
- * rounding then applies): the engine computes the invoice's totals again when it saves. */
-function liveTotals(lines: InvoiceLine[]): LiveTotals | null {
-  const groups = new Map<string, { category: string; rate: string; net: bigint }>();
-  for (const l of lines) {
-    const q = scaled(l.quantity || "0"), p = scaled(l.unit_price || "0"), r = scaled(l.vat_rate || "0");
-    if (!q || !p || !r || l.gross_unit_price !== undefined) return null;
-    while (r.scale > 0 && r.n % 10n === 0n) [r.n, r.scale] = [r.n / 10n, r.scale - 1]; // "21.00" is "21"
-    const key = `${l.vat_category} ${r.n}e-${r.scale}`;
-    const g = groups.get(key) ?? { category: l.vat_category, rate: l.vat_rate, net: 0n };
-    g.net += toCents(q.n * p.n, q.scale + p.scale);
-    groups.set(key, g);
-  }
-  let net = 0n, vat = 0n;
-  const byVat = [...groups.values()].map((g) => {
-    const r = scaled(g.rate)!;
-    const v = toCents(g.net * r.n, r.scale + 4); // net in cents × rate %, back to cents
-    net += g.net;
-    vat += v;
-    return { category: g.category, rate: g.rate, vat: fromCents(v) };
-  });
-  return { net: fromCents(net), total: fromCents(net + vat), byVat };
 }
 
 /** From 1100px, the invoice as it is being written (Contra's create screen): who issues it and to whom, its series, its
@@ -1046,7 +1092,6 @@ function Paper({ inv, series, clientId, adding, dueDate, lines, children }: {
 }) {
   // While a new client is being added, the invoice goes to that one, not to the one picked before.
   const client = adding ? "Client nou" : inv.clients.find((c) => c.id === clientId)?.name;
-  const unit = (code: string) => inv.units.find((u) => u.code === code)?.label ?? code;
   const filled = lines.filter((l) => l.description || linePrice(l));
   return (
     <div className="paper min-w-0 min-[1100px]:mb-4 min-[1100px]:rounded-card min-[1100px]:border min-[1100px]:border-solid min-[1100px]:border-line min-[1100px]:bg-surface min-[1100px]:p-8">
@@ -1058,8 +1103,8 @@ function Paper({ inv, series, clientId, adding, dueDate, lines, children }: {
           {dueDate ? <div><dt>Scadență</dt><dd>{dm(dueDate, inv.today)}</dd></div> : null}
         </dl>
         {filled.length ? <ul className="m-0 mb-4 list-none divide-x-0 divide-y divide-solid divide-line/60 border-0 border-y border-solid border-line p-0 text-[13px]">
-          {filled.map((l, i) => <li key={i} className="flex justify-between gap-4 py-2.5"><span className="min-w-0 wrap-anywhere">{l.description || "Fără descriere"}</span>
-            <span className="shrink-0 text-muted tabular-nums">{l.quantity} {unit(l.unit)} × {priceText(l)}</span></li>)}
+          {filled.map((l, i) => <li key={i} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2.5"><span className="min-w-0 wrap-anywhere">{l.description || "Fără descriere"}</span>
+            <span className="ml-auto max-w-full text-right text-muted tabular-nums wrap-anywhere">{l.quantity} {invoiceUnit(inv, l.unit)} × {priceText(l)}</span></li>)}
         </ul> : null}
       </div>
       {children}
@@ -1080,26 +1125,28 @@ function TotalsCard({ inv, draft, lines, currency }: { inv: Invoicing; draft?: D
   return (
     <>
       {shown ? (
-      <Panel className="mb-4 min-[1100px]:in-[.paper]:mb-0 min-[1100px]:in-[.paper]:border-0 min-[1100px]:in-[.paper]:bg-transparent min-[1100px]:in-[.paper]:p-0! min-[1100px]:in-[.paper]:[&_dd]:text-right" role="group" aria-label="Totaluri">
-        <dl className={`${detailListStyle} py-2`}><dt>Total fără TVA</dt><dd>{lei(shown.net)} {cur}</dd></dl>
+      <Panel className="mb-4 min-[1100px]:in-[.paper]:mb-0 min-[1100px]:in-[.paper]:border-0 min-[1100px]:in-[.paper]:bg-transparent min-[1100px]:in-[.paper]:p-0!" role="group" aria-label="Totaluri">
+        <dl className={`${amountRowStyle} py-2`}><dt>Total fără TVA</dt><dd>{lei(shown.net)} {cur}</dd></dl>
         {shown.byVat.map((v) => (
-          <dl className={`${detailListStyle} py-2`} key={`${v.category}${v.rate}`}><dt>{group(v.category, v.rate)}</dt><dd>{lei(v.vat)} {cur}</dd></dl>
+          <dl className={`${amountRowStyle} py-2`} key={`${v.category}${v.rate}`}><dt>{group(v.category, v.rate)}</dt><dd>{lei(v.vat)} {cur}</dd></dl>
         ))}
-        <dl className={`${detailListStyle} mt-3 border-0 border-t border-solid border-line pt-4`}><dt><b>Total</b></dt><dd className="text-lg font-semibold tabular-nums">{lei(shown.total)} {cur}</dd></dl>
+        <dl className={`${amountRowStyle} mt-3 border-0 border-t border-solid border-line pt-4`}><dt><b>Total</b></dt><dd className="text-lg font-semibold">{lei(shown.total)} {cur}</dd></dl>
         {draft?.totals.total_ron && draft.exchange_rate ? (
           <>
-            {draft.totals.vat_ron ? <dl className={`${detailListStyle} py-2`}><dt>TVA în lei</dt><dd>{lei(draft.totals.vat_ron)} lei</dd></dl> : null}
-            <dl className={`${detailListStyle} py-2`}><dt>Total în lei</dt><dd>{lei(draft.totals.total_ron)} lei</dd></dl>
-            {draft.chargeability_date ? <dl className={`${detailListStyle} py-2`}><dt>TVA exigibil la</dt><dd>{dm(draft.chargeability_date, inv.today)}</dd></dl> : null}
-            <dl className={`${detailListStyle} py-2`}><dt>Curs BNR din {dm(draft.exchange_rate.date, inv.today)}</dt>
+            {draft.totals.vat_ron ? <dl className={`${amountRowStyle} py-2`}><dt>TVA în lei</dt><dd>{lei(draft.totals.vat_ron)} lei</dd></dl> : null}
+            <dl className={`${amountRowStyle} py-2`}><dt>Total în lei</dt><dd>{lei(draft.totals.total_ron)} lei</dd></dl>
+            {draft.chargeability_date ? <dl className={`${amountRowStyle} py-2`}><dt>TVA exigibil la</dt><dd>{dm(draft.chargeability_date, inv.today)}</dd></dl> : null}
+            <dl className={`${amountRowStyle} py-2`}><dt>Curs BNR din {dm(draft.exchange_rate.date, inv.today)}</dt>
               <dd>{draft.exchange_rate.rate.replace(".", ",")} lei/{draft.currency}</dd></dl>
           </>
         ) : null}
       </Panel>
       ) : null}
       {draft?.warnings?.length ? draft.warnings.map((w) => <p key={w} className={noteLeftStyle} role="status">{w}</p>) : null}
-      {draft?.mentions?.length
-        ? <p className={noteLeftStyle}>Pe factură apare și: {draft.mentions.map((m) => m.replace(/\.$/, "")).join("; ")}.</p> : null}
+      {draft?.mentions?.length ? <dl className={noteLeftStyle}>
+        <dt className="font-semibold">Mențiuni pe factură</dt>
+        {draft.mentions.map((m) => <dd key={m} className="m-0">{m.replace(/\.$/, "")}.</dd>)}
+      </dl> : null}
     </>
   );
 }
@@ -1121,8 +1168,8 @@ function shown(c: NewClient): NewClient {
 /** A client's fiscal identity as one comparable value. */
 const who = (c: Partial<Client>): string => JSON.stringify(IDENTITY.map((k) => c[k] ?? ""));
 
-/** Hands the invoice form the save of the new client's form it holds: it gives the client's id, or null when not saved. */
-type ClientSave = (save: () => Promise<string | null>) => void;
+/** The invoice can still be saved as a draft without details needed only at issue. */
+type SaveClient = (issuing: boolean) => Promise<string | null>;
 type NewClient = Omit<Client, "id" | "last_used" | "last_invoice">;
 /** What a partner found only on invoices brings to a new client: its name, a Romanian CUI, the address on its invoices. */
 const asClient = (p: Partner): Partial<NewClient> => ({ name: p.name, ...(p.cui && /^\d{2,10}$/.test(p.cui) ? { cui: p.cui } : {}),
@@ -1136,11 +1183,11 @@ const blankClient = (): NewClient => ({ name: "", cui: "", vat_id: "", private: 
 
 /** Choose a known client, or add one; `prefill` opens the new client's form already filled in, `notice` says why the
  * client has to be chosen again. */
-function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, notice, lacking, adding, setAdding, bind }: {
+function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, notice, lacking, adding, needsRegion, setAdding, bind }: {
   inv: Invoicing; set: (d: Invoicing) => void; value: string; onChange: (v: string) => void;
   /** The new client, saved by the invoice's own press: chosen as it is, the invoice keeps what is on screen. */
   onSaved: (v: string) => void; prefill?: Partial<NewClient>;
-  notice?: string; lacking: Lacking; adding: boolean; setAdding: (on: boolean) => void; bind: ClientSave; onEdit: () => void;
+  notice?: string; lacking: Lacking; adding: boolean; needsRegion: boolean; setAdding: (on: boolean) => void; bind: (save: SaveClient) => void; onEdit: () => void;
 }) {
   // Opening the new client's form removes its button, and Renunță removes the form: focus follows to what replaced them.
   const box = useRef<HTMLFieldSetElement>(null);
@@ -1166,9 +1213,9 @@ function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, not
   return (
     <fieldset className="m-0" ref={box} data-field="inv-client"
       aria-describedby={!listed && lacking.has("inv-client") ? "inv-client-err" : undefined}>
-      <legend>Client</legend>
-      {listed ? (
-        <Select id="inv-client" aria-label="Client" value={value} onChange={(e) => onChange(e.target.value)} aria-required
+      <legend>{adding ? "Client nou" : "Client"}</legend>
+      {listed && !adding ? (
+        <Select wrapLabel id="inv-client" aria-label="Client" value={value} onChange={(e) => onChange(e.target.value)} aria-required
           {...marked(lacking, "inv-client", notice ? "inv-client-gone" : undefined)}>
           <option value="">Alege clientul</option>
           {inv.clients.map((x) => <option key={x.id} value={x.id}>{x.name}{x.cui ? `, CUI ${x.cui}` : x.vat_id ? `, ${x.vat_id}` : ""}</option>)}
@@ -1176,27 +1223,102 @@ function ClientPicker({ inv, set, value, onChange, onSaved, onEdit, prefill, not
       ) : null}
       <Err lacking={lacking} id="inv-client" />
       {notice ? <p id="inv-client-gone" className={noteLeftStyle} role="status">{notice}</p> : null}
-      {!adding ? <Button type="button" id="inv-client-add" variant="quiet" onClick={() => toggle(true)}>Adaugă un client nou</Button> : (
+      {!adding ? <Button type="button" id="inv-client-add" variant="quiet" onClick={() => toggle(true)}>Adaugă un client</Button> : (
         <ClientForm inv={inv} set={set} initial={{ ...blankClient(), ...prefill }} onSaved={added} bind={bind} onEdit={onEdit}
+          needsRegion={needsRegion}
           onCancel={inv.clients.length ? () => toggle(false) : undefined} />
       )}
     </fieldset>
   );
 }
 
+/** Apply registry values only where the person hasn't typed since the lookup began. The same
+ * comparison restores those fields on a CUI change, keeping any edits made after the reply. */
+function profileFields(now: NewClient, from: NewClient, to: NewClient, base = now): NewClient {
+  const next = { ...base, address: { ...now.address } };
+  for (const k of ["name", "email", "vat_id", "tax_id"] as const) {
+    next[k] = (now[k] === from[k] ? to[k] : now[k]) ?? "";
+  }
+  for (const k of Object.keys(now.address) as (keyof Address)[]) {
+    if (now.address[k] === from.address[k]) next.address[k] = to.address[k];
+  }
+  return next;
+}
+
+function useClientEntry(initial: NewClient, co: string) {
+  const [c, setC] = useState(initial);
+  const [feedback, setFeedback] = useState("");
+  const [looking, setLooking] = useState(false);
+  const [profile, setProfile] = useState<{ before: NewClient; found: NewClient }>();
+  const [looked, setLooked] = useState<string | null>(null);
+  const pending = useRef<Promise<void> | null>(null);
+  const last = useRef(lookupCui(initial.cui));
+  useLayoutEffect(() => () => { pending.current = null; }, []);
+  const matches = (x: NewClient) => !!profile && !x.private && x.country === "RO"
+    && lookupCui(x.cui).replace(/^RO/, "") === lookupCui(profile.found.cui).replace(/^RO/, "");
+  const changeIdentity = (next: NewClient) => {
+    pending.current = null;
+    setFeedback("");
+    setLooking(false);
+    setLooked(null);
+    if (profile && matches(c) !== matches(next)) {
+      const { found, before } = profile;
+      next = matches(next) ? profileFields(next, before, found) : profileFields(next, found, before);
+    }
+    setC(unseen(next));
+  };
+  const lookup = (manual = false) => {
+    const cui = lookupCui(c.cui);
+    if (looking || c.country !== "RO" || !cui || (!manual && last.current === cui)) return;
+    setFeedback("");
+    setLooking(true);
+    const request: Promise<void> = postInvoicing("client-lookup", { co, cui }).catch(() => null).then((r) => {
+      if (request !== pending.current) return;
+      setLooking(false);
+      if (!r?.ok || !r.client) {
+        setFeedback(r?.message || "ANAF nu a răspuns. Încearcă din nou sau completează datele manual.");
+        return;
+      }
+      const address = Object.fromEntries(Object.entries(r.client.address ?? {}).filter(([, v]) => v !== ""));
+      const found = { ...c, ...r.client, email: r.client.email || c.email, address: { ...c.address, ...address } };
+      const same = profile && last.current === lookupCui(found.cui);
+      last.current = lookupCui(found.cui);
+      setC(now => profileFields(now, c, found, found));
+      setProfile({ before: same ? profile.before : c, found });
+      setLooked(who(found));
+      if (!found.inactive) setFeedback("Date preluate de la ANAF.");
+    });
+    pending.current = request;
+  };
+  // Only the first save waiting on this lookup may continue, and only for the same client.
+  const waitForLookup = () => {
+    const request = pending.current;
+    if (!request) return null;
+    return request.then(async () => {
+      await new Promise((ok) => setTimeout(ok)); // the form as the lookup left it
+      if (request !== pending.current) return false;
+      pending.current = null;
+      return true;
+    });
+  };
+  // Keep the registry warning for a retyped CUI without sending hidden fields after an identity edit.
+  const status = profile && matches(c) ? profile.found : c;
+  return { c, status, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback };
+}
+
 /** A client's details: a new one, by CUI from ANAF's public data or by hand (a private person has no CUI), or with `id` a
  * saved one, changed. The engine checks what it accepts; the form only leaves out what it hides. */
-export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onEdit }: {
+export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onEdit, needsRegion = false }: {
   inv: Invoicing; set: (d: Invoicing) => void; initial: NewClient; id?: string; onSaved: (id: string, r: InvoicingResult) => void; onCancel?: () => void;
   /** Inside the invoice form: the invoice's buttons save the client through this, and the form has no save button. */
-  bind?: ClientSave;
+  bind?: (save: SaveClient) => void; needsRegion?: boolean;
   /** Called whenever the client's details differ from what the form opened with. */
   onEdit?: () => void;
 }) {
   const s = useCompany();
   const { busy } = useApp();
   const send = useInvoicingRun(s.co, set);
-  const [c, setC] = useState(initial);
+  const { c, status, setC, changeIdentity, looked, waitForLookup, looking, lookup, feedback } = useClientEntry(initial, s.co);
   const countries = useMemo(() => countryNames(inv.countries), [inv.countries]);
   const opened = useRef(c);
   useEffect(() => {
@@ -1210,38 +1332,20 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
     : [CLIENT_FIELD[p] ?? `client-${p.split(".").pop()}`, FILL]);
   const { tried, unshown, complete } = useRefusal(missing.map(([k]) => k));
   const lacking: Lacking = new Map(tried ? [...missing].reverse() : []); // the identity's message wins at the CUI
-  // The identity ANAF's lookup described: what it added is kept only while the client is saved under exactly that identity.
-  const [looked, setLooked] = useState<string | null>(null);
-  // ANAF is asked once the CUI is written (on leaving its field), once per CUI.
-  const lookedUp = useRef(initial.cui.trim());
-  // A press that comes with leaving the CUI waits for its lookup, then saves what the lookup filled in.
-  const pending = useRef<Promise<unknown> | null>(null);
-  const latest = useRef<() => Promise<string | null>>(async () => null);
-  const cuiNow = useRef(initial.cui);
+  const [checkedRegion, setCheckedRegion] = useState(false);
+  const lacksRegion = needsRegion && !given(c, "address.county");
+  if (checkedRegion && lacksRegion) lacking.set("client-county", "Completează regiunea înainte de emitere.");
+  const latest = useRef<SaveClient>(async () => null);
   const [saving, setSaving] = useState(false);
-  // A read beside the app's one-at-a-time actions, so the buttons stay pressable while it runs. When ANAF can't answer,
-  // nothing is filled in and the fields stay as typed.
-  const lookup = async () => {
-    const asked = c;
-    const r = await postInvoicing("client-lookup", { cui: asked.cui, co: s.co }).catch(() => null);
-    // An answer about a CUI no longer in the field is about another firm: it fills in nothing.
-    if (!r?.ok) lookedUp.current = ""; // a lookup that failed is asked again on leaving the field
-    if (r?.ok && r.client && cuiNow.current === asked.cui) {
-      // An address line ANAF leaves empty doesn't erase the one typed; its codes always replace the former firm's.
-      const address = Object.fromEntries(Object.entries(r.client.address ?? {}).filter(([, v]) => v !== ""));
-      setC((x) => ({ ...x, ...r.client, address: { ...x.address, ...address } }));
-      const found = { ...asked, ...r.client };
-      setLooked(found.cui ? who(found) : null);
+  const save: SaveClient = async (issuing) => {
+    const waiting = waitForLookup();
+    if (waiting) return await waiting ? latest.current(issuing) : null;
+    if (!complete() || status.inactive) return null;
+    if (issuing && lacksRegion) {
+      setCheckedRegion(true);
+      focusFirst(["client-county"]);
+      return null;
     }
-  };
-  const save = async (): Promise<string | null> => {
-    if (pending.current) {
-      await pending.current;
-      pending.current = null;
-      await new Promise((ok) => setTimeout(ok)); // the form as the lookup left it
-      return latest.current();
-    }
-    if (!complete() || c.inactive) return null;
     // A private person has no CUI or VAT id, and nothing ANAF said about a firm goes with them.
     // What the form hides doesn't go: a private person has no codes, a Romanian client no local foreign tax code.
     // The Romanian VAT registration only exists for a foreign firm; a hidden "not registered" must never skip SPV.
@@ -1262,7 +1366,6 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   };
   useLayoutEffect(() => {
     latest.current = save;
-    cuiNow.current = c.cui;
     bind?.(save);
   });
   const addr = (k: keyof Address, label: string, opt = false) => (
@@ -1271,20 +1374,27 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
   return (
     <div className="sub my-4 rounded-control bg-inset p-4">
       <fieldset className="m-0 min-w-0 border-0 p-0" disabled={saving} aria-busy={saving || undefined}>
-      <Label className="min-h-11 cursor-pointer"><Input id="client-private" type="checkbox" checked={c.private} onChange={(e) => setC({ ...c, private: e.target.checked })} /> Persoană fizică</Label>
+      {bind && <p className={noteLeftStyle}>Clientul se salvează înaintea ciornei, chiar dacă renunți apoi la emitere.</p>}
+      <Label className="min-h-11 cursor-pointer"><Input id="client-private" type="checkbox" checked={c.private} onChange={(e) => changeIdentity({ ...c, private: e.target.checked })} /> Persoană fizică</Label>
       {!c.private ? (
-        <div className="flex flex-wrap items-end gap-3 [&>div]:min-w-0 [&>div]:flex-1">
-          <Field id="client-cui" label="CUI" req={need.has("cui")} lacking={lacking} value={c.cui} onChange={(v) => setC({ ...unseen(c), cui: v })}
-            onBlur={() => {
-              const cui = c.cui.trim();
-              if (busy || cui === lookedUp.current || !/^(RO)?\s*\d{2,10}$/i.test(cui)) return;
-              lookedUp.current = cui;
-              pending.current = lookup();
-            }} />
-        </div>
+        <>
+          <div className="flex flex-wrap items-end gap-3 [&>div]:min-w-0 [&>div]:flex-[1_1_8rem]"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && e.target instanceof HTMLInputElement && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (!busy) lookup(true);
+              }
+            }}>
+            <Field id="client-cui" label="CUI" req={need.has("cui")} lacking={lacking} value={c.cui}
+              onChange={(v) => changeIdentity({ ...c, cui: v })} onBlur={() => { if (!busy) lookup(); }} />
+            {c.country === "RO" && <Button type="button" variant="secondary" disabled={busy || !lookupCui(c.cui)}
+              aria-disabled={looking || undefined} aria-busy={looking} onClick={() => lookup(true)}>{looking ? "Se caută…" : "Caută la ANAF"}</Button>}
+          </div>
+          {feedback && <p className={noteLeftStyle} role="status">{feedback}</p>}
+        </>
       ) : null}
       {!c.private ? (
-        <Field id="client-vat" label={c.country === "RO" ? "Cod de TVA (RO…)" : "Cod de TVA (de exemplu DE123456789)"} opt={c.country === "RO" && !c.vat_payer}
+        <Field id="client-vat" label={c.country === "RO" ? "Cod de TVA (RO…)" : "Cod de TVA (de exemplu DE123456789)"} opt={c.country === "RO" && !status.vat_payer}
           req={need.has("vat_id")} lacking={lacking} value={c.vat_id} onChange={(v) => setC({ ...c, vat_id: v.toUpperCase().replace(/\s+/g, "") })} />
       ) : null}
       {!c.private && c.country !== "RO" ? (
@@ -1294,33 +1404,33 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
       {!c.private && c.country !== "RO" ? (
         <>
           <Label htmlFor="client-rovat">Înregistrare în scopuri de TVA în România</Label>
-          <Select id="client-rovat" value={c.ro_vat_status ?? "unknown"}
+          <Select wrapLabel id="client-rovat" value={c.ro_vat_status ?? "unknown"}
             onChange={(e) => setC({ ...c, ro_vat_status: e.target.value as NonNullable<Client["ro_vat_status"]> })}>
             <option value="unknown">Necunoscută</option>
             <option value="registered">Înregistrat în scopuri de TVA în România</option>
             <option value="not_registered">Nestabilit și neînregistrat în scopuri de TVA în România</option>
           </Select>
-          <p className={noteLeftStyle}>Facturile se trimit în SPV, cu excepția celor către un client declarat nestabilit și neînregistrat în România.</p>
+          <p className={noteLeftStyle}>Dacă nu cunoști statutul clientului, alege „Necunoscută”. Factura rămâne de trimis în SPV.</p>
         </>
       ) : null}
       <Field id="client-name" label="Nume" req={need.has("name")} lacking={lacking} value={c.name} onChange={(v) => setC({ ...c, name: v })} />
       {addr("street", "Adresă")}
       {bySector(c.address) ? null : addr("city", "Localitate")}
-      {c.country !== "RO" ? addr("county", "Regiune", true) : <CountyField inv={inv} id="client-county" req={need.has("address.county")}
+      {c.country !== "RO" ? addr("county", "Regiune", !needsRegion) : <CountyField inv={inv} id="client-county" req={need.has("address.county")}
         lacking={lacking} address={c.address} onChange={(address) => setC({ ...c, address })} />}
       <Label htmlFor="client-country">Țara</Label>
       <Select id="client-country" value={c.country} aria-required={need.has("country") || undefined} {...marked(lacking, "client-country")}
-        onChange={(e) => setC({ ...c, country: e.target.value, address: { ...c.address, country: e.target.value } })}>
+        onChange={(e) => changeIdentity({ ...c, country: e.target.value, address: { ...c.address, country: e.target.value } })}>
         {countries.some(([code]) => code === c.country) ? null : <option value={c.country}>{c.country || "Alege țara"}</option>}
         {countries.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
       </Select>
       <Err lacking={lacking} id="client-country" />
       <Field id="client-email" label="E-mail" opt req={need.has("email")} value={c.email} onChange={(v) => setC({ ...c, email: v })} />
-      {c.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
+      {status.inactive ? <p id="client-inactive" className={noteLeftStyle} role="alert">Firma figurează ca inactivă la ANAF și nu poate fi adăugată ca client.</p> : null}
       <Actions>
         {/* Enabled with fields missing: a press says which, by each of them, and goes to the first. The engine checks again. */}
-        {bind ? null : <Button type="button" className="btn" disabled={busy || !!c.inactive} onClick={save}
-          aria-describedby={[c.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
+        {bind ? null : <Button type="button" className="btn" disabled={busy || !!status.inactive} onClick={() => void save(false)}
+          aria-describedby={[status.inactive ? "client-inactive" : "", unshown ? "client-unshown" : ""].filter(Boolean).join(" ") || undefined}>
           Salvează clientul</Button>}
         {onCancel ? <Button type="button" className="btn g" onClick={onCancel}>Renunță</Button> : null}
       </Actions>
@@ -1333,7 +1443,7 @@ export function ClientForm({ inv, set, initial, id, onSaved, onCancel, bind, onE
 /** A text field. `req`: the engine requires it (the party forms pass what its lists say; otherwise required unless `opt`,
  * which its label says). `auto` is its autofill token, for
  * the company's own details only ("off" for another party's, which the browser would fill with the user's). */
-const NO_ACCOUNT = "Adaugă întâi contul firmei în Tranzacții.";
+const NO_ACCOUNT = "Cere unui administrator să adauge contul în Setări › Firme › Bănci și conturi.";
 
 /** The company's account a saved IBAN names, whatever its spacing or case (older profiles were saved as typed). */
 const accountOf = (inv: Invoicing, iban: string) => {
@@ -1346,26 +1456,18 @@ const accountLabel = (a: { currency: string; bank_name: string; iban: string }) 
   [a.currency, a.bank_name || "Altă bancă", `cont ${a.iban.slice(-4)}`].join(", ");
 
 /** The account the invoice asks to be paid into: one of the company's accounts (the engine refuses any other IBAN). */
-function AccountPick({ inv, co, iban, need, lacking, onPick }: {
-  inv: Invoicing; co: string; iban: string; need: boolean; lacking: Lacking; onPick: (a: InvoiceAccount | null) => void;
+function AccountPick({ inv, iban, need, lacking, onPick }: {
+  inv: Invoicing; iban: string; need: boolean; lacking: Lacking; onPick: (a: InvoiceAccount | null) => void;
 }) {
   if (!inv.accounts.length) {
-    return (
-      <div data-field="seller-iban">
-        <p className={noteLeftStyle} role="note">
-          Firma nu are încă un cont bancar. Contul se adaugă în <a href={`?co=${co}&tab=tranzactii`}
-            {...marked(lacking, "seller-iban")}>Tranzacții</a>, apoi se alege aici pentru facturi.
-        </p>
-        <Err lacking={lacking} id="seller-iban" />
-      </div>
-    );
+    return <p id="seller-iban" className={noteLeftStyle} role="note" tabIndex={-1}>{NO_ACCOUNT}</p>;
   }
   const mark = marked(lacking, "seller-iban");
   const known = inv.accounts.some((a) => a.iban === iban);
   return (
     <>
       <Label htmlFor="seller-iban">Contul pe factură</Label>
-      <Select id="seller-iban" value={known ? iban : ""} aria-required={need || undefined} {...mark}
+      <Select wrapLabel id="seller-iban" value={known ? iban : ""} aria-required={need || undefined} {...mark}
         onChange={(e) => onPick(inv.accounts.find((a) => a.iban === e.target.value) ?? null)}>
         {!known ? <option value="">Alege contul</option> : null}
         {inv.accounts.map((a) => (
@@ -1437,18 +1539,29 @@ function Field({ id, label, value, onChange, onBlur, opt = false, req = !opt, nu
 export function DraftList() {
   const allowed = useCan("member");
   const s = useCompany();
-  const { data } = useInvoicing(s.co);
+  const { hash } = useApp();
+  const { data, failed, retry, retrying } = useInvoicing(s.co);
   const drafts = data?.drafts ?? [];
-  if (!allowed || !drafts.length) return null;
+  const target = hash === "#drafts-h";
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (target && (document.activeElement === document.body || document.activeElement?.matches("h1"))) heading.current?.focus();
+  }, [target]);
+  if (!allowed || (!target && !drafts.length && !failed)) return null;
   return (
     <section aria-labelledby="drafts-h">
-      <div className={sectionHeadingStyle}><h2 id="drafts-h">Ciorne</h2></div>
-      <Panel padded={false} className="my-4">
+      <div className={sectionHeadingStyle}><h2 id="drafts-h" ref={heading} tabIndex={-1}>Ciorne</h2></div>
+      {failed ? <InvoicingFailed retry={retry} retrying={retrying} /> : null}
+      {target && data && !failed ? <p className={noteLeftStyle}>{drafts.some(d => !d.billing_ref)
+        ? "Deschide o ciornă și alege „Repetă lunar”."
+        : <><L to={{ new: "1" }} className="font-semibold text-ink underline">Creează o factură</L>, apoi alege „Salvează ciorna” și „Repetă lunar”.</>}</p> : null}
+      {drafts.length ? <Panel padded={false} className="my-4">
         {drafts.map((d) => (
           <Row key={d.id} icon="file-text" title={d.client.name || "Fără client"} to={{ new: d.id }}
-            sub={`Ciornă, seria ${d.series}`} val={`${lei(d.totals.total)} ${curOf(d.currency)}`} vsub={dm(d.updated_at, s.today)} />
+            sub={d.billing_ref ? `Stornare pentru ${d.billing_ref}` : `Ciornă, seria ${d.series}`}
+            val={`${lei(d.totals.total)} ${curOf(d.currency)}`} vsub={dm(d.updated_at, s.today)} />
         ))}
-      </Panel>
+      </Panel> : null}
     </section>
   );
 }

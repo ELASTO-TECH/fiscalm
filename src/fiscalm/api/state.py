@@ -458,9 +458,10 @@ def _invoices(
     membership = {}
     if any(p["file_id"] is not None for p in payments.values()):
         membership = {
-            r["item_id"]: {"id": r["id"], "name": r["name"]}
+            r["item_id"]: {"id": r["id"], "name": r["name"], "amount": money(r["amount"])}
             for r in L.db.execute(
-                "SELECT p.item_id,f.id,f.name FROM payments p JOIN payment_files f ON f.id=p.file_id WHERE p.company=?",
+                "SELECT p.item_id,p.amount,f.id,f.name FROM payments p JOIN payment_files f "
+                "ON f.id=p.file_id AND f.company=p.company WHERE p.company=?",
                 (co,),
             )
         }
@@ -1490,6 +1491,7 @@ def _to_check(L: Ledger, co: str) -> list[dict]:
                 "key": q["sha"],
                 "subject": q["subject"] or "",
                 "sender": q["sender"] or "",
+                "rule_address": q["rule_address"],
                 "at": iso_dt(q["created_at"]),
                 "month": (d["date"] or q["received"] or "")[:7],
                 "date": d["date"],
@@ -1645,6 +1647,8 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
     invoices = _invoices(L, co, st, today, live, facts)
     documents = _documents(L, co)
     uploads = inbox(L, co)
+    # Read the review key first so a concurrent invoice edit can only leave an older, refused key.
+    emag_tasks = emag_sync.tasks(L, co)
     records = invoicing.issued_records(L, co)
     rows = _issued(L, co, today, live, records)
     commerce_view = commerce_state.project(L, co, rows)
@@ -1716,7 +1720,7 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
         "settlement_transactions": settlements.transactions(settlement_reports),
         "cod": cod_state,
         "settlement_fees": settlement_fees,
-        "emag_tasks": emag_sync.tasks(L, co),
+        "emag_tasks": emag_tasks,
         "upload_tasks": [{"kind": "to_check", "id": u["id"]} for u in uploads],
         "issued": rows,
         "history": old,
@@ -1753,7 +1757,7 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
         "system": _system(L, now, co),
         # connected banks only: Home asks for a reconnect before one ends (bank_connect.status)
         "bank_connections": [b for b in bank_connect.status(L, registry[co], today) if b["connection"]],
-        "rules": rules.list_rules(L, co, registry, getattr(L, "shops", None)),
+        "rules": rules.list_rules(L, co, registry, getattr(L, "shops", None), facts),
         "refused": refused,
         "unreadable": [
             {"id": r["message_id"], "listed": _listed_day(r["listed_at"])}
@@ -2124,6 +2128,15 @@ def payment_file_defaults(L: Ledger, co: str, today: date, files: list[dict]) ->
     ]
 
 
+def _download_hold(L: Ledger, co: str, active: list, today: date) -> dict | None:
+    """Why this file's active rows must wait, independently of the installation mode."""
+    company = companies.get(co, L)
+    if not pay.paying_format(co, company):
+        return {"reason": "format" if company.ron_iban else "account"}
+    month, waiting = pay.statement_waits(L, co, active, today)
+    return {"reason": "statement", "month": month} if waiting else None
+
+
 def payment_file_detail(L: Ledger, file_id: int) -> dict | None:
     file = L.payment_file(file_id)
     if not file:
@@ -2141,8 +2154,8 @@ def payment_file_detail(L: Ledger, file_id: int) -> dict | None:
     questions = _named_file_questions(summary, rows, missing, path)
     payments = _named_file_payments(L, co, rows, downloads, downloaded, invoices, proofs, file, missing)
     active = [r for r in rows if r["status"] in ("pending", "exported")]
-    _, waiting = pay.statement_waits(L, co, active, clock().date())
-    format_available = pay.paying_format(co, companies.get(co, L)) is not None
+    ready = open_ and not missing and bool(active)
+    hold = _download_hold(L, co, active, clock().date()) if ready else None
     return summary | {
         "payments": payments,
         "downloads": [{"id": d["id"], "version": d["version"], "at": d["created_at"]} for d in downloads],
@@ -2150,7 +2163,8 @@ def payment_file_detail(L: Ledger, file_id: int) -> dict | None:
         "can_rename": open_ and summary["question"] is None,
         "can_remove": open_ and summary["question"] is None,
         "can_delete": open_ and not rows,
-        "can_download": open_ and not missing and bool(active) and not waiting and format_available and is_live(),
+        "download_hold": hold,
+        "can_download": ready and hold is None and is_live(),
         "can_import": open_ and bool(downloads) and not missing and not summary["changed_since_download"] and is_live(),
         "questions": questions,
     }

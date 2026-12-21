@@ -42,6 +42,17 @@ def test_roundtrip(setup_invoice):
     )
 
 
+def test_storno_with_a_free_line_checks_amounts_to_the_cent(setup_invoice):
+    ledger, _ = setup_invoice
+    iid = draft(setup_invoice, DATA | dict(lines=[LINE, LINE | dict(unit_price="0")]))
+    i.issue(ledger, iid, DATA["issue_date"], company="NORD", version=1)
+    credit = i.storno(ledger, iid, "2026-11-01", "Retur", company="NORD")
+    root = ET.fromstring(ubl.generate(ledger, credit["id"], company="NORD"))
+    assert not codes(root) and credit["data"]["totals"]["total"] == "-121.00"
+    root.findall("cac:InvoiceLine/cbc:LineExtensionAmount", NS)[1].text = "-0.01"
+    assert "LINE-NET" in codes(root)
+
+
 def test_foreign_currency(setup_invoice):
     raw = issued_xml(setup_invoice, EUR)
     root = ET.fromstring(raw)

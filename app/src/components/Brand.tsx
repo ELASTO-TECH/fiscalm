@@ -11,5 +11,5 @@ function Mark() {
 
 /** The same wordmark on sign-in, installation and the desktop shell. */
 export function Brand() {
-  return <p className="wm mt-0 mr-0 mb-4 ml-0.5 inline-flex shrink-0 items-center gap-2 text-xl font-bold lowercase tracking-tight [&_svg]:size-7 [&_svg]:text-brand"><Mark />{PRODUCT}</p>;
+  return <p className="wm mt-0 mr-0 mb-4 ml-0.5 inline-flex shrink-0 items-center gap-[7px] text-[23px] leading-none font-[720] lowercase tracking-[-.032em] sm:text-[26px] [&_svg]:-ml-[3px] [&_svg]:size-[35px] [&_svg]:text-action"><Mark />{PRODUCT}</p>;
 }

@@ -171,6 +171,18 @@ describe("Rapoarte, Facturi primite", () => {
 });
 
 describe("Rapoarte", () => {
+  it.each([true, false])("links to statement upload from an empty report list only with company access (%s)", async (canManage) => {
+    const s = fixture();
+    s.can_manage_companies = canManage;
+    s.reports = [];
+    at("?co=NORD&tab=rapoarte");
+    renderApp({ state: () => json(s) });
+    await screen.findByText("Niciun element");
+    const link = screen.queryByRole("link", { name: "Încarcă extrasul" });
+    if (canManage) expect(link).toHaveAttribute("href", "?co=NORD&tab=tranzactii#incarca-extras");
+    else expect(link).toBeNull();
+  });
+
   it("phrases an unreadable bank error without exposing the API code", async () => {
     at("?co=NORD&tab=rapoarte&month=2026-09");
     const state = fixture();
@@ -305,6 +317,7 @@ it("keeps report sections mounted during an action refresh and scrolls the saved
     onPost: () => json({ ok: true, message: "", state: structuredClone(s) }) });
   await screen.findByText("Raport pentru septembrie 2026"); await reportLoaded();
   await waitFor(() => expect(scroll.mock.instances).toContain(document.getElementById("pachet")));
+  expect(document.getElementById("pachet")).toHaveFocus();
   const headings = screen.getAllByRole("heading", { level: 2 }), calls = scroll.mock.calls.length;
   await userEvent.click(screen.getByRole("button", { name: "Descarcă dosarul" }));
   await waitFor(() => expect(reads).toBe(2));

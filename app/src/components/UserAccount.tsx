@@ -21,8 +21,10 @@ export function UserAccount({ back }: { back?: string }) {
   const [account, setAccount] = useState<Identity | null>(null), [read, setRead] = useState(0);
   const [error, setError] = useState(""), [failed, setFailed] = useState(false), [busy, setBusy] = useState(false);
   const sending = useRef(false); const owner = identity.me.id; const { ask, dialog } = useConfirm();
+  // Inside the app, the shell owns the title including the current company.
+  useEffect(() => { if (back) document.title = `Cont, ${PRODUCT}`; }, [back]);
   useEffect(() => {
-    let live = true; document.title = `Cont, ${PRODUCT}`;
+    let live = true;
     getIdentity().then(value => {
       if (!live) return;
       if (value.me.id !== owner || value.auth.recovery_only) { window.dispatchEvent(new Event(SESSION_ENDED)); return; }
@@ -38,15 +40,15 @@ export function UserAccount({ back }: { back?: string }) {
     setRead(n => n + 1);
     try { await refreshIdentity(); } catch { setFailed(true); }
   };
-  const close = async (id?: string) => {
+  const close = async (item?: AccountSession) => {
     if (sending.current) return;
     sending.current = true;
-    const yes = await ask(id ? { text: "Închizi această sesiune? Pe dispozitivul ei trebuie să te conectezi din nou.", yes: "Închide sesiunea", danger: true }
-      : { text: "Închizi celelalte sesiuni ale contului? Pe acele dispozitive trebuie să te conectezi din nou.", yes: "Închide celelalte sesiuni", danger: true });
+    const yes = await ask(item ? { text: `Închizi sesiunea de pe „${item.device}”, activă ultima dată pe ${dmt(item.last_seen_at, "")}? Va trebui să te conectezi din nou pe acel dispozitiv.`, yes: "Închide sesiunea", danger: true }
+      : { text: "Închizi toate celelalte sesiuni? Rămâi conectat aici.", yes: "Închide celelalte sesiuni", danger: true });
     if (!yes) { sending.current = false; return; }
     setBusy(true); setError("");
     try {
-      await postAuth(id ? "me/session-close" : "me/sessions-close-others", id ? { id } : {});
+      await postAuth(item ? "me/session-close" : "me/sessions-close-others", item ? { id: item.id } : {});
       await changed();
     } catch (e) {
       setError(e instanceof AuthError ? e.message === "Conectarea nu a reușit." ? "Sesiunea nu a putut fi închisă." : e.message : NO_ANSWER); setRead(n => n + 1);
@@ -55,8 +57,10 @@ export function UserAccount({ back }: { back?: string }) {
   return <div className={settingsPageStyle}>
     {back ? <a className={backLinkStyle} href={back}><I n="arrow-left" />Înapoi la aplicație</a>
       : <L to={{ tab: "setari" }} className={backLinkStyle} label="Înapoi la Setări"><I n="arrow-left" />Setări</L>}<Title>Cont</Title>
-    <p className="mb-5 break-words text-lg font-medium">{identity.me.display_name}</p>
-    <Panel><p>Nume de utilizator: <b>{identity.me.username}</b>.</p><p>Rol: {ROLE_NAMES[identity.me.role]}.</p></Panel>
+    <Panel className="mb-5">
+      <p className="m-0 wrap-anywhere text-lg font-medium">{identity.me.display_name}</p>
+      <p className="mt-1 mb-0 wrap-anywhere text-muted">{identity.me.username}, {ROLE_NAMES[identity.me.role]}</p>
+    </Panel>
     {error && <p role="alert">{error}</p>}
     {failed && <div className={bannerStyle} role="alert"><p>Datele contului nu au putut fi actualizate.</p><Button variant="secondary" onClick={() => setRead(n => n + 1)}>Reîncearcă</Button></div>}
     {!account && !failed && <Loading />}
@@ -64,7 +68,7 @@ export function UserAccount({ back }: { back?: string }) {
       <div className={sectionHeadingStyle}><h2>Autentificare</h2></div><Panel>
         {account.factors.password_totp && <p>Parola și aplicația de autentificare sunt configurate.</p>}
         {account.factors.passkeys.length > 0 && <p>Chei de acces configurate: {account.factors.passkeys.length}.</p>}
-        {!account.factors.password_totp && !account.factors.passkeys.length && <p>Configurarea autentificării nu este încheiată.</p>}
+        {!account.factors.password_totp && !account.factors.passkeys.length && <p>Alege o metodă de autentificare.</p>}
         <p>Coduri de recuperare disponibile: {account.recovery_codes_remaining}.</p>
         <Credentials passwordAvailable={account.factors.password_totp} onChanged={changed} />
       </Panel>
@@ -135,18 +139,18 @@ function ApiKeys({ owner }: { owner: string }) {
     return () => { live = false; };
   }, [allowed, owner]);
   if (!allowed) return null;
-  return <Panel padded={false} className="mt-6"><Row icon="plugs" title="Chei API" to={{ tab: "setari", sec: "acces" }}
+  return <Panel padded={false} className="mt-6"><Row icon="plugs" title="Chei API" to={{ tab: "setari", sec: "acces" }} at="h-tokens"
     sub={active === null ? "" : active ? nOf(active, "1 cheie activă", "chei active") : "Nicio cheie activă"} /></Panel>;
 }
 
-function AccountSessions({ account, busy, close }: { account: Identity; busy: boolean; close: (id?: string) => Promise<void> }) {
+function AccountSessions({ account, busy, close }: { account: Identity; busy: boolean; close: (item?: AccountSession) => Promise<void> }) {
   return <>
       <div className={sectionHeadingStyle}><h2>Sesiuni</h2></div>
       <Panel padded={false} className="divide-x-0 divide-y divide-solid divide-line">
         {!account.sessions.some(item => item.current) && <div className={rowStyle}><span className={rowTextStyle}><b>Sesiunea curentă</b><small>Acest dispozitiv.</small></span></div>}
         {account.sessions.map(item => <div className={`${rowStyle} flex-wrap sm:flex-nowrap`} key={item.id}>
         <SessionInfo item={item} title={item.current ? "Sesiunea curentă" : "Altă sesiune"} />
-        {!item.current && <Button variant="secondary" disabled={busy} onClick={() => close(item.id)}>Închide sesiunea</Button>}
+        {!item.current && <Button variant="secondary" disabled={busy} onClick={() => close(item)}>Închide sesiunea</Button>}
       </div>)}</Panel>
       {account.sessions.some(item => !item.current) && <Actions><Button variant="secondary" disabled={busy} onClick={() => close()}>Închide celelalte sesiuni</Button></Actions>}
   </>;

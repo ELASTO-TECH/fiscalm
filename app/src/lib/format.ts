@@ -1,5 +1,19 @@
 // Romanian formatting: lei, dates, plurals, due texts.
 
+import type { Partner } from "./types";
+
+/** Accept the RO prefix and spaces in pasted CUIs. The registry checks the number. */
+export function lookupCui(text: string): string {
+  const cui = text.replace(/\s/g, "").toUpperCase();
+  return /^(RO)?\d{2,10}$/.test(cui) ? cui : "";
+}
+
+/** "Strada Exemplu 10, 400001 Cluj-Napoca, CJ", and the country when it isn't Romania. */
+export function partnerAddress(a: NonNullable<Partner["address"]>): string {
+  return [a.street, [a.postal_code, a.city].filter(Boolean).join(" "), a.county.replace(/^RO-/, ""), a.country !== "RO" ? a.country : ""]
+    .filter(Boolean).join(", ");
+}
+
 const LUNI = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "nov", "dec"];
 const LUNI_LUNG = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie",
   "octombrie", "noiembrie", "decembrie"];
@@ -8,6 +22,8 @@ const LUNI_LUNG = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie",
 export function integer(n: number): string {
   return n.toLocaleString("ro-RO", { maximumFractionDigits: 0 });
 }
+
+export const overdueLabel = (n: number) => n ? `Restante (${integer(n)})` : "Restante";
 
 /** 6114.2 -> "6.114,20" */
 export function lei(a: string | number): string {
@@ -30,6 +46,12 @@ export function decimal(a: string, places = 0): string {
   const fraction = (exact[3] ?? "").replace(/0+$/, "").padEnd(places, "0");
   const whole = exact[2].replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return (exact[1] === "-" ? "-" : "") + whole + (fraction ? "," + fraction : "");
+}
+
+/** A typed document total for the engine. Keep the original text in the field and never round. */
+export function documentTotal(typed: string): string {
+  const match = /^(-?\d{1,12})(?:[.,](\d{0,2}))?$/.exec(typed.trim());
+  return match ? `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}` : "";
 }
 
 /** Exact minor units for API decimal strings, including signed fractional amounts. */
@@ -62,12 +84,11 @@ export function docAmount(d: { amount: string | null; currency: string | null })
 }
 export const UNKNOWN_AMOUNT = "Sumă necunoscută";
 
-/** Why an upload is not read: [list fragment, sheet sentence]. One the configuration explains ends before the
- * Integrări link; "unreadable" was read without a usable answer, so only a person gives its date and amount. */
+/** Why an upload was not read, in the list and on its sheet. */
 export const UNREAD: Record<"no_ai" | "ai_unavailable" | "unreadable", [string, string]> = {
   unreadable: ["nu s-a putut citi", "Documentul nu s-a putut citi automat."],
-  no_ai: ["necitit, fără AI", "Documentul nu se citește automat fără o integrare AI. Configurează una în"],
-  ai_unavailable: ["necitit, AI indisponibil", "Documentul nu se citește automat deoarece integrarea AI este indisponibilă. Verific-o în"],
+  no_ai: ["fără citire automată", "Citirea automată a documentelor nu e configurată."],
+  ai_unavailable: ["serviciu AI indisponibil", "Serviciul AI pentru citirea documentelor nu e disponibil."],
 };
 
 /** "2026-10-26T14:30:11" -> "26 oct, 14:30" */

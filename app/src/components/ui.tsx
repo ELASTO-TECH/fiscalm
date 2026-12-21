@@ -2,7 +2,7 @@
 // The building blocks: icons, rows, action buttons, task cards, amounts.
 import { Button, Reasons, buttonStyle, buttonTone, rowStyle, rowTextStyle, rowIconStyle, rowRef, SkeletonRows, useReason } from "./Controls";
 import {
-  ArrowCounterClockwise, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bank, Calculator, Camera, CaretDown, CaretRight, Check, CheckCircle, ClipboardText, Clock, Copy, CreditCard, CurrencyCircleDollar,
+  ArrowCounterClockwise, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Bank, Buildings, Calculator, Camera, CaretDown, CaretRight, Check, CheckCircle, ClipboardText, Clock, Copy, CreditCard, CurrencyCircleDollar,
   DownloadSimple, EnvelopeSimple, FileText, Fingerprint, GearSix, HardDrives, House, Image, Invoice, LinkSimple, List, ListChecks, MagnifyingGlass,
   Package, PaperPlaneTilt, PencilSimple, Plugs, Plus, Receipt, SlidersHorizontal, Sparkle, TrayArrowDown, User, WarningCircle, Wrench, X, type Icon,
 } from "@phosphor-icons/react";
@@ -12,10 +12,10 @@ import type { Sign } from "./derive";
 import type { Ask } from "./Confirm";
 import { lei, sumParts, type Sums as Amounts, type Tone } from "@/lib/format";
 import { actionRole, allowedInShadow, type Action } from "@/lib/api";
-import { NO_SHEET, href, type Route, type To } from "@/lib/nav";
+import { NO_SHEET, SHEETS, href, sheetAnchor, type Route, type To } from "@/lib/nav";
 
 const ICONS: Record<string, Icon> = {
-  "arrow-counter-clockwise": ArrowCounterClockwise, "arrow-down-left": ArrowDownLeft, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, bank: Bank, calculator: Calculator, "caret-down": CaretDown, "caret-right": CaretRight, check: Check,
+  "arrow-counter-clockwise": ArrowCounterClockwise, "arrow-down-left": ArrowDownLeft, "arrow-left": ArrowLeft, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, bank: Bank, buildings: Buildings, calculator: Calculator, "caret-down": CaretDown, "caret-right": CaretRight, check: Check,
   "check-circle": CheckCircle, "clipboard-text": ClipboardText, clock: Clock, copy: Copy, "credit-card": CreditCard,
   "currency-circle-dollar": CurrencyCircleDollar, "download-simple": DownloadSimple, "envelope-simple": EnvelopeSimple,
   "file-text": FileText, fingerprint: Fingerprint, "gear-six": GearSix, house: House, invoice: Invoice, "link-simple": LinkSimple,
@@ -41,8 +41,8 @@ export function Summary({ children, className = "" }: { children: ReactNode; cla
 const summaryStyle = "flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-control text-sm font-semibold text-ink [&::-webkit-details-marker]:hidden [&>svg]:size-3.5 [&>svg]:text-muted [&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [details[open]>&>svg]:rotate-90 hover:[&>svg]:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 /** A page's title: its one h1, which the app focuses when the user opens the page with a link (App.tsx), so it takes focus but not a Tab stop. */
-export function Title({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <h1 className={`ttl ${titleStyle} ${className}`} tabIndex={-1}>{children}</h1>;
+export function Title({ children, className = "", id }: { children: ReactNode; className?: string; id?: string }) {
+  return <h1 id={id} className={`ttl ${titleStyle} ${className}`} tabIndex={-1}>{children}</h1>;
 }
 /** A page's h1: the same on every page; a count after it (Sarcini 11) is quieter. */
 export const titleStyle = "mx-0 mt-0 mb-2 text-[26px] leading-8 font-semibold tracking-tight min-[1100px]:text-3xl focus:outline-none [&_small]:ml-1 [&_small]:text-[21px] [&_small]:font-medium [&_small]:text-muted";
@@ -60,7 +60,7 @@ export function Big({ a }: { a: string }) {
 
 /** Where an in-app link goes from `route`: a sheet without a tab opens over the current page; anything else keeps the company. */
 export function targetOf(route: Route, to: Partial<Route>): To {
-  const sheet = to.tab === undefined && (to.set || to.ord || to.tx || to.inv || to.iss || to.mail || to.doc || to.int || to.usr || to.p || to.prod || to.new);
+  const sheet = to.tab === undefined && SHEETS.some((k) => to[k]);
   return sheet ? { ...route, ...NO_SHEET, ...to } : { co: route.co, ...to };
 }
 
@@ -84,8 +84,9 @@ export function typing(el: EventTarget | null): boolean {
 export function L({ to, at, className, children, label, onGo, current, ref }: {
   to: Partial<Route>; at?: string; className?: string; children: ReactNode; label?: string; onGo?: () => void; current?: boolean; ref?: Ref<HTMLAnchorElement>;
 }) {
-  const { route, go } = useApp();
+  const { route, hash, go } = useApp();
   const target = targetOf(route, to);
+  const url = href(target, at ?? sheetAnchor(route, target, hash));
   const click = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
@@ -93,7 +94,7 @@ export function L({ to, at, className, children, label, onGo, current, ref }: {
     go(target, { at, focus: true });
   };
   return (
-    <a className={className?.split(" ").includes("btn") ? `${className} ${buttonStyle} ${buttonTone[className.split(" ").includes("primary") ? "primary" : "secondary"]}` : className} href={href(target, at)} onClick={click} ref={ref} aria-label={label} aria-current={current ? "page" : undefined}>
+    <a className={className?.split(" ").includes("btn") ? `${className} ${buttonStyle} ${buttonTone[className.split(" ").includes("primary") ? "primary" : "secondary"]}` : className} href={url} onClick={click} ref={ref} aria-label={label} aria-current={current ? "page" : undefined}>
       {children}
     </a>
   );
@@ -114,7 +115,7 @@ const SIGN_CLS: Record<Sign, string> = { "=": "eq", "≈": "approx", "≠": "ne"
 export const ROW_TINT: Record<string, string> = {
   eq: "bg-muted/12 text-ok", ok: "bg-muted/12 text-ok",
   approx: "bg-wait/16 text-wait", soon: "bg-wait/16 text-wait",
-  ne: "bg-danger/16 text-danger", late: "bg-danger/16 text-danger",
+  ne: "bg-difference/16 text-difference", late: "bg-danger/16 text-danger",
   info: "bg-muted/12 text-info", in: "bg-money-in/10 text-money-in", out: "bg-money-out/10 text-money-out",
   /** Something without a state (an invoice from history): quieter than any row that still asks for something. */
   quiet: "bg-muted/12 text-muted",

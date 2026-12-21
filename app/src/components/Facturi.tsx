@@ -8,7 +8,7 @@ import type { Route, Tab } from "@/lib/nav";
 import { isAll, parts, type BrowsePurchase, type CardInvoice, type HistoryInvoice, type Invoice, type Issued } from "@/lib/types";
 import { useApp, useCan } from "./context";
 import { getBrowse, historyDocument } from "@/lib/api";
-import { ListCount, ListTools, PageNav, usePage } from "./Paging";
+import { ClearFilters, ListCount, ListTools, PageNav, usePage } from "./Paging";
 import { sourceText, REFUSED_WHY, issuedOwed, issuedSign, issuedState, owed, receiptState, receivedSign, receivedState, refusalOf, refusedNow } from "./derive";
 import { PickRow, PickedBar, usePicked, type Picked } from "./PayPick";
 import { NewPartnerButton, PartnerList } from "./Partners";
@@ -126,7 +126,7 @@ export function Facturi() {
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 max-[350px]:[&>button]:max-w-1/2 max-[350px]:[&>button]:text-balance max-[380px]:[&>button]:px-2.5">
         <Title className="mb-0!">{TITLE[tab]}</Title>
         {tab === "cheltuieli" ? <ExpenseUploadButton /> : tab === "parteneri" ? <NewPartnerButton />
-          : isAll(view) ? null : <NewInvoice className="btn primary"><I n="plus" />Factură nouă</NewInvoice>}
+          : <NewInvoice className="btn primary"><I n="plus" />Factură nouă</NewInvoice>}
       </div>
       {tab === "cheltuieli" ? (
         <nav className={pageTabsStyle} aria-label="Cheltuieli">
@@ -142,6 +142,7 @@ export function Facturi() {
 
 function InvoiceList({ screen, filters }: { screen: Exclude<Page, "parteneri">; filters: ReactNode }) {
   const { view, route } = useApp();
+  const canImport = useCan("manage_firms") && view.can_manage_companies && !isAll(view) && screen !== "bonuri";
   const [month, setMonth] = useState("");
   const [query, setQuery] = useState("");
   const read = useCallback((cursor: string, signal?: AbortSignal) => getBrowse(view.co, screen, { cursor, q: query, f: route.f, month }, signal), [view, screen, query, route.f, month]);
@@ -169,16 +170,12 @@ function InvoiceList({ screen, filters }: { screen: Exclude<Page, "parteneri">; 
           : "invoice" in r ? <PurchaseRow key={r.id} r={r} today={view.today} tag={tag} pick={pick} />
           : <IssuedRow key={`e${r.id}`} r={r} today={view.today} tag={tag} noted />)}
       </div>
-      {!page.loading && !page.error && !page.total ? <Empty action={!tag && !route.f && !query && !month ? <FirstStep screen={screen} /> : null} /> : null}
+      {!page.loading && !page.error && !page.total ? <Empty action={route.f || query || month
+        ? <ClearFilters clear={() => { setMonth(""); setQuery(""); }} />
+        : canImport ? <L to={{ tab: "setari", sec: "firme" }} at={`hist-${view.co}`} className="btn">
+          <I n="tray-arrow-down" />Importă facturi</L> : null} /> : null}
     </Panel>
   </>;
-}
-
-/** The first thing to do on an empty Vânzări or Cheltuieli of one company. */
-function FirstStep({ screen }: { screen: Exclude<Page, "parteneri"> }) {
-  const member = useCan("member");
-  if (screen !== "vanzari") return <ExpenseUploadButton />;
-  return member ? <L to={{ new: "1" }} className="btn"><I n="plus" />Emite prima factură</L> : null;
 }
 
 /** A purchase in Cheltuieli. `pick`: its invoice has a box (De plătit, and the same list in Facturi de plătit, where

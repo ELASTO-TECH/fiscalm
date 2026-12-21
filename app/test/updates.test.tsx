@@ -1,7 +1,24 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
-import { at, fixture, fixtureIdentity, json, renderApp } from "./helpers";
+import { answer, at, fixture, fixtureIdentity, json, renderApp } from "./helpers";
+
+it.each([[true, true], [false, true], [false, false]])("confirms the sync scope and effects (live=%s, multiple=%s)", async (live, multiple) => {
+  const s = fixture();
+  s.live = live;
+  if (!multiple) s.companies = s.companies.filter(c => c.key === s.co);
+  at("?co=NORD&tab=setari");
+  const api = renderApp({ state: () => json(s) });
+  const sync = await screen.findByRole("button", { name: "Sincronizează acum" });
+  await userEvent.click(sync);
+  const question = await answer(false);
+  expect(question.includes("pentru toate firmele")).toBe(multiple);
+  expect(question).toContain(live ? "trimite în SPV" : "nu le trimit la ANAF");
+  expect(api.posts()).toEqual([]);
+  await userEvent.click(sync);
+  await answer();
+  await waitFor(() => expect(api.posts().map(p => [p.url, p.body])).toEqual([["/web/api/check", { co: "NORD" }]]));
+});
 
 it("shows release notes, the install command and posts the exact off preference", async () => {
   const s = fixture();
@@ -12,8 +29,13 @@ it("shows release notes, the install command and posts the exact off preference"
   const link = await screen.findByRole("link", { name: "Noutățile versiunii" });
   expect(link).toHaveAttribute("href", s.system.updates.release!.html_url);
   expect(screen.getByText(s.system.updates.command)).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Copiază comanda" }));
+  expect(await navigator.clipboard.readText()).toBe(s.system.updates.command);
   expect(screen.getByRole("img", { name: "Versiune nouă disponibilă" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("switch", { name: "Verifică versiunile noi" }));
+  const check = screen.getByRole("switch", { name: "Verifică versiunile noi" });
+  expect(check).toHaveAccessibleDescription(/GitHub.*Sandbox/);
+  await user.click(check);
   expect(api.posts().map((p) => p.body)).toEqual([{ co: "NORD", on: "0" }]);
 });
 
@@ -29,8 +51,8 @@ it("shows a member only the version: no release notice, switch, check or log", a
   expect(screen.queryByRole("switch", { name: "Statistici anonime" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Noutățile versiunii" })).toBeNull();
   expect(screen.getByText(`fiscalm ${s.system.version}`)).toBeInTheDocument();
-  for (const gone of ["Ultima verificare", "Jurnalul verificărilor"]) expect(screen.queryByText(gone)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Verifică acum" })).toBeNull();
+  for (const gone of ["Ultima sincronizare", "Jurnalul sincronizărilor"]) expect(screen.queryByText(gone)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Sincronizează acum" })).toBeNull();
 });
 
 it("posts the exact telemetry preference", async () => {
@@ -38,7 +60,9 @@ it("posts the exact telemetry preference", async () => {
   s.system.telemetry = { enabled: true, forced_off: false };
   at("?co=NORD&tab=setari");
   const api = renderApp({ state: () => json(s) });
-  await userEvent.click(await screen.findByRole("switch", { name: "Statistici anonime" }));
+  const telemetry = await screen.findByRole("switch", { name: "Statistici anonime" });
+  expect(telemetry).toHaveAccessibleDescription(/În Live.*ID aleatoriu/);
+  await userEvent.click(telemetry);
   expect(api.posts().map((p) => p.body)).toEqual([{ co: "NORD", on: "0" }]);
 });
 

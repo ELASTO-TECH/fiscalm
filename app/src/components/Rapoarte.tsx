@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { getBrowse, getReportPages } from "@/lib/api";
 import { andList, cap, curOf, dm, dmt, lei, luna, lunaName, nOf, nonzero, phrase } from "@/lib/format";
 import type { Report, ReportScreen, ReportSectionRow, ReportPages, State, Turnover } from "@/lib/types";
-import { useApp, useCompany } from "./context";
-import { DEBIT_KIND, REPORT_LABEL, bankLine, bankSign, missing, monthLabel, reportPurchases } from "./derive";
+import { useApp, useCan, useCompany } from "./context";
+import { DEBIT_KIND, packLabel, bankLine, bankSign, missing, monthLabel, reportPurchases } from "./derive";
 import { CardRow, IssuedRow, ReceivedRow } from "./Facturi";
 import { PackButtons, ResolveBtns, ambiguousBody } from "./Home";
 import { PageNav, usePage } from "./Paging";
@@ -28,19 +28,21 @@ function checks(s: State, r: Report): string {
 
 /** The month's word (`monthLabel`), or with `pack` its accountant pack's state. */
 function StatusPill({ r, pack }: { r: Report; pack?: boolean }) {
-  const [c, t] = pack ? REPORT_LABEL[r.status] : monthLabel(r);
+  const [c, t] = pack ? packLabel(r) : monthLabel(r);
   return <span className={`st ${c} ${statusTextStyle} ${statusStyle[c]}`}>{t}</span>;
 }
 
 export function Rapoarte() {
   const s = useCompany();
   const { route } = useApp();
+  const upload = useStatementLink(s);
   const open = s.reports.find((r) => r.month === route.month);
   if (open) return <ReportDetail s={s} r={open} />;
   return (
     <div className={`w-full min-w-0 ${formTypography}`}>
       <Title>Rapoarte</Title>
       <Panel padded={false} className="mt-5!">
+        {!s.reports.length ? <Empty action={upload} /> : null}
         {s.reports.map((r) => {
           const gap = missing(s, r);
           return (
@@ -99,7 +101,12 @@ function ReportDetail({ s, r }: { s: State; r: Report }) {
   useEffect(() => {
     const target = window.location.hash.slice(1);
     if (!pages.length || scrolled.current === scope || !["pachet", "rezolvat"].includes(target)) return;
-    const frame = requestAnimationFrame(() => { document.getElementById(target)?.scrollIntoView(); scrolled.current = scope; });
+    const frame = requestAnimationFrame(() => {
+      const section = document.getElementById(target);
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView();
+      scrolled.current = scope;
+    });
     return () => cancelAnimationFrame(frame);
   }, [pages.length, scope]);
   return (
@@ -118,9 +125,15 @@ function ReportDetail({ s, r }: { s: State; r: Report }) {
   );
 }
 
+function useStatementLink(s: State) {
+  const admin = useCan("manage_firms");
+  return admin && s.can_manage_companies ? <L to={{ co: s.co, tab: "tranzactii" }} at="incarca-extras" className="btn g">Încarcă extrasul</L> : null;
+}
+
 function ReportContent({ s, r, initial }: { s: State; r: Report; initial: ReportPages["data"] }) {
   const b = r.bank;
   const [line, tone] = bankLine(b);
+  const upload = useStatementLink(s);
   return <>
       <ReportSection s={s} r={r} initial={initial} screen="report_tasks" label="De rezolvat" count id="rezolvat" ok empty />
       <ReportSection s={s} r={r} initial={initial} screen="report_received" label="Facturi primite" count empty />
@@ -132,7 +145,10 @@ function ReportContent({ s, r, initial }: { s: State; r: Report; initial: Report
       <div className={sectionHeadingStyle} id="pachet" tabIndex={-1}><h2>Dosar pentru contabil</h2><StatusPill r={r} pack /></div>
       <Panel padded={false}>
         {!(r.counts?.statements ?? r.docs.filter((x) => x.kind === "statement").length) && r.status !== "sent"
-          ? <Row icon="bank" title="Extrasul de cont" sub="Dosarul se pregătește după sosirea extrasului." /> : null}
+          ? <>
+            <Row icon="bank" title="Extrasul de cont" sub={`Lipsește extrasul pentru ${luna(r.month)}.`} />
+            {upload ? <Actions className="mt-0! px-5 pb-4">{upload}</Actions> : null}
+          </> : null}
         {r.status === "sent" ? (
           <Row icon="paper-plane-tilt" title={`Dosarul pe ${luna(r.month).split(" ")[0]}`}
             sub={`Trimis${r.sent_on ? ", " + dm(r.sent_on, s.today) : ""}`} subcls="ok" badge="ok" />
@@ -161,7 +177,7 @@ function ReportSection({ s, r, initial, screen, label, empty, ok, count, id, inl
     {!page.loading && !page.error && !page.total && empty ? <Empty ok={ok} /> : null}
   </>;
   return inline ? contents : <>
-    <div className={sectionHeadingStyle} id={id}><h2>{label}</h2>{count ? <span>{page.total || ""}</span> : null}</div>
+    <div className={sectionHeadingStyle} id={id} tabIndex={id ? -1 : undefined}><h2>{label}</h2>{count ? <span>{page.total || ""}</span> : null}</div>
     <Panel padded={false} aria-busy={page.loading}>{contents}</Panel>
   </>;
 }
@@ -200,12 +216,14 @@ function ReportQuestion({ row, s, r }: { row: Extract<ReportSectionRow, { kind: 
   const { today } = s;
   if (row.kind === "mail") {
     const m = row.data;
-    return <div><Row icon="envelope-simple" title={m.supplier || m.subject} sub={`Din e-mail, ${dmt(m.at, today)}. ${questionLine(m)}`}
+    const uploaded = m.reason === "upload-firm";
+    return <div><Row icon={uploaded ? "file-text" : "envelope-simple"} title={m.supplier || m.subject || "Document din e-mail"}
+      sub={`${uploaded ? "Încărcat" : m.sender || "Din e-mail"}, ${dmt(m.at, today)}. ${questionLine(m)}`}
       to={{ tab: "rapoarte", month: r.month, mail: m.key }} />
       <div className="px-5 pb-4"><MailAnswer m={m} /></div></div>;
   }
   const a = row.data;
-  return <div><Row icon="bank" title="Plată de lămurit" sub={ambiguousBody(a, today)} subcls="soon" val={`${lei(a.amount)} ${curOf(a.currency)}`}
+  return <div><Row icon="bank" title="Verifică plata din extras" sub={ambiguousBody(a, today)} subcls="soon" val={`${lei(a.amount)} ${curOf(a.currency)}`}
     to={a.can_resolve ? undefined : { tx: a.tx }} />
     {a.can_resolve ? <div className="px-5 pb-4"><ResolveBtns a={a} today={today} /></div> : null}</div>;
 }

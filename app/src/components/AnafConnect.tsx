@@ -2,7 +2,7 @@
 // and "Conectează ANAF", which opens ANAF's certificate login. The engine decides every state (anaf.connection) and every
 // refusal, the last attempt's included; the app only shows them and follows the start link the engine gives, on the
 // install's own address.
-import { Actions, Anchor, Button, Input, Label, bannerStyle, noteLeftStyle } from "./Controls";
+import { Actions, Anchor, Button, CopyButton, Input, Label, bannerStyle, noteLeftStyle } from "./Controls";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { post, type BankConnectResult } from "@/lib/api";
 import { dm, type Tone } from "@/lib/format";
@@ -20,7 +20,7 @@ export function connectionLine(c: AnafConnection, today: string): [Tone | "", st
   if (c.state === "connected") return ["ok", "Conectat", `Conexiunea expiră pe ${dm(c.expires, today)}.`];
   if (c.state === "expiring") return ["soon", "Expiră curând", `Conexiunea expiră pe ${dm(c.expires, today)}.`];
   if (c.state === "expired") return ["late", "Conexiunea a expirat", "Facturile noi din e-Factura nu se mai citesc până la reconectare."];
-  if (c.state === "error") return ["late", "Conexiunea nu poate fi citită", "Facturile din e-Factura se citesc după reconectare."];
+  if (c.state === "error") return ["late", "Datele de conectare salvate nu pot fi citite", "Reconectează ANAF pentru a primi facturile din SPV."];
   return ["", "Neconectat", "Facturile din e-Factura se citesc după conectare."];
 }
 
@@ -47,10 +47,11 @@ export function AnafRedirectField({ r }: { r: AnafRedirect | undefined }) {
     return <div className={bannerStyle} role="status"><b>{r.redirect_error}</b></div>;
   }
   return (
-    <div className="mt-2">
+    <div className="mt-2 space-y-2">
       <Label htmlFor={id}>Adresa de redirecționare (Callback URL)</Label>
-      <Input id={id} value={r.redirect_uri} readOnly spellCheck={false} onFocus={(e) => e.currentTarget.select()} />
-      <p className={noteLeftStyle}>Copiaz-o exact așa la Callback URL, în aplicația OAuth de pe anaf.ro.</p>
+      <Input id={id} value={r.redirect_uri} readOnly spellCheck={false} onFocus={(e) => e.currentTarget.select()} aria-describedby={`${id}-hint`} />
+      <p className={noteLeftStyle} id={`${id}-hint`}>Lipește adresa fără modificări în câmpul Callback URL din portalul ANAF.</p>
+      <CopyButton key={r.redirect_uri} value={r.redirect_uri} label="Copiază adresa" />
     </div>
   );
 }
@@ -58,16 +59,16 @@ export function AnafRedirectField({ r }: { r: AnafRedirect | undefined }) {
 /** Prepare the ANAF application's credentials before authorizing this install with the certificate. */
 export function AnafSetupGuide() {
   return <section className="my-5 flex flex-col gap-3 text-sm leading-relaxed" aria-labelledby="anaf-setup-title">
-    <h3 id="anaf-setup-title" className="m-0 text-base font-semibold">Pregătește conectarea la ANAF</h3>
-    <p>Ai nevoie de Client ID și Client Secret din portalul ANAF. În acest pas intri cu utilizator și parolă. Certificatul și PIN-ul se cer după salvarea integrării.</p>
-    <Anchor className="btn g self-start" href={ANAF_PORTAL} target="_blank" rel="noopener noreferrer">Deschide portalul ANAF într-un tab nou</Anchor>
+    <h3 id="anaf-setup-title" className="m-0 text-base font-semibold">Datele aplicației din portalul ANAF</h3>
+    <p>Intră în portal cu utilizatorul și parola ca să obții Client ID și Client Secret. Ai nevoie de certificat și PIN la pasul următor.</p>
+    <Anchor className="btn g self-start" href={ANAF_PORTAL} target="_blank" rel="noopener noreferrer">Deschide portalul ANAF</Anchor>
     <details className="rounded-control bg-inset p-3"><Summary>Pașii din portalul ANAF</Summary><ol className="mt-3 mb-0 space-y-3 pl-5">
       <li>Autentifică-te cu utilizatorul și parola contului ANAF pentru API-uri, apoi deschide <b>Editare profil OAuth → Gestionare aplicații</b>. Dacă ai doar certificat SPV, creează și contul pentru API-uri:{" "}
         <a href="https://www.anaf.ro/InregOauth" target="_blank" rel="noopener noreferrer">înregistrează-te pentru API-uri</a>.</li>
-      <li>Înregistrează aplicația <b>fiscalm</b> pentru serviciul <b>E-Factura</b>. La <b>Callback URL</b>, copiază adresa de mai jos.
+      <li>Înregistrează aplicația <b>fiscalm</b> pentru serviciul <b>E-Factura</b>. Completează câmpul <b>Callback URL</b>.
         Dacă folosești o aplicație existentă, adaugă adresa fără să le ștergi pe celelalte.</li>
-      <li>Pentru o aplicație nouă, apasă <b>Generare Client ID</b>. Deschide detaliile aplicației. Revino în acest tab și copiază
-        <b> Client ID</b> și <b>Client Secret</b> în câmpurile de mai jos.</li>
+      <li>Pentru o aplicație nouă, apasă <b>Generare Client ID</b>. Deschide detaliile aplicației. Copiază
+        <b> Client ID</b> și <b>Client Secret</b> în fiscalm.</li>
       <li>Apasă <b>Salvează și continuă</b>, apoi <b>Conectează ANAF</b>. În browserul în care ai certificatul digital,
         confirmă certificatul și introdu PIN-ul la ANAF. Revii automat în fiscalm.</li>
     </ol></details>
@@ -108,12 +109,13 @@ export function AnafConnect({ item, children }: { item: Integration; children: R
     if (!leaving) setOpening(false); // while the browser leaves for ANAF, the button keeps saying so
   };
   // Without a client the fields below are the next step; nothing else needs saying.
-  const why = !client ? "" : !admin ? "Conectarea o pornește un administrator."
+  const why = !client ? "" : !admin ? "Doar un administrator poate conecta ANAF."
     : !item.enabled ? "Integrarea este oprită. Pornește-o ca să te conectezi."
     : c.redirect_error ?? "";
   const setup = <div className="mt-2 flex flex-col gap-4">
-    <p className={noteLeftStyle}>{view.live ? "Facturile se trimit la ANAF Producție." : "Facturile se trimit la ANAF Test, fără valoare fiscală."} Mediul urmează modul din Setări. Facturile primite și emise se citesc din Producție.</p>
-    <p className={noteLeftStyle}>Trimiterea automată în SPV se alege pe fiecare firmă, în <L to={{ tab: "automatizari" }} className="font-semibold text-ink underline">Automatizări</L>.</p>
+    <p className={noteLeftStyle}>{view.live ? "În Live, facturile se citesc și se trimit prin ANAF Producție."
+      : "În Sandbox, facturile se citesc din ANAF Producție și se trimit doar la ANAF Test, fără valoare fiscală."}</p>
+    <p className={noteLeftStyle}>În <L to={{ tab: "automatizari" }} className="font-semibold text-ink underline">Automatizări</L>, {admin ? "alegi" : "un administrator alege"} pentru fiecare firmă dacă facturile se trimit automat în SPV.</p>
     {client && !c.redirect_uri ? null : <AnafRedirectField r={c} />}
     {children}
   </div>;

@@ -23,6 +23,7 @@ export type Ctx = {
   /** What the route shows: one company, or all of them (co=ALL, Acasă and Facturi). */
   view: View;
   route: Route;
+  hash: string;
   go: (to: To, opts?: GoOpts) => void;
   /** A POST for one real company; a question asks first, in the app's confirmation dialog. */
   act: (co: Co, action: Action, body: Record<string, string | number>, confirm?: Ask) => Promise<void>;

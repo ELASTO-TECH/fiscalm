@@ -11,8 +11,6 @@ import { useApp, useCan, useCompany } from "./context";
 import { CloseX, Sheet, SheetHead } from "./Sheets";
 import { I } from "./ui";
 
-/** The route of Adaugă produs (`prod=nou`). */
-export const NEW_PRODUCT = "nou";
 export const KIND = { produs: "Produs", serviciu: "Serviciu" } as const;
 export const unitOf = (inv: Pick<Invoicing, "units">, code: string) => inv.units.find((u) => u.code === code)?.label ?? code;
 export const vatOf = (inv: Pick<Invoicing, "vat">, p: Pick<Product, "vat_category" | "vat_rate" | "exemption">) =>
@@ -60,7 +58,7 @@ export function ProductSheet({ inv, product, start, missing = false, onClose, on
   const canWrite = useCan("member");
   const [form, setForm] = useState<ProductFields>(() => product ? fieldsOf(product) : start ?? productFrom(inv));
   const [tried, setTried] = useState(false);
-  const title = missing ? "Produs" : product ? product.name : "Produs nou";
+  const title = missing ? "Produs" : product ? product.name : "Adaugă în catalog";
   const set = (patch: Partial<ProductFields>) => setForm((f) => ({ ...f, ...patch }));
   const lacking = { name: !form.name.trim(), unit_price: price(form.unit_price) === null };
   // An answer that arrives after this sheet closed changes nothing under it.
@@ -90,10 +88,10 @@ export function ProductSheet({ inv, product, start, missing = false, onClose, on
       {missing ? <p className={noteLeftStyle}>Produsul nu mai există în catalogul firmei.</p> : (
         <form className="my-5" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
           {/* nothing changes while a save is on its way: what is sent is what the sheet closes on */}
-          <fieldset className="m-0 border-0 p-0" disabled={!canWrite || busy}>
+          <fieldset className="@container m-0 min-w-0 border-0 p-0" disabled={!canWrite || busy}>
             <ProductInputs inv={inv} form={form} set={set} tried={tried} lacking={lacking} />
           </fieldset>
-          {canWrite ? <ProductActions product={product} busy={busy} send={send} onClose={onClose} /> : null}
+          {canWrite ? <ProductActions product={product} kind={form.kind} busy={busy} send={send} onClose={onClose} /> : null}
         </form>
       )}
     </Sheet>
@@ -115,15 +113,15 @@ function ProductInputs({ inv, form, set, tried, lacking }: {
     <Input id="prod-name" data-autofocus value={form.name} maxLength={inv.line_description_max} autoComplete="off" {...req("prod-name", lacking.name)}
       onChange={(e) => set({ name: e.target.value })} />
     {err("prod-name", lacking.name, "Completează denumirea.")}
-    <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4">
+    <div className="mt-4 grid grid-cols-1 gap-x-3 gap-y-4 @min-[19rem]:grid-cols-2">
       <div><Label htmlFor="prod-code">Cod (opțional)</Label>
         <Input id="prod-code" value={form.code} maxLength={64} autoComplete="off" onChange={(e) => set({ code: e.target.value })} /></div>
-      <div><Label htmlFor="prod-unit">UM</Label>
+      <div><Label htmlFor="prod-unit">Unitate de măsură</Label>
         <Select id="prod-unit" value={form.unit} onChange={(e) => set({ unit: e.target.value })}>
           {inv.units.map((u) => <option key={u.code} value={u.code}>{u.label}</option>)}
         </Select></div>
       <div><Label htmlFor="prod-price">Preț unitar</Label>
-        <Input id="prod-price" inputMode="decimal" value={form.unit_price} autoComplete="off" {...req("prod-price", lacking.unit_price)}
+        <Input className="text-right tabular-nums" id="prod-price" inputMode="decimal" value={form.unit_price} autoComplete="off" {...req("prod-price", lacking.unit_price)}
           onChange={(e) => set({ unit_price: e.target.value })} />
         {err("prod-price", lacking.unit_price, "Scrie prețul, de exemplu 120,50.")}</div>
       <div><Label htmlFor="prod-currency">Monedă</Label>
@@ -133,7 +131,7 @@ function ProductInputs({ inv, form, set, tried, lacking }: {
         </Select></div>
     </div>
     <Label htmlFor="prod-vat">TVA</Label>
-    <Select id="prod-vat" value={vat?.key ?? ""} onChange={(e) => {
+    <Select wrapLabel id="prod-vat" value={vat?.key ?? ""} onChange={(e) => {
       const o = inv.vat.choices.find((x) => x.key === e.target.value);
       if (o) set({ vat_category: o.category, vat_rate: o.rate, exemption: o.exemption });
     }}>
@@ -148,11 +146,13 @@ function ProductInputs({ inv, form, set, tried, lacking }: {
 type Send = (action: ProductAction, body: Record<string, unknown>, ask?: Ask) => Promise<ProductResult | null>;
 
 /** Salvează; for a saved product also Arhivează or Restaurează, and Șterge while no invoice line uses it. */
-function ProductActions({ product, busy, send, onClose }: { product?: Product; busy: boolean; send: Send; onClose: () => void }) {
+function ProductActions({ product, kind, busy, send, onClose }: {
+  product?: Product; kind: ProductFields["kind"]; busy: boolean; send: Send; onClose: () => void;
+}) {
   const guard = product ? { id: product.id, version: product.version } : {};
   return <Actions className="btns mt-6">
-    <Button type="submit" variant="primary" disabled={busy}>{product ? "Salvează" : "Adaugă produsul"}</Button>
-    {!product ? <Button type="button" variant="quiet" onClick={onClose}>Anulează</Button>
+    <Button type="submit" variant="primary" disabled={busy}>{product ? "Salvează" : kind === "serviciu" ? "Adaugă serviciul" : "Adaugă produsul"}</Button>
+    {!product ? <Button type="button" variant="quiet" onClick={onClose}>Renunță</Button>
       : <Button type="button" variant="secondary" disabled={busy} onClick={() => void send("product-archive", { ...guard, archived: !product.archived })}>
         {product.archived ? "Restaurează" : "Arhivează"}</Button>}
     {product?.can_delete ? <Button type="button" variant="danger" disabled={busy}
@@ -169,7 +169,7 @@ export const matching = (products: Product[], typed: string) => {
 
 /** An invoice line's name as WAI-ARIA's editable combobox with a list: typing writes the line's name and searches the
  * firm's products; the caret or a click opens the whole list. Each product fills the line (`onPick`); the last option,
- * always there, is Produs nou (`onNew`). Arrows move, Enter picks, Escape closes only the list, Tab leaves. */
+ * always there, is Adaugă în catalog (`onNew`). Arrows move, Enter picks, Escape closes only the list, Tab leaves. */
 export function ProductField({ id, value, linked, products, units, maxLength, onType, onPick, onNew, ...field }: {
   id: string; value: string; linked: boolean; products: Product[]; units: Invoicing["units"]; maxLength: number; onType: (text: string) => void;
   onPick: (p: Product) => void; onNew: () => void; "aria-required"?: boolean; "aria-invalid"?: boolean; "aria-describedby"?: string;
@@ -178,7 +178,7 @@ export function ProductField({ id, value, linked, products, units, maxLength, on
   const [active, setActive] = useState(-1);
   const [typed, setTyped] = useState(false); // after typing, the list shows what matches; opened otherwise, every product
   const shown = typed ? matching(products, value) : products;
-  const count = shown.length + 1; // the products, then Produs nou
+  const count = shown.length + 1; // the products, then Adaugă în catalog
   const list = `${id}-list`, option = (i: number) => `${id}-o${i}`;
   // the active option stays in sight as arrows move through a list longer than its box
   useEffect(() => { if (open && active >= 0) document.getElementById(option(active))?.scrollIntoView?.({ block: "nearest" }); });
@@ -191,7 +191,7 @@ export function ProductField({ id, value, linked, products, units, maxLength, on
     if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (!open) { show(true); setActive(e.key === "ArrowDown" ? 0 : products.length); return; } // the whole list, Produs nou last
+      if (!open) { show(true); setActive(e.key === "ArrowDown" ? 0 : products.length); return; } // the whole list, Adaugă în catalog last
       setActive((a) => (e.key === "ArrowDown" ? (a + 1) % count : (a <= 0 ? count : a) - 1));
     } else if (e.key === "Enter" && open && active >= 0) {
       e.preventDefault();
@@ -231,7 +231,7 @@ export function ProductField({ id, value, linked, products, units, maxLength, on
           <li id={option(shown.length)} role="option" aria-selected={active === shown.length} data-active={active === shown.length ? "" : undefined}
             className={`${selectOptionStyle} font-medium ${shown.length ? "mt-1 border-0 border-t border-solid border-line" : ""} [&>svg]:ml-0!`}
             onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setActive(shown.length)} onClick={() => choose(shown.length)}>
-            <I n="plus" /><span>Produs nou</span>
+            <I n="plus" /><span>Adaugă în catalog</span>
           </li>
         </ul>
       ) : null}

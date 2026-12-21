@@ -1,21 +1,23 @@
 "use client";
 // Bottom sheets: a received invoice, an issued invoice, a mail to place, a receipt, the success sheet after approve.
-import { formTypography, fadeOut, motion, reveal, revealAfter, ActionColumn, Button, Form, Label, Input, Panel, Actions, Skeleton, SkeletonRows, controlHeight, detailListStyle, sectionHeadingStyle, amountStyle, noteLeftStyle, statePillStyle, statusStyle, statusTextStyle, legendStyle } from "./Controls";
+import { formTypography, fadeOut, motion, reveal, revealAfter, ActionColumn, Button, Form, Label, Input, Panel, Actions, Skeleton, SkeletonRows, controlHeight, detailListStyle, sectionHeadingStyle, amountRowStyle, amountStyle, noteLeftStyle, statePillStyle, statusStyle, statusTextStyle, legendStyle } from "./Controls";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { actionRole, docFile, mailFile } from "@/lib/api";
+import { actionRole, docFile, mailFile, post } from "@/lib/api";
 import { AddToFile, useCanFile } from "./AddToFile";
-import { curOf, dm, dmt, docAmount, docName, isRon, lei, lunaName, phrase, UNKNOWN_AMOUNT, UNREAD } from "@/lib/format";
+import { curOf, dm, dmt, docAmount, docName, isRon, lei, luna, phrase, UNKNOWN_AMOUNT, UNREAD } from "@/lib/format";
 import { PRODUCT } from "@/lib/product";
 import { coName, type CardInvoice, type CollectedMethod, type DetailKind, type Invoice, type Issued, type State } from "@/lib/types";
+import type { Ask } from "./Confirm";
+import { useFirmLabel } from "./FirmScope";
 import { DocumentDetail, DetailPages } from "./DocumentDetail";
 import { useApp, useCan, useCompany } from "./context";
-import { expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
+import { PAID_AWAITING, expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
 import { InvoiceLines } from "./InvoiceLines";
 import { cardName, COLLECTED_METHODS, collectedOf, MarkPaid, MethodList, methodOf } from "./MarkPaid";
 import { DocumentFields } from "./DocumentFields";
 import { RefusedAccount } from "./SupplierAccount";
 import { MailAnswer, questionLine } from "./Tabs";
-import { IssuedDownloads, IssuedFiles, IssuedSpv } from "./Issued";
+import { EditUnsent, IssuedDownloads, IssuedFiles, IssuedSpv } from "./Issued";
 import { PartnerLink } from "./Partners";
 import { Act, Big, I, L, Off } from "./ui";
 
@@ -74,11 +76,24 @@ function inertBackground(sheet: HTMLElement): () => void {
 const leaving = new Set<HTMLElement>();
 let opened = 0;
 
+/** Sheet restores its opener unless switching between the two navigation layouts replaced the button. */
+export function useSheetButton(open: boolean) {
+  const button = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (!open && wasOpen.current && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    wasOpen.current = open;
+  }, [open]);
+  return button;
+}
+
 /** Scrim and dialog. It enters (Controls.tsx `motion`) and fades out as it closes (`fadeOut`). Focus moves in on open (to its `data-autofocus` element if it has one) and back to the opener on close; Tab and Shift+Tab stay inside; the rest
  * of the page is inert (the toast region stays live); Escape closes. The layout effect captures the opener before child
  * passive effects can move focus. Runs once per sheet: a new onClose is read
  * through a ref, so re-renders never reset the focus. */
-export function Sheet({ onClose, cls = "", label, busy = false, children }: { onClose: () => void; cls?: string; label: string; busy?: boolean; children: ReactNode }) {
+export function Sheet({ onClose, cls = "", label, describedBy, busy = false, children }: {
+  onClose: () => void; cls?: string; label: string; describedBy?: string; busy?: boolean; children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null), scrim = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -141,7 +156,7 @@ export function Sheet({ onClose, cls = "", label, busy = false, children }: { on
   return (
     <>
       <div ref={scrim} className={`scrim ${motion.fade} fixed inset-0 ${cls.includes("ask") ? "z-[10]" : "z-[8]"} cursor-pointer bg-black/55 min-[1100px]:bg-black/30`} onClick={() => closeRef.current()} aria-hidden="true" />
-      <div className={`sheet ${cls} ${sheetStyle} ${placement(cls.split(" "))} ${formTypography}`} role="dialog" aria-modal="true" aria-label={label} aria-busy={busy} tabIndex={-1} ref={ref}>
+      <div className={`sheet ${cls} ${sheetStyle} ${placement(cls.split(" "))} ${formTypography}`} role="dialog" aria-modal="true" aria-label={label} aria-describedby={describedBy} aria-busy={busy} tabIndex={-1} ref={ref}>
         {narrow ? <ActionColumn>{children}</ActionColumn> : children}
       </div>
     </>
@@ -200,7 +215,7 @@ export const SHEET_SHAPES = {
   issued: { cls: "wide full", head: "amount", sub: 1, pill: true, actions: 1, panels: [4, 3] },
   transaction: { cls: "full", head: "amount", sub: 1, panels: [3] },
   document: { cls: "full", head: "amount", sub: 1, doc: "file", panels: [2] },
-  mail: { cls: "full", head: "amount", sub: 1, note: true, answer: 3, doc: "mail", panels: [3] },
+  mail: { cls: "full", head: "amount", sub: 1, note: true, answer: 3, doc: "mail" },
   settlement: { cls: "full", head: "title", sub: 1, total: true, facts: 2, heading: true, list: 2 },
   order: { head: "title", panels: [1], actions: 2 },
   partner: { cls: "wide full", head: "title", sub: 1, facts: 3, heading: true, list: 3 },
@@ -214,7 +229,7 @@ function Line({ cls = "", w = "w-3/5" }: { cls?: string; w?: string }) {
   return <div className={cls}><Skeleton className={`inline-block! h-[0.85em] align-middle ${w}`} /></div>;
 }
 const rowCls = `${detailListStyle} py-2`;
-const buttons = (n: number) => Array.from({ length: n }, (_, i) => <Skeleton key={i} className={`${controlHeight} min-w-32 rounded-full`} />);
+const buttons = (n: number) => Array.from({ length: n }, (_, i) => <Skeleton key={i} className={`${controlHeight} min-w-32 rounded-control`} />);
 
 /** A sheet's content before it is read (`shape`, SHEET_SHAPES), drawn with the answer's own blocks: the head in the hero's
  * line height, the state pill, buttons at their height, detail rows, a document's first page in A4 proportions. */
@@ -229,9 +244,13 @@ export function SheetSkeleton({ shape }: { shape: SheetShape }) {
     {shape.pill ? <Skeleton className="mt-0 mb-4 h-7 w-52 rounded-badge" /> : null}
     {shape.note ? <Line cls={`${noteLeftStyle} leading-5!`} w="w-4/5" /> : null}
     {actions ? <Actions>{buttons(actions)}</Actions> : null}
+    {shape.doc === "mail" && <div className={mailDetails}>
+      <Skeleton className="h-28 w-20 shrink-0 rounded-control" />
+      <div className="min-w-0 flex-1 space-y-3"><Line /><Line w="w-4/5" /><Line w="w-3/5" /><Line w="w-1/2" /></div>
+    </div>}
     {answer ? <div className="my-4 space-y-4"><Line cls="text-[15px] leading-[23px]" w="w-56" /><Actions>{buttons(answer)}</Actions></div> : null}
     {shape.doc === "file" ? <div className="my-5"><Skeleton className="aspect-[210/297] max-h-[70vh] w-full" /><Line cls="mt-2 text-center text-sm leading-relaxed" w="mx-auto w-20" /></div>
-      : shape.doc ? <Skeleton className="my-4 aspect-[210/297] max-h-[60vh] w-full" /> : null}
+      : null}
     {shape.total ? <Panel><Line cls="leading-5" w="w-20" /><Line cls={amountStyle} w="w-36" /><Line cls="leading-5" w="w-24" /></Panel> : null}
     {panels.map((n, p) => <Panel key={p} className="my-4">
       {Array.from({ length: n }, (_, i) => <dl key={i} className={rowCls}><dt><Line w="w-20" /></dt><dd><Line /></dd></dl>)}
@@ -274,13 +293,15 @@ function paidHow(r: Invoice): string {
 
 /** "Marchează ca plătită" opens "Cum ai plătit?" for this invoice; closing it without sending changes nothing. */
 function MarkPaidButton({ r }: { r: Invoice }) {
-  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState<Invoice | null>(null);
   const allowed = useCan(actionRole(r.status === "linked" ? "withdraw" : "mark-paid"));
   const { busy } = useApp();
   if (!allowed) return null;
+  const stale = !!shown && (shown.left !== r.left || shown.currency !== r.currency || shown.status !== r.status
+    || (shown.status === "linked" ? !r.can_withdraw : !r.can_mark_paid));
   return <>
-    <Button type="button" className="btn g" disabled={busy} aria-haspopup="dialog" onClick={() => setOpen(true)}>Marchează ca plătită</Button>
-    {open ? <MarkPaid invoices={[r]} onDone={() => setOpen(false)} /> : null}
+    <Button type="button" className="btn g" disabled={busy} aria-haspopup="dialog" onClick={() => setShown(r)}>Marchează ca plătită</Button>
+    {shown ? <MarkPaid invoices={[shown]} stale={stale} onDone={() => setShown(null)} /> : null}
   </>;
 }
 
@@ -306,6 +327,11 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
   // The state as the lists show it, in the same words and colour (derive's table).
   const [c, label, detail] = receivedState(r, today);
   const state = phrase(label, detail);
+  const firm = useFirmLabel();
+  const partlyPaid = r.covered && r.covered !== "0.00";
+  // A file item marked by hand closes the payable balance. A later credit can change the invoice, not that mark.
+  const paidWithoutProof = r.status === "paid" && !r.proved;
+  const balance = paidWithoutProof ? r.payment_file?.amount : r.left;
   const ron = isRon(r.currency);
   const cur = curOf(r.currency);
   let note = "";
@@ -360,24 +386,22 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
         <dl className={`${detailListStyle} py-2`}><dt>Număr</dt><dd>{r.number}</dd></dl>
         <dl className={`${detailListStyle} py-2`}><dt>Data emiterii</dt><dd>{dm(r.issue_date, today)}</dd></dl>
         <dl className={`${detailListStyle} py-2`}><dt>Scadență</dt><dd>{dm(r.due_date, today) || "-"}</dd></dl>
-        {r.paid_method ? <dl className={`${detailListStyle} py-2`}><dt>Plătită</dt><dd>{paidHow(r)}</dd></dl> : null}
-        {ron ? <dl className={`${detailListStyle} py-2`}><dt>Cont plătitor</dt><dd>{coName(s)}, contul în lei</dd></dl> : null}
+        {r.paid_method ? <dl className={`${detailListStyle} py-2`}><dt>Metodă de plată</dt><dd>{paidHow(r)}</dd></dl> : null}
+        {ron && r.status === "linked"
+          ? <dl className={`${detailListStyle} py-2`}><dt>Cont plătitor</dt><dd>{firm}, contul în lei</dd></dl>
+          : <dl className={`${detailListStyle} py-2`}><dt>Firma</dt><dd>{firm}</dd></dl>}
         <dl className={`${detailListStyle} py-2`}><dt>Sursă</dt><dd>{expenseSource(s, "invoice", r.id)}</dd></dl>
       </Panel>
       <InvoiceLines />
-      {r.amount_changed ? <p className={noteLeftStyle}>Factura are o factură de stornare. Verifică în bancă plata din fișier înainte să plătești din nou.</p> : null}
-      {r.credits?.length ? <Panel className="my-4">
-        {r.credits.map((credit) => <dl className={`${detailListStyle} py-2`} key={credit.id}><dt>Storno {credit.number}</dt><dd>{lei(credit.amount)} {cur}</dd></dl>)}
-        {(!r.covered || r.covered === "0.00") ? <dl className={`${detailListStyle} py-2`}><dt>Rest de plată</dt><dd>{lei(r.left)} {cur}</dd></dl> : null}
+      {r.amount_changed ? <p className={noteLeftStyle}>Suma din fișierul de plăți diferă de suma rămasă după stornare. Verifică plata în aplicația băncii.</p> : null}
+      {r.credits?.length || partlyPaid ? <Panel className="my-4">
+        {r.credits?.map((credit) => <dl className={`${amountRowStyle} py-2`} key={credit.id}><dt>Storno {credit.number}</dt><dd>{lei(credit.amount)} {cur}</dd></dl>)}
+        {partlyPaid ? <dl className={`${amountRowStyle} py-2`}><dt>Plătit</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
+        {balance && <dl className={`${amountRowStyle} py-2`}><dt>{r.status === "marked" || paidWithoutProof ? PAID_AWAITING : "Rest de plată"}</dt>
+          <dd className="font-semibold">{lei(balance)} {cur}</dd></dl>}
       </Panel> : null}
       <DetailPages />
       {r.credit_note ? <p className={noteLeftStyle}>Factura stornată nu a fost identificată. Verifică referința.</p> : null}
-      {r.covered && r.covered !== "0.00" ? (
-        <Panel className="my-4">
-          <dl className={`${detailListStyle} py-2`}><dt>Plătit</dt><dd>{lei(r.covered)} {cur}</dd></dl>
-          <dl className={`${detailListStyle} py-2`}><dt>Rest de plată</dt><dd>{lei(r.left)} {cur}</dd></dl>
-        </Panel>
-      ) : null}
       {bon ? <DocFiles d={bon} small /> : null}
       {bon ? <Actions><L to={{ doc: bon.id }} className="btn g">Vezi bonul</L></Actions> : null}
     </Sheet>
@@ -390,34 +414,38 @@ export function MailSheet({ mailKey, onClose }: { mailKey: string; onClose: () =
   return <DetailSheet kind="mail" id={mailKey} onClose={onClose}><MailBody mailKey={mailKey} onClose={onClose} /></DetailSheet>;
 }
 
+const mailDetails = "my-4 flex min-w-0 items-start gap-4 border-0 border-y border-solid border-line py-4";
+
 function MailBody({ mailKey, onClose }: { mailKey: string; onClose: () => void }) {
   const s = useCompany();
   const m = s.to_check.find((x) => x.key === mailKey);
   if (!m) return null;
-  const title = m.reason === "upload-firm" ? "Pentru ce firmă e documentul?" : m.supplier || m.subject || "Document din e-mail";
-  const fileUrl = (png = false) => m.reason === "upload-firm" && m.file ? docFile(s.co, { id: m.key, type: m.file === "pdf" ? "pdf" : "image" }, png) : mailFile(s.co, m.key, png);
+  const uploaded = m.reason === "upload-firm";
+  const title = uploaded ? "Alege firma pentru document" : m.supplier || m.subject || "Document din e-mail";
+  const fileUrl = (png = false) => uploaded && m.file ? docFile(s.co, { id: m.key, type: m.file === "pdf" ? "pdf" : "image" }, png) : mailFile(s.co, m.key, png);
   const one = m.totals.length === 1 ? m.totals[0] : null;
   return (
     <Sheet onClose={onClose} cls={SHEET_SHAPES.mail.cls} label={title}>
       <CloseX onClose={onClose} />
       <DetailPages />
       {one ? <SheetHead amount={one.amount} cur={curOf(one.currency)} sub={title} /> : <SheetHead title={title} />}
-      {m.reason !== "upload-firm" && <p className={noteLeftStyle}>{questionLine(m)}</p>}
-      <div className="my-4"><MailAnswer m={m} /></div>
-      {m.file ? (
-        <a href={fileUrl()} target="_blank" rel="noopener noreferrer">
+      {!uploaded && <p className={noteLeftStyle}>{questionLine(m)}</p>}
+      <div className={uploaded ? "my-4 text-center" : mailDetails}>
+        {m.file && <a href={fileUrl()} className="block shrink-0 text-center text-[13px] font-semibold text-ink underline underline-offset-4" target="_blank" rel="noopener noreferrer">
           {/* eslint-disable-next-line @next/next/no-img-element -- a token-scoped URL from the engine, not an optimisable asset */}
-          <img src={fileUrl(true)} alt={m.reason === "upload-firm" ? "Documentul încărcat" : `Documentul de la ${title}`} loading="lazy"
-            className="my-4 block max-h-[60vh] w-full rounded-control bg-inset object-contain" />
-        </a>
-      ) : null}
-      <Panel className="my-4">
-        {m.reason !== "upload-firm" && <dl className={`${detailListStyle} py-2`}><dt>De la</dt><dd>{m.sender}</dd></dl>}
-        {m.reason !== "upload-firm" && <dl className={`${detailListStyle} py-2`}><dt>Subiect</dt><dd>{m.subject || "-"}</dd></dl>}
-        <dl className={`${detailListStyle} py-2`}><dt>Primit</dt><dd>{dmt(m.at, s.today)}</dd></dl>
-        {m.date ? <dl className={`${detailListStyle} py-2`}><dt>Data documentului</dt><dd>{dm(m.date, s.today)}</dd></dl> : null}
-        {m.number ? <dl className={`${detailListStyle} py-2`}><dt>Număr</dt><dd>{m.number}</dd></dl> : null}
-      </Panel>
+          <img src={fileUrl(true)} alt={uploaded ? "Documentul încărcat" : `Documentul de la ${title}`} loading="lazy"
+            className={`mx-auto mb-2 block rounded-control bg-inset object-contain ${uploaded ? "max-h-[38vh] w-full" : "h-28 w-20 border border-solid border-line"}`} />
+          <span className="inline-flex items-center gap-1">{m.file === "pdf" ? "Vezi PDF-ul" : "Vezi documentul"}<I n="arrow-up-right" /></span>
+        </a>}
+        <dl className="m-0 min-w-0 flex-1 space-y-1.5 text-sm leading-5 wrap-anywhere [&_dd]:m-0 [&_dd]:inline [&_dt]:mr-1.5 [&_dt]:inline [&_dt]:text-[13px] [&_dt]:text-muted">
+          {!uploaded && m.sender && <div><dt>De la</dt><dd>{m.sender}</dd></div>}
+          {!uploaded && m.subject && m.subject !== title && <div><dt>Subiect</dt><dd>{m.subject}</dd></div>}
+          <div><dt>{uploaded ? "Încărcat" : "Primit"}</dt><dd>{dmt(m.at, s.today)}</dd></div>
+          {m.date && <div><dt>Data documentului</dt><dd>{dm(m.date, s.today)}</dd></div>}
+          {m.number && <div><dt>Număr</dt><dd>{m.number}</dd></div>}
+        </dl>
+      </div>
+      <div className="my-4"><MailAnswer m={m} /></div>
     </Sheet>
   );
 }
@@ -429,7 +457,7 @@ export function DocSheet({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 /** A receipt's files, each opening the file itself: large on its own sheet, `small` under the invoice of the same purchase. */
-function DocFiles({ d, small }: { d: CardInvoice; small?: boolean }) {
+export function DocFiles({ d, small }: { d: CardInvoice; small?: boolean }) {
   const s = useCompany();
   return (
     <div className={`my-5 grid items-start gap-3 ${small ? "grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))]" : "grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]"}`}>
@@ -449,6 +477,7 @@ function DocFiles({ d, small }: { d: CardInvoice; small?: boolean }) {
 
 function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
+  const admin = useCan("manage_integrations"), ai = useCan("connect_integrations");
   const d = s.documents.find((x) => x.id === id)!;
   const cur = curOf(d.currency);
   const invoice = invoiceOf(s, id);
@@ -458,9 +487,12 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
       <CloseX onClose={onClose} />
       <DetailPages />
       {d.amount === null ? <SheetHead title={UNKNOWN_AMOUNT} sub={name} /> : <SheetHead amount={d.amount} cur={cur} sub={name} />}
-      {d.unread === "unreadable" ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]}</p>
-        : d.unread ? <p className={noteLeftStyle}>{UNREAD[d.unread][1]} <L to={{ tab: "setari", sec: "integrari" }} className="font-semibold text-ink underline">Integrări</L>.</p> : null}
-      <DocumentFields d={d} preview={<DocFiles d={d} />} />
+      {d.unread && <p className={noteLeftStyle}>{UNREAD[d.unread][1]}{" "}
+        {d.unread !== "unreadable" && admin && ai && <L to={{ co: s.co, tab: "setari", sec: "integrari" }} at="k-ai" className="font-semibold text-ink underline">
+          {d.unread === "no_ai" ? "Configurează citirea automată" : "Verifică serviciul AI"}
+        </L>}
+      </p>}
+      <DocumentFields d={d} />
       {invoice || d.copy_of ? <Actions><L to={{ inv: invoice?.id ?? d.copy_of! }} className="btn g">Vezi factura</L></Actions> : null}
       {d.files.length ? <DocFiles d={d} /> : (
         <p className={noteLeftStyle}>Fișierul lipsește de pe server.</p>
@@ -484,7 +516,7 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
       <Panel className="my-4">
         <dl className={`${detailListStyle} py-2`}><dt>Contabil</dt><dd className={`st ${d.sent ? "ok" : ""} whitespace-normal wrap-anywhere ${statusTextStyle} ${statusStyle[d.sent ? "ok" : ""]}`}>{packLine(s, d)}</dd></dl>
         {d.marked_sent ? <Actions><Act action="document-sent" body={{ id: d.id, sent: "0" }} label="Anulează marcarea" cls="btn g" /></Actions>
-          : !d.sent && !d.held && !d.copy_of ? <Actions><Act action="document-sent" body={{ id: d.id, sent: "1" }} label="Marchează ca trimis contabilului" cls="btn g" /></Actions> : null}
+          : !d.sent && !d.held && !d.copy_of ? <Actions><Act action="document-sent" body={{ id: d.id, sent: "1" }} label="Am trimis documentul separat" cls="btn g" /></Actions> : null}
         {d.note ? <dl className={`${detailListStyle} py-2`}><dt>Notă</dt><dd>{d.note}</dd></dl> : null}
       </Panel>
     </Sheet>
@@ -494,12 +526,15 @@ function DocBody({ id, onClose }: { id: string; onClose: () => void }) {
 /** Where a receipt stands with the accountant's pack. One whose month was sent without it rides in the next pack. */
 function packLine(s: State, d: CardInvoice): string {
   if (d.marked_sent) return "Marcat ca trimis separat. Nu intră în dosar.";
-  if (d.sent) return "Trimisă";
+  if (d.sent) return "Inclus în dosarul trimis.";
   if (d.copy_of) return "Copie după factura din e-Factura. Nu intră în dosar.";
-  if (d.held) return "Nu intră în dosarul contabilului până nu are data și suma";
+  if (s.partners.some((p) => p.id === d.partner && p.not_mailed)) return "Exclus din dosarul contabilului.";
+  if (d.held) return "Nu intră în dosar fără dată, sumă și monedă.";
   const next = s.reports.filter((r) => r.month > d.month && r.status !== "sent").map((r) => r.month).sort()[0];
   const gone = s.reports.some((r) => r.month === d.month && r.status === "sent");
-  return gone && next ? `Intră în dosarul pe ${lunaName(next)}. Cel pe ${lunaName(d.month)} a fost trimis.` : `Intră în raportul pe ${lunaName(d.month)}`;
+  if (!gone) return `Intră în dosarul pe ${luna(d.month)}.`;
+  const destination = next ? `dosarul pe ${luna(next)}` : "următorul dosar";
+  return `Intră în ${destination}. Cel pe ${luna(d.month)} a fost trimis.`;
 }
 
 /** An issued invoice: what the client owes, how it was collected; "Marchează ca încasată" with a short note, and its undo. */
@@ -510,6 +545,34 @@ export function IssuedSheet({ id, onClose }: { id: string; onClose: () => void }
 function IssuedBody({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
   const r = findIssued(s, id)![0];
+  const [base, setBase] = useState<Issued["edit"]>(null);
+  const member = useCan("member");
+  const { busy } = useApp();
+  const edit = member && r.local_id ? base : null;
+  const opener = useSheetButton(!!edit);
+  const close = edit ? () => { if (!busy) setBase(null); } : onClose;
+  const title = `Modifică factura ${r.number}`;
+  const cur = curOf(r.currency);
+  return (
+    <Sheet onClose={close} cls={SHEET_SHAPES.issued.cls} label={edit ? title : `${r.client}, ${lei(r.total)} ${cur}`}>
+      <CloseX onClose={close} />
+      {edit && r.local_id ? <>
+        <SheetHead title={title} sub={r.client} />
+        <EditUnsent r={r} id={r.local_id} base={edit} close={() => setBase(null)} />
+      </> : <SheetHead amount={r.total} cur={cur} sub={<PartnerLink id={r.partner} name={r.client} cui={r.client_cui} />} />}
+      <IssuedDetails r={r} hidden={!!edit}>
+        {member && r.edit ? <Actions>
+          <Button ref={opener} type="button" className="btn" disabled={busy} onClick={() => setBase(r.edit)}>Modifică factura</Button>
+        </Actions> : null}
+      </IssuedDetails>
+    </Sheet>
+  );
+}
+
+/** Keep unfinished collection notes in place but hide actions on the saved copy while correcting it. */
+function IssuedDetails({ r, hidden, children }: { r: Issued; hidden: boolean; children: ReactNode }) {
+  const s = useCompany();
+  const id = r.id;
   const { today } = s;
   const cur = curOf(r.currency);
   const [c, label, detail] = issuedState(r, today, r.storno_of ? findIssued(s, r.storno_of)?.[0].number : null);
@@ -517,19 +580,19 @@ function IssuedBody({ id, onClose }: { id: string; onClose: () => void }) {
   // Before its due day the person sends the invoice; collection choices wait behind one press.
   const fresh = r.can_mark && !!r.due_date && r.due_date > today;
   const lead = fresh && r.origin === "fiscalm" && !!r.local_id;
-  const [marking, setMarking] = useState(!fresh);
+  const [opened, setOpened] = useState<boolean>();
+  const marking = opened ?? !fresh;
+  const markButton = useSheetButton(marking);
   const canMark = useCan(actionRole("issued-mark")) && r.can_mark;
   // Folded, "Marchează ca încasată…" sits in one group with the downloads.
   const unfold = canMark && !marking
-    ? <Button type="button" className="btn g" aria-expanded={false} onClick={() => setMarking(true)}>Marchează ca încasată…</Button> : null;
+    ? <Button ref={markButton} type="button" className="btn g" aria-expanded={false} onClick={() => setOpened(true)}>Marchează ca încasată…</Button> : null;
   return (
-    <Sheet onClose={onClose} cls={SHEET_SHAPES.issued.cls} label={`${r.client}, ${lei(r.total)} ${cur}`}>
-      <CloseX onClose={onClose} />
-      <SheetHead amount={r.total} cur={cur} sub={<PartnerLink id={r.partner} name={r.client} cui={r.client_cui} />} />
+    <div hidden={hidden}>
       {r.rejected ? <StateLine tone="late">Respinsă de ANAF, nu se încasează</StateLine> : <StateLine tone={c}>{phrase(label, detail)}</StateLine>}
       {r.status === "marked" && r.collected_method ? <p className={noteLeftStyle}>{collectedOf(r.collected_method).proof}</p> : null}
       {lead ? <IssuedDownloads r={r}>{unfold}</IssuedDownloads> : unfold ? <Actions className="btns mt-0 mb-5">{unfold}</Actions> : null}
-      {canMark && marking ? <MarkCollected r={r} folded={fresh} /> : null}
+      {canMark && marking ? <MarkCollected r={r} opened={!!opened} onCancel={() => setOpened(false)} /> : null}
       {r.can_unmark ? (
         <Actions><Act action="issued-unmark" body={{ id }} label="Anulează marcarea" cls="btn g" /></Actions>
       ) : null}
@@ -544,13 +607,14 @@ function IssuedBody({ id, onClose }: { id: string; onClose: () => void }) {
       </Panel>
       <InvoiceLines />
       <Panel className="my-4">
-        <dl className={`${detailListStyle} py-2`}><dt>Total</dt><dd>{lei(r.total)} {cur}</dd></dl>
-        {Number(r.credited) ? <dl className={`${detailListStyle} py-2`}><dt>Stornat</dt><dd>{lei(r.credited)} {cur}</dd></dl> : null}
-        {Number(r.covered) ? <dl className={`${detailListStyle} py-2`}><dt>Încasat</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
-        <dl className={`${detailListStyle} py-2`}><dt>Rest de încasat</dt><dd>{lei(r.owed)} {cur}</dd></dl>
+        <dl className={`${amountRowStyle} py-2`}><dt>Total</dt><dd>{lei(r.total)} {cur}</dd></dl>
+        {Number(r.credited) ? <dl className={`${amountRowStyle} py-2`}><dt>Stornat</dt><dd>{lei(r.credited)} {cur}</dd></dl> : null}
+        {Number(r.covered) ? <dl className={`${amountRowStyle} py-2`}><dt>Încasat</dt><dd>{lei(r.covered)} {cur}</dd></dl> : null}
+        <dl className={`${amountRowStyle} py-2`}><dt>{r.status === "marked" ? PAID_AWAITING : "Rest de încasat"}</dt>
+          <dd className="font-semibold">{lei(r.status === "marked" ? r.left : r.owed)} {cur}</dd></dl>
       </Panel>
-      <IssuedFiles r={r} links={!lead} />
-    </Sheet>
+      <IssuedFiles r={r} links={!lead}>{children}</IssuedFiles>
+    </div>
   );
 }
 
@@ -562,31 +626,34 @@ function collectedHow(r: Issued): string {
 }
 
 /** How an issued invoice was collected outside the statement: OP, Numerar, Card or Altele with a note ("Anulează
- * marcarea" undoes it). `folded` (not yet due): the choices opened behind "Marchează ca încasată…", so they take the
+ * marcarea" undoes it). When opened from "Marchează ca încasată…", the choices take the
  * focus. A marking stays "În curs de confirmare"; it never claims bank proof, and each way says what proof closes it. */
-function MarkCollected({ r, folded }: { r: Issued; folded: boolean }) {
+function MarkCollected({ r, opened, onCancel }: { r: Issued; opened: boolean; onCancel: () => void }) {
   const { busy } = useApp(); // while a mark is sent, the choice it sent can't change under it
   const [method, setMethod] = useState<CollectedMethod | null>(null);
   const [note, setNote] = useState("");
   const group = useRef<HTMLFieldSetElement>(null);
   const ids = useId();
-  useEffect(() => { if (folded) group.current?.focus(); }, [folded]);
+  useEffect(() => { if (opened) group.current?.focus(); }, [opened]);
   const detail = method === "other" ? note.trim() : "";
-  const why = !method ? "Alege cum a fost încasată." : method === "other" && !detail ? "Scrie cum a fost încasată." : "";
+  const why = !method ? "Alege metoda de încasare." : method === "other" && !detail ? "Scrie cum ai încasat factura." : "";
   return (
     <Form className="my-5" onSubmit={(e) => e.preventDefault()}>
       <fieldset ref={group} tabIndex={-1} className="m-0 border-0 p-0 outline-none" disabled={busy}>
-        <legend className={legendStyle}>Cum a fost încasată?</legend>
+        <legend className={legendStyle}>Cum ai încasat factura?</legend>
+        {r.owed !== r.total && <p className={`${noteLeftStyle} pb-2`}>Marchezi doar restul de <b className="font-semibold tabular-nums text-ink">{lei(r.owed)} {curOf(r.currency)}</b>.</p>}
         <MethodList methods={COLLECTED_METHODS} value={method} onChange={setMethod} name={`${ids}-method`} />
         {method === "other" ? <>
-          <Label htmlFor={`${ids}-note`}>Cum a fost încasată</Label>
+          <Label htmlFor={`${ids}-note`}>Metoda de încasare</Label>
           <Input id={`${ids}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" autoFocus />
         </> : null}
       </fieldset>
+      {method ? <p id={`${ids}-proof`} className={actionNote}>{collectedOf(method).proof}</p> : null}
       <Actions>
-        <Act action="issued-mark" body={{ id: r.id, method: method ?? "", detail }} label="Marchează ca încasată" cls="btn w-full!" off={!!why} why={why} />
+        <Act action="issued-mark" body={{ id: r.id, method: method ?? "", detail }} label="Marchează ca încasată" off={!!why} why={why}
+          describedBy={method ? `${ids}-proof` : undefined} />
+        <Button type="button" variant="quiet" disabled={busy} onClick={onCancel}>Renunță</Button>
       </Actions>
-      {method ? <p className="mt-2! text-muted">{collectedOf(method).proof}</p> : null}
     </Form>
   );
 }
@@ -607,26 +674,55 @@ export function OrderSheet({ id, onClose }: { id: string; onClose: () => void })
 
 function OrderBody({ id, onClose }: { id: string; onClose: () => void }) {
   const s = useCompany();
-  const task = s.emag_tasks!.find((t) => `${s.co}:${t.id}` === id)!;
+  const task = s.emag_tasks!.find(t => `${s.co}:${t.id}` === id)!;
+  const { busy, run } = useApp();
+  const firm = useFirmLabel();
+  const allowed = useCan(actionRole("emag-refund"));
+  const canClose = useCan(actionRole("emag-resolve"));
+  const issued = task.draft_id ? s.issued.find(r => r.local_id === task.draft_id) : null;
+  const returning = task.reason === "return_review";
+  const review = returning && !issued && task.draft_id ? "Verifică returul înainte de a emite factura. Comanda are o ciornă."
+    : returning && issued && !issued.can_storno ? "Factura nu poate fi stornată acum. Verifică starea facturii inițiale."
+    : emagReason(task.reason, !!(task.order_id || task.draft_id));
+  const send = (action: "emag-refund" | "emag-resolve", question: Ask) => {
+    const at = window.location.href;
+    void run(s.co, () => post(action, { co: s.co, id: task.id, review: task.review }), question, r => {
+      if (window.location.href !== at) return false;
+      if (action === "emag-refund" && r.done?.id) return { co: s.co, tab: "vanzari", new: r.done.id };
+    });
+  };
   return <Sheet onClose={onClose} label="Comandă eMAG">
-      <CloseX onClose={onClose} />
-      <SheetHead title={`Comandă eMAG ${task.external_id}`} />
-      <DetailPages />
-      <Panel><p className="m-0 text-sm leading-relaxed">{emagReason(task.reason, !!(task.order_id || task.draft_id))}</p></Panel>
-      <Actions>
-      {task.reason === "return_review" && task.order_id && <Act action="emag-refund" body={{ id: task.id }} label="Pregătește ciorna de stornare" />}
-      <Act action="emag-resolve" body={{ id: task.id }} label="Marchează ca rezolvată" />
-      {task.draft_id && <L to={s.issued.some((r) => r.local_id === task.draft_id)
-        ? { co: s.co, iss: s.issued.find((r) => r.local_id === task.draft_id)!.id }
-        : { co: s.co, new: task.draft_id }} className="btn">Vezi factura</L>}
-      </Actions>
-    </Sheet>;
+    <CloseX onClose={onClose} />
+    <SheetHead title={`Comandă eMAG ${task.external_id}`} sub={firm} />
+    <DetailPages />
+    <Panel>
+      {issued ? <>
+        <dl className={`${detailListStyle} py-2`}><dt>Client</dt><dd>{issued.client}</dd></dl>
+        <dl className={`${amountRowStyle} py-2`}><dt>Factura {issued.number}</dt>
+          <dd className="font-semibold">{lei(issued.total)} {curOf(issued.currency)}</dd></dl>
+      </> : null}
+      <p className="m-0 text-sm leading-relaxed">{review}</p>
+    </Panel>
+    <Actions>
+      {issued ? <L to={{ co: s.co, iss: issued.id }} className="btn g">Vezi factura {issued.number}</L>
+        : task.draft_id ? allowed && <L to={{ co: s.co, new: task.draft_id }} className="btn g">Vezi ciorna</L>
+        : <L to={{ co: s.co, tab: "vanzari" }} className="btn g">Vezi facturile</L>}
+      {allowed && returning && task.order_id && issued?.can_storno ?
+        <Button type="button" className="btn" disabled={busy} onClick={() => send("emag-refund", {
+          text: `Pregătești stornarea integrală a facturii ${issued.number} de ${lei(issued.total)} ${curOf(issued.currency)} (${firm})? Verifici ciorna înainte de emitere.`,
+          yes: "Pregătește ciorna",
+        })}>Pregătește ciorna de stornare</Button> : null}
+      {canClose && <Button type="button" className="btn g" disabled={busy} onClick={() => send("emag-resolve", {
+        text: `Închizi sarcina pentru comanda eMAG ${task.external_id} (${firm})? Comanda și factura rămân neschimbate.`,
+        yes: "Închide sarcina",
+      })}>Închide sarcina</Button>}
+    </Actions>
+  </Sheet>;
 }
-
 
 export function emagReason(reason: string, imported = false): string {
   if (imported && !["return_review", "attachment_retry", "auto_issue_refused", "awb_retry"].includes(reason)) {
-    return "Comanda are deja o ciornă sau o factură. Verifică factura existentă.";
+    return "Verifică documentele comenzii înainte de a emite o altă factură.";
   }
   const reasons: Record<string, string> = {
     awb_retry: "AWB-ul nu a putut fi preluat. Verifică livrarea din eMAG și factura existentă.",
@@ -640,7 +736,7 @@ export function emagReason(reason: string, imported = false): string {
     county: "Județul adresei de facturare nu poate fi identificat.",
     sector: "Sectorul adresei de facturare nu poate fi identificat.",
     order_review: "Verifică datele comenzii și facturile existente înainte să emiți factura.",
-    auto_issue_refused: "Emitere automată refuzată. Verifică ciorna facturii.",
+    auto_issue_refused: "Factura nu a fost emisă automat. Verifică ciorna.",
   };
   return reasons[reason] ?? "Verifică datele comenzii și facturile existente înainte să emiți factura.";
 }

@@ -43,7 +43,7 @@ export const paymentFile = (over: Partial<PaymentFile> = {}): PaymentFile => ({
 
 /** The file's sheet (GET payment-files/<id>): its payments and what the engine lets the person do. */
 export const paymentFileDetail = (over: Partial<PaymentFileDetail> = {}): PaymentFileDetail => ({
-  ...paymentFile(), downloads: [], questions: [],
+  ...paymentFile(), downloads: [], questions: [], download_hold: null,
   payments: [
     { id: "pay-a", payee: "Telecom Rapid SRL", kind: "efactura", ref: "TR-55", details: null, amount: "120.00", currency: "RON",
       due: "2026-11-04", ef_id: "102", state: "in_file", proved: false, paid_at: null, added_after_download: false },
@@ -68,7 +68,7 @@ export async function answer(yes = true): Promise<string> {
 export async function markPaidAs(how: string): Promise<HTMLElement> {
   const dialog = await screen.findByRole("dialog", { name: "Cum ai plătit?" });
   await userEvent.click(within(dialog).getByRole("radio", { name: new RegExp(`^${how}`) }));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Marchează ca plătită" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: /^Marchează ca plătit[ăe]$/ }));
   return dialog;
 }
 
@@ -93,11 +93,11 @@ export function invoicingData(): Invoicing {
     seller_prefill: { legal_name: "Atelier Nord SRL", cui: "", vat_payer: null, vat_id: "", reg_com: "",
       address: { street: "", city: "", county: "", postal_code: "", country: "RO" }, iban: "", bank: "", email: "", phone: "", vat_on_collection: false },
     required: { ...invoiceWorkspace.required, client: { RO: ["name"], other: ["name"] }, client_identity_any_of: ["name"] },
-    auto_upload: true, upload_after_days: 4, due_days: 30,
+    spv_environment: "prod", auto_upload: true, upload_after_days: 4, due_days: 30,
     series: [{ code: "NRD", next_number: 45, issued: 44, default: true, remove_refusal: "Seria are facturi emise." }],
     clients: [{ id: "c1", name: "Client Alfa SRL", cui: "5001", vat_id: "RO5001", private: false, country: "RO", address,
       email: "", last_used: "2026-10-20" }],
-    drafts: [{ id: "d1", series: "NRD", client_id: "c1", client: { name: "Client Alfa SRL", cui: "5001" }, issue_date: "2026-10-27",
+    drafts: [{ id: "d1", spv_scope: "required", series: "NRD", client_id: "c1", client: { name: "Client Alfa SRL", cui: "5001" }, issue_date: "2026-10-27",
       due_date: "2026-11-26", currency: "RON", exchange_rate: null, notes: "",
       lines: [{ description: "Servicii de dezvoltare", quantity: "10", unit: "HUR", unit_price: "200.00", vat_category: "S",
         vat_rate: "21", exemption: "" }],
@@ -201,7 +201,7 @@ export function searchResult(view: View, query: string): SearchResults {
  * `onPost` each POST. Like the engine, GET api/invoicing answers what the last POST said invoicing now holds (the app
  * reads it again after every action), unless the test gives its own `invoicing`. */
 export function server({ identity = () => json(renderedIdentity ?? fixtureIdentity()), state = (url: string) => json(fixture(new URL(url, "http://local").searchParams.get("co") === "STUDIO9" ? "STUDIO9" : "NORD")), all = () => json(fixtureAll()), onPost = () => json({ ok: true, message: "", state: fixture() }),
-  cliStatus = () => json({ provider: "", state: "idle", url: "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build" }),
+  cliStatus = () => json({ attempt: "", provider: "", state: "idle", url: "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build" }),
   backup = () => json({ last_backup: null }), integrations = () => json(fixtureIntegrations()), invoicing, search, browse, reportPages, dashboardPage, detail, transactionChoices, partnerPages, uploadLinks = () => json([]),
   users = () => json([]), userSessions = () => json([]), products = () => json([]), tokens = () => json([]), historyReview = () => json({ rows: [] }), paymentFile, companies = () => json({ companies: [], palettes: [], limits: { key_pattern: "", reserved_keys: [], name_max: 100 } }) }: {
   identity?: () => Response | Promise<Response>;

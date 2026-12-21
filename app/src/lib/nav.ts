@@ -25,13 +25,23 @@ const TAB_NAMES: Record<Tab, string> = {
 };
 const SECTION_NAMES: Record<(typeof SECTIONS)[number], string> = { mod: "Mod", firme: "Firme", contabil: "Contabil", facturare: "Facturare", integrari: "Integrări", acces: "Linkuri și chei API", utilizatori: "Utilizatori", cont: "Cont" };
 
-/** The window's title: the page, the app, the company ("Cheltuieli, fiscalm, ACME"); without one under Toate firmele. */
-export function pageTitle(r: Pick<Route, "tab" | "sec">, company?: string): string {
-  return [r.sec ? SECTION_NAMES[r.sec] : TAB_NAMES[r.tab], PRODUCT, company].filter(Boolean).join(", ");
+export const accessTitle = (links: boolean) => links ? SECTION_NAMES.acces : "Chei API";
+
+/** Whether the address is the bank callback's firm chooser (`?tab=setari#banci`). */
+export const isBankReturn = (r: Pick<Route, "tab" | "sec">, hash: string): boolean =>
+  r.tab === "setari" && !r.sec && hash === "#banci";
+
+/** The window's title: the page, the app, the company ("Cheltuieli, fiscalm, ACME"); without one under Toate firmele
+ * or on the bank return firm chooser. */
+export function pageTitle(r: Pick<Route, "tab" | "sec">, company: string | undefined, links: boolean, hash = ""): string {
+  if (isBankReturn(r, hash)) return `Bănci și conturi, ${PRODUCT}`;
+  const page = r.sec === "acces" ? accessTitle(links) : r.sec ? SECTION_NAMES[r.sec] : TAB_NAMES[r.tab];
+  return [page, PRODUCT, company].filter(Boolean).join(", ");
 }
 
 /** What makes a different page, with its own title, rather than a sheet over one or a filter of it. */
-export const pageKey = (r: Pick<Route, "tab" | "sec" | "month">): string => `${r.tab}|${r.sec}|${r.tab === "rapoarte" ? r.month : ""}`;
+export const pageKey = (r: Pick<Route, "tab" | "sec" | "month">, hash = ""): string =>
+  `${r.tab}|${r.sec}|${r.tab === "rapoarte" ? r.month : isBankReturn(r, hash) ? "banci" : ""}`;
 
 export type Route = {
   co: CoView;
@@ -65,13 +75,15 @@ export type Route = {
   side: "" | "bonuri";
   /** Cheltuieli, Vânzări and Parteneri: the filter (all, still to pay or collect, overdue). Tranzacții: De explicat (""),
    * Toate (all), Intrări (in), Ieșiri (out). Produse: active ("") or archived. */
-  f: "" | "open" | "late" | "all" | "in" | "out" | "archived";
+  f: "" | "open" | "late" | "urgent" | "all" | "in" | "out" | "archived";
   /** Acasă: the period its numbers cover, this month (""), the last three months or this year. */
   per: "" | (typeof PERS)[number];
   /** Tranzacții: the days a number on Acasă counts (ISO, both included), with `f` for money in or out. */
   from: string;
   to: string;
 };
+export const NEW_PARTNER = "nou";
+export const NEW_PRODUCT = "nou";
 export type To = Partial<Route> & { co: CoView };
 
 /** The route fields that open a sheet over the page: the one list every "is a sheet open" check reads. */
@@ -170,7 +182,7 @@ export function parse(search: string): Route {
     prod: /^[\w.-]{1,64}$/.test(q.get("prod") || "") ? q.get("prod")! : "", new: q.get("new") || "", for: q.get("new") === "1" ? q.get("for") || "" : "",
     month: q.get("month") || "", side: tab === "cheltuieli" && q.get("side") === "bonuri" ? "bonuri" : "",
     f: tab === "tranzactii" ? (f === "all" || f === "in" || f === "out" ? f : "") : tab === "produse" ? (f === "archived" ? f : "")
-      : f === "open" || f === "late" ? f : "",
+      : tab === "sarcini" ? (f === "urgent" ? f : "") : f === "open" || f === "late" ? f : "",
     per: tab === "home" ? PERS.find((p) => p === q.get("per")) ?? "" : "",
     from: tab === "tranzactii" ? isoDay(q.get("from")) : "", to: tab === "tranzactii" ? isoDay(q.get("to")) : "",
   };
@@ -188,23 +200,32 @@ export function href(r: To, at = ""): string {
 /** `focus`: the user pressed a link to this place; if it is another page, its h1 takes focus (App.tsx). */
 export type GoOpts = { at?: string; replace?: boolean; focus?: boolean };
 
+/** Keep the same page mounted while a sheet opens and closes, including its focus target. */
+export function sheetAnchor(was: Route, to: To, hash: string): string {
+  if (!hash || was.co !== to.co || was.tab !== to.tab || !SHEETS.some((k) => was[k] || to[k])) return "";
+  if (was.tab === "vanzari" && hash === "#drafts-h") return "drafts-h";
+  if (was.tab === "sarcini" && hash.startsWith("#task-")) return hash.slice(1);
+  if (was.tab !== "setari" || was.sec !== to.sec) return "";
+  if (was.sec === "firme" && (hash === `#conn-${was.co}` || hash === `#hist-${was.co}`)) return hash.slice(1);
+  return was.sec === "integrari" && /^#k-[a-z_]+$/.test(hash) ? hash.slice(1) : "";
+}
+
 export function useRoute(): [Route | null, (to: To, opts?: GoOpts) => void] {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => null);
   const go = useCallback((to: To, opts: GoOpts = {}) => {
     const was = parse(window.location.search);
-    // A task beyond page one stays mounted while its sheet opens and closes, so focus can return to it.
-    const task = was.tab === "sarcini" && to.tab === was.tab && to.co === was.co
-      && window.location.hash.startsWith("#task-") && SHEETS.some((k) => was[k] || to[k]);
-    const url = window.location.pathname + href(to, opts.at ?? (task ? window.location.hash.slice(1) : ""));
+    const wasHash = window.location.hash;
+    const wasPage = pageKey(was, wasHash);
+    const url = window.location.pathname + href(to, opts.at ?? sheetAnchor(was, to, wasHash));
     if (opts.replace) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
     // A correction on the same page (the company filled in) keeps what the user asked for; another page replaces it.
-    const page = pageKey(parse(window.location.search));
-    if (page !== pageKey(was)) asked = opts.focus ? page : "";
+    const page = pageKey(parse(window.location.search), window.location.hash);
+    if (page !== wasPage) asked = opts.focus ? page : "";
     window.dispatchEvent(new Event(EVENT));
     // A section (#fisier) scrolls into view once rendered; another tab or company starts at the top; a sheet keeps the scroll.
     if (opts.at) requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(opts.at!)?.scrollIntoView()));
-    else if (was.co !== to.co || was.tab !== (to.tab ?? "home") || was.sec !== (to.sec ?? "") || was.month !== (to.month ?? "")) {
+    else if (was.co !== to.co || was.tab !== (to.tab ?? "home") || was.sec !== (to.sec ?? "") || was.month !== (to.month ?? "") || page !== wasPage) {
       window.scrollTo(0, 0);
     }
   }, []);

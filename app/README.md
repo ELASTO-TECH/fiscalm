@@ -79,16 +79,14 @@ tints). Use them instead of new utility strings or CSS rules.
 - Use 13px/20px for controls, table headers and row details, 14px for navigation and row titles, and 15px/23px in forms and Setări.
   Page titles are 26px on phones and 30px on desktop. Use tabular figures to align amounts in lists and tables.
   The desktop navigation is 248px wide. Buttons and navigation rows are 38px tall, fields and tabs 42px.
-- One surface: `bg-surface`, a 1px `border-line`, no card shadow. Radii as tokens: `rounded-badge` 3px, `rounded-control`
-  6px (tabs, menu and nav rows), `rounded-field` 8px (inputs, selects, the firm switch), `rounded-card` 12px (panels,
-  menus), `rounded-panel` 16px (list tables, sheets, dialogs). Buttons, chips and search fields use `rounded-full`.
-  The quick actions on Acasă use `rounded-field` so their labels can wrap on phones.
-- The primary button and focus are the ink itself (`action`: near-black in light, near-white in dark, the same system
-  inverted); at most one primary action per group. Colour belongs to states and money only, plus `brand`, the app icon's
-  teal, which only the mark and the current navigation item's icon carry (never buttons, cards or the hero).
-- States (`ok` done, `wait` on its way, `danger` late or refused, `info` only informative) as text or a small glyph; only
-  what needs a person (late, refused, due soon) gets a light tint, never a solid block. Money in and out have their own hues
-  (`money-in`, `money-out`) on amounts and lightly tinted arrow tiles. Only the company uses `--co`.
+- A surface uses `bg-surface`, a 1px `border-line` and no card shadow. Use `rounded-badge` (3px) for small labels,
+  `rounded-control` (6px) for buttons, tabs and menu rows, and `rounded-field` (8px) for fields and the firm switch.
+  Cards and menus use `rounded-card` (10px), tables and dialogs use `rounded-panel` (12px). Keep icon buttons round.
+- Match fiscalm.ro in both colour schemes. The wave mark and primary button use `action`. Use one primary action per
+  group, `focus` for keyboard focus, and `brand` for the current navigation icon. Only a company uses `--co`.
+- Pair the words for a state with its sign where applicable. Use `ok` for proof (=), `wait` when awaiting
+  confirmation (≈), `difference` for mismatches (≠), `danger` for errors, overdue items or destructive actions,
+  and `info` for information. Amounts and arrow tiles use `money-in` and `money-out`.
 - Pair De plătit and De încasat on the dark `hero` surface. Keep their due dates and overdue amounts directly below.
   On phones, urgent tasks follow this pair. Wider screens place tasks beside it.
 - Motion only shows where something comes from (`motion`, `fadeOut` in `Controls.tsx`, tokens in `globals.css`): a phone's

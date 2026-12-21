@@ -5,7 +5,7 @@ import { SettlementSheet } from "./Settlements";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, CANCEL_REAUTHENTICATION, NO_ANSWER, getBootstrap, identityKey, post, type Action } from "@/lib/api";
-import { BOTH, NO_SHEET, coKey, parse, openSheet, forgetCo, pageKey, pageTitle, rememberCo, takeFocus, useRoute, type Tab } from "@/lib/nav";
+import { BOTH, NO_SHEET, coKey, parse, openSheet, forgetCo, pageKey, pageTitle, rememberCo, takeFocus, useHash, useRoute, type Tab } from "@/lib/nav";
 import { pal } from "@/lib/palette";
 import { isAll, isSetup, parts, type ActionResult, type Co, type CoView, type SetupState, type View } from "@/lib/types";
 import { nOf } from "@/lib/format";
@@ -23,10 +23,10 @@ import { listCountStyle, listFieldsStyle, listMonthStyle, listSearchStyle, listT
 import { TxSheet } from "./TxSheet";
 import { NewInvoiceSheet } from "./Invoicing";
 import { IntegrationSheet } from "./Settings";
-import { SearchButton } from "./Search";
+import { SearchButton, SearchScope } from "./Search";
 import { Setup } from "./Setup";
 import { Automatizari } from "./Automatizari";
-import { MORE_TABS, MaiMult, NewMenu, Sarcini, Setari } from "./Tabs";
+import { MORE_TABS, MaiMult, NewChoices, NewMenu, Sarcini, Setari, useNewMenu, type MenuProps } from "./Tabs";
 import { Tranzactii } from "./Tranzactii";
 import { I, L, Spinner, titleStyle, typing } from "./ui";
 
@@ -76,10 +76,10 @@ function Top() {
 }
 
 /** The phone's floating nav: Caută on the left; in a capsule the daily work, icons only (Acasă, Sarcini, Cheltuieli,
- * Tranzacții), Sarcini and Tranzacții with their counts (Desk.tsx navCounts); Nou on the right. It floats --tabbar above
+ * Tranzacții), Sarcini and Tranzacții with their counts (Desk.tsx navCounts); Adaugă on the right. It floats --tabbar above
  * the safe area's edge, as wide as the page's column at most (globals.css scrolls a focused element clear of it; the page's padding
  * keeps its last row clear). */
-function TabBar() {
+function TabBar({ menu }: MenuProps) {
   const { route, view } = useApp();
   const t = route.tab;
   const n = navCounts(view);
@@ -100,7 +100,7 @@ function TabBar() {
         {slot("cheltuieli", "receipt", "Cheltuieli")}
         {slot("tranzactii", "bank", "Tranzacții", n.tranzactii, `${n.tranzactii} de explicat`)}
       </nav>
-      <NewMenu className={`plus pointer-events-auto border-0 bg-action text-action-ink shadow-md hover:opacity-90 ${dockRound}`}><I n="plus" /></NewMenu>
+      <NewMenu menu={menu} className={`plus pointer-events-auto border-0 bg-action text-action-ink shadow-md hover:opacity-90 ${dockRound}`}><I n="plus" /></NewMenu>
     </div>
   );
 }
@@ -135,7 +135,7 @@ function PageSkeleton() {
       <div className={filterBarStyle}>{Array.from({ length: shape.filters }, (_, i) => <Skeleton key={i} className="h-11 w-14 rounded-field sm:w-20 min-[1100px]:h-[38px]" />)}</div>
       <div className={listFieldsStyle(!!shape.month)}>
         {shape.month ? <Skeleton className={`${control} ${listMonthStyle} rounded-field`} /> : null}
-        <Skeleton className={`${control} ${listSearchStyle} rounded-full`} />
+        <Skeleton className={`${control} ${listSearchStyle} rounded-field`} />
         {shape.count ? <p className={listCountStyle}><Skeleton className="h-3.5 w-24" /></p> : null}
       </div>
     </div> : null}
@@ -147,7 +147,7 @@ function PageSkeleton() {
   return <div className={shape.aside ? "grid min-w-0 grid-cols-1 gap-x-6 xl:grid-cols-[minmax(0,1fr)_300px]" : ""}>
     <div className={`col-span-full flex flex-wrap items-center justify-between ${shape.tight ? "gap-3" : "gap-x-4 gap-y-2"}`}>
       <div className={`${titleStyle} ${shape.tight ? "" : "mb-0!"}`}><Skeleton className="inline-block! h-[0.85em] w-44 align-middle" /></div>
-      {shape.button ? <Skeleton className={`${controlHeight} w-28 rounded-full`} /> : null}
+      {shape.button ? <Skeleton className={`${controlHeight} w-28 rounded-control`} /> : null}
     </div>
     {shape.tabs ? <div className={pageTabsStyle}>{Array.from({ length: shape.tabs }, (_, i) => <span key={i} className="inline-flex min-h-11 items-center min-[1100px]:min-h-[42px]"><Skeleton className="h-3.5 w-20" /></span>)}</div> : null}
     {shape.aside ? <div className="min-w-0">{list}</div> : list}
@@ -156,7 +156,7 @@ function PageSkeleton() {
 
 /** The app before it knows who is signed in or what the firm's state is (the first paint, a firm being read): the phone's top
  * bar and floating nav, or the desktop column, in their places, with shapes where the data goes. Nothing in it can be
- * pressed and nothing in it is an account's: no sign-in, no Ieși din cont, no firm, no counts, no Nou. Wide or narrow by
+ * pressed and nothing in it is an account's: no sign-in, no Ieși din cont, no firm, no counts, no Adaugă. Wide or narrow by
  * CSS, so the prerendered page is right before any script runs. */
 export function ShellSkeleton() {
   return (
@@ -230,9 +230,10 @@ export default function App() {
   const entered = useRef<string | null>(null);
   const currentSession = useRef(session);
   useLayoutEffect(() => { currentSession.current = session; }, [session]);
-  const canManageCompanies = useCan("manage_firms");
+  const canManageCompanies = useCan("manage_firms"), canManageLinks = useCan("manage_tokens");
   const canWrite = useCan("member"), canIntegrate = useCan("manage_integrations");
   const [route, go] = useRoute();
+  const hash = useHash();
   const [views, setViews] = useState<Partial<Record<CoView, View | SetupState>>>(() => initial?.state ? { [isSetup(initial.state) ? parse(window.location.search).co || "ALL" : initial.state.co]: initial.state } : {});
   // Why the last read failed, per view: "" when it did not.
   const [errors, setErrors] = useState<Partial<Record<CoView, string>>>({});
@@ -362,13 +363,13 @@ export default function App() {
     const c = companies.find((x) => x.key === route.co);
     const p = pal((c ?? companies[0]).palette);
     document.documentElement.dataset.pal = p;
-    document.title = pageTitle(route, c?.name);
+    if (frame !== "bare") document.title = pageTitle(route, c?.name, canManageLinks, hash);
     try {
       localStorage.setItem(PAL_KEY, p);
     } catch {
       // private mode: the first paint uses the default colours
     }
-  }, [route, companies]);
+  }, [route, hash, companies, canManageLinks, frame]);
 
   // A saved link with a section (?tab=plati#fisier): scroll there once the first state is on screen.
   const ready = !!view;
@@ -376,7 +377,7 @@ export default function App() {
   // Another page the user asked for (a tab, a Setări page, a report, a search result): focus moves to its h1, so a keyboard or
   // screen reader starts at the top of what changed instead of on a link that is gone. Never on the first page, never on back
   // or forward or an action's redirect (its toast speaks), never from under a sheet or out of a field the user is typing in.
-  const pageNow = route ? pageKey(route) : "";
+  const pageNow = route ? pageKey(route, hash) : "";
   const shownPage = useRef("");
   const sheetOpen = !!(route && openSheet(route));
   useEffect(() => {
@@ -386,7 +387,10 @@ export default function App() {
     // Until the page's company is read, its h1 isn't on screen: the page counts as shown once it is.
     if (!h1 || pageNow === was) return;
     shownPage.current = pageNow;
-    if (takeFocus(pageNow) && was && !sheetOpen && !typing(document.activeElement)) h1.focus({ preventScroll: true });
+    if (!takeFocus(pageNow) || !was || sheetOpen || typing(document.activeElement)) return;
+    // A linked section may already have focused its heading or the link around it.
+    if (hash && document.getElementById(hash.slice(1))?.closest(":focus")) return;
+    h1.focus({ preventScroll: true });
   });
   // Another page fades in where the last one was; the first one fades in over the shapes it replaces.
   const faded = useRef("");
@@ -469,9 +473,10 @@ export default function App() {
     return c ? load(c).then((v) => (isSetup(v) ? null : v)) : Promise.resolve(null);
   }, [load]);
   // Non-null whenever route and view are, the only case that renders the provider.
-  const ctx = useMemo<Ctx | null>(() => (route && view ? { view, route, go, act, run, busy, refresh, say } : null),
-    [route, view, go, act, run, busy, refresh, say]);
+  const ctx = useMemo<Ctx | null>(() => (route && view ? { view, route, hash, go, act, run, busy, refresh, say } : null),
+    [route, hash, view, go, act, run, busy, refresh, say]);
 
+  const menu = useNewMenu(ctx);
   const close = useCallback(() => route && go({ ...route, ...NO_SHEET }), [go, route]);
 
   if (!route || !co) return <ShellSkeleton />;
@@ -515,10 +520,11 @@ export default function App() {
   const page = <main id="main-content" tabIndex={-1} className={`min-w-0 scroll-mt-4 ${motion.fade}`}>{route.tab === "setari" && route.sec === "cont" ? <UserAccount /> : <Body />}</main>;
   const notes = (
     <>
-      {!view.live ? (
-        <p className={bannerStyle}>
-          <strong>Sandbox:</strong> facturile se trimit doar la ANAF Test.
-          {canManageCompanies ? <> <L to={{ tab: "setari", sec: "mod" }} className="whitespace-nowrap font-semibold text-ink">Treci în Live</L></> : null}
+      {!view.live && !(canManageCompanies && route.tab === "setari" && route.sec === "mod") ? (
+        <p className={`${bannerStyle} flex items-center justify-between gap-3 py-1.5!`}>
+          <span><strong className="block">Sandbox</strong>Facturile se trimit doar la ANAF Test.</span>
+          {canManageCompanies && <L to={{ tab: "setari", sec: "mod" }} label="Mod, Live sau Sandbox"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1 font-semibold text-action underline underline-offset-2">Mod<I n="caret-right" /></L>}
         </p>
       ) : null}
       {error ? (
@@ -531,18 +537,19 @@ export default function App() {
     </>
   );
   return (
-    <AppCtx.Provider value={ctx}>
+    <AppCtx.Provider value={ctx}><SearchScope>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-surface focus:p-3">Mergi la conținut</a>
       <div className={spine} role="status" aria-live="polite">{toast ? <Toast key={toast.n} text={toast.text} /> : null}</div>
       {lost ? <NoAnswer reload={() => load(lost).then((v) => { if (v) setLost(null); })} /> : null}
       {/* Only the navigation changes at the breakpoint. Keep the page in place so filters, selections and focus survive. */}
       <div className={wide ? `dk ${spine}` : pageStyle}>
-        {wide ? <Spine /> : <Top />}
+        {wide ? <Spine menu={menu} /> : <Top />}
         <div className={wide ? `dk-main ${deskMain}` : "contents"}>
           <div className={wide ? "mx-auto w-full max-w-[1440px] min-w-0" : "contents"}>{notes}</div>
         </div>
       </div>
-      {!wide && <TabBar />}
+      {!wide && <TabBar menu={menu} />}
+      {menu?.open && <NewChoices key={view.co} close={menu.close} upload={menu.upload} />}
       {route.ord ? <OrderSheet id={route.ord} onClose={close} />
         : route.set ? <SettlementSheet id={route.set} onClose={close} />
         : route.tx ? <TxSheet key={route.tx} id={route.tx} onClose={close} />
@@ -552,10 +559,10 @@ export default function App() {
               : route.doc ? <DocSheet id={route.doc} onClose={close} />
                 : route.p ? <PartnerSheet id={route.p} onClose={close} />
                 : route.pf && !isAll(view) ? <Company s={view}><PaymentFileSheet key={route.pf} id={route.pf} onClose={close} /></Company>
-                  : route.new && canWrite && !isAll(view) ? <Company s={view}><NewInvoiceSheet id={route.new} onClose={close} /></Company>
+                  : route.new && canWrite && !isAll(view) ? <Company s={view}><NewInvoiceSheet key={view.co} id={route.new} onClose={close} /></Company>
                     : route.int && canIntegrate && route.tab === "setari" && !isAll(view)
                       ? <Company s={view}><IntegrationSheet id={route.int} onClose={close} /></Company> : null}
       {dialog}
-    </AppCtx.Provider>
+    </SearchScope></AppCtx.Provider>
   );
 }

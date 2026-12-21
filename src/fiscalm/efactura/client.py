@@ -80,47 +80,41 @@ class ConnectError(AnafError):
         self.message, self.code, self.integration = message, code, ""
 
 
-NO_PUBLIC_URL = "Adresa publică a instalării nu este setată. Administratorul serverului o setează."
+NO_PUBLIC_URL = f"Lipsește adresa publică pentru {PRODUCT}. Cere-i administratorului serverului să o configureze."
 BAD_PUBLIC_URL = (
-    "Adresa publică a instalării nu este bună: trebuie să fie https, fără cale. "
-    "Administratorul serverului o corectează."
+    f"Adresa publică pentru {PRODUCT} trebuie să folosească HTTPS, fără cale sau parametri. "
+    "Cere-i administratorului serverului să o corecteze."
 )
-NOT_SET_UP = "Integrarea ANAF este oprită sau nu există. Se configurează în Setări, la Integrări."
-NO_CLIENT = "Lipsesc Client ID sau Client secret din integrarea ANAF."
-NOT_ADMIN = "Conectarea ANAF o poate porni doar un administrator."
+NOT_SET_UP = "Integrarea ANAF lipsește sau e oprită. Verifică în Setări › Integrări."
+NO_CLIENT = "Completează Client ID și Client secret în Setări › Integrări › ANAF."
+NOT_ADMIN = f"Doar un administrator poate conecta {PRODUCT} la ANAF."
 STATE_BAD = (
-    f"Legătura cu ANAF a expirat sau a fost deja folosită. Conectarea se pornește din nou din {PRODUCT}, "
-    "în Setări, la Integrări."
+    f"Linkul nu mai este valabil în acest browser. Reia conectarea din {PRODUCT}, în Setări › Integrări. "
+    "Folosește același browser până la final."
 )
 DENIED = (
-    "ANAF a refuzat autorizarea accesului. Nu s-a schimbat nimic. Dacă fereastra de alegere a certificatului nu mai "
-    "apare, închide complet browserul, deschide-l din nou și conectează ANAF."
+    "ANAF a refuzat accesul. Nu s-a schimbat nimic. Dacă nu mai poți alege certificatul, închide complet browserul, "
+    "deschide-l din nou și reia conectarea."
 )
 OAUTH_ERRORS = {
     "access_denied": DENIED,
     "invalid_client": "ANAF nu recunoaște aplicația. Verifică Client ID în detaliile aplicației din portalul ANAF.",
     "unauthorized_client": "ANAF nu permite autorizarea acestei aplicații. Verifică serviciul E-Factura în portalul ANAF.",
     "invalid_request": "ANAF a refuzat cererea de conectare. Verifică adresa Callback URL în aplicația din portalul ANAF.",
-    "invalid_scope": "ANAF a refuzat permisiunile cerute de aplicație. Administratorul instalării verifică integrarea.",
-    "unsupported_response_type": "ANAF nu acceptă cererea de autorizare. Administratorul instalării verifică integrarea.",
-    "server_error": "ANAF a întâmpinat o eroare. Conectarea se poate porni din nou mai târziu.",
+    "invalid_scope": "ANAF a refuzat permisiunile cerute. Cere-i administratorului să verifice integrarea.",
+    "unsupported_response_type": "ANAF nu acceptă cererea. Cere-i administratorului să verifice integrarea.",
+    "server_error": "A apărut o eroare la ANAF. Încearcă din nou mai târziu.",
     "temporarily_unavailable": "Autorizarea ANAF este temporar indisponibilă. Încearcă din nou mai târziu.",
 }
-OAUTH_REFUSED = "ANAF a refuzat conectarea, fără o cauză recunoscută. Conexiunea nu a fost salvată."
-CHANGED = f"Integrarea ANAF s-a schimbat în timpul conectării. Conectarea se pornește din nou din {PRODUCT}."
-NO_COMPANY = "Conectarea ANAF cere cel puțin o firmă adăugată în Setări, la Firme."
+OAUTH_REFUSED = "ANAF a refuzat conectarea. Conexiunea nu a fost salvată."
+CHANGED = f"Datele integrării ANAF s-au schimbat. Reia conectarea din {PRODUCT}."
+NO_COMPANY = "Adaugă o firmă în Setări › Firme, apoi conectează ANAF."
 NO_RIGHTS = (
-    "Certificatul folosit nu are drept în SPV pentru nicio firmă a instalării. Conexiunea nu a fost salvată; "
-    "se reconectează cu certificatul unei persoane cu drept în SPV pentru firme."
+    "Certificatul ales nu permite accesul în SPV pentru nicio firmă configurată. "
+    "Reia conectarea cu un certificat care are acces."
 )
-VERIFY = (
-    "Accesul la e-Factura nu a putut fi verificat la ANAF. Conexiunea nu a fost salvată; conectarea se poate "
-    "porni din nou."
-)
-EXCHANGE = (
-    f"ANAF nu a confirmat autorizarea. Conectarea se poate porni din nou din {PRODUCT}. Codul de la ANAF "
-    "expiră într-un minut, așa că pașii se fac fără pauză."
-)
+VERIFY = "Nu s-a putut verifica accesul la e-Factura. Conexiunea nu a fost salvată. Reia conectarea la ANAF."
+EXCHANGE = f"ANAF nu a confirmat autorizarea. Reia conectarea din {PRODUCT}. Codul de autorizare expiră după un minut."
 
 
 @contextmanager

@@ -1,5 +1,5 @@
 // Contrast, computed from globals.css in both schemes: muted and state text reach 4.5:1 on each surface they sit on, a
-// row's sign or icon 3:1 on its tinted circle, the focus ring 3:1, a company's mark its letters 4.5:1; a card's rows draw their ring inside; the phone's tab bar never
+// row's sign 4.5:1 or icon 3:1 on its tinted tile, the focus ring 3:1, a company's mark its letters 4.5:1; a card's rows draw their ring inside; the phone's tab bar never
 // covers a focused element.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -10,7 +10,7 @@ import { barStyle } from "@/components/PayPick";
 import { bannerLateStyle, filterLinkStyle, sectionHeadingStyle, statePillStyle } from "@/components/Controls";
 
 /** Tailwind's colour names (globals.css @theme) for the tokens. */
-const TOKEN: Record<string, string> = { ok: "ok", wait: "wait", danger: "no", info: "info", "money-in": "in", "money-out": "out", action: "acc", muted: "mu" };
+const TOKEN: Record<string, string> = { ok: "ok", wait: "wait", danger: "no", difference: "difference", info: "info", "money-in": "in", "money-out": "out", action: "acc", muted: "mu" };
 
 const css = readFileSync(resolve(__dirname, "../src/app/globals.css"), "utf8");
 
@@ -65,10 +65,11 @@ describe("contrast in both schemes", () => {
     }
   });
 
-  it("the states (ok, wait, no, info) are at least 4.5:1 on the page, a card, and ok on a new row's tint", () => {
+  it("the states (ok, wait, difference, no, info) are at least 4.5:1 on the page, a card, and ok on a new row's tint", () => {
     const tint = Number(/^bg-ok\/(\d+)$/.exec(ROW_NEW)![1]) / 100;
     for (const [scheme, v] of Object.entries(schemes)) {
-      for (const st of ["ok", "wait", "no", "info"]) {
+      expect(v.difference).not.toBe(v.no);
+      for (const st of ["ok", "wait", "difference", "no", "info"]) {
         for (const s of ["bg", "sf"]) expect(ratio(color(v, st), color(v, s)), `${scheme}, ${st} on ${s}`).toBeGreaterThanOrEqual(4.5);
       }
       expect(ratio(color(v, "ok"), over(color(v, "ok"), color(v, "sf"), tint)), `${scheme}, new row`).toBeGreaterThanOrEqual(4.5);
@@ -83,9 +84,8 @@ describe("contrast in both schemes", () => {
     }
   });
 
-  it("a row's state colour (its sign or icon) is at least 3:1 on its tinted circle, on a card and on the page", () => {
+  it("a row's sign reaches 4.5:1 and an icon 3:1 on its tinted tile, on a card and on the page", () => {
     // The tints, as ui.tsx ROW_TINT draws them: `bg-<token>/<share> text-<token>`.
-    // A sign is a 20px glyph of weight 650 (large text from 18.66px bold) and an icon a graphic: large text and non-text contrast, 3:1.
     const tints = Object.entries(ROW_TINT).map(([cls, c]) => {
       const [, bg, pct, fg] = /^bg-([\w-]+)\/(\d+) text-([\w-]+)$/.exec(c)!;
       return { cls, bg: TOKEN[bg], t: Number(pct) / 100, fg: TOKEN[fg] };
@@ -94,18 +94,32 @@ describe("contrast in both schemes", () => {
     for (const [scheme, v] of Object.entries(schemes)) {
       for (const { cls, bg, t, fg } of tints) {
         for (const s of ["sf", "bg"]) {
-          const circle = over(color(v, bg), color(v, s), t);
-          expect(ratio(color(v, fg), circle), `${scheme}, ${cls} on its tint over ${s}`).toBeGreaterThanOrEqual(3);
+          const tile = over(color(v, bg), color(v, s), t);
+          const minimum = ["eq", "ne", "approx"].includes(cls) ? 4.5 : 3;
+          expect(ratio(color(v, fg), tile), `${scheme}, ${cls} on its tint over ${s}`).toBeGreaterThanOrEqual(minimum);
         }
       }
     }
   });
 
-  it("a row's plain icon is at least 3:1 on its grey tile, and money in (a credit's amount) 4.5:1 where rows sit", () => {
+  it("uses the same tested colours when a bank or ANAF returns to a signed-out browser", () => {
+    const page = readFileSync(resolve(__dirname, "../public/fiscalm/return.css"), "utf8");
+    const roots = [...page.matchAll(/:root\s*\{([^}]*)\}/g)].map(([, body]) => vars(body));
+    expect(roots).toHaveLength(2);
+    for (const [index, scheme] of [light, dark].entries()) {
+      for (const name of ["bg", "ink", "ln", "acc", "acc-ink"]) {
+        expect(color(roots[index], name)).toEqual(color(scheme, name));
+      }
+    }
+  });
+
+  it("a row's plain icon is at least 3:1 on its grey tile, and amounts 4.5:1 where rows sit", () => {
     const [, pct] = /^bg-muted\/(\d+) text-muted$/.exec(ICON_TINT)!;
     for (const [scheme, v] of Object.entries(schemes)) {
       for (const s of ["sf", "bg"]) expect(ratio(color(v, "mu"), over(color(v, "mu"), color(v, s), Number(pct) / 100)), `${scheme}, icon over ${s}`).toBeGreaterThanOrEqual(3);
-      for (const s of ["sf", "bg", "sf2"]) expect(ratio(color(v, "in"), color(v, s)), `${scheme}, money in on ${s}`).toBeGreaterThanOrEqual(4.5);
+      for (const k of ["in", "out"]) {
+        for (const s of ["sf", "bg", "sf2"]) expect(ratio(color(v, k), color(v, s)), `${scheme}, money ${k} on ${s}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 
@@ -143,7 +157,7 @@ describe("contrast in both schemes", () => {
     expect(sectionHeadingStyle).not.toMatch(/opacity/);
   });
 
-  it("the brand (the mark, the current navigation icon) is at least 3:1 where it sits, and is not the proved state's colour", () => {
+  it("the current navigation icon is at least 3:1 where it sits, and is not the proved state's colour", () => {
     for (const [scheme, v] of Object.entries(schemes)) {
       for (const s of ["bg", "sf", "side", "sel"]) expect(ratio(color(v, "brand"), color(v, s)), `${scheme}, brand on ${s}`).toBeGreaterThanOrEqual(3);
       expect(v.brand, scheme).not.toBe(v.ok);
@@ -153,9 +167,9 @@ describe("contrast in both schemes", () => {
 
   it("money in and out on Acasă's chart are at least 3:1 on a card in both schemes, and neither is a status colour", () => {
     for (const [scheme, v] of Object.entries(schemes)) {
-      for (const k of ["in", "out"]) {
+      for (const k of ["in", "out", "chart-in", "chart-out"]) {
         expect(ratio(color(v, k), color(v, "sf")), `${scheme}, ${k}`).toBeGreaterThanOrEqual(3);
-        for (const st of ["ok", "wait", "no", "acc"]) expect(v[k], `${scheme}, ${k} vs ${st}`).not.toBe(v[st]);
+        for (const st of ["ok", "wait", "difference", "no", "acc"]) expect(v[k], `${scheme}, ${k} vs ${st}`).not.toBe(v[st]);
       }
     }
   });
@@ -202,9 +216,9 @@ const px = (v: string) => {
   return Number(m[1]);
 };
 describe("the phone's tab bar", () => {
-  it("keeps a focused element above it: scroll padding at least its height (--tabbar), which holds the Nou button", () => {
+  it("keeps a focused element above it: scroll padding at least its height (--tabbar), which holds the Adaugă button", () => {
     expect(css).toMatch(/@media\(max-width:1099\.98px\)\{html\{scroll-padding-bottom:calc\(var\(--tabbar\) \+ \d+px \+ env\(safe-area-inset-bottom\)\)\}\}/);
-    // test/phone.test.tsx checks the bar is --tabbar tall at the bottom edge; its tallest item is Nou, 48px.
+    // test/phone.test.tsx checks the bar is --tabbar tall at the bottom edge; its tallest item is Adaugă, 48px.
     expect(px(decl(":root", "--tabbar"))).toBeGreaterThanOrEqual(48 + 2 * 8);
   });
 

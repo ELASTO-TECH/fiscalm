@@ -410,6 +410,7 @@ def test_preview_recognizes_a_preset_header(ledger):
         bank_upload.accept_report(ledger, "NORD", data, "text/csv", **UPLOAD)
     preview = ask.value.extra
     assert (preview["source"], preview["proposed"]) == ("fan", "preset")
+    assert (preview["date_min"], preview["date_max"]) == ("2025-10-11", "2026-10-12")
     assert preview["guess"] == dict(
         reference="Numar factura", gross="Ramburs", fee="Comision ramburs", batch="Numar borderou"
     )

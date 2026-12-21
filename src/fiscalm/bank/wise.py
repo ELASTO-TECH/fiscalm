@@ -122,7 +122,7 @@ def _wise_accounts(co: companies.Company) -> list[companies.Account]:
 
 def _account(text: str, co: companies.Company, currency: str, jar: str | None, period: tuple[date, date]) -> str:
     """The balance's own IBAN when the statement prints one, which must be one of the firm's Wise accounts; else its
-    id under the one Wise account the firm held in the statement's period (Date cont), so a statement reads as the
+    id under the one Wise account the firm held in the statement's period (Deschiderea și închiderea contului), so a statement reads as the
     same account whatever account replaces it later."""
     lines = text.splitlines()
     for i, ln in enumerate(lines[:-1]):

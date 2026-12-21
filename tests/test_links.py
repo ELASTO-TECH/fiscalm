@@ -119,9 +119,11 @@ def test_an_invoice_the_details_name_at_its_exact_amount_is_proposed_never_appli
     (key,) = _record(ledger, "NORD", _tx(31, amount=amount, description=details, counterparty="Altcineva"))
     _sale(ledger, "7031")
     _sale(ledger, "7032", client="Alt Client SRL", cui="5002")
-    full = api.state(ledger, "NORD")
-    tx = next(t for t in full["transactions"]["rows"] if t["id"] == key)
-    pages = transaction_choices.project(full, {"id": key})["pages"]
+    detail = lists.detail(ledger, api.ALL, {"kind": "transaction", "id": key})
+    (tx,) = detail["state"]["transactions"]["rows"]
+    pages = detail["transaction"]["choices"]
+    assert tx["partner"] is None
+    assert [(p["id"], p["name"]) for p in detail["state"]["partners"]] == ([("NORD.5001", CLIENT)] if proposed else [])
     assert [r["id"] for r in pages["proposed"]["data"]] == proposed and tx["explanation"] is None
     assert [r["id"] for r in pages["invoices"]["data"]] == proposed  # its client is the form's partner
     assert ledger.issued("7031")["status"] == "open"
@@ -303,6 +305,13 @@ def test_a_partly_paid_received_invoice_never_goes_into_the_payment_file_or_sett
     assert efactura.rivals(ledger, "NORD")(rest) == {("partial", "207")}
     efactura.match_statement(ledger, statements.Statement("NORD", None, None, [statements.Account("x", "RON", [rest])]))
     assert ledger.efactura("207")["status"] == "open"
+    shown = {"id": "207", "method": "cash"}
+    assert not actions.act("mark-paid", "NORD", shown | {"left": "100.00"})["ok"]
+    _bill(ledger, "208", total="-15.00", status="credit")
+    ledger.db.execute("UPDATE efactura SET doc_type='credit_note', billing_ref='FE-207' WHERE message_id='208'")
+    ledger.db.commit()
+    assert not actions.act("mark-paid", "NORD", shown | {"left": inv["left"]})["ok"]
+    assert actions.act("mark-paid", "NORD", shown | {"left": "25.00"})["ok"]
 
 
 def test_the_partner_the_statement_text_points_to_is_suggested(ledger, live):

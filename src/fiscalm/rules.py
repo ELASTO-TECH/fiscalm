@@ -36,8 +36,44 @@ def capabilities(rule: dict, *, admin: bool = False, bearer: bool = False) -> di
     )
 
 
+def _supplier_autopay_rules(L: Ledger, co: str, facts: efactura.PaymentFacts | None) -> list[dict]:
+    """One company's supplier autopay rules, sharing one PaymentFacts and one skip-marker read across all suppliers."""
+    suppliers = efactura.autopay_suppliers(L, co)
+    by_supplier: dict[str, list] = {}
+    for r in L.efactura_rows(company=co):
+        if r["supplier_cui"] in suppliers:
+            by_supplier.setdefault(r["supplier_cui"], []).append(r)
+    paused_cuis = {cui for cui in by_supplier if efactura.autopay_paused(L, co, cui)}
+    open_rows = [r for grp in by_supplier.values() for r in grp if r["status"] == efactura.OPEN]
+    if open_rows:
+        facts = facts or efactura.PaymentFacts(L, open_rows)
+        paused_open = [r for cui in paused_cuis for r in by_supplier[cui] if r["status"] == efactura.OPEN]
+        marked = efactura.autopay_markers(L, paused_open)
+    else:
+        marked = set()
+    out = []
+    for cui in sorted(by_supplier):
+        paused = cui in paused_cuis
+        waiting, codes = efactura.autopay_status(L, by_supplier[cui], facts=facts, marked=marked, count=paused)
+        reasons = {code if code in efactura.SHOWN_REFUSALS else "invoice_refused" for code in codes}
+        out.append(
+            dict(
+                cui=cui,
+                label=suppliers[cui],
+                reason=max(reasons, key=AUTOPAY_REASONS.index, default=None),
+                enabled=not paused,
+                waiting_queue=waiting,
+            )
+        )
+    return out
+
+
 def list_rules(
-    L: Ledger, co: str, registry: dict | None = None, shops: list[integrations.Instance] | None = None
+    L: Ledger,
+    co: str,
+    registry: dict | None = None,
+    shops: list[integrations.Instance] | None = None,
+    facts: efactura.PaymentFacts | None = None,
 ) -> list[dict]:
     """Company-qualified rules; unknown execution history stays null, never inferred. `shops`: the enabled shop
     integrations, when the caller already read them for every firm (api.state, once per request)."""
@@ -128,21 +164,15 @@ def list_rules(
             if link["last_used_at"]
             else None,
         )
-    suppliers = efactura.autopay_suppliers(L, co)
-    rows = L.efactura_rows(company=co)
-    for cui in sorted({r["supplier_cui"] for r in rows if r["supplier_cui"] in suppliers}):
-        reason = None
-        waiting = 0
-        paused = efactura.autopay_paused(L, co, cui)
-        for r in rows:
-            if r["supplier_cui"] == cui and r["status"] == efactura.OPEN:
-                try:
-                    efactura.check_payment(L, r)
-                    waiting += int(paused)
-                except efactura.ApproveError as exc:
-                    why = exc.code if exc.code in efactura.SHOWN_REFUSALS else "invoice_refused"
-                    reason = max(reason, why, key=lambda x: AUTOPAY_REASONS.index(x) if x else -1)
-        add("supplier_autopay", cui, label=suppliers[cui], reason=reason, enabled=not paused, waiting_queue=waiting)
+    for item in _supplier_autopay_rules(L, co, facts):
+        add(
+            "supplier_autopay",
+            item["cui"],
+            label=item["label"],
+            reason=item["reason"],
+            enabled=item["enabled"],
+            waiting_queue=item["waiting_queue"],
+        )
     try:
         settings = reminders.settings(L, co)
     except reminders.Refused:

@@ -1,0 +1,42 @@
+/* The bank and ANAF can return to a signed-out browser. These pages use no app scripts. */
+@font-face {
+  font-family: "Mona Sans";
+  font-weight: 200 900;
+  font-display: swap;
+  src: url(/fiscalm/fonts/mona-sans-vf.woff2) format("woff2");
+}
+:root {
+  color-scheme: light dark;
+  --bg: #f7f6ec;
+  --ink: #102e2f;
+  --ln: #d5dcd0;
+  --acc: #125f52;
+  --acc-ink: #fffff6;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #061e23; --ink: #f8f6e8; --ln: #24454a; --acc: #9deacb; --acc-ink: #092d2b }
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 1rem/1.55 "Mona Sans", system-ui, sans-serif;
+  max-width: 29rem;
+  margin: clamp(2rem, 12vh, 8rem) auto;
+  padding: 0 1.25rem;
+  overflow-wrap: anywhere;
+}
+header { display: flex; align-items: center; gap: 8px; font-size: 1.5rem; font-weight: 720; letter-spacing: -.032em }
+main { margin-top: 1.25rem; border-top: 1px solid var(--ln); padding-top: 1.75rem }
+h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.02em; font-weight: 620 }
+p { margin: 1rem 0 1.5rem }
+a {
+  display: inline-block;
+  background: var(--acc);
+  color: var(--acc-ink);
+  padding: .75rem 1rem;
+  font-weight: 640;
+  text-decoration: none;
+  border-radius: .5rem;
+}
+a:hover { text-decoration: underline }
+a:focus-visible { outline: 3px solid var(--acc); outline-offset: 3px }

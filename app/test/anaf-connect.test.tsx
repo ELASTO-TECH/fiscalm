@@ -53,14 +53,22 @@ describe("the ANAF integration's connection", () => {
     const d = fixtureIntegrations();
     d.items = d.items.filter((i) => i.kind !== "anaf");
     renderApp({ integrations: () => json(d) });
-    const dialog = within(await screen.findByRole("dialog", { name: "Adaugă: ANAF e-Factura" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Configurează ANAF e-Factura" }));
     expect((dialog.getByLabelText("Adresa de redirecționare (Callback URL)") as HTMLInputElement).value).toBe(CALLBACK);
     expect(dialog.queryByRole("button", { name: /onectează ANAF/ })).toBeNull();
-    const portal = dialog.getByRole("link", { name: "Deschide portalul ANAF într-un tab nou" });
+    const user = userEvent.setup();
+    const copy = dialog.getByRole("button", { name: "Copiază adresa" });
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("denied"));
+    await user.click(copy);
+    expect(await dialog.findByText(/Selectează textul și copiază-l manual/)).toBeVisible();
+    await user.click(copy);
+    expect(dialog.queryByText(/Selectează textul și copiază-l manual/)).toBeNull();
+    expect(await navigator.clipboard.readText()).toBe(CALLBACK);
+    const portal = dialog.getByRole("link", { name: "Deschide portalul ANAF" });
     expect(portal).toHaveAttribute("href", "https://pfinternet.anaf.ro");
     expect(portal).toHaveAttribute("target", "_blank");
     expect(portal).toHaveAttribute("rel", "noopener noreferrer");
-    expect(dialog.getByRole("heading", { name: "Pregătește conectarea la ANAF" })).toBeInTheDocument();
+    expect(dialog.getByRole("heading", { name: "Datele aplicației din portalul ANAF" })).toBeInTheDocument();
   });
 
   it("keeps newly saved ANAF credentials open for certificate authorization, including Enter submission", async () => {
@@ -78,7 +86,7 @@ describe("the ANAF integration's connection", () => {
       return json({ ok: true, message: "", done: { url: LINK }, state: fixture() });
     } });
     const user = userEvent.setup();
-    const form = within(await screen.findByRole("dialog", { name: "Adaugă: ANAF e-Factura" }));
+    const form = within(await screen.findByRole("dialog", { name: "Configurează ANAF e-Factura" }));
     await user.click(form.getByLabelText("Client ID"));
     await user.paste("example-client-id");
     await user.click(form.getByLabelText("Client secret"));
@@ -99,7 +107,7 @@ describe("the ANAF integration's connection", () => {
     ["connected", "2027-11-03", "Conectat", "Conexiunea expiră pe 3 nov 2027.", "Reconectează ANAF"],
     ["expiring", "2026-11-16", "Expiră curând", "Conexiunea expiră pe 16 nov.", "Reconectează ANAF"],
     ["expired", "2026-10-20", "Conexiunea a expirat", "Facturile noi din e-Factura nu se mai citesc până la reconectare.", "Reconectează ANAF"],
-    ["error", null, "Conexiunea nu poate fi citită", "Facturile din e-Factura se citesc după reconectare.", "Reconectează ANAF"],
+    ["error", null, "Datele de conectare salvate nu pot fi citite", "Reconectează ANAF pentru a primi facturile din SPV.", "Reconectează ANAF"],
   ] as const)("reads %s as the engine says it", async (state, expires, title, line, button) => {
     const { dialog } = await sheet(withConnection({ state, expires }));
     expect(document.body.textContent).not.toMatch(/fixture-access|fixture-refresh|fixture-not-a-secret/);
@@ -127,7 +135,7 @@ describe("the ANAF integration's connection", () => {
   });
 
   it("shows why the last attempt was refused, in the engine's words", async () => {
-    const refusal = "ANAF a refuzat autorizarea accesului. Nu s-a schimbat nimic.";
+    const refusal = "ANAF a refuzat accesul. Nu s-a schimbat nimic.";
     const { dialog } = await sheet(withConnection({ state: "not_connected", expires: null, refusal }));
     const alert = within(dialog.getByRole("alert"));
     expect(alert.getByText("ANAF nu a fost conectat")).toBeInTheDocument();
@@ -148,7 +156,7 @@ describe("the ANAF integration's connection", () => {
 
   it("says the engine's refusal and stays", async () => {
     const to = vi.spyOn(leave, "to").mockImplementation(() => {});
-    const message = "Conectarea ANAF o poate porni doar un administrator.";
+    const message = "Doar un administrator poate conecta fiscalm la ANAF.";
     const { dialog } = await sheet(withConnection({}), { onPost: () => json({ ok: false, message, state: null }, 403) });
     await userEvent.click(dialog.getByRole("button", { name: "Reconectează ANAF" }));
     expect(await screen.findByText(message)).toBeInTheDocument();
@@ -160,11 +168,11 @@ describe("the ANAF integration's connection", () => {
     ["the public address is missing", (d: Integrations) => {
       const a = d.items.find((i) => i.kind === "anaf")!;
       a.connection = { ...a.connection!, redirect_uri: null,
-        redirect_error: "Adresa publică a instalării nu este setată. Administratorul serverului o setează." };
-    }, fixture(), "Adresa publică a instalării nu este setată. Administratorul serverului o setează."],
+        redirect_error: "Lipsește adresa publică pentru fiscalm. Cere-i administratorului serverului să o configureze." };
+    }, fixture(), "Lipsește adresa publică pentru fiscalm. Cere-i administratorului serverului să o configureze."],
     ["the integration is off", (d: Integrations) => { d.items.find((i) => i.kind === "anaf")!.enabled = false; },
       fixture(), "Integrarea este oprită. Pornește-o ca să te conectezi."],
-    ["the user is not an administrator", () => {}, { ...fixture(), can_manage_companies: false }, "Conectarea o pornește un administrator."],
+    ["the user is not an administrator", () => {}, { ...fixture(), can_manage_companies: false }, "Doar un administrator poate conecta ANAF."],
   ])("offers no button when %s, and says why in one line", async (_, change, state, why) => {
     const { dialog } = await sheet(withConnection({}, change), { state: () => json(state) });
     expect(dialog.queryByRole("button", { name: /onectează ANAF/ })).toBeNull();

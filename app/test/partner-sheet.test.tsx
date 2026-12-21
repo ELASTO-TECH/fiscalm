@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
 import { parse } from "@/lib/nav";
 import type { State } from "@/lib/types";
-import { facts, at, fixture, fixtureAll, invoicingData, json, server, renderApp, becomeVisible, deferred, partnerResult, summaryResult } from "./helpers";
+import { facts, at, fixture, fixtureAll, fixtureIdentity, invoicingData, json, server, renderApp, becomeVisible, deferred, partnerResult, summaryResult } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -136,6 +136,8 @@ describe("Partenerul", () => {
     const f = within(await screen.findByRole("dialog", { name: "Factură nouă" }));
     expect(await f.findByLabelText("CUI")).toHaveValue("5002");
     expect(f.getByLabelText("Nume")).toHaveValue("Client Beta SRL");
+    expect(f.queryByRole("combobox", { name: "Client" })).toBeNull();
+    await userEvent.click(f.getByRole("button", { name: "Renunță" }));
     expect(f.getByRole("combobox", { name: "Client" })).toHaveValue("");
   });
 
@@ -335,13 +337,13 @@ describe("Partenerul", () => {
     expect(within(d).getByRole("button", { name: "Modifică" })).toBeEnabled();
   });
 
-  it("under Toate firmele, Factură nouă and Modifică are disabled", async () => {
+  it("under Toate firmele, opens the partner's own firm before offering edit or invoice actions", async () => {
     at("?co=ALL&tab=parteneri&p=NORD.99999992");
     renderApp({ all: () => json(fixtureAll()) });
     const d = await screen.findByRole("dialog", { name: "Client Exemplu SRL" });
     expect(within(d).queryByRole("link", { name: "Factură nouă" })).toBeNull();
-    expect(within(d).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
-    expect(within(d).getByRole("button", { name: "Modifică" })).toBeDisabled();
+    expect(within(d).queryByRole("button", { name: "Modifică" })).toBeNull();
+    expect(within(d).getByRole("link", { name: "Deschide în NORD" })).toHaveAttribute("href", "?co=NORD&tab=parteneri&p=NORD.99999992");
   });
 
   it("names a partner for a new invoice only, never for a draft", () => {
@@ -374,18 +376,68 @@ describe("Partener nou", () => {
   };
 
   it.each([["supplier", "Adaugă furnizor", true], ["client", "Adaugă client", false]] as const)(
-    "a CUI is enough: ANAF fills in the firm and %s saves it, then its sheet opens", async (role, button, leaveFirst) => {
+    "a CUI is enough: ANAF fills in the firm and %s saves it, then its sheet opens", async (role, button, enter) => {
       const { api, d } = await open();
-      if (leaveFirst) {
-        await userEvent.tab(); // leaving the CUI asks ANAF
-        expect(await within(d).findByText("Firma Noua SRL")).toBeInTheDocument();
-      }
-      await userEvent.click(within(d).getByRole("button", { name: button })); // without a lookup yet, the press asks first
+      expect(within(d).queryByRole("button", { name: button })).toBeNull();
+      if (enter) await userEvent.keyboard("{Enter}");
+      else await userEvent.click(within(d).getByRole("button", { name: "Caută la ANAF" }));
+      expect(await within(d).findByText(FOUND.name)).toHaveFocus();
+      expect(api.posts()).toHaveLength(1);
+      await userEvent.click(within(d).getByRole("button", { name: button }));
       await screen.findByRole("dialog", { name: "Firma Noua SRL" });
       expect(api.posts().map((p) => [p.url.split("/").at(-1), p.body])).toEqual([
         ["client-lookup", { co: "NORD", cui: "5009" }], ["client-save", { co: "NORD", client: FOUND, role }]]);
       expect(window.location.search).toBe("?co=NORD&tab=parteneri&p=NORD.5009");
     });
+
+  it("selects a newly created supplier in the original debit without linking anything", async () => {
+    const s = saved("supplier"), t = s.transactions.rows.find(r => r.counterparty === "NIMBUS HOSTING INC")!;
+    at(`?co=NORD&tab=tranzactii&tx=${t.id}`);
+    const api = renderApp({ onPost: ({ url }) => url.endsWith("/client-lookup")
+      ? json({ ok: true, client: FOUND }) : json({ ok: true, id: "c9", state: s }) });
+    await userEvent.click(await screen.findByRole("radio", { name: "Factură" }));
+    await userEvent.click(screen.getByRole("button", { name: "Adaugă un furnizor" }));
+    const d = within(await screen.findByRole("dialog", { name: "Partener nou" }));
+    await userEvent.type(d.getByLabelText("CUI"), "5009{Enter}");
+    await userEvent.click(await d.findByRole("button", { name: "Adaugă furnizor" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Furnizorul facturii" })).toHaveValue("NORD.5009"));
+    expect(new URLSearchParams(location.search).get("tx")).toBe(t.id);
+    expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "5009" }, { co: "NORD", client: FOUND, role: "supplier" }]);
+  });
+
+  it("adds a supplier from the empty accountant page, then waits for a separate decision to assign it", async () => {
+    const s = saved("supplier");
+    s.can_manage_companies = true;
+    s.accountant = { cui: "", senders: [], recipient: "" };
+    s.partners = s.partners.slice(0, 1);
+    at("?co=NORD&tab=setari&sec=contabil");
+    const api = renderApp({ state: () => json({ ...s, partners: [] }), onPost: ({ url }) => url.endsWith("/client-lookup")
+      ? json({ ok: true, client: FOUND }) : json({ ok: true, id: "c9", state: s }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă un partener" }));
+    const d = within(await screen.findByRole("dialog", { name: "Partener nou" }));
+    await userEvent.type(d.getByLabelText("CUI"), "ro 5009{Enter}");
+    const add = await d.findByRole("button", { name: "Adaugă furnizor" });
+    expect(d.queryByRole("button", { name: "Adaugă client" })).toBeNull();
+    await userEvent.click(add);
+    await waitFor(() => expect(screen.getByLabelText("Partener")).toHaveValue("5009"));
+    expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "RO5009" }, { co: "NORD", client: FOUND, role: "supplier" }]);
+    await userEvent.click(screen.getByRole("button", { name: "Salvează datele contabilului" }));
+    await waitFor(() => expect(api.posts()[2]?.body).toEqual({ co: "NORD", cui: "5009", senders: "", recipient: "" }));
+  });
+
+  it("does not navigate to a supplier after the save sheet closed", async () => {
+    at("?co=NORD&tab=parteneri&p=nou");
+    const save = deferred<Response>();
+    const api = renderApp({ onPost: ({ url }) => url.endsWith("/client-lookup") ? json({ ok: true, client: FOUND }) : save.promise });
+    const dialog = within(await screen.findByRole("dialog", { name: "Partener nou" }));
+    await userEvent.type(dialog.getByLabelText("CUI"), "5009{Enter}");
+    await userEvent.click(await dialog.findByRole("button", { name: "Adaugă furnizor" }));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => save.resolve(json({ ok: true, id: "c9", state: saved("supplier") })));
+    expect(window.location.search).toBe("?co=NORD&tab=parteneri");
+    expect(api.posts().map(p => p.body)).toEqual([{ co: "NORD", cui: "5009" }, { co: "NORD", client: FOUND, role: "supplier" }]);
+  });
 
   it.each([["the CUI changes", false], ["the sheet closes", true]])("a press waiting for ANAF saves nothing when %s", async (_, close) => {
     const answer = deferred<Response>();
@@ -393,26 +445,41 @@ describe("Partener nou", () => {
     const api = renderApp({ onPost: () => answer.promise });
     const d = await screen.findByRole("dialog", { name: "Partener nou" });
     await userEvent.type(within(d).getByLabelText("CUI"), "5009");
-    await userEvent.click(within(d).getByRole("button", { name: "Adaugă furnizor" }));
-    expect(within(d).getByRole("status")).toHaveTextContent("Se caută la ANAF");
+    const search = within(d).getByRole("button", { name: "Caută la ANAF" });
+    await userEvent.click(search);
+    expect(search).toHaveAttribute("aria-busy", "true");
     if (close) await userEvent.click(within(d).getByRole("button", { name: "Închide" }));
     else await userEvent.type(within(d).getByLabelText("CUI"), "1");
     await act(async () => answer.resolve(json({ ok: true, message: "", id: null, client: FOUND })));
+    expect(screen.queryByText(FOUND.name)).toBeNull();
     expect(api.posts().map((p) => p.url.split("/").at(-1))).toEqual(["client-lookup"]);
   });
 
   it("an inactive firm is shown and can't be added", async () => {
     const { api, d } = await open(true);
-    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
     expect(await within(d).findByRole("alert")).toHaveTextContent("inactivă la ANAF");
     expect(within(d).getByRole("button", { name: "Adaugă furnizor" })).toBeDisabled();
     expect(api.posts()).toHaveLength(1);
   });
 
+  it("a shared creation link never offers a lookup to a read-only user", async () => {
+    at("?co=NORD&tab=parteneri&p=nou");
+    renderApp({ principal: fixtureIdentity("readonly") });
+    await screen.findByRole("heading", { name: "Parteneri" });
+    await waitFor(() => expect(location.search).toBe("?co=NORD&tab=parteneri"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("waits for a firm under Toate firmele", async () => {
     at("?co=ALL&tab=parteneri");
     renderApp({ all: () => json(fixtureAll()) });
-    expect(await screen.findByRole("button", { name: "Partener nou" })).toBeDisabled();
+    await userEvent.click(await screen.findByRole("button", { name: "Partener nou" }));
+    const picker = within(screen.getByRole("dialog", { name: "Alege firma" }));
+    expect(picker.getByRole("link", { name: "STUDIO9" })).toHaveAttribute("href", "?co=STUDIO9&tab=parteneri&p=nou");
+    await userEvent.keyboard("{Escape}");
+    expect(location.search).toBe("?co=ALL&tab=parteneri");
+    expect(screen.getByRole("button", { name: "Partener nou" })).toHaveFocus();
   });
 });
 

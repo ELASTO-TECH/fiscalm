@@ -28,6 +28,19 @@ beforeEach(() => {
 });
 
 describe("companies from the config", () => {
+  it.each([
+    ["tab=setari&sec=firme#conn-NORD", "tab=setari&sec=firme#conn-STUDIO9"],
+    ["tab=setari&sec=contabil", "tab=setari&sec=contabil"],
+    ["tab=rapoarte&month=2026-10", "tab=rapoarte&month=2026-10"],
+    ["tab=tranzactii&f=in&from=2026-10-01&to=2026-10-27", "tab=tranzactii&f=in&from=2026-10-01&to=2026-10-27"],
+  ])("keeps the active page and its period when switching from %s", async (page, next) => {
+    at(`?co=NORD&${page}`);
+    renderApp();
+    await userEvent.click(await screen.findByLabelText(/^NORD, Atelier Nord SRL, alege firma/));
+    const link = within(menu()).getByRole("link", { name: /^STUDIO9/ });
+    expect(link).toHaveAttribute("href", `?co=STUDIO9&${next}`);
+  });
+
   it("lists every company and Toate firmele, each with its own mark and colours", async () => {
     at("?co=NORD");
     renderApp({ state: () => json(three(fixture())) });
@@ -88,9 +101,9 @@ describe("companies from the config", () => {
   it("offers one button per company for a mailed document in doubt, with the company's name", async () => {
     at("?co=NORD&tab=rapoarte&month=2026-10");
     renderApp({ state: () => json(three(fixture())) });
-    const answers = (await screen.findByRole("button", { name: "Atribuie NORD" })).parentElement!;
+    const answers = (await screen.findByRole("button", { name: "Adaugă la NORD" })).parentElement!;
     expect(within(answers).getAllByRole("button").map((b) => b.textContent))
-      .toEqual(["Atribuie NORD", "Atribuie STUDIO9", "Atribuie Gama", "Nu este factură"]);
+      .toEqual(["Adaugă la NORD", "Adaugă la STUDIO9", "Adaugă la Gama", "Nu este factură"]);
   });
 });
 

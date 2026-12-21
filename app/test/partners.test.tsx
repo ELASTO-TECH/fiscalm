@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { fixtureBrowseData, fixturePartnerPagesData } from "@/lib/fixtures";
 import { PARTNER_COLLECTIONS } from "@/lib/types";
 import { beforeEach, describe, expect, it } from "vitest";
-import { listLoaded, at, fixture, fixtureAll, json, savedClientState, renderApp, summaryResult, partnerResult, detailResult } from "./helpers";
+import { answer, listLoaded, at, fixture, fixtureAll, json, savedClientState, renderApp, summaryResult, partnerResult, detailResult } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -84,9 +84,10 @@ it("pages every company memory with an empty root history and forgets the exact 
     await userEvent.click(within(section).getByRole("button", { name: "Pagina următoare" }));
     await waitFor(() => expect(within(section).getByRole("navigation")).toHaveAttribute("aria-busy", "false"));
   }
-  expect(within(section).getAllByRole("button", { name: "Șterge asocierea" })).toHaveLength(3);
+  expect(within(section).getAllByRole("button", { name: "Șterge regula" })).toHaveLength(3);
   const row = within(section).getByText("Partenerul Cheie 150").closest("div")!;
-  await userEvent.click(within(row as HTMLElement).getByRole("button", { name: "Șterge asocierea" }));
+  await userEvent.click(within(row as HTMLElement).getByRole("button", { name: "Șterge regula" }));
+  expect(await answer()).toContain("partenerul Cheie 150");
   expect(api.posts()[0].url).toBe("/web/api/memory-forget");
   expect(api.posts()[0].body).toEqual({ co: "NORD", id: "memory-150" });
 });
@@ -215,8 +216,8 @@ it("names the addresses whose mailed reports in a saved format are imported, pos
   at(`?co=NORD&tab=parteneri&p=${encodeURIComponent(p.id)}`);
   const api = renderApp({ state: () => json(summaryResult(full)),
     partnerPages: (url) => json(partnerResult(full, Object.fromEntries(new URL(url, "http://local").searchParams))) });
-  await userEvent.click(await screen.findByText("Rapoarte primite pe mail"));
-  await userEvent.type(screen.getByLabelText("Adresele de la care vine raportul"), "rapoarte@curier.example");
+  await userEvent.click(await screen.findByText("Expeditori de rapoarte"));
+  await userEvent.type(screen.getByLabelText("Adrese de e-mail"), "rapoarte@curier.example");
   await userEvent.click(screen.getByRole("button", { name: "Salvează adresele" }));
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   expect(api.posts()[0].body).toEqual({ co: "NORD", partner: p.id, signature: "f".repeat(64), senders: "rapoarte@curier.example" });
@@ -229,9 +230,12 @@ it("under Toate firmele the saved format's actions post the partner's own firm, 
   b.report_formats = [{ ...format, senders: [] }];
   at(`?co=ALL&tab=parteneri&p=${encodeURIComponent(a.id)}`);
   const api = renderApp({ partnerPages: (url) => json(partnerResult(full, Object.fromEntries(new URL(url, "http://local").searchParams))) });
-  await userEvent.click(await screen.findByText("Rapoarte primite pe mail (1)"));
-  expect(screen.getByLabelText("Adresele de la care vine raportul")).toHaveValue("a@curier.example");
-  await userEvent.type(screen.getByLabelText("Adresele de la care vine raportul"), "\nb@curier.example");
+  await userEvent.click(await screen.findByText("Expeditori de rapoarte (1)"));
+  const field = screen.getByLabelText("Adrese de e-mail");
+  expect(field).toHaveValue("a@curier.example");
+  await userEvent.clear(field);
+  expect(screen.getByRole("button", { name: "Oprește importul prin e-mail" })).toBeEnabled();
+  await userEvent.type(field, "a@curier.example\nb@curier.example");
   await userEvent.click(screen.getByRole("button", { name: "Salvează adresele" }));
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   expect(api.posts()[0].body).toEqual({ co: "NORD", partner: a.id, signature: "f".repeat(64), senders: "a@curier.example\nb@curier.example" });

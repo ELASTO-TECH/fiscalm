@@ -1,7 +1,7 @@
 "use client";
 // The install's first firm: the one question after the account. Only administrators can add it.
 import { ActionColumn, formTypography, buttonStyle, buttonTone, Button, bannerStyle, noteLeftStyle } from "./Controls";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NO_ANSWER, getCompanies, postCompany, type CompanyResult } from "@/lib/api";
 import type { CompaniesConfig, SetupState, View } from "@/lib/types";
 import { PRODUCT } from "@/lib/product";
@@ -37,7 +37,7 @@ export function Setup({ s, onAdded, onFinish, onStale }: {
   const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
   const manage = s.can_manage_companies;
   const title = manage ? "Adaugă o firmă" : "Firme";
-  useEffect(() => { document.title = `${title}, ${PRODUCT}`; }, [title]);
+  useLayoutEffect(() => { document.title = `${title}, ${PRODUCT}`; }, [title]);
 
   useEffect(() => {
     if (!manage) return;

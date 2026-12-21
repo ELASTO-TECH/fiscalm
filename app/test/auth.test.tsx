@@ -728,7 +728,7 @@ it.each([
 ] as const)("shows shared action controls only for the %s principal's server capabilities", async (role, visible) => {
   const user = userEvent.setup(); const write = vi.fn(async () => {});
   const state = fixture();
-  const ctx = { view: state, route: parse("?co=NORD"), go: vi.fn(), act: write, run: async () => null, busy: false, say: vi.fn(), refresh: async () => null };
+  const ctx = { view: state, route: parse("?co=NORD"), hash: "", go: vi.fn(), act: write, run: async () => null, busy: false, say: vi.fn(), refresh: async () => null };
   const actions: Action[] = ["mark-paid", "rule-pause", "token-create"];
   const controls = <AppCtx.Provider value={ctx}>{actions.map(action => <Act key={action} action={action} body={{ id: "fixture-item" }} label={action} />)}</AppCtx.Provider>;
   if (role === "none") render(controls);
@@ -749,11 +749,11 @@ it.each(["admin", "member", "readonly"] as const)("gates new-invoice controls an
   renderSignedIn(<App />, { identity: fixtureIdentity(role) });
   await screen.findByRole("navigation", { name: "Secțiuni" });
   if (role === "readonly") {
-    expect(screen.queryByRole("button", { name: "Nou" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Adaugă" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api.calls.some(c => c.url.includes("api/invoicing"))).toBe(false);
   } else {
-    expect(screen.getByRole("button", { name: "Nou" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Adaugă" })).toBeInTheDocument();
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   }
 });
@@ -882,8 +882,11 @@ it("shows Cont on a phone inside the app, with the current session and a count o
   server({ identity: () => json(identity), tokens: () => json(keys) }); renderSignedIn(<App />, { identity });
   expect(await screen.findByText("Sesiunea curentă")).toBeVisible(); expect(screen.getByRole("navigation", { name: "Secțiuni" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Înapoi la Setări" })).toHaveAttribute("href", "?co=NORD&tab=setari");
-  expect(await screen.findByRole("link", { name: /^Chei API.*1 cheie activă/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces");
+  const apiLink = await screen.findByRole("link", { name: /^Chei API.*1 cheie activă/ });
+  expect(apiLink).toHaveAttribute("href", "?co=NORD&tab=setari&sec=acces#h-tokens");
   expect(screen.queryByRole("region", { name: "Chei API" })).not.toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Actualizează" })).not.toBeInTheDocument();
+  await userEvent.click(apiLink);
+  expect(await screen.findByRole("heading", { name: "Chei API" })).toHaveFocus();
 });
 
 it.each(["late", "failed, then read again"])("keeps one Cont when the state arrives %s, so recovery codes shown on it stay", async (kind) => {
@@ -896,7 +899,12 @@ it.each(["late", "failed, then read again"])("keeps one Cont when the state arri
   }
   await user.click(await screen.findByRole("button", { name: "Înlocuiește codurile de recuperare" })); await user.click(screen.getByRole("button", { name: "Generează coduri noi" }));
   expect(await screen.findByText(recoveryCodes[0])).toBeVisible();
-  if (kind !== "late") { await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await waitFor(() => expect(reads).toBe(2)); }
+  expect(document.title).toBe(kind === "late" ? "Cont, fiscalm, NORD" : "Cont, fiscalm");
+  if (kind !== "late") {
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(document.title).toBe("Cont, fiscalm");
+  }
   expect(screen.getByText(recoveryCodes[0])).toBeVisible(); expect(!!screen.queryByRole("navigation", { name: "Secțiuni" })).toBe(kind === "late");
   expect(api.posts()).toEqual([{ url: "/auth/me/recovery-codes", method: "POST", body: {} }]);
 });
@@ -995,11 +1003,17 @@ it("retains an uncertain session-close warning while refreshing without repeatin
 });
 
 it("retries failed session metadata and cancels a close without posting", async () => {
-  const user = userEvent.setup(); let failed = true;
-  const api = server({ identity: () => failed ? json({}, 500) : json({ ...fixtureIdentity(), sessions: [sessionMetadata(false)] }) });
-  renderSignedIn(<UserAccount back="/" />); await screen.findByRole("alert"); failed = false; await user.click(screen.getByRole("button", { name: "Reîncearcă" }));
+  const user = userEvent.setup(); let failed = true, reads = 0;
+  const api = server({ identity: () => ++reads > 1 && failed ? json({}, 500) : json({ ...fixtureIdentity(), sessions: [sessionMetadata(false)] }) });
+  at("?co=NORD&tab=setari&sec=cont");
+  renderSignedIn(<App />);
+  await screen.findByRole("alert");
+  expect(document.title).toBe("Cont, fiscalm, NORD");
+  failed = false;
+  await user.click(screen.getByRole("button", { name: "Reîncearcă" }));
   await user.click(await screen.findByRole("button", { name: "Închide sesiunea" }));
-  expect(await answer(false)).toBe("Închizi această sesiune? Pe dispozitivul ei trebuie să te conectezi din nou."); expect(api.posts()).toEqual([]);
+  expect(document.title).toBe("Cont, fiscalm, NORD");
+  expect(await answer(false)).toBe("Închizi sesiunea de pe „Navigare de test”, activă ultima dată pe 4 nov 2026, 12:30? Va trebui să te conectezi din nou pe acel dispozitiv."); expect(api.posts()).toEqual([]);
 });
 
 it("does not show metadata from another cookie owner", async () => {
@@ -1282,7 +1296,7 @@ it.each(["role", "session"])("rejects firm data after a %s change before refresh
   const next = fixtureIdentity(change === "role" ? "readonly" : "admin");
   if (change === "session") next.sessions = [{ ...sessionMetadata(true), id: "c".repeat(64) }];
   const api = server({ identity: () => ++reads === 1 ? json(fixtureIdentity()) : reads === 2 ? json(next) : confirmed.promise });
-  render(page); await screen.findByRole("button", { name: "Nou" });
+  render(page); await screen.findByRole("button", { name: "Adaugă" });
   at("?co=STUDIO9"); fireEvent(window, new PopStateEvent("popstate"));
   await waitFor(() => expect(api.gets("STUDIO9")).toHaveLength(2));
   // The mismatched firm's data is absent even from the kept, hidden screen.

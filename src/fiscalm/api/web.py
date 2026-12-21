@@ -54,7 +54,7 @@ from fiscalm.api import (
     v1 as api_v1,
 )
 from fiscalm.api.actions import log
-from fiscalm.bank import connections as bank_connect, enablebanking, upload as su
+from fiscalm.bank import connections as bank_connect, csv as bank_csv, enablebanking, upload as su
 from fiscalm.commerce import emag_sync, shopify
 from fiscalm.company_config import listing
 from fiscalm.config_errors import ConfigError
@@ -85,7 +85,7 @@ APP_TYPES = {
     ".ico": "image/x-icon",
     ".webmanifest": "application/manifest+json",
 }
-THEME = ("#111516", "#111516")  # the app's dark background, also its status bar (app/src/app/globals.css --bg)
+THEME = ("#061e23", "#061e23")  # the app's dark background, also its status bar (app/src/app/globals.css --bg)
 
 
 def require(user_id: str | None, need: str) -> bool:
@@ -281,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
     def _bank_return(self) -> None:
         """The bank sends the browser back here after the person confirmed (or cancelled). Public: what proves it is
         the single-use state fiscalm issued (bank_connect.finish). The page says what happened and nothing else: no
-        token, no account beyond its last four digits."""
+        token, company, account or bank data."""
 
         query = {
             k: v[0]
@@ -291,8 +291,11 @@ class Handler(BaseHTTPRequestHandler):
         with contextlib.closing(Ledger()) as L:
             try:
                 r = bank_connect.finish(L, query, may_connect=lambda name: require(name, "connect_integrations"))
-                title = "Conturile se pot alege în fiscalm"
-                text = "Conturile se aleg în fiscalm, la firma pentru care a început conectarea, în cel mult 15 minute. Niciun cont nu se citește până atunci."
+                title = "Alege conturile în fiscalm"
+                text = (
+                    "Ai 15 minute să alegi conturile firmei pentru care ai început conectarea. "
+                    "Citirea tranzacțiilor începe doar după ce confirmi conturile."
+                )
                 log(f"bank-return {r['company']} {r['bank']}: prepared {r['count']} accounts")
                 code = 200
             except enablebanking.BankError as e:
@@ -305,17 +308,22 @@ class Handler(BaseHTTPRequestHandler):
                     500,
                 )
                 log(f"bank-return: failed {type(exc).__name__}")
-        self._outcome(code, title, text)
+        self._outcome(code, title, text, bank=True)
 
-    def _outcome(self, code: int, title: str, text: str, extra: dict | None = None) -> None:
-        """The page a browser lands on after an outside service sent it back: what happened, nothing else."""
+    def _outcome(self, code: int, title: str, text: str, extra: dict | None = None, *, bank: bool = False) -> None:
+        """The public return link names no company. Only the signed-in app can offer the choice."""
+        link = (
+            '<a href="/?tab=setari#banci">Bănci și conturi</a>'
+            if bank
+            else '<a href="/?tab=setari&amp;sec=integrari#k-anaf">ANAF e-Factura</a>'
+        )
         body = (
             f'<!doctype html><html lang="ro"><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta name="color-scheme" content="light dark"><title>{html.escape(title)}</title>'
-            f'<body style="background:Canvas;color:CanvasText;font:17px/1.5 system-ui;max-width:32rem;margin:3rem auto;'
-            f'padding:0 1rem"><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>'
-            f'<p><a href="/?tab=setari&amp;sec=integrari">Revino în {PRODUCT}</a></p></body></html>'
+            '<link rel="stylesheet" href="/fiscalm/return.css">'
+            f'<body><header><img src="/fiscalm/icon.svg" width="32" height="32" alt="">{PRODUCT}</header>'
+            f"<main><h1>{html.escape(title)}</h1><p>{html.escape(text)}</p>{link}</main></body></html>"
         )
         self._send(code, body.encode(), "text/html; charset=utf-8", extra)
 
@@ -332,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._outcome(400, "ANAF nu a fost conectat", e.message)
             except Exception as exc:
                 log(f"anaf-start: failed {type(exc).__name__}")
-                return self._outcome(500, "ANAF nu a fost conectat", anaf.STATE_BAD)
+                return self._outcome(500, "ANAF nu a fost conectat", anaf.OAUTH_ERRORS["temporarily_unavailable"])
         log("anaf-start: sent to ANAF")
         self.send_response(302)
         self.send_header("Location", url)
@@ -382,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
                 title, text, code = "ANAF nu a fost conectat", anaf.EXCHANGE, 500
                 log(f"anaf-callback: failed {type(exc).__name__}")
         if code == 303:
-            clear["Location"] = back
+            clear["Location"] = back + "#k-anaf"
         self._outcome(code, title, text, clear)
 
     def _invoice_error(self, code: int, message: str) -> None:
@@ -596,15 +604,18 @@ class Handler(BaseHTTPRequestHandler):
         if len(digits) > 9 or int(digits) > (receipt_upload.REQUEST_MAX if several else su.MAX_PDF):
             return refuse(413, su.TOO_BIG)
         n = int(digits)
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         co, bank, account = query.get("co", [""])[0], query.get("bank", [""])[0], query.get("account", [""])[0]
+        mapping = query.get("mapping", [""])[0]
         if (
             co not in companies.all()
             or n == 0
             or any(len(v) != 1 for v in query.values())
-            or set(query) - {"co", "bank", "account", "report", "date", "partner", "format"}
+            or set(query) - {"co", "bank", "account", "mapping", "report", "date", "partner", "format"}
             or query.get("report", ["1"]) != ["1"]
             or ("report" not in query and bool(set(query) & {"date", "partner", "format"}))
+            or ("report" in query and bool(set(query) & {"account", "mapping"}))
+            or ("mapping" in query and ("account" not in query or not bank_csv.MAPPING_ID.fullmatch(mapping)))
         ):
             return refuse(400, actions.BAD)
         if query.get("report") == ["1"] and n > bank_upload.LIMIT:
@@ -644,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif several:
                     res = su.accept_pdfs(L, co, bank, data)
                 else:
-                    res = su.accept(L, co, bank, data, ctype, account)
+                    res = su.accept(L, co, bank, data, ctype, account, mapping)
             except AuthorizationRefused:
                 return refuse(403, actions.ROLE_REFUSALS["manage_firms"])
             except bank_upload.Refused as e:
@@ -653,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except su.Refused as e:
                 log(f"statement-upload {co}: refused {e.status}")
-                if e.extra:  # a CSV's first upload: its columns and first rows, for picking which is which
+                if e.extra:  # first upload or changed headers, for the administrator to choose the columns
                     return self._json(e.status, {"ok": False, "message": e.message, "state": None, "csv": e.extra})
                 return refuse(e.status, e.message)
             except Exception as exc:
@@ -679,9 +690,8 @@ class Handler(BaseHTTPRequestHandler):
             return [fh.read() for _, fh in parts]
 
     def _history_upload(self) -> None:
-        """POST api/history-upload?co=KEY&start=YYYY-MM-DD: one e-Factura XML or a ZIP of them, from another program or
-        SPV (fiscalm.history). Admin only; local only (nothing leaves the install), so allowed before the install goes live.
-        The query names the company and the start date, nothing else; no request names a file or a path."""
+        """Admin import of XML, PDF, ZIP or SmartBill XLSX. The configured AI can read PDFs in both modes.
+        The query only names a company and start date. No request names a file or a path."""
 
         self.close_connection = True
 
@@ -694,6 +704,7 @@ class Handler(BaseHTTPRequestHandler):
         if ctype not in (
             "application/zip",
             "application/x-zip-compressed",
+            "application/pdf",
             "application/xml",
             "text/xml",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -708,8 +719,10 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return refuse(400, actions.BAD)
         digits = lengths[0].lstrip("0") or "0"
-        if len(digits) > 10 or int(digits) > history.MAX_FILE:
-            return refuse(413, history.MESSAGES_RO["too_big"])
+        pdf = ctype == "application/pdf"
+        limit = history.MAX_MEMBER if pdf else history.MAX_FILE
+        if len(digits) > 10 or int(digits) > limit:
+            return refuse(413, history.MESSAGES_RO["pdf_too_big" if pdf else "too_big"])
         n = int(digits)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
         co, start = query.get("co", [""])[0], query.get("start", [""])[0]
@@ -1046,10 +1059,20 @@ class Handler(BaseHTTPRequestHandler):
     def _ai_cli(self, arg) -> None:
         manager = self.server.ai_login
         if self.command == "GET":
-            result = manager.snapshot()
             provider = arg("provider")
             if provider not in ai_login.DOMAINS:
                 return self._bad()
+            result = manager.snapshot()
+            if result["provider"] and result["provider"] != provider:
+                waiting = result["state"] == "waiting"
+                result = {
+                    "attempt": "",
+                    "provider": result["provider"] if waiting else "",
+                    "state": "waiting" if waiting else "idle",
+                    "url": "",
+                    "code": "",
+                    "needs_code": False,
+                }
             if result["state"] != "waiting":
                 result["readiness"] = ai.cli_status(provider)
             result["install_command"] = updates.UPGRADE
@@ -1059,20 +1082,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._bad(status)
         if (
             not isinstance(body, dict)
-            or set(body) - {"op", "provider", "code"}
+            or set(body) - {"op", "provider", "code", "attempt"}
             or not all(isinstance(v, str) for v in body.values())
         ):
             return self._bad()
         ops = {
             "start": lambda: manager.start(body.get("provider", "")),
-            "code": lambda: manager.submit(body.get("code", "")),
-            "cancel": manager.cancel,
+            "code": lambda: manager.submit(
+                body.get("code", ""), attempt=body.get("attempt", ""), provider=body.get("provider", "")
+            ),
+            "cancel": lambda: manager.cancel(attempt=body.get("attempt", ""), provider=body.get("provider", "")),
             "logout": lambda: manager.logout(body.get("provider", "")),
         }
         if body.get("op") not in ops:
             return self._bad()
         try:
-            ops[body["op"]]()
+            result = ops[body["op"]]()
         except ValueError:
             return self._json(
                 409,
@@ -1081,7 +1106,7 @@ class Handler(BaseHTTPRequestHandler):
                     "message": "Autentificarea nu a putut fi modificată. Se verifică starea și se reîncearcă.",
                 },
             )
-        return self._json(200, {"ok": True, **manager.snapshot()})
+        return self._json(200, {"ok": True, **result})
 
     def _integrations(self) -> None:
         with contextlib.closing(Ledger()) as L:

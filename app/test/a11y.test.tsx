@@ -189,12 +189,12 @@ describe("Factură nouă: focus follows what replaces the pressed control", () =
     return within(d);
   }
 
-  it("Adaugă un client nou focuses the new client's first field; Renunță goes back to the button", async () => {
+  it("Adaugă un client focuses the new client's first field; Renunță goes back to the button", async () => {
     const f = await form();
-    await userEvent.click(f.getByRole("button", { name: "Adaugă un client nou" }));
+    await userEvent.click(f.getByRole("button", { name: "Adaugă un client" }));
     expect(document.activeElement).toBe(f.getByLabelText("Persoană fizică"));
     await userEvent.click(f.getByRole("button", { name: "Renunță" }));
-    expect(document.activeElement).toBe(f.getByRole("button", { name: "Adaugă un client nou" }));
+    expect(document.activeElement).toBe(f.getByRole("button", { name: "Adaugă un client" }));
   });
 
   it("Modifică datele firmei focuses the company's first field; Renunță goes back to the button", async () => {
@@ -219,7 +219,8 @@ describe("an action that can't be used now", () => {
     at("?co=NORD");
     renderApp();
     const a = within(await screen.findByText("Pregătește plățile").then(() => acts()));
-    expect(a.getByRole("button", { name: "Dosar pentru contabil" })).toBeEnabled(); // a pack is ready
+    expect(a.getByRole("link", { name: /^Dosar pentru contabil Septembrie 2026/ }))
+      .toHaveAttribute("href", "?co=NORD&tab=rapoarte&month=2026-09#pachet");
     expect(document.querySelector('[aria-disabled="true"]')).toBeNull();
   });
 
@@ -228,7 +229,7 @@ describe("an action that can't be used now", () => {
     const s = fixture("STUDIO9"); s.reports = [];
     renderApp({ state: () => json(s) });
     const a = within(await screen.findByText("Pregătește plățile").then(() => acts()));
-    expect(a.queryByRole("button", { name: "Dosar pentru contabil" })).toBeNull();
+    expect(a.queryByRole("link", { name: /^Dosar pentru contabil/ })).toBeNull();
   });
 
   it("in Sandbox, leaves out a payment file's download and import instead of disabling them", async () => {

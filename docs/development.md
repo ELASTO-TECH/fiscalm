@@ -38,8 +38,8 @@ engine on 8765; it pins the Host and replaces forwarded headers itself, so the b
 Ports 3000, 3001 and 8765 must be free. Ctrl-C stops all three. The engine never calls ANAF: it answers
 the public CUI lookup from an invented registry (`tests/anaf_fake.py`) and refuses every other `anaf.ro` address.
 
-No scheduler runs in development: "check now" in the app only leaves `state/tick.request`, which nothing picks up
-unless you run `fiscalm scheduler` (or one tick with `fiscalm tick`) against the same home. One tick, from the clone:
+No scheduler runs in development. Confirming "Sincronizează acum" queues `state/tick.request` for
+`fiscalm scheduler` in the same home. You can run one tick separately from the clone.
 
 ```sh
 env FISCALM_HOME="$PWD/.dev/engine/home" FISCALM_SECRETS="$PWD/.dev/engine/secrets" \

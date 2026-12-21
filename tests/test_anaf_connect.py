@@ -112,8 +112,8 @@ def test_the_whole_connection_from_the_sheet_to_anafs_return(ledger, sec, admins
     code, headers, raw = _back(admins, "code=one-time-code-123&state=ignored&next=https://elsewhere.invalid", browser)
     body = raw.decode()
     assert code == 303 and "ANAF este conectat" in body and "Conexiunea expiră pe 3 noiembrie 2027." in body
-    assert '<a href="/?tab=setari&amp;sec=integrari">Revino în fiscalm</a>' in body
-    assert headers["location"] == "/?tab=setari&sec=integrari"
+    assert '<a href="/?tab=setari&amp;sec=integrari#k-anaf">ANAF e-Factura</a>' in body
+    assert headers["location"] == "/?tab=setari&sec=integrari#k-anaf"
     assert headers["referrer-policy"] == "no-referrer"
     assert endpoint.forms == [
         {
@@ -154,7 +154,7 @@ def test_connecting_is_configuration_and_works_in_shadow_mode(ledger, sec, admin
 def test_only_an_administrator_starts_it(ledger, sec, admins):
     iid = anaf_fake.setup(ledger)
     code, r = _api(admins, "integration-connect", {"id": iid}, user="member")
-    assert code == 403 and r == {"ok": False, "message": "Conectarea ANAF o poate porni doar un administrator."}
+    assert code == 403 and r == {"ok": False, "message": "Doar un administrator poate conecta fiscalm la ANAF."}
     assert not ledger.db.execute("SELECT 1 FROM anaf_auth_states").fetchone()
     assert _api(admins, "integration-connect", {"id": iid}, user="unknown")[0] == 401
 
@@ -165,7 +165,7 @@ def test_an_administrator_removed_meanwhile_cannot_finish(ledger, sec, admins, e
     ledger.db.execute("UPDATE users SET role='member' WHERE id='u_admin'")
     ledger.db.commit()
     code, _, raw = _back(admins, "code=one-time-code-123", browser)
-    assert code == 303 and "doar un administrator" in raw.decode() and not endpoint.forms
+    assert code == 303 and anaf.NOT_ADMIN in raw.decode() and not endpoint.forms
     assert anaf_fake.tokens(ledger) is None
 
 
@@ -232,8 +232,9 @@ def test_a_disabled_removed_or_incomplete_integration_cannot_start(ledger, sec, 
 
 def test_another_integration_kind_cannot_be_connected(ledger, sec):
     other = ig.add(ledger, "ai", "Local", {"provider": "claude-cli"})["id"]
-    with pytest.raises(anaf.ConnectError, match="oprită sau nu există"):
+    with pytest.raises(anaf.ConnectError) as error:
         anaf.start(ledger, other, "Admin")
+    assert error.value.message == anaf.NOT_SET_UP
 
 
 @pytest.mark.parametrize("cookie", [None, "", "x" * 43, "wrong-" + "a" * 40, "bad cookie;"])
@@ -273,6 +274,20 @@ def test_an_unknown_start_link_is_refused(ledger, sec, admins, path):
     assert code == 400 and "location" not in headers and anaf.STATE_BAD in raw.decode()
 
 
+def test_an_unexpected_start_error_is_not_an_expired_link(ledger, sec, admins, monkeypatch):
+    def unavailable(*args):
+        raise RuntimeError("private diagnostic")
+
+    monkeypatch.setattr(anaf, "open_start", unavailable)
+    code, headers, raw = _req(admins, "GET", "/anaf/start/" + "a" * 43)
+    assert code == 500 and "location" not in headers and "set-cookie" not in headers
+    assert (
+        "temporar indisponibilă" in raw.decode()
+        and anaf.STATE_BAD not in raw.decode()
+        and b"private diagnostic" not in raw
+    )
+
+
 def test_a_new_start_cancels_the_earlier_one(ledger, sec, admins, endpoint):
     iid = anaf_fake.setup(ledger)
     _, first, _ = _open(admins, _start(admins, iid)["done"]["url"])
@@ -305,7 +320,7 @@ def test_anaf_refusing_or_the_person_cancelling_changes_nothing(ledger, sec, adm
     body = raw.decode()
     reason = error if error in anaf.OAUTH_ERRORS else "unknown"
     message = anaf.OAUTH_ERRORS.get(error, anaf.OAUTH_REFUSED)
-    assert code == 303 and headers["location"] == f"/?tab=setari&sec=integrari&int={iid}" and message in body
+    assert code == 303 and headers["location"] == f"/?tab=setari&sec=integrari&int={iid}#k-anaf" and message in body
     assert "<script>alert" not in body and "untrusted-secret-value" not in body + _log()
     assert "anaf-callback: refused oauth_" + reason in _log()
     assert not endpoint.forms and anaf_fake.tokens(ledger)["access_token"] == "kept"

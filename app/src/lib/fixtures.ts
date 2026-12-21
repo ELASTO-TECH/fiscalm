@@ -100,7 +100,9 @@ export function fixtureDetailData(view: View, kind: DetailKind, id: string, curs
   };
   const sheet = invoice ?? issued;
   const lines = sheet ? (fixtureLines as Record<string, InvoiceLines>)[`${kind}:${sheet.id}`] ?? { lines: [], currency: "", truncated: false, unavailable: true, totals: null } : undefined;
-  return { state, related, ...(lines ? { lines } : {}) };
+  const tx = settlement?.tx_key || settlement?.credit?.id || settlement?.candidate?.id;
+  const link = tx && s.transactions.rows.some((r) => r.id === tx) ? { settlement_tx: tx } : {};
+  return { state, related, ...link, ...(lines ? { lines } : {}) };
 }
 
 export async function fixtureDetail(co: CoView, kind: DetailKind, id: string, cursor: string): Promise<StateDetail> {
@@ -128,14 +130,15 @@ function fixtureTransactionDetail(view: View, id: string, cursor: string): State
       return { ...p, kind: "invoice" as const, number: invoice?.number ?? p.id, left: invoice?.left ?? "0.00", currency: invoice?.currency ?? tx.currency }; }),
     ...(link?.payments ?? []).map((payment, i) => ({ kind: "payment" as const, id: String(i), payment })),
   ];
-  const start = Number(cursor || 0), ids = [link?.partner, tx.partner];
+  const choices = tx.can_link ? fixtureTransactionChoicesData(s, { id }).pages : undefined;
+  const start = Number(cursor || 0), ids = [link?.partner, tx.partner, ...(choices?.proposed?.data.map(r => r.partner) ?? [])];
   const state = { ...fixtureShell(s), transactions: { ...s.transactions, remembered: [],
     rows: [boundedRecord(tx) as Transaction, ...s.transactions.rows.filter((t) => e?.kind === "transfer" && t.id === e.other).map((t) => boundedRecord(t) as Transaction)] },
     partners: s.partners.filter((p) => ids.includes(p.id)).map((p) => ({ ...p, held: [], report_formats: [] })),
     settlements: (s.settlements ?? []).filter((r) => e?.kind === "collection" && r.id === e.settlement).map((r) => boundedRecord(r) as Settlement) };
   return { state, related: { data: rows.slice(start, start + 50), total: rows.length, next_cursor: start + 50 < rows.length ? String(start + 50) : null },
     transaction: { said: transactionDescription(tx, s), parts_count: link?.parts.length ?? 0, payments_count: link?.payments.length ?? 0,
-      choices: tx.can_link ? fixtureTransactionChoicesData(s, { id }).pages : {} } };
+      choices: choices ?? {} } };
 }
 
 /** The former form's complete selectors; only their requested option page reaches the app. */
@@ -310,10 +313,16 @@ export async function fixtureDashboardPage<C extends DashboardCollection>(co: Co
   return fixtureDashboardData(await fixtureState(co), collection, cursor);
 }
 
-export async function fixtureTasks(co: CoView, cursor: string): Promise<TaskPage> {
+export async function fixtureTasks(co: CoView, cursor: string, group: TaskPage["group"] = ""): Promise<TaskPage> {
   const data = co === "ALL" ? await import("../../fixtures/tasks-ALL.json")
     : co === "STUDIO9" ? await import("../../fixtures/tasks-STUDIO9.json") : await import("../../fixtures/tasks-NORD.json");
   const page = structuredClone(data.default) as TaskPage;
+  if (group === "urgent") {
+    page.data = page.data.filter((t) => t.urgent);
+    page.total = page.urgent;
+    page.highlights = page.data.slice(0, 3);
+    page.group = group;
+  }
   const start = Number(cursor || 0), end = start + 50;
   return { ...page, data: page.data.slice(start, end), next_cursor: end < page.total ? String(end) : null };
 }
@@ -608,7 +617,7 @@ export async function fixtureCompanies(): Promise<CompaniesConfig> {
           sources: [{ source: "open_banking" as const, available: false, default: false }, { source: "mail" as const, available: false, default: false, supported: true, mailboxes: [] }, { source: "upload" as const, available: true, default: true }] }, { bank: "bcr", name: "BCR", connect: "ready" as const, connection: null, sources: [{ source: "open_banking" as const, available: false, default: false }, { source: "mail" as const, available: false, default: false, supported: false, mailboxes: [] }, { source: "upload" as const, available: true, default: true }] }] : [{ bank: "bt", name: "Banca Transilvania", connect: "ready" as const, statement_password: false, connection: null, sources: [{ source: "open_banking" as const, available: false, default: false }, { source: "mail" as const, available: true, default: true, supported: true, mailboxes: ["mail-00000004"] }, { source: "upload" as const, available: true, default: false }] }],
       history: i === 0 ? { start: "2026-10-01", issued: 86, received: 214 } : { start: null, issued: 0, received: 0 } })),
     palettes: ["amber", "green", "blue", "violet", "rose", "slate"],
-    limits: { key_pattern: "^[A-Z0-9][A-Z0-9_-]{0,19}$", reserved_keys: ["ALL"], name_max: 100, alias_max: 100, aliases_max: 20 },
+    limits: { key_pattern: "^[A-Z0-9][A-Z0-9_-]{0,19}$", reserved_keys: ["ALL"], name_max: 100, alias_max: 100, aliases_max: 20, history_pdf_mb: 12 },
   };
 }
 
@@ -682,7 +691,7 @@ export async function fixturePost(action: Action, body: Record<string, unknown> 
   if (action === "bank-setup") return { ok: true, message: "Exemplu de configurare, fără conexiune la bancă.", state,
     done: { id: "", held: "", ...(body.operation === "prepare"
       ? { certificate: "-----BEGIN CERTIFICATE-----\nCERTIFICAT PUBLIC SINTETIC PENTRU PREVIZUALIZARE\n-----END CERTIFICATE-----", return_urls: ["https://fiscalm.example.com/bank/return"] }
-      : { checks: [{ key: "return", ok: true, message: "Adresele de întoarcere sunt înregistrate." }] }) } };
+      : { checks: [{ key: "return", ok: true, message: "Adresele de redirecționare sunt înregistrate în Enable Banking." }] }) } };
   if (action === "tx-link" && body.tx && body.invoices && !body.kind) {
     linked.set(String(body.tx), String(body.invoices).split(",")[0]);
     return { ok: true, message: "Tranzacția a fost asociată cu factura.", state: (await fixtureSummary(body.co ?? "ALL")) as State,
@@ -706,6 +715,7 @@ export async function fixturePost(action: Action, body: Record<string, unknown> 
   if (action === "product-add") return { ok: true, message: "Produsul a fost salvat. (fixture)", state,
     done: { product: { ...(body as unknown as ProductFields), id: "9", company: String(body.co), archived: false, version: 1, can_delete: true } } } as ProductResult;
   if (made[action]) return { ok: true, message: "", state, done: made[action] };
+  if (action === "statement-csv-format") return { ok: true, message: "Coloanele au fost salvate.", state, next: null, done: { id: "", held: "", mapping: "0".repeat(32) } };
   if (action === "mode-switch") return { ok: true, message: body.mode === "live" ? "Live este activ." : "Sandbox este activ.", state: null, next: null, done: null };
   const next = null;
   const said = action === "mark-paid" // the engine's words, so the toast reads as on a server

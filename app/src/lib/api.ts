@@ -84,6 +84,7 @@ export const READ_TIMEOUT = 15_000;
 export const READ_RETRY_DELAY = 800;
 
 const pause = (ms: number, signal?: AbortSignal | null) => new Promise<void>((resolve, reject) => {
+  if (signal?.aborted) { reject(signal.reason); return; }
   const stop = () => { clearTimeout(timer); reject(signal?.reason); };
   const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
   signal?.addEventListener("abort", stop, { once: true });
@@ -207,10 +208,11 @@ export async function postAuth<T = { ok: boolean }>(path: PasskeyPath | "passwor
 }
 
 /** One current page of tasks, with complete counts; the cursor belongs to this company's current read. */
-export async function getTasks(co: CoView, cursor = ""): Promise<TaskPage> {
-  if (FIXTURES) return (await fx()).fixtureTasks(co, cursor);
+export async function getTasks(co: CoView, cursor = "", group: TaskPage["group"] = "", signal?: AbortSignal): Promise<TaskPage> {
+  if (FIXTURES) return (await fx()).fixtureTasks(co, cursor, group);
   const q = new URLSearchParams({ co, cursor, limit: "50" });
-  const r = await call(`${base()}api/tasks?${q}`);
+  if (group) q.set("group", group);
+  const r = await call(`${base()}api/tasks?${q}`, { signal });
   if (!r.ok) throw new ApiError(r.status, `tasks ${r.status}`);
   return r.json();
 }
@@ -372,7 +374,7 @@ export const statementType = (f: File): StatementType | null =>
 
 /** A CSV's first upload on an account: its columns and first rows, for picking which is which, and per column the date
  * format or decimal separator that alone reads every row. */
-export type CsvPreview = { columns: string[]; rows: string[][]; account: string;
+export type CsvPreview = { columns: string[]; rows: string[][]; account: string; replace?: boolean;
   detected: { dates: Record<string, string>; decimals: Record<string, string> } };
 export type StatementResult = ActionResult & { csv?: CsvPreview };
 
@@ -380,14 +382,14 @@ export type StatementResult = ActionResult & { csv?: CsvPreview };
 const fixtureCsvAsked = new Set<string>();
 
 /** POST api/statement-upload: one statement's bytes for a company, one of its banks and, for a CSV, one account. */
-export async function postStatement(co: Co, bank: string, file: File, type: StatementType, account = ""): Promise<StatementResult> {
+export async function postStatement(co: Co, bank: string, file: File, type: StatementType, account = "", mapping = ""): Promise<StatementResult> {
   if (FIXTURES) return (type === "text/csv" && !fixtureCsvAsked.has(account) && fixtureCsvAsked.add(account)
-    ? { ok: false, message: "La primul extras CSV al contului, se aleg coloanele pentru dată, sumă și detalii.", next: null, done: null, state: null,
+    ? { ok: false, message: "Alege coloanele pentru dată, sumă și detalii din extrasul CSV.", next: null, done: null, state: null,
       csv: { columns: ["Data", "Detalii", "Suma", "Beneficiar"], rows: [["02.10.2026", "Chirie birou", "-1.250,50", "Imobil SRL"],
         ["15.10.2026", "Incasare factura 12", "3.000,00", "Client SRL"]], account,
         detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }
     : { ok: true, message: "Extrasul a fost încărcat.", next: null, done: null, state: null });
-  const q = new URLSearchParams({ co, ...(bank ? { bank } : {}), ...(account ? { account } : {}) });
+  const q = new URLSearchParams({ co, ...(bank ? { bank } : {}), ...(account ? { account } : {}), ...(type === "text/csv" && mapping ? { mapping } : {}) });
   const r = await call(`${base()}api/statement-upload?${q}`, { method: "POST", headers: { "Content-Type": type }, body: file });
   let data: StatementResult | null = null;
   try {
@@ -444,13 +446,13 @@ export async function postDocuments(co: Co, files: File[], tx?: string): Promise
 
 /** The type the engine reads an import of invoices as, from its name: it checks the content agrees. */
 export const HISTORY_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-export type HistoryType = "application/zip" | "application/xml" | typeof HISTORY_XLSX;
+export type HistoryType = "application/zip" | "application/xml" | "application/pdf" | typeof HISTORY_XLSX;
 export const historyType = (f: File): HistoryType | null =>
   /\.xlsx$/i.test(f.name) || f.type === HISTORY_XLSX ? HISTORY_XLSX : /\.zip$/i.test(f.name) || /zip/.test(f.type) ? "application/zip"
-    : /\.xml$/i.test(f.name) || /xml$/.test(f.type) ? "application/xml" : null;
+    : /\.xml$/i.test(f.name) || /xml$/.test(f.type) ? "application/xml"
+    : /\.pdf$/i.test(f.name) || f.type === "application/pdf" ? "application/pdf" : null;
 
-/** POST api/history-upload: e-Factura invoices from another program (one XML or a ZIP) for a company, with its start
- * date (docs/openapi.json). */
+/** A company's XML, PDF, ZIP or SmartBill report, with its chosen start date. */
 export async function postHistory(co: Co, start: string, file: File, type: HistoryType): Promise<ActionResult> {
   if (FIXTURES) return { ok: true, message: "Facturile au fost importate: 120 de facturi în istoric, 4 facturi urmărite de la data de început.",
     next: null, done: null, state: null };
@@ -480,9 +482,9 @@ export function draftPreview(co: Co, draft: string): string {
   return FIXTURES ? "#" : `${base()}invoicing/preview.pdf?${new URLSearchParams({ co, draft })}`;
 }
 
-export async function getIntegrations(): Promise<Integrations> {
+export async function getIntegrations(signal?: AbortSignal): Promise<Integrations> {
   if (FIXTURES) return (await fx()).fixtureIntegrations();
-  const r = await call(`${base()}api/integrations`);
+  const r = await call(`${base()}api/integrations`, { signal });
   if (!r.ok) throw new ApiError(r.status, `integrations ${r.status}`);
   return r.json();
 }
@@ -603,9 +605,9 @@ let [FIXTURE_IMG, FIXTURE_BON] = ["", ""];
 if (FIXTURES) void fx().then((m) => ([FIXTURE_IMG, FIXTURE_BON] = [m.FIXTURE_PAGE, m.FIXTURE_BON]));
 
 /** Install-wide backup metadata; 403 means this session is not an administrator. */
-export async function getBackup(): Promise<{ last_backup: string | null } | null> {
+export async function getBackup(signal?: AbortSignal): Promise<{ last_backup: string | null } | null> {
   if (FIXTURES) return { last_backup: "2026-11-03T02:00:00+00:00" };
-  const r = await call(`${base()}api/backup`);
+  const r = await call(`${base()}api/backup`, { signal });
   if (r.status === 403) return null;
   if (!r.ok) throw new ApiError(r.status, `backup ${r.status}`);
   return r.json();
@@ -630,19 +632,33 @@ export function historyDocument(co: Co, sha: string): string {
 
 
 export type CliLogin = {
+  attempt: string;
   provider: string; state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelled" | "invalid_url";
   url: string; code: string; needs_code: boolean;
   readiness?: "ready" | "missing" | "not_logged_in"; install_command?: string;
   ok?: boolean; message?: string;
 };
 
-export async function cliLogin(provider: string, op?: "start" | "code" | "cancel" | "logout", code = ""): Promise<CliLogin> {
-  if (FIXTURES) return { provider, state: op === "start" ? "waiting" : "idle", url: op === "start" ? "https://claude.ai/login" : "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build", ok: true };
+export async function cliLogin(
+  provider: string,
+  op?: "start" | "code" | "cancel" | "logout",
+  { code = "", attempt = "", signal }: { code?: string; attempt?: string; signal?: AbortSignal } = {},
+): Promise<CliLogin> {
+  if (FIXTURES) return { attempt: op === "start" ? "fixture-attempt" : "", provider, state: op === "start" ? "waiting" : "idle", url: op === "start" ? "https://claude.ai/login" : "", code: "", needs_code: false, readiness: "not_logged_in", install_command: "docker compose up -d --build", ok: true };
+  const body = op === "code" ? { op, provider, code, attempt }
+    : op === "cancel" ? { op, provider, attempt }
+    : { op, provider };
   const response = await call(`${base()}api/integration-cli?provider=${encodeURIComponent(provider)}`, op ? {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op, provider, ...(code ? { code } : {}) }),
-  } : {});
-  if (!response.ok) throw new ApiError(response.status, "cli login");
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  } : { signal });
+  if (!response.ok) {
+    if (response.status === 401 && (await response.json().catch(() => null))?.cancelled) throw new Declined();
+    throw new ApiError(response.status, "cli login");
+  }
   const result: CliLogin = await response.json();
-  return result.provider && result.provider !== provider ? { ...result, state: "idle", url: "", code: "", needs_code: false } : result;
+  const normalizedAttempt = typeof result.attempt === "string" ? result.attempt : "";
+  return result.provider && result.provider !== provider
+    ? { ...result, attempt: "", state: result.state === "waiting" ? "waiting" : "idle", url: "", code: "", needs_code: false }
+    : { ...result, attempt: normalizedAttempt };
 }
 

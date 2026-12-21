@@ -332,7 +332,7 @@ A reset preserves the account and role, clears
 its factors and sessions, and reveals a new setup link once. API audit metadata
 records the administrator's stable ID without secrets.
 
-Normal accounts list/create/revoke their own API tokens in **Setări › Linkuri și chei API**;
+Accounts manage their own API tokens in **Setări › Chei API** (**Linkuri și chei API** for administrators);
 before the first company, in **Setări › Cont**.
 Read-only accounts can create only read tokens; other roles may choose read/write.
 Creation requires recent authentication. Administrators can inspect and revoke all
@@ -340,8 +340,9 @@ keys, with their live role checked at the revocation write. The server CLI remai
 available for administrators choosing an explicit owner with `--user`. The UI
 shows each key’s owner and displays its secret only once. An unconfirmed mutation
 refreshes metadata and keeps a warning without automatically repeating the POST.
-Bondrop controls require Membru or Administrator; Doar citire never reads the firm’s
-upload-link data or offers a write token.
+Only administrators manage Bondrop links in the app. The public page checks each file before
+submission and counts only files it can send. If the link expires or is revoked during an
+upload, the page lists the files left unsent and asks the sender to obtain a new link.
 
 Browser actions, statement/report uploads and history imports recheck the current
 session and role in every outer ledger write transaction. API v1 and MCP do the same
@@ -553,8 +554,10 @@ and Codex 0.166.0. CLI auto-updates are disabled.
 No CLI is downloaded by the web app, and no login or credential is included in an image. Users build
 images locally with `docker compose build`; this project does not publish them.
 
-For personal installs, select “Folosește Claude Code de pe acest calculator” or “Folosește Codex de pe acest
-calculator”. The subscription is for a personal computer or a home/office server. A cloud server (VPS) or
+For personal installs, select “Claude Code (pe server)” or “Codex (pe server)”. The program runs where
+fiscalm is installed. If the status check fails, “Verifică din nou” checks it without repeating a login.
+When a login was already in progress, select “Adaugă serviciul” after it finishes to save the connection.
+The subscription is for a personal computer or a home/office server. A cloud server (VPS) or
 an installation serving other firms should use an API key. This note is always shown for CLI choices;
 fiscalm makes no IP, ASN or cloud-metadata lookup.
 
@@ -588,7 +591,7 @@ text is supplied as document data. A failed call or invalid JSON produces no dec
 
 Supported bank statements: BT monthly PDF (encrypted or unprotected), Wise statement PDFs (below) and ISO 20022 CAMT.053 XML
 (camt.053.001.02 through .08), selected by content. Older BT exports come as one PDF per account, or as daily PDFs
-of one account: pass all of a month's files to one `fiscalm ingest FILE...`, or pick them together in Încarcă extras. They are checked as one statement (the
+of one account: pass all of a month's files to one `fiscalm ingest FILE...`, or pick them together in Încarcă extrasul. They are checked as one statement (the
 whole calendar month, each account's days once, no gap, balances chaining from file to file) and stored together, or
 none is stored. A statement may hold only some of the firm's accounts at its bank: it is imported, the answer names
 the accounts still to come, and the month's pack for the accountant waits for them. An account twice for the same
@@ -598,7 +601,7 @@ password is read for it). `fiscalm ingest` refuses a CSV on its own: it is uploa
 (after a parser fix) is its own document: `duplicate`, its lines recorded and matched again, nothing new stored. A BT account's
 month may start after the 1st, as older statements print it, only when no day with movements is left out: the days
 before are no banking day (weekends and Romanian legal holidays, Orthodox Easter included, `bank.banking_days`), or
-the account opened on that day (set in Setări › Firme › Bănci și conturi, Date cont, or `fiscalm company dates --opened YYYY-MM-DD`; a month alone is not enough) at a zero
+the account opened on that day (set in Setări › Firme › Bănci și conturi, Deschiderea și închiderea contului, or `fiscalm company dates --opened YYYY-MM-DD`; a month alone is not enough) at a zero
 balance. The month's accounts are those held from its 1st. A BT statement of several months (quarterly) is split by
 its pages into one statement per month, each stored and checked as that month's, with the accounts owed that month; a
 file whose pages can't be split that way, or whose parts don't read back to exactly its sections, is refused (and the
@@ -621,7 +624,9 @@ missing references, mixed batch directions and unsupported precision require man
 MT940 follows the same rules as CAMT: the accounts are the company's, opening and closing balances chain and add
 up, one full calendar month, booked lines only; reversals are refused. CSV exports are read with the columns picked
 once per account in fiscalm (date, amount or debit and credit, details, optionally the other party, its IBAN and the
-reference); a CSV names no account, so it is uploaded on one, and it carries no balances, so its document says its
+reference). If the bank changes a column name, the import stops and shows the new headers for review (duplicate or
+oversized headers cannot be chosen, and each selected header must appear once). Cancelling leaves the saved choices
+intact. Confirming replaces the choices for that account and tries the import again. A CSV names no account, so it is uploaded on one, and it carries no balances, so its document says its
 totals can't be checked. A CSV is a partial import: it proves only the days it holds (CSVs of one account add up day
 by day, overlapping days are refused), it never stands for the month's statement in the accountant's pack (automatic
 payments go out once statements, CSVs or the bank's feed cover every day of last month), and two identical rows are refused (map the bank's reference column). Amounts must be written as the mapping
@@ -638,10 +643,10 @@ each line: a statement is imported only when every line follows from the one bef
 column's, the newest equals the closing balance and every page is there, for one whole calendar month, and when the
 holder's name is the firm's (Wise prints no tax id). The balance with an IBAN (normally EUR) is that account, which
 must be one of the firm's: add it in Setări › Firme › Bănci și conturi first. A balance without account details of its
-own (USD, RON, a jar) is kept under the one Wise IBAN the firm held that month (Date cont) followed by its currency
+own (USD, RON, a jar) is kept under the one Wise IBAN the firm held that month (Deschiderea și închiderea contului) followed by its currency
 (and, for a jar, `J` and twelve characters of its name's digest), and joins the firm's accounts with its first
 statement, from that month on: every later month owes its statement, with or without movement, until it is closed in
-Date cont. Only card payments and transfers with someone pay or collect; cashback, conversions and jar moves never do.
+Deschiderea și închiderea contului. Only card payments and transfers with someone pay or collect; cashback, conversions and jar moves never do.
 A month is complete for the accountant's pack only with a
 statement of every account the firm held that month, at every bank.
 
@@ -960,17 +965,18 @@ a few days late, so the feed covers an account up to five days before its last r
 of that account.
 
 The primary return address is the install's origin followed by `/bank/return`. Additional addresses can be
-entered in “Alte adrese de întoarcere”, separated by whitespace, for example a domain and a Tailscale name.
+entered in “Alte adrese de redirecționare”, separated by whitespace, for example a domain and a Tailscale name.
 All must also be registered in Enable Banking. `fiscalm bank check` checks all registrations. A connection
 selects the configured address matching the browser's Origin; an unknown origin is refused before the
 bank call. No action body can supply a return address. Use HTTPS, or HTTP only on localhost, 127.0.0.1 or ::1.
 A flow started on a computer at localhost returns to that computer. Starting on a phone requires an HTTPS
 address the phone can reach.
 
-The bank callback only prepares an account choice, valid for 15 minutes. The administrator who started
-the connection reopens fiscalm at the same firm and explicitly selects the firm's accounts before reading
-starts. No account is selected automatically; new accounts use the same firm/partner and IBAN checks as
-manual entry and do not become payment accounts. Only opaque choice IDs are accepted, never IBANs or
+The bank callback only prepares an account choice, valid for 15 minutes. Its public link to Bănci și conturi
+contains no company identifier. After signing in, the administrator who started the connection chooses
+the firm if there are several and explicitly selects the firm's accounts before reading starts. No account
+is selected automatically. New accounts use the same firm/partner and IBAN checks as manual entry and
+do not become payment accounts. Only opaque choice IDs are accepted, never IBANs or
 provider account IDs from the request. On phones, the bank may return to a different browser than the
 installed web app: no callback cookie is required, and returning alone never activates access. Reconnecting
 keeps the old connection until the selected accounts and new session commit together.
@@ -987,7 +993,7 @@ reference count once, including copies held while sources overlap across month b
 amount, currency or direction holds the evidence; rereading a stable key never replaces its original
 monetary proof or settles another item. Historical statement uploads remain available as fallback.
 
-An administrator can use “Oprește citirea directă” on the firm's bank card. This removes the local session
+An administrator can use “Deconectează banca” on the firm's bank card. This removes the local session
 and cancels pending connections and account choices for that firm and bank. Imported history, firm accounts,
 other banks, and mail/upload statement intake remain. A read already started can finish. This makes no provider
 request and does not revoke bank-side consent; revoke that separately in the bank or Enable Banking if needed.

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { fixtureProduct, fixtureProducts } from "@/lib/fixtures";
 import type { Product } from "@/lib/types";
 import { beforeEach, describe, expect, it } from "vitest";
-import { answer, at, deferred, fixture, json, renderApp, type Call } from "./helpers";
+import { answer, at, choose, deferred, fixture, json, renderApp, type Call } from "./helpers";
 
 beforeEach(() => localStorage.clear());
 
@@ -37,8 +37,11 @@ describe("Produse", () => {
   it("an empty catalog invites the first product, whose sheet adds it and holds its fields while it is saved", async () => {
     const held = deferred<Response>();
     const api = open([], () => held.promise);
-    await userEvent.click(await screen.findByRole("link", { name: "Adaugă primul produs" }));
-    const d = within(await screen.findByRole("dialog", { name: "Produs nou" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Produs sau serviciu" }));
+    const d = within(await screen.findByRole("dialog", { name: "Adaugă în catalog" }));
+    await choose(d.getByLabelText("Tip"), "serviciu");
+    expect(d.getByRole("button", { name: "Adaugă serviciul" })).toBeVisible();
+    await choose(d.getByLabelText("Tip"), "produs");
     await userEvent.click(d.getByRole("button", { name: "Adaugă produsul" }));
     expect(d.getByLabelText("Denumire")).toHaveFocus(); // nothing sent without a name and a price
     expect(api.posts()).toHaveLength(0);

@@ -4,7 +4,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { renderSignedIn as render } from "./helpers";
 import { beforeEach, describe, expect, it } from "vitest";
 import App from "@/components/App";
-import { NO_SHEET, SHEETS, href, openSheet, parse } from "@/lib/nav";
+import { NO_SHEET, SHEETS, href, openSheet, pageKey, pageTitle, parse } from "@/lib/nav";
 import { at, fixture, json, server, renderApp } from "./helpers";
 
 beforeEach(() => {
@@ -69,6 +69,14 @@ describe("routes", () => {
     expect(parse("?co=NORD&tab=plati&sec=acces").sec).toBe(""); // only Setări has pages
     expect(parse("?co=NORD&tab=setari&sec=integrari&int=new:ai").int).toBe("new:ai");
     expect(parse("?co=NORD&tab=plati&int=ai-00000001").int).toBe(""); // only Setări has the integration sheet
+  });
+
+  it("gives the bank return anchor its own page key and a firm-free window title", () => {
+    const settings = parse("?co=STUDIO9&tab=setari");
+    expect(pageTitle(settings, "STUDIO9", true, "#banci")).toBe("Bănci și conturi, fiscalm");
+    expect(pageTitle(settings, "STUDIO9", true, "")).toBe("Setări, fiscalm, STUDIO9");
+    expect(pageKey(settings, "#banci")).not.toBe(pageKey(settings, ""));
+    expect(pageTitle(parse("?co=STUDIO9&tab=setari&sec=firme"), "STUDIO9", true, "#banci")).toBe("Firme, fiscalm, STUDIO9");
   });
 
   it("shows every company at once only on Acasă, Vânzări, Cheltuieli and Parteneri, and keeps it through Mai mult", () => {

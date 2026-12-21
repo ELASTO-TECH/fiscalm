@@ -29,6 +29,10 @@ API = "https://api.enablebanking.com"
 PROVIDER = "enablebanking"
 KEY = "enablebanking-private.pem"  # in the secrets directory
 CERTIFICATE = "enablebanking-certificate.pem"  # public: pasted into the Enable Banking application
+KEY_EXISTS = (
+    "Cheia sau certificatul aplicației există deja. "
+    "Verifică certificatul în Setări › Integrări › Enable Banking sau fișierele de pe server."
+)
 TIMEOUT = 30
 
 
@@ -49,9 +53,7 @@ def generate_key() -> str:
     with open(d / ".enablebanking.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (d / KEY).exists() or (d / CERTIFICATE).exists():
-            raise BankError(
-                "Cheia aplicației există deja. Se folosește certificatul ei, sau cheia se șterge întâi, cu grijă."
-            )
+            raise BankError(KEY_EXISTS)
         tag = pysecrets.token_hex(8)
         key_tmp, cert_tmp = d / f".{KEY}.{tag}", d / f".{CERTIFICATE}.{tag}"
         old = os.umask(0o077)
@@ -86,7 +88,7 @@ def generate_key() -> str:
                 (d / CERTIFICATE).unlink(missing_ok=True)
                 raise
         except FileExistsError:
-            raise BankError("Cheia aplicației există deja. Se folosește certificatul ei.") from None
+            raise BankError(KEY_EXISTS) from None
         except (OSError, subprocess.SubprocessError):
             raise BankError("Cheia nu a putut fi generată. Verifică dacă openssl este instalat.") from None
         finally:
@@ -195,11 +197,11 @@ def trusted_page(url: str) -> bool:
 
 # What a refusal from Enable Banking means for people (error codes from its API reference).
 _REFUSALS = {
-    "EXPIRED_SESSION": "Accesul la bancă a expirat. Conectează din nou banca.",
-    "REVOKED_SESSION": "Accesul la bancă a fost retras din bancă. Conectează din nou banca.",
-    "CLOSED_SESSION": "Accesul la bancă a fost închis. Conectează din nou banca.",
+    "EXPIRED_SESSION": "Accesul la bancă a expirat. Reconectează banca din Setări › Bănci și conturi.",
+    "REVOKED_SESSION": "Accesul a fost retras din bancă. Reconectează banca din Setări › Bănci și conturi.",
+    "CLOSED_SESSION": "Accesul la bancă a fost închis. Reconectează banca din Setări › Bănci și conturi.",
     "ASPSP_RATE_LIMIT_EXCEEDED": "Banca permite doar câteva citiri pe zi. fiscalm citește din nou datele peste câteva ore.",
-    "REDIRECT_URI_NOT_ALLOWED": "Adresa de întoarcere nu este trecută în aplicația din Enable Banking.",
+    "REDIRECT_URI_NOT_ALLOWED": "Adresa de redirecționare nu este înregistrată în Enable Banking.",
 }
 
 

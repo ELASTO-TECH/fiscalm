@@ -193,6 +193,7 @@ def workspace(L: Ledger, co: str, today: str | None = None) -> dict:
         if seller
         else None,
         seller_prefill=party_out(prefill, True),
+        spv_environment=anaf.env(),
         auto_upload=invoice_spv.auto_upload_enabled(L, co),
         upload_after_days=invoice_spv.upload_after_days(L, co),
         series=[x | dict(imported=used[x["code"]]["max"] if x["code"] in used else None) for x in series],
@@ -226,6 +227,8 @@ def draft_out(L: Ledger, inv: dict) -> dict:
         series=inv["series"],
         client_id=L.get_meta("draft_client:" + inv["id"]),
         client=party_out(d["client"]),
+        spv_scope=invoice_spv.scope(inv),
+        billing_ref=d.get("billing_ref"),
         issue_date=d["issue_date"],
         due_date=d["due_date"],
         currency=d["currency"],
@@ -264,7 +267,14 @@ def _recurrence(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
         raise ValueError
     if ctx.op == "recurrence-create":
         ctx.result["id"] = recurring.create(
-            L, co, body["draft_id"], body["day"], body["due_days"], ctx.today, body.get("first_period")
+            L,
+            co,
+            body["draft_id"],
+            body["day"],
+            body["due_days"],
+            ctx.today,
+            body.get("first_period"),
+            version=body.get("version"),
         )
     else:
         recurring.change(L, co, body["id"], ctx.op.removeprefix("recurrence-"))
@@ -313,6 +323,20 @@ def _issued_edit(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     ctx.result["version"] = inv["version"]
 
 
+def _storno(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
+    made = engine.storno(
+        L,
+        body["id"],
+        ctx.today,
+        body["reason"],
+        body.get("lines"),
+        company=co,
+        original_version=body.get("version"),
+        remaining=body.get("remaining"),
+    )
+    ctx.result["id"] = made["id"]
+
+
 def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
     data = _form_data(body)
     if data["currency"] != "RON":
@@ -321,7 +345,14 @@ def _draft_save(L: Ledger, co: str, body: dict, ctx: CommandContext) -> None:
         )
     with L.tx():
         ctx.result["id"] = engine.save_draft(
-            L, co, body["series"], body["client_id"], data, ctx.result["id"], version=body.get("version")
+            L,
+            co,
+            body["series"],
+            body["client_id"],
+            data,
+            ctx.result["id"],
+            version=body.get("version"),
+            client_region=body.get("client_region"),
         )
         ctx.result["version"] = engine.invoice(L, ctx.result["id"], company=co)["version"]
 
@@ -364,7 +395,10 @@ def act(
 
 
 def _validate_body(op: str, body: dict, iid: str | None, spec: actions.Action) -> None:
-    if op in {"draft-save", "issue", "draft-delete", "issued-edit"} and "version" in body:
+    if (
+        op in {"draft-save", "issue", "draft-delete", "issued-edit", "recurrence-create", "storno"}
+        and "version" in body
+    ):
         engine._version(body["version"])
     for key in ("series", "client_id", "code", "cui"):
         if key in body:
@@ -389,6 +423,8 @@ def _completed(
     message = spec.message
     if op == "auto-upload" and not body["on"]:
         message = "Trimiterea automată în SPV a fost oprită."
+    if op == "resolve-upload" and body["upload_id"] is None:
+        message = "Factura a fost marcată ca netrimisă."
     if op == "client-save" and body.get("role") == "supplier":
         message = "Furnizorul a fost salvat."
     if op == "issue":
@@ -434,7 +470,7 @@ APP_BODIES = {
     "series-remove": object_schema({"code": {"type": "string"}}, ["code"]),
     "logo": object_schema({"data": {"type": "bytes"}}),
     "logo-remove": object_schema({}),
-    "recover-upload": object_schema({"id": {"type": "string"}}, ["id"]),
+    "recover-upload": object_schema({"id": {"type": "string"}, "attempt": {"type": "string"}}, ["id"]),
 }
 
 
@@ -477,12 +513,12 @@ ACTIONS = {
         'client-save': (lambda L, co, b, c: c.result.update(id=engine.save_client(L, co, party_in(b['client']), c.result['id'], b.get('role'))), 'Clientul a fost salvat.', "local"),
         'draft-save': (_draft_save, 'Ciorna a fost salvată.', "local"),
         'issued-edit': (_issued_edit, 'Factura a fost modificată.', "local"),
-        'upload': (lambda L, co, b, c: engine.upload(L, b['id'], company=co, authorize=c.authorize_upload), 'Starea trimiterii în SPV a fost actualizată.', "anaf_upload"),
+        'upload': (lambda L, co, b, c: engine.upload(L, b['id'], company=co, authorize=c.authorize_upload), 'Starea trimiterii a fost actualizată.', "anaf_upload"),
         'draft-delete': (lambda L, co, b, c: engine.delete_draft(L, b['id'], company=co, version=b.get('version')), 'Ciorna a fost ștearsă.', "local"),
         'issue': (lambda L, co, b, c: engine.issue(L, b['id'], c.today, company=co, version=b.get('version')), 'Factura a fost emisă.', "local"),
-        'storno': (lambda L, co, b, c: c.result.update(id=engine.storno(L, b['id'], c.today, b['reason'], b.get('lines'), company=co)['id']), 'Factura de stornare a fost emisă.', "local"),
-        'resolve-upload': (lambda L, co, b, c: invoice_spv.resolve(L, b['id'], company=co, upload_id=b['upload_id'], checked_in_spv=b['checked_in_spv']), 'Trimiterea în SPV a fost lămurită.', "local"),
-        'recover-upload': (lambda L, co, b, c: invoice_spv.recover_unknown(L, b['id'], company=co, authorize=c.authorize_upload), 'Factura a fost găsită în SPV.', "anaf_upload"),
+        'storno': (_storno, 'Factura de stornare a fost emisă.', "local"),
+        'resolve-upload': (lambda L, co, b, c: invoice_spv.resolve(L, b['id'], company=co, upload_id=b['upload_id'], checked_in_spv=b['checked_in_spv'], claim=b.get('attempt')), 'Indexul de încărcare a fost salvat.', "local"),
+        'recover-upload': (lambda L, co, b, c: invoice_spv.recover_unknown(L, b['id'], company=co, authorize=c.authorize_upload, claim=b.get('attempt')), 'Factura a fost găsită și indexul de încărcare a fost salvat.', "anaf_upload"),
         'auto-upload': (lambda L, co, b, c: invoice_spv.set_auto_upload(L, co, b['on']), 'Trimiterea automată în SPV a fost pornită.', "local"),
     }.items()
 }

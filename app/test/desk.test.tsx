@@ -28,6 +28,38 @@ it.each([
 });
 
 describe("desktop", () => {
+  it("keeps the file picker alive when the phone navigation takes over", async () => {
+    const layout = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => layout);
+    renderApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă" }));
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    const picker = sheet.querySelector('input[type="file"]');
+    await userEvent.click(within(sheet).getByRole("button", { name: "Încarcă bon sau factură" }));
+    act(() => { layout.matches = false; layout.dispatchEvent(new Event("change")); });
+    expect(document.querySelector(".tabs")).toBeInTheDocument();
+    expect(picker).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Adaugă" })).toHaveFocus();
+  });
+
+  it("keeps a search and the selected firm when the navigation changes layout", async () => {
+    const layout = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => layout);
+    at("?co=ALL&tab=vanzari");
+    renderApp();
+    await userEvent.click(await screen.findByRole("button", { name: "Caută" }));
+    const input = screen.getByRole("combobox", { name: "Caută" });
+    await userEvent.type(input, "iban{ArrowDown}");
+    const target = await screen.findByRole("option", { selected: true, name: /Bănci și conturi, STUDIO9/ });
+    act(() => { layout.matches = false; layout.dispatchEvent(new Event("change")); });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("iban");
+    expect(input).toHaveAttribute("aria-activedescendant", target.id);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Caută" })).toHaveFocus();
+  });
+
   it("keeps a checked invoice and its keyboard focus when the phone navigation takes over", async () => {
     const layout = Object.assign(new EventTarget(), { matches: true });
     vi.stubGlobal("matchMedia", () => layout);
@@ -58,8 +90,9 @@ describe("desktop", () => {
     renderApp({ state: () => json(state) });
     await waitFor(() => expect(screen.getByRole("heading", { name: "Cont", level: 1 }).closest("#main-content")).not.toBeNull());
     expect(screen.getByRole("navigation", { name: "Secțiuni" })).toBeInTheDocument();
-    expect(screen.getByText("Sandbox:", { selector: "strong" }).parentElement?.parentElement)
-      .toBe(document.querySelector("#main-content")?.parentElement);
+    const banner = screen.getByText("Sandbox", { selector: "strong" }).closest("p");
+    expect(banner?.parentElement).toBe(document.querySelector("#main-content")?.parentElement);
+    expect(banner).toHaveTextContent("Facturile se trimit doar la ANAF Test.");
   });
 
   it("keeps account access available before the first firm on desktop", async () => {
@@ -113,7 +146,9 @@ describe("desktop", () => {
 
   it("lists the sections in the column, grouped, with the open tasks and the late invoices counted", async () => {
     at("?co=NORD&tab=cheltuieli");
-    server({ state: () => json(fixture()) });
+    const s = fixture();
+    s.system.last_check = "2026-10-27T09:55:00"; // Mail was read again, but the rest of the sync failed.
+    server({ state: () => json(s) });
     const { container } = render(<App />);
     const nav = within(await screen.findByRole("navigation", { name: "Secțiuni" }));
     const groups = nav.getAllByRole("group").map((g) => [g.getAttribute("aria-label"),
@@ -121,7 +156,7 @@ describe("desktop", () => {
     // Counts follow the engine, including the chart fixtures' overdue invoices.
     expect(groups).toEqual([
       [null, ["Acasă", `Sarcini${fixture().task_summary.total}`]],
-      ["Bani", ["Vânzări", `Cheltuieli${fixture().payable.late} restante`, "Fișiere de plăți", `Tranzacții${fixture().transactions.to_explain}`]], // De explicat counted
+      ["Bani", ["Vânzări", `CheltuieliRestante (${fixture().payable.late})`, "Fișiere de plăți", `Tranzacții${fixture().transactions.to_explain}`]], // De explicat counted
       ["Firma", ["Parteneri", "Produse", "Rapoarte", "Automatizări"]],
     ]);
     expect(nav.getByRole("link", { name: /Cheltuieli/ })).toHaveAttribute("aria-current", "page");
@@ -132,20 +167,20 @@ describe("desktop", () => {
     expect(wm).toHaveTextContent(/^fiscalm$/);
     expect(wm.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(wm.querySelector("path")).toHaveAttribute("d", "M3 10.95C5.6 5.75 9.6 5.75 12 10.95H21M3 16.95H21");
-    expect(spine.getByRole("link", { name: /^Setări/ })).toHaveTextContent("SetăriVerificat 27 oct, 09:10");
-    const nou = spine.getByRole("button", { name: "Nou" });
+    expect(spine.getByRole("link", { name: /^Setări/ })).toHaveTextContent("SetăriSincronizat 27 oct, 09:10");
+    const nou = spine.getByRole("button", { name: "Adaugă" });
     expect(nou).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(nou);
     expect(nou).toHaveAttribute("aria-expanded", "true");
-    const menu = screen.getByRole("dialog", { name: "Nou" });
+    const menu = screen.getByRole("dialog", { name: "Adaugă" });
     expect(menu).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     expect(nou).toHaveFocus();
     await userEvent.click(nou);
-    await userEvent.click(within(screen.getByRole("dialog", { name: "Nou" })).getByRole("link", { name: "Factură nouă" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("link", { name: "Factură nouă" }));
     expect(window.location.search).toBe("?co=NORD&tab=cheltuieli&new=1");
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
     // Navigation only: no amounts, no payment button.
     expect(container.querySelector(".spine")!.textContent).not.toMatch(/lei|De plătit|Pregătește plățile/);
   });
@@ -174,10 +209,10 @@ describe("desktop", () => {
     const { container } = render(<App />);
     await screen.findByRole("region", { name: "De plătit" });
     const pay = within(screen.getByRole("region", { name: "De plătit" }));
-    expect(pay.getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit9.392,30leiși 20,00 EUR");
+    expect(pay.getByRole("link", { name: /^De plătit/ })).toHaveTextContent("De plătit 9.392,30 lei și 20,00 EUR");
     expect(pay.getByRole("link", { name: /^De plătit/ })).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&f=open");
     expect(within(screen.getByRole("region", { name: "De încasat" })).getByRole("link", { name: /^De încasat/ }))
-      .toHaveTextContent("De încasat9.300,00leiși 900,00 EUR");
+      .toHaveTextContent("De încasat 9.300,00 lei și 900,00 EUR");
     expect(within(screen.getByRole("region", { name: "Facturi primite, după scadență" })).getByRole("link", { name: /^În curs de confirmare/ }))
       .toHaveAttribute("href", "?co=NORD&tab=cheltuieli");
     expect(pay.getByRole("link", { name: /^În fișiere de plăți/ })).toHaveTextContent("4.871,00 lei");
@@ -192,8 +227,8 @@ describe("desktop", () => {
     server({});
     const { container } = render(<App />);
     await screen.findByRole("region", { name: "De plătit" });
-    await userEvent.click(within(container.querySelector(".spine") as HTMLElement).getByRole("button", { name: "Nou" }));
-    expect(within(screen.getByRole("dialog", { name: "Nou" })).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
+    await userEvent.click(within(container.querySelector(".spine") as HTMLElement).getByRole("button", { name: "Adaugă" }));
+    expect(within(screen.getByRole("dialog", { name: "Adaugă" })).getByRole("button", { name: "Factură nouă" })).toBeDisabled();
   });
 
   it("switches the company from the dropdown", async () => {

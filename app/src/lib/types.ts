@@ -34,6 +34,7 @@ export type TransactionChoiceCollection = Exclude<keyof TransactionChoiceRows, "
 export type TransactionChoices = { pages: { [K in keyof TransactionChoiceRows]?: Page<TransactionChoiceRows[K]> } };
 export type TransactionChoiceQuery = { id: string; collection?: TransactionChoiceCollection; partner?: string; q?: string; cursor?: string; limit?: string };
 export type StateDetail = { state: State; related: Page<NonNullable<Invoice["credits"]>[number] | Issued | Settlement["lines"][number] | CoveredRow>;
+  settlement_tx?: string;
   transaction?: { said: TransactionSaid | null; parts_count: number; payments_count: number; choices: TransactionChoices["pages"] };
   lines?: InvoiceLines };
 /** An invoice's lines as written: decimal strings, a unit label or code, display only. `vat` and `gross` are the engine's
@@ -78,7 +79,7 @@ export type Invoice = {
   status: "open" | "linked" | "marked" | "paid" | "skipped";
   payment_state: "held" | "in_file" | "lost" | "imported" | null;
   /** The payment file its payment is in, if any. */
-  payment_file?: { id: number; name: string } | null;
+  payment_file?: { id: number; name: string; amount: string } | null;
   /** In a payment file whose row is no longer the invoice's net (a credit note since): check it in the bank. */
   amount_changed?: boolean;
   item_id: string | null;
@@ -213,7 +214,7 @@ export type Issued = SalesOrderFields & {
   /** Refused by SPV: not a receivable (owed is zero) until it is sent again and accepted. */
   rejected?: boolean;
   /** Where an invoice issued in fiscalm stands in SPV (one read from SPV is always accepted). */
-  spv?: { environment?: "prod" | "test"; state: SpvState; errors: string[]; at: string | null;
+  spv?: { attempt?: string; can_search?: boolean; environment?: "prod" | "test"; state: SpvState; errors: string[]; at: string | null;
     /** Not yet sent: the day the scheduled run sends it on its own; null when only a person can send it. */
     upload_on?: string | null };
   can_storno?: boolean;
@@ -223,6 +224,8 @@ export type Issued = SalesOrderFields & {
   pdf?: boolean;
   storno_of?: string | null;
   reversed_by?: string[];
+  /** Reversal of this version. After a partial return, remaining is the full count and lines lists short sets. */
+  storno?: { version: number; total: string; remaining: number | null; lines: number[] } | null;
   /** The engine would accept resolve-upload now: the outcome is unknown, or the upload has been in flight too long. */
   can_resolve: boolean;
 };
@@ -328,6 +331,7 @@ export type PaymentFileQuestion =
 export type PaymentFileDetail = PaymentFile & {
   payments: FilePayment[];
   downloads: { id: number; version: string; at: string }[];
+  download_hold: { reason: "account" | "format" } | { reason: "statement"; month: string } | null;
   questions: PaymentFileQuestion[];
   can_add: boolean; can_rename: boolean; can_remove: boolean; can_delete: boolean; can_download: boolean; can_import: boolean;
 };
@@ -589,7 +593,7 @@ export type State = {
     tasks: { kind: "cod_returned" | "cod_overdue"; id: string; company: Co; invoice: string; sheet: { co: Co; iss: string }; suggestion: "review_refund_draft" | null }[] };
   settlement_fees?: { report_id: string; amount: string; currency: string; kind: "settlement_fee" }[];
   /** Connector refusals and return decisions, company-bound. */
-  emag_tasks?: { id: string; external_id: string; reason: string; order_id: string | null; draft_id: string | null }[];
+  emag_tasks?: { id: string; external_id: string; reason: string; review: string; order_id: string | null; draft_id: string | null }[];
   /** Evidence-checked reminder text for a human to copy and send. */
   reminder_tasks: ReminderTask[];
   orders?: CommerceOrder[];
@@ -746,8 +750,8 @@ export const parts = (v: View): State[] => (isAll(v) ? v.parts : [v]);
 /** The name the app shows for a company's state (its key if the config has no name for it). */
 export const coName = (s: State): string => s.companies.find((c) => c.key === s.co)?.name ?? s.co;
 
-/** `partner`: history-track's newly tracked invoice's partner. */
-export type Done = { id: string; held: string; partner?: string | null };
+/** `partner`: history-track's newly tracked invoice's partner; `mapping`: statement-csv-format's saved mapping id. */
+export type Done = { id: string; held: string; partner?: string | null; mapping?: string };
 
 /** Integrări (GET api/integrations): what can be added, and what is configured. Secrets only as set or not set. */
 export type IntegrationField = {
@@ -902,6 +906,9 @@ export type Totals = {
 };
 
 export type Draft = SalesOrderFields & {
+  /** Original invoice number. A reversal can be reviewed, issued or deleted, never edited or repeated. */
+  billing_ref?: string | null;
+  spv_scope: "required" | "optional" | "not_required";
   id: string; series: string; client_id: string; client: Partial<Client> & { name: string }; issue_date: string;
   due_date: string; currency: string; exchange_rate: { rate: string; date: string } | null; lines: InvoiceLine[];
   notes: string; totals: Totals; updated_at: string; version: number; /** The IBAN the draft issues with; a chosen account no longer current comes back as stored, "" for the profile's. */ iban: string;
@@ -952,6 +959,7 @@ export type Recurrence = {
 export type InvoiceAccount = { iban: string; currency: string; bank: string; bank_name: string; pays: boolean };
 
 export type Invoicing = {
+  spv_environment: "prod" | "test";
   recurrences: Recurrence[];
   seller_prefill: Omit<Seller, "vat_payer"> & { vat_payer: boolean | null };
   co: Co; live: boolean; today: string; seller: (Seller & { logo: { sha: string; type: "image/png" | "image/jpeg"; width: number; height: number } | null; logo_unavailable: boolean }) | null; auto_upload: boolean;
@@ -1033,7 +1041,7 @@ export type CompanyHistory = { start: string | null; first_statement?: string | 
 export type CompaniesConfig = {
   companies: CompanyEntry[];
   palettes: string[];
-  limits: { key_pattern: string; reserved_keys: string[]; name_max: number; alias_max?: number; aliases_max?: number };
+  limits: { key_pattern: string; reserved_keys: string[]; name_max: number; alias_max?: number; aliases_max?: number; history_pdf_mb?: number };
 };
 
 /** What ANAF's public data says about a CUI before it is added (nothing is saved). */
@@ -1082,6 +1090,8 @@ export type SettlementCredit = { id: string; date: string; amount: string; curre
 /** A mailed document in doubt (fiscalm.mail.invoices): what was read on it and the answers to pick. Untrusted text. */
 export type MailQuestion = {
   key: string;
+  /** Exact address eligible for a sender rule. Absent for uploaded documents. */
+  rule_address?: string | null;
   subject: string;
   sender: string;
   at: string;
@@ -1104,7 +1114,7 @@ export type MailQuestion = {
 
 export type Page<T> = { data: T[]; total: number; next_cursor: string | null; months?: string[] };
 export type TaskEntry = { key: string; company: Co; urgent: boolean; patch: Partial<State> };
-export type TaskPage = Page<TaskEntry> & { urgent: number; highlights: TaskEntry[] };
+export type TaskPage = Page<TaskEntry> & { group: "" | "urgent"; urgent: number; highlights: TaskEntry[] };
 
 
 export type SearchResults = {

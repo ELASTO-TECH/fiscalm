@@ -9,9 +9,9 @@ import { CaretDown, Check } from "@phosphor-icons/react";
  * 44px touch targets. */
 export const controlHeight = "min-h-11 min-[1100px]:min-h-[38px]";
 export const fieldHeight = "min-h-11 min-[1100px]:min-h-[42px]";
-const buttonBaseStyle = "m-0 box-border shadow-none text-center inline-flex flex-none items-center justify-center gap-2 rounded-full border border-solid font-[inherit] text-[13px] font-medium leading-5 no-underline whitespace-normal cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0";
-export const buttonStyle = `${buttonBaseStyle} ${controlHeight} w-auto px-4 py-2`;
-export const iconButtonStyle = `${buttonBaseStyle} size-11 p-0 min-[1100px]:size-[38px]`;
+const buttonBaseStyle = "m-0 box-border shadow-none text-center inline-flex flex-none items-center justify-center gap-2 border border-solid font-[inherit] text-[13px] font-medium leading-5 no-underline whitespace-normal cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0";
+export const buttonStyle = `${buttonBaseStyle} ${controlHeight} w-auto rounded-control px-4 py-2`;
+export const iconButtonStyle = `${buttonBaseStyle} size-11 rounded-full p-0 min-[1100px]:size-[38px]`;
 export const buttonTone = {
   primary: "border-action bg-action text-action-ink hover:opacity-90 active:opacity-80",
   secondary: "border-line bg-surface text-ink hover:bg-inset active:bg-selected",
@@ -21,6 +21,19 @@ export const buttonTone = {
 export function Button({ className = "btn", variant, ...props }: ComponentProps<"button"> & { variant?: keyof typeof buttonTone }) {
   const tone = variant ?? (className.split(" ").includes("g") ? "secondary" : className.includes("lnk") ? "quiet" : "primary");
   return <button {...props} className={`${className} ${buttonStyle} ${buttonTone[tone]}`} />;
+}
+
+/** A public value shown next to the button can also be selected by hand. */
+export function CopyButton({ value, label }: { value: string; label: string }) {
+  const [result, setResult] = useState<"copied" | "failed">();
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setResult("copied"); }
+    catch { setResult("failed"); }
+  };
+  return <>
+    <Button type="button" variant="secondary" onClick={() => void copy()}>{result === "copied" ? "Copiat" : label}</Button>
+    {result === "failed" && <p role="status">Copierea nu a reușit. Selectează textul și copiază-l manual.</p>}
+  </>;
 }
 
 export function Anchor({ className = "btn g", variant = "secondary", ...props }: ComponentProps<"a"> & { variant?: keyof typeof buttonTone }) {
@@ -65,8 +78,8 @@ type Place = { left: number; width: number; top?: number; bottom?: number; maxHe
  * go through React state, never a form's own submission. WAI-ARIA's select-only combobox, named by its field's label (or
  * aria-label) with the choice as its value: focus stays on the trigger; arrows, Home and End move, Enter or Space picks,
  * Escape closes (only the list), letters jump to a choice, and Tab, a click outside or focus leaving close it. */
-export function Select({ className = "", value = "", onChange, children, disabled, id, required, ref, ...props }:
-  Omit<ComponentProps<"button">, "value" | "onChange"> & { value?: string; required?: boolean; onChange?: (e: { target: { value: string } }) => void }) {
+export function Select({ className = "", value = "", onChange, children, disabled, id, required, wrapLabel = false, ref, ...props }:
+  Omit<ComponentProps<"button">, "value" | "onChange"> & { value?: string; required?: boolean; wrapLabel?: boolean; onChange?: (e: { target: { value: string } }) => void }) {
   const choices = choicesOf(children);
   const own = useId();
   const trigger = id ?? `${own}-trigger`, list = `${own}-list`;
@@ -195,7 +208,7 @@ export function Select({ className = "", value = "", onChange, children, disable
         aria-required={required || props["aria-required"] || undefined} aria-haspopup="listbox" aria-expanded={open} aria-controls={list}
         aria-activedescendant={open && active >= 0 ? `${own}-${active}` : undefined}
         onClick={() => (open ? close() : show())} onKeyDown={key} className={`${controlStyle} ${selectTriggerStyle}`}>
-        <span className="min-w-0 flex-1 truncate">{choices[current]?.label ?? ""}</span>
+        <span className={`min-w-0 flex-1 ${wrapLabel ? "whitespace-normal wrap-anywhere" : "truncate"}`}>{choices[current]?.label ?? ""}</span>
         <CaretDown weight="regular" aria-hidden="true" />
       </button>
       {open && place ? (
@@ -268,13 +281,13 @@ export function Reasons({ children, className = "" }: { children: ReactNode; cla
 }
 
 /** Says `why` (when not empty) for a disabled control: under its group, or right after it outside one (a line of its own in a
- * flex row or a grid). Returns the id that describes the control and the line to render after it. */
-export function useReason(why: string, more?: ReactElement): { id?: string; line: ReactNode } {
+ * flex row or a grid). `standalone`: keep the line here (a portalled dialog opened from inside another `Actions` group). */
+export function useReason(why: string, more?: ReactElement, standalone = false): { id?: string; line: ReactNode } {
   const group = useContext(ReasonsContext), own = useId();
-  const add = group?.add;
+  const add = standalone ? undefined : group?.add;
   useLayoutEffect(() => (add && why ? add({ why, more }) : undefined), [add, why, more]);
   if (!why) return { line: null };
-  if (group) return { id: reasonId(group.base, why), line: null };
+  if (group && !standalone) return { id: reasonId(group.base, why), line: null };
   return { id: own, line: <ReasonLine id={own} r={{ why, more }} className="order-last col-span-full" /> };
 }
 export function Panel({ padded = true, className = padded ? "card pad" : "card", ...props }: ComponentProps<"div"> & { padded?: boolean }) {
@@ -317,6 +330,8 @@ export const filterLinkStyle = "inline-flex min-h-11 min-[1100px]:min-h-[38px] i
 /** A table of figures: header in muted text, rows ruled, numbers in `numCellStyle` cells. */
 export const dataTableStyle = "m-0 w-full border-collapse text-sm leading-relaxed [&_th]:px-2 [&_td]:px-2 [&_th:first-child]:pl-0 [&_td:first-child]:pl-0 [&_th:last-child]:pr-0 [&_td:last-child]:pr-0 [&_th]:py-2.5 [&_td]:py-2.5 [&_thead_th]:pt-0 [&_thead_th]:pb-2 [&_th]:align-top [&_td]:align-top [&_th]:text-left [&_thead_th]:text-[13px] [&_thead_th]:font-medium [&_thead_th]:text-muted [&_tbody_tr]:border-0 [&_tbody_tr]:border-t [&_tbody_tr]:border-solid [&_tbody_tr]:border-line";
 export const numCellStyle = "text-right! tabular-nums whitespace-nowrap";
+/** A label and amount share a baseline when they fit. Even a wrapped amount stays flush right. */
+export const amountRowStyle = "m-0 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm leading-relaxed [&_dt]:text-muted [&_dt]:wrap-anywhere [&_dd]:my-0 [&_dd]:mr-0 [&_dd]:ml-auto [&_dd]:max-w-full [&_dd]:text-right [&_dd]:tabular-nums [&_dd]:wrap-anywhere";
 export const detailListStyle = "m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-3 text-sm leading-relaxed [&_dt]:text-muted [&_dd]:m-0 [&_dd]:min-w-0 [&_dd]:break-words";
 
 /** Calm motion (globals.css): a dialog or the page fades in, a menu grows from its trigger, a dialog rises a few pixels, a

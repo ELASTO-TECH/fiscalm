@@ -81,7 +81,7 @@ function Tip({ title, lines, note, left, width, gap = 12 }: { title: string; lin
   return (
     <div aria-hidden="true" data-tip="" style={pos} className={`absolute z-[2] mx-auto flex w-max max-w-full flex-col gap-1 rounded-field border border-solid border-line bg-surface px-2.5 py-2 text-[12.5px] text-ink shadow-pop ${motion.fade}`}>
       <b className="font-semibold">{title}</b>
-      {lines.map((l) => <span key={l.label} className="flex items-center gap-1.5">{l.tone ? <Swatch tone={l.tone} line={l.line} /> : null}{l.label}<em className="ml-auto pl-1.5 text-right font-semibold wrap-anywhere not-italic tabular-nums">{l.value}</em></span>)}
+      {lines.map((l) => <span key={l.label} className="flex items-center gap-1.5">{l.tone ? <Swatch tone={l.tone} line={l.line} /> : null}{l.label} <em className="ml-auto pl-1.5 text-right font-semibold wrap-anywhere not-italic tabular-nums">{l.value}</em></span>)}
       {note ? <span className="text-muted">{note}</span> : null}
     </div>
   );
@@ -240,16 +240,16 @@ export function SegmentBar({ label, parts }: { label: string; parts: { key: stri
 }
 
 /** A ranked list: each row its name and amount in words, a bar under it sized against the first; the bars are decoration. */
-export function BarList({ rows, tone = "ink" }: { rows: { key: string; name: ReactNode; value: string; size: number; to?: Partial<Route> }[]; tone?: Tone }) {
+export function BarList({ rows, tone = "ink" }: { rows: { key: string; name: ReactNode; value: ReactNode; size: number; to?: Partial<Route> }[]; tone?: Tone }) {
   const top = Math.max(...rows.map((r) => r.size), 1);
   return (
     <ol className="m-0 grid list-none gap-1 p-0">
       {rows.map((r) => {
         const inner = <>
-          <span className="min-w-0 wrap-anywhere">{r.name}</span><b className="font-semibold whitespace-nowrap tabular-nums">{r.value}</b>
+          <span className="min-w-0 wrap-anywhere">{r.name}</span> <b className="text-right font-semibold tabular-nums">{r.value}</b>
           {r.size > 0 ? <i aria-hidden="true" className={`col-span-full h-1 rounded-badge ${BG[tone]} ${motion.fade}`} style={{ width: `${Math.max(2, (r.size / top) * 100)}%` }} /> : null}
         </>;
-        const cls = "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 rounded-control px-2 py-2 -mx-2 text-[13px] text-ink no-underline";
+        const cls = "grid grid-cols-[minmax(0,1fr)_fit-content(55%)] gap-x-3 gap-y-1.5 rounded-control px-2 py-2 -mx-2 text-[13px] text-ink no-underline";
         return <li key={r.key}>{r.to ? <L className={`${cls} hover:bg-inset`} to={r.to}>{inner}</L> : <div className={cls}>{inner}</div>}</li>;
       })}
     </ol>

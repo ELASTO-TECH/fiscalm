@@ -190,9 +190,10 @@ describe("an inactive supplier's invoice refused for the payment file", () => {
 
   it("leads the overdue card to the invoice, where its sheet says why it can't go in a file", async () => {
     await open("?co=STUDIO9&tab=sarcini", studio9((s) => {
-      s.invoices = s.invoices.map((r) => (r.id === "201" ? { ...r, due_date: "2026-10-20" } : r));
+      s.invoices = s.invoices.map((r) => (r.id === "201" ? { ...r, due_date: "2026-10-20", left: "72.60", covered: "15.00" } : r));
     }));
-    const c = await card("Laborator Analize SRL: plată restantă");
+    const c = await card("Plată restantă către Laborator Analize SRL");
+    expect(c).toHaveTextContent("72,60 lei de plată");
     expect(within(c).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining("inv=201"));
     expect(within(c).queryAllByRole("button")).toEqual([]);
   });

@@ -199,6 +199,9 @@ def test_timeout_unknown_never_resubmits(ready):
     with pytest.raises(i.InvoiceError, match="Nu se știe"):
         spv.upload(L, iid, timeout, company="NORD")
     assert spv.submission(L, iid)["status"] == "unknown"
+    assert spv.submission(L, iid)["errors"] == [
+        "Nu se știe dacă factura a ajuns la ANAF. Verifică factura înainte să o trimiți din nou."
+    ]
     assert "secret" not in str(spv.submission(L, iid))
     with pytest.raises(i.InvoiceError, match="Există deja o încercare de trimitere"):
         spv.upload(L, iid, lambda *_: pytest.fail("duplicate"), company="NORD")
@@ -305,7 +308,7 @@ def test_store_atomic_retry_and_symlink_refusal(ready, home):
     "state, expected, errors",
     [
         ("XML cu erori nepreluat de sistem", "rejected", ["ANAF a respins XML-ul înainte de prelucrare."]),
-        ("unexpected", "error", ["Starea sau răspunsul SPV nu a putut fi preluat, verificarea se va relua."]),
+        ("unexpected", "error", ["Nu s-a putut citi răspunsul ANAF. Verifică din nou starea facturii mai târziu."]),
     ],
 )
 def test_poll_exact_states(ready, state, expected, errors):
@@ -334,6 +337,44 @@ def test_rejected_retry_replaces_checksum(ready, monkeypatch):
     monkeypatch.setattr(ubl, "build", lambda _inv: raw)
     spv.upload(L, iid, lambda *_: b'<header index_incarcare="10001"/>', company="NORD")
     assert spv.submission(L, iid)["xml_sha"] == hashlib.sha256(raw).hexdigest()
+
+
+@pytest.mark.parametrize("index", [None, "1" * 30, "1" * 31])
+def test_record_the_exact_index_or_confirm_absence_after_checking_spv(ready, index):
+    L, iid = ready
+    spv.upload(L, iid, lambda *_: b"<header/>", company="NORD")
+    answer = invoicing_api.act(L, "resolve-upload", "NORD", dict(id=iid, checked_in_spv=True, upload_id=index))
+    current = spv.submission(L, iid)
+    if index is None:
+        assert answer["ok"] and "netrimisă" in answer["message"] and current is None
+    elif len(index) == 30:
+        assert answer["ok"] and "Indexul" in answer["message"] and current["upload_id"] == index
+    else:
+        assert not answer["ok"] and current["status"] == "unknown"
+
+
+def test_a_decision_or_search_cannot_resolve_a_later_attempt(ready, monkeypatch):
+    L, iid = ready
+    spv.upload(L, iid, lambda *_: b"<header/>", company="NORD")
+    row = next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)
+    old = dict(id=iid, attempt=row["spv"]["attempt"])
+    spv.resolve(L, iid, company="NORD", upload_id=None, checked_in_spv=True)
+    spv.upload(L, iid, lambda *_: b"<header/>", company="NORD")
+    current = spv.submission(L, iid)
+    monkeypatch.setattr(anaf, "access_token", lambda **kwargs: pytest.fail("stale search"))
+    assert not invoicing_api.act(L, "recover-upload", "NORD", old)["ok"]
+    for index in ("123", None):
+        body = dict(old, checked_in_spv=True, upload_id=index)
+        assert not invoicing_api.act(L, "resolve-upload", "NORD", body)["ok"]
+        assert spv.submission(L, iid) == current
+
+    def decide(other, k):
+        return spv.resolve(
+            other, iid, company="NORD", upload_id=str(k + 1), checked_in_spv=True, claim=spv.attempt_id(current)
+        )
+
+    done, refused = race(L.path, decide)
+    assert len(done) == len(refused) == 1 and done[0] == spv.submission(L, iid)
 
 
 def test_explicit_recovery_and_company_refusal(ready):
@@ -422,7 +463,7 @@ def test_the_app_asks_spv_outside_the_ledger_lock_and_settles_only_the_attempt_i
         L,
         "recover-upload",
         "NORD",
-        {"id": iid},
+        {"id": iid, "attempt": spv.attempt_id(spv.submission(L, iid))},
         authorize=lambda: authorized.append(L.db.in_transaction),
         require=lambda _: True,
     )
@@ -647,6 +688,7 @@ def test_the_app_offers_resolve_exactly_when_the_engine_allows_it(setup_invoice,
         row = next(r for r in state_api.state(L, "NORD")["issued"] if r["local_id"] == iid)
         result = invoicing_api.act(L, "resolve-upload", "NORD", dict(id=iid, upload_id=None, checked_in_spv=True))
     assert row["can_resolve"] is expected and result["ok"] is expected
+    assert bool(row["spv"].get("attempt")) is expected and not row["spv"].get("can_search")
 
 
 def test_a_slow_upload_cannot_be_resolved_as_not_sent_before_it_ends(ready, monkeypatch):

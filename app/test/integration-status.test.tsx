@@ -52,14 +52,14 @@ async function sarcini(s: State) {
 async function setari(s: State) {
   at(`?co=${s.co}&tab=setari`);
   renderApp({ state: () => json(s) });
-  await screen.findByText("Ultima verificare");
+  await screen.findByRole("heading", { name: "Sistem" });
 }
 
 const integrari = () => screen.getByRole("link", { name: /^Integrări/ });
 
 const homeTasks = () => [...document.querySelectorAll(".home .task b")].map((b) => b.textContent);
 
-const ANAF_TASKS = /Conexiunea ANAF|Eroare la citirea facturilor din ANAF/;
+const ANAF_TASKS = /Conexiunea ANAF|Nu s-au putut citi facturile din SPV/;
 
 describe("integrations not set up", () => {
   it("raises no ANAF or Gmail task on Acasă", async () => {
@@ -76,10 +76,21 @@ describe("integrations not set up", () => {
     expect(screen.queryByText("Sincronizare e-mail întârziată")).toBeNull();
   });
 
+  it("omits company setup shortcuts when the installation does not allow company changes", async () => {
+    const s = withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL);
+    s.can_manage_companies = false;
+    await setari(s);
+    expect(screen.queryByRole("link", { name: /^Bănci și conturi|^Importă facturi/ })).toBeNull();
+  });
+
   it("shows no connection warning on Setări when no connection is set up, and still links to Integrări", async () => {
-    await setari(withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL));
+    const s = withSystem(NOT_SET_UP_ANAF, NOT_SET_UP_GMAIL);
+    s.can_manage_companies = true;
+    await setari(s);
     expect(screen.getByRole("heading", { name: "Setări", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Configurare", "Cont și acces", "Sistem"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["NORD", "Administrare", "Cont și acces", "Sistem"]);
+    expect(screen.getByRole("link", { name: /^Bănci și conturi/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#conn-NORD");
+    expect(screen.getByRole("link", { name: /^Importă facturi/ })).toHaveAttribute("href", "?co=NORD&tab=setari&sec=firme#hist-NORD");
     expect(integrari()).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
     expect(integrari()).not.toHaveTextContent(/ANAF|e-mail/);
   });
@@ -129,11 +140,13 @@ describe("ANAF failing", () => {
     [false, "Pot lipsi facturi noi. Citirea se reia la următoarea verificare.", "Vezi conexiunea ANAF"],
   ])("says what to do, red only when ANAF must be connected again (reconnect: %s)", async (reconnect, body, link) => {
     await home(calm({ ...anaf, reconnect }));
-    expect(homeTasks()).toContain("Eroare la citirea facturilor din ANAF");
+    expect(homeTasks()).toContain("Nu s-au putut citi facturile din SPV");
     cleanup();
-    await sarcini(withSystem({ ...anaf, reconnect }));
-    const task = screen.getByText("Eroare la citirea facturilor din ANAF").closest(".task")!;
+    // The installation's last attempt is not evidence that this firm's invoices were read.
+    await sarcini(withSystem({ ...anaf, reconnect, last_sync: "2026-10-12T12:53:00+02:00" }));
+    const task = screen.getByText("Nu s-au putut citi facturile din SPV").closest(".task")!;
     expect(task).toHaveTextContent(body);
+    expect(task).not.toHaveTextContent("12:53");
     expect(within(task as HTMLElement).getByRole("link", { name: link })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
     expect(!!task.querySelector(".ic.late")).toBe(reconnect);
     expect(screen.queryByText(/niciodată/)).toBeNull();
@@ -142,7 +155,7 @@ describe("ANAF failing", () => {
 
   it("says on the Integrări row that the invoices couldn't be read", async () => {
     await setari(withSystem(anaf));
-    expect(integrari()).toHaveTextContent("Eroare la citirea facturilor din ANAF");
+    expect(integrari()).toHaveTextContent("Nu s-au putut citi facturile din SPV");
     expect(integrari()).not.toHaveTextContent(/expiră pe/);
   });
 });

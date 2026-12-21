@@ -94,7 +94,7 @@ describe("Factură și bon", () => {
     expect(same).toHaveTextContent("Factură și bon, Plătită, 27 oct");
     expect(same).toHaveAttribute("href", "?co=NORD&tab=cheltuieli&side=bonuri&inv=112");
     expect(rows()).toHaveLength(s.expenses.filter((e) => e.document && !mailed(s, e.document)).length);
-    expect(names()).toEqual(["Benzinaria Nord", "Brico Nord SRL", "Figma", "Google Workspace", "Hetzner", "GitHub"]);
+    expect(names()).toEqual(["Benzinaria Nord", "Brico Nord SRL", "Figma", "Google Workspace", "Hetzner", "Bitlunca"]);
 
     await userEvent.type(screen.getByRole("searchbox"), "brico");
     await listLoaded();
@@ -114,7 +114,7 @@ describe("Factură și bon", () => {
 
     await userEvent.click(screen.getByRole("link", { name: "Fără factură" }));
     await listLoaded();
-    expect(names()).toEqual(["Benzinaria Nord", "Figma", "Google Workspace", "Hetzner", "GitHub"]);
+    expect(names()).toEqual(["Benzinaria Nord", "Figma", "Google Workspace", "Hetzner", "Bitlunca"]);
   });
 
   it("opens the invoice's sheet with the bon on it, and each sheet leads to the other", async () => {
@@ -363,13 +363,15 @@ describe("Received invoices and payment confirmation", () => {
     expect(within(sheet).getByRole("button", { name: "Anulează marcarea" })).toBeInTheDocument();
   });
 
-  it("takes a received invoice out of the BT Go file, and undoes a marking", async () => {
-    at("?co=NORD&tab=cheltuieli");
+  it("takes a received invoice out of its firm's file from Toate firmele, and undoes a marking", async () => {
+    at("?co=ALL&tab=cheltuieli");
     const api = server();
     render(<App />);
     await userEvent.click(await screen.findByText("Servicii Web SRL"));
     await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Marchează ca plătită" }));
-    expect(await markPaidAs("Numerar")).toHaveTextContent("Marcarea scoate factura din fișierul de plăți.");
+    const method = await markPaidAs("Numerar");
+    expect(method).toHaveTextContent("Firma NORD");
+    expect(method).toHaveTextContent("Marcarea scoate factura din fișierul de plăți. Copiile descărcate rămân neschimbate.");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0]).toEqual({ url: "/web/api/withdraw", method: "POST", body: { co: "NORD", id: "105", method: "cash", detail: "" } });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -380,7 +382,7 @@ describe("Received invoices and payment confirmation", () => {
 
   it("names the payment file an invoice is in and opens it", async () => {
     const s = fixture(), r = s.invoices.find((x) => x.id === "105")!;
-    Object.assign(r, { status: "linked", payment_state: "in_file", payment_file: { id: 7, name: "NORD furnizori" } });
+    Object.assign(r, { status: "linked", payment_state: "in_file", payment_file: { id: 7, name: "NORD furnizori", amount: r.left } });
     at("?co=NORD&tab=cheltuieli&inv=105");
     renderApp({ state: () => json(s) });
     const sheet = await screen.findByRole("dialog", { busy: false });
@@ -410,7 +412,7 @@ describe("Received invoices and payment confirmation", () => {
     const api = renderApp({ state: () => json(s), onPost: () => json({ ok: true, message: "", state: s }) });
     const sheet = await screen.findByRole("dialog", { busy: false });
     await userEvent.click(within(sheet).getByRole("button", { name: "Pune în fișier" }));
-    const dialog = await screen.findByRole("dialog", { name: /^(Pune în fișier|Fișier nou)$/ });
+    const dialog = await screen.findByRole("dialog", { name: /^(Pune în fișier|Creează un fișier de plăți)$/ });
     await userEvent.click(within(dialog).getByRole("radio", { name: "INGB •••• 1111" }));
     s = structuredClone(s);
     s.invoices = s.invoices.map((r) => r.id === "102" ? { ...r, accounts: [] } : r); // a statement proved the other one
@@ -427,7 +429,7 @@ describe("Received invoices and payment confirmation", () => {
     s.invoices = s.invoices.map((r) => r.id === "102" ? { ...r, accounts: ask } : r);
     const api = renderApp({ state: () => json(s) });
     await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Pune în fișier" }));
-    const dialog = await screen.findByRole("dialog", { name: /^(Pune în fișier|Fișier nou)$/ });
+    const dialog = await screen.findByRole("dialog", { name: /^(Pune în fișier|Creează un fișier de plăți)$/ });
     await userEvent.click(within(dialog).getByRole("radio", { name: "RNCB •••• 3333" }));
     s = structuredClone(s);
     s.invoices = s.invoices.map((r) => r.id === "102" ? { ...r, accounts: ask.slice(0, 2) } : r);
@@ -470,7 +472,7 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     return s;
   };
   const ok = (s: State) => () => json({ ok: true, message: "", state: s });
-  const chooser = () => screen.findByRole("dialog", { name: /^(Pune în fișier|Fișier nou)$/ });
+  const chooser = () => screen.findByRole("dialog", { name: /^(Pune în fișier|Creează un fișier de plăți)$/ });
 
   it("opens selectable invoices from the payment shortcut", async () => {
     at("?co=NORD");
@@ -504,11 +506,14 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     for (const name of ["Servicii Web SRL", "Mentenanta IT SRL", "Papetarie Birou SRL"]) expect(box(name)).toBeDisabled();
     for (const name of ["Telecom Rapid SRL", "Energie Furnizare SA", "Software Licente SRL"]) await userEvent.click(box(name));
     const bar = screen.getByRole("region", { name: "Facturi alese" });
-    expect(bar).toHaveTextContent("3 facturi506,40 lei + 20,00 EUR");
+    expect(bar.querySelector("p")!.textContent).toBe("3 facturi 506,40\u00a0lei + 20,00\u00a0EUR");
     await put();
     const dialog = await chooser();
     expect(within(dialog).getAllByRole("radio").map((r) => [r.closest("label")!.querySelector("b, .font-semibold")!.textContent, (r as HTMLInputElement).checked]))
       .toEqual([["NORD plăți 27 oct 2026", true], ["NORD furnizori", false], ["Fișier nou", false]]);
+    await userEvent.click(within(dialog).getByText("Facturi alese (2)"));
+    const included = within(dialog.querySelector("details")!).getAllByRole("listitem");
+    expect(included.map(r => r.textContent)).toEqual(["Telecom Rapid SRL, nr. TR-2210 120,00 lei", "Energie Furnizare SA, nr. EF-55120 386,40 lei"]);
     expect(dialog).toHaveTextContent("Software Licente SRL, nr. SL-0091: Fișierul de plăți e doar în lei.");
     expect(dialog).toHaveTextContent("Fișierul a fost descărcat. După ce adaugi facturile, descarcă-l din nou.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Pune în fișier" }));
@@ -524,11 +529,11 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     await put();
     const dialog = await chooser();
     await userEvent.click(within(dialog).getByRole("radio", { name: /^Fișier nou/ }));
-    const name = within(dialog).getByRole("textbox", { name: "Nume" });
+    const name = within(dialog).getByRole("textbox", { name: "Numele fișierului" });
     expect(name).toHaveValue("NORD plăți 27 oct 2026");
     await userEvent.clear(name);
     await userEvent.type(name, "Furnizori noiembrie");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Pune în fișier" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Creează fișierul" }));
     await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([
       { action: "payment_file_create", co: "NORD", name: "Furnizori noiembrie", invoice_ids: ["102"], amounts: { 102: "120.00" } }]));
   });
@@ -562,7 +567,7 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
       { action: "payment_file_add", file_id: 9, invoice_ids: [telecom.id], amounts: { [telecom.id]: "200.00" } }]));
   });
 
-  it("asks again when the chosen file is imported elsewhere meanwhile, and sends nothing until then", async () => {
+  it.each([false, true])("asks for another explicit target when a file disappears, last available %s", async (last) => {
     let s = withFiles();
     const api = await choose("open", { state: () => json(s), onPost: ok(s) });
     await userEvent.click(box("Telecom Rapid SRL"));
@@ -570,12 +575,22 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     const dialog = await chooser();
     await userEvent.click(within(dialog).getByRole("radio", { name: /^NORD furnizori/ }));
     s = structuredClone(s);
-    s.files = s.files.map((f) => f.id === 7 ? { ...f, status: "imported", imported_at: "2026-10-27" } : f);
+    s.files = s.files.map((f) => last || f.id === 7 ? { ...f, status: "imported", imported_at: "2026-10-27" } : f);
     act(() => becomeVisible());
     await waitFor(() => expect(within(dialog).queryByRole("radio", { name: /^NORD furnizori/ })).toBeNull());
     expect(within(dialog).getAllByRole("radio").some((r) => (r as HTMLInputElement).checked)).toBe(false);
+    expect(dialog).toHaveTextContent("Fișierul ales nu mai este disponibil.");
+    expect(dialog).not.toHaveTextContent("nu intră în fișier");
     expect(within(dialog).getByRole("button", { name: "Pune în fișier" })).toBeDisabled();
     expect(api.posts()).toEqual([]);
+    if (last) {
+      const create = within(dialog).getByRole("radio", { name: /^Fișier nou/ });
+      await userEvent.click(create);
+      expect(create).toHaveFocus();
+      await userEvent.tab();
+      expect(within(dialog).getByRole("textbox", { name: "Numele fișierului" })).toHaveFocus();
+      expect(within(dialog).getByRole("button", { name: "Creează fișierul" })).toBeEnabled();
+    }
   });
 
   it("with no open file asks only for the new file's name", async () => {
@@ -585,9 +600,9 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     const api = await choose("open", { state: () => json(s), onPost: ok(s) });
     await userEvent.click(box("Telecom Rapid SRL"));
     await put();
-    const dialog = await screen.findByRole("dialog", { name: "Fișier nou" });
+    const dialog = await screen.findByRole("dialog", { name: "Creează un fișier de plăți" });
     expect(within(dialog).queryAllByRole("radio")).toEqual([]);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Pune în fișier" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Creează fișierul" }));
     await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([
       { action: "payment_file_create", co: "NORD", name: "NORD plăți 27 oct 2026", invoice_ids: ["102"], amounts: { 102: "120.00" } }]));
   });
@@ -599,8 +614,15 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     await userEvent.click(within(screen.getByRole("region", { name: "Facturi alese" })).getByRole("button", { name: "Marchează ca plătită" }));
     const dialog = await screen.findByRole("dialog", { name: "Cum ai plătit?" });
     await userEvent.click(within(dialog).getByRole("radio", { name: /^Numerar/ }));
-    await userEvent.click(within(dialog).getByRole("button", { name: "Marchează ca plătită" }));
-    await waitFor(() => expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/mark-paid", { co: "NORD", id: "101", method: "cash", detail: "" }]]));
+    const submit = within(dialog).getByRole("button", { name: "Marchează ca plătită" });
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await userEvent.click(submit);
+    expect(api.posts()).toEqual([]);
+    expect(within(dialog).getByRole("radio", { name: /^Numerar/ })).toBeChecked();
+    await waitFor(() => expect(submit).toHaveFocus());
+    online.mockRestore();
+    await userEvent.click(submit);
+    await waitFor(() => expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/mark-paid", { co: "NORD", id: "101", left: "386.40", method: "cash", detail: "" }]]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Facturi alese" })).toBeNull());
   });
 
@@ -627,6 +649,13 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     await userEvent.tab({ shift: true });
     expect(search).toHaveFocus();
     await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 30)); // 22px covered, plus the 8px gap
+    // In a viewport shorter than the control above the bar, keep the control's top inside the screen.
+    scroll.mockClear();
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(8, 50, 624, 124));
+    vi.spyOn(search, "getBoundingClientRect").mockReturnValue(new DOMRect(28, 12, 584, 44));
+    within(bar).getByRole("button", { name: "Renunță" }).focus();
+    await userEvent.tab({ shift: true });
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 4));
   });
 
   it("keeps scrolling totals reachable when a refresh changes the amounts on the same invoices", async () => {
@@ -644,6 +673,29 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     expect(totals).toHaveAttribute("tabindex", "0");
   });
 
+  it.each(["Pune în fișier", "Marchează ca plătită"])("requires a fresh choice on %s if the invoice changes during review", async action => {
+    const s = withFiles(), r = s.invoices.find((row) => row.id === "102")!;
+    const api = await choose("open", { state: () => json(s) });
+    await userEvent.click(box("Telecom Rapid SRL"));
+    await userEvent.click(within(screen.getByRole("region", { name: "Facturi alese" })).getByRole("button", { name: action }));
+    const dialog = await screen.findByRole("dialog");
+    if (action === "Marchează ca plătită") await userEvent.click(within(dialog).getByRole("radio", { name: /^Numerar/ }));
+    const submit = within(dialog).getByRole("button", { name: action });
+    expect(submit).toBeEnabled();
+    if (action === "Pune în fișier") Object.assign(r, { status: "linked", payment_state: "in_file", can_approve: false, can_mark_paid: false });
+    else r.left = "70.00";
+    act(() => becomeVisible());
+    expect(await within(dialog).findByText(/Verifică din nou facturile/)).toBeVisible();
+    expect(submit).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Caută firmă sau număr" }), "Energie");
+    await listLoaded();
+    const bar = screen.queryByRole("region", { name: "Facturi alese" });
+    if (action === "Pune în fișier") expect(bar).toBeNull();
+    else expect(bar).toHaveTextContent("70,00 lei");
+    expect(api.posts()).toEqual([]);
+  });
+
   it("drops a chosen invoice the engine put in the file meanwhile, and sends only the others", async () => {
     const s = withFiles();
     const api = await choose("open", { state: () => json(s), onPost: ok(s) });
@@ -651,7 +703,7 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     Object.assign(s.invoices.find((r) => r.id === "102")!, { status: "linked", payment_state: "in_file", can_approve: false, can_mark_paid: false });
     becomeVisible();
     await waitFor(() => expect(box("Telecom Rapid SRL")).toBeDisabled());
-    expect(screen.getByRole("region", { name: "Facturi alese" })).toHaveTextContent("O factură386,40 lei");
+    expect(screen.getByRole("region", { name: "Facturi alese" }).querySelector("p")!.textContent).toBe("O factură 386,40\u00a0lei");
     await put();
     await userEvent.click(within(await chooser()).getByRole("button", { name: "Pune în fișier" }));
     await waitFor(() => expect(api.posts().map((c) => c.body)).toEqual([{ action: "payment_file_add", file_id: 9, invoice_ids: ["101"], amounts: { 101: "386.40" } }]));
@@ -675,7 +727,7 @@ describe("Bonuri", () => {
     expect(sheet).toHaveTextContent("Data25 oct");
     expect(sheet).not.toHaveTextContent("Cu cardul");
     expect(sheet).toHaveTextContent("FirmaNORD");
-    expect(sheet).toHaveTextContent("ContabilIntră în raportul pe octombrie");
+    expect(sheet).toHaveTextContent("ContabilIntră în dosarul pe octombrie 2026");
     expect(window.location.search).toContain(`doc=${d.id}`);
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -729,7 +781,7 @@ describe("Bonuri", () => {
     renderApp({ state: () => json(s) });
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet).toHaveAccessibleName("Bon din 6 oct, 300,08 lei");
-    expect(sheet).toHaveTextContent("ContabilNu intră în dosarul contabilului până nu are data și suma");
+    expect(sheet).toHaveTextContent("ContabilNu intră în dosar fără dată, sumă și monedă.");
   });
 
   it("shows an amount not read yet as unknown, never 0,00: in the list and on its sheet", async () => {
@@ -756,7 +808,30 @@ describe("Bonuri", () => {
     await userEvent.click(row);
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet).toHaveTextContent(UNREAD[unread][1]);
-    expect(within(sheet).getByRole("link", { name: "Integrări" })).toHaveAttribute("href", expect.stringContaining("sec=integrari"));
+    expect(within(sheet).getByRole("link", { name: unread === "no_ai" ? "Configurează citirea automată" : "Verifică serviciul AI" }))
+      .toHaveAttribute("href", "?co=NORD&tab=setari&sec=integrari#k-ai");
+  });
+
+  it("lets members correct a receipt without sending them to admin settings", async () => {
+    const s = fixture(), d = s.documents.find((x) => x.vendor === "Benzinaria Nord")!;
+    Object.assign(d, { unread: "no_ai", held: true, can_correct: true, amount: null });
+    at(`?co=NORD&tab=cheltuieli&side=bonuri&doc=${d.id}`);
+    renderApp({ principal: fixtureIdentity("member"), state: () => json(s) });
+    const sheet = await screen.findByRole("dialog", { busy: false });
+    expect(within(sheet).queryByRole("link", { name: "Configurează citirea automată" })).toBeNull();
+    expect(within(sheet).getByRole("button", { name: "Adaugă suma" })).toBeEnabled();
+  });
+
+  it.each([
+    [false, "Intră în următorul dosar."],
+    [true, "Exclus din dosarul contabilului."],
+  ] as const)("shows where a late receipt goes when the supplier is excluded: %s", async (excluded, status) => {
+    const s = fixture(), d = s.documents.find((x) => x.vendor === "Benzinaria Nord")!;
+    s.reports = [{ ...s.reports[0], month: d.month, status: "sent" }];
+    s.partners.find((p) => p.id === d.partner)!.not_mailed = excluded;
+    at(`?co=NORD&tab=cheltuieli&side=bonuri&doc=${d.id}`);
+    renderApp({ state: () => json(s) });
+    expect(await screen.findByRole("dialog", { busy: false })).toHaveTextContent(status);
   });
 });
 
@@ -818,15 +893,58 @@ describe("Încarcă bon sau factură", () => {
     return api;
   };
 
-  it("sends one file from Nou and opens its document", async () => {
+  it("sends one file from Adaugă and opens its document", async () => {
     const id = fixture().documents.find((d) => /^[0-9a-f]{64}$/.test(d.id))!.id;
     const api = renderApp(engine([() => json({ ok: true, files: [{ sha: id, duplicate: false }] })]));
-    await userEvent.click(await screen.findByRole("button", { name: "Nou" }));
-    await pick([photo("bon.jpg")], screen.getByRole("dialog", { name: "Nou" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă" }));
+    await pick([photo("bon.jpg")], screen.getByRole("dialog", { name: "Adaugă" }));
     await screen.findByRole("dialog", { busy: false, name: /Example Cloud/ });
     expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=NORD", files: ["bon.jpg"] }]);
     expect(new URLSearchParams(window.location.search).get("doc")).toBe(id);
-    expect(screen.queryByRole("dialog", { name: "Nou" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
+  });
+
+  it("under Toate firmele sends from Adaugă to the chosen firm only", async () => {
+    at("?co=ALL");
+    const api = renderApp(engine());
+    await userEvent.click(await screen.findByRole("button", { name: "Adaugă" }));
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    await choose(within(sheet).getByRole("combobox"), "STUDIO9");
+    await userEvent.click(within(sheet).getByRole("button", { name: "Încarcă bon sau factură" }));
+    await pick([photo("bon.jpg")], sheet);
+    await waitFor(() => expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=STUDIO9", files: ["bon.jpg"] }]));
+    await waitFor(() => expect(window.location.search).toBe(`?co=STUDIO9&tab=cheltuieli&side=bonuri&doc=${sha(1)}`));
+  });
+
+  it.each([false, true])("continues a menu upload when the sheet closes between batches (switch company: %s)", async (switchCompany) => {
+    at("?co=ALL");
+    const first = deferred<Response>();
+    const api = renderApp(engine([() => first.promise]));
+    const open = await screen.findByRole("button", { name: "Adaugă" });
+    await userEvent.click(open);
+    const sheet = screen.getByRole("dialog", { name: "Adaugă" });
+    const chooseFiles = within(sheet).getByRole("button", { name: "Încarcă bon sau factură" });
+    await choose(within(sheet).getByRole("combobox"), "NORD");
+    await userEvent.click(chooseFiles); // close the picker without choosing a file, then choose another company
+    await choose(within(sheet).getByRole("combobox"), "STUDIO9");
+    await userEvent.click(chooseFiles);
+    const files = Array.from({ length: 11 }, (_, i) => photo(`p${i}.jpg`));
+    await pick(files, sheet);
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Adaugă" })).toBeNull();
+    if (switchCompany) {
+      const picker = document.querySelector(".comenu")!;
+      await userEvent.click(picker.querySelector("summary")!);
+      await userEvent.click(within(picker as HTMLElement).getByRole("link", { name: /^NORD/ }));
+      await screen.findByLabelText(/^NORD, Atelier Nord SRL, alege firma/);
+    }
+    first.resolve(json({ ok: true, files: files.slice(0, 10).map((_, i) => ({ sha: sha(i + 2), duplicate: false })) }));
+    await waitFor(() => expect(toast()).toBe(switchCompany ? "11 documente încărcate pentru STUDIO9." : "11 documente încărcate."));
+    expect(sent(api)).toEqual([files.slice(0, 10), files.slice(10)].map(group => ({
+      url: "/web/api/document-upload?co=STUDIO9", files: group.map(f => f.name),
+    })));
+    expect(location.search).toBe(switchCompany ? "?co=NORD" : "?co=STUDIO9&tab=cheltuieli&side=bonuri");
   });
 
   it("reports an unreadable file and uploads the remaining receipts", async () => {
@@ -852,9 +970,9 @@ describe("Încarcă bon sau factură", () => {
     at("?co=ALL&tab=cheltuieli");
     const api = renderApp(engine());
     await userEvent.click(await screen.findByRole("button", { name: "Încarcă bon sau factură" }));
-    const ask = within(screen.getByRole("dialog", { name: "Pentru ce firmă?" }));
+    const ask = within(screen.getByRole("dialog", { name: "Alege firma" }));
     await userEvent.click(ask.getByRole("button", { name: coName(fixture("STUDIO9")) }));
-    expect(screen.queryByRole("dialog", { name: "Pentru ce firmă?" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Alege firma" })).toBeNull();
     await pick([photo("bon.jpg")]);
     await waitFor(() => expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=STUDIO9", files: ["bon.jpg"] }]));
     await waitFor(() => expect(window.location.search).toBe(`?co=STUDIO9&tab=cheltuieli&side=bonuri&doc=${sha(1)}`));
@@ -868,7 +986,7 @@ describe("Încarcă bon sau factură", () => {
     const page = render(signedIn("u_example"));
     const firm = async () => {
       await userEvent.click(await screen.findByRole("button", { name: "Încarcă bon sau factură" }));
-      await userEvent.click(within(screen.getByRole("dialog", { name: "Pentru ce firmă?" })).getByRole("button", { name: coName(fixture("STUDIO9")) }));
+      await userEvent.click(within(screen.getByRole("dialog", { name: "Alege firma" })).getByRole("button", { name: coName(fixture("STUDIO9")) }));
     };
     await firm();
     page.rerender(signedIn("u_other")); // the account in this tab changed
@@ -975,19 +1093,33 @@ describe("Cum ai plătit?", () => {
       await userEvent.type(within(dialog).getByRole("textbox", { name: "Cum s-a plătit" }), typed);
     }
     await userEvent.click(press);
-    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/mark-paid", method: "POST", body: { co: "NORD", id: "102", ...body } }]));
+    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/mark-paid", method: "POST", body: { co: "NORD", id: "102", left: "120.00", ...body } }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull()); // the invoice sheet closes, as before
+  });
+
+  it("keeps the manually marked file amount separate from the closed balance and later credits", async () => {
+    const s = fixture(), r = s.invoices.find(x => x.id === "104")!;
+    Object.assign(r, { status: "paid", proved: false, left: "0.00", payment_file: { id: 7, name: "Furnizori", amount: "545.00" },
+      credits: [{ id: "501", number: "CR-1", amount: "-70.00" }] });
+    at("?co=NORD&tab=cheltuieli&inv=104");
+    renderApp({ state: () => json(s) });
+    const d = within(await screen.findByRole("dialog", { busy: false }));
+    expect(d.getByText("În curs de confirmare", { selector: "dt" }).nextElementSibling).toHaveTextContent("545,00 lei");
+    expect(d.queryByText("Rest de plată")).toBeNull();
   });
 
   it("names the stored method on a marked invoice, still awaiting proof", async () => {
     const s = fixture(), r = s.invoices.find((x) => x.id === "108")!;
-    Object.assign(r, { paid_method: "card", paid_detail: "0001" });
+    Object.assign(r, { paid_method: "card", paid_detail: "0001", covered: "10.00", left: "79.00" });
     at("?co=NORD&tab=cheltuieli&inv=108");
     renderApp({ state: () => json(s) });
     const sheet = await screen.findByRole("dialog", { busy: false });
     expect(sheet.querySelector("header + .st")).toHaveTextContent("Marcată ca plătită, cu cardul");
     expect(sheet).toHaveTextContent("Rămâne în curs de confirmare până apare în extrasul cardului.");
-    expect(sheet).toHaveTextContent("PlătităCu cardul firmei, card •• 0001"); // text matching folds the no-break space
+    expect(within(sheet).getByText("În curs de confirmare", { selector: "dt" }).nextElementSibling).toHaveTextContent("79,00 lei");
+    expect(within(sheet).queryByText("Rest de plată")).toBeNull();
+    expect(within(sheet).queryByText("Cont plătitor")).toBeNull();
+    expect(sheet).toHaveTextContent("Metodă de platăCu cardul firmei, card •• 0001"); // text matching folds the no-break space
   });
 
   const mount = (invoices: Invoice[], onDone = vi.fn()) => {
@@ -998,6 +1130,25 @@ describe("Cum ai plătit?", () => {
   };
   const pick = (...ids: string[]) => ids.map((id) => [...fixture().invoices, ...fixture("STUDIO9").invoices].find((r) => r.id === id)!);
 
+  it("shows the amount still owed on a single credited invoice", () => {
+    const [invoice] = pick("102");
+    mount([{ ...invoice, left: "70.00" }]);
+    expect(screen.getByRole("dialog")).toHaveTextContent(`${invoice.supplier}, nr. ${invoice.number}, 70,00 lei`);
+  });
+
+  it("shows a credited balance and never claims an unanswered marking failed", async () => {
+    const [first, other] = pick("102", "101");
+    const api = server({ onPost: () => new Response("", { status: 500 }) });
+    mount([{ ...first, left: "70.00" }, other]);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("456,40 lei");
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Numerar/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Marchează ca plătite" }));
+    const out = await screen.findByRole("status");
+    expect(out).toHaveTextContent(/^Verifică dacă factura Telecom Rapid SRL/);
+    expect(api.posts().map(c => c.body)).toEqual([{ co: "NORD", id: "102", method: "cash", detail: "", left: "70.00" }]);
+  });
+
   it("marks several one after another, says what the engine refused and stops where an answer didn't arrive", async () => {
     const answers = [json({ ok: true, message: "", state: null }), json({ ok: false, message: "Factura nu mai este la plată.", state: null }), new Response("", { status: 502 })];
     const api = server({ onPost: () => answers.shift()! });
@@ -1005,15 +1156,46 @@ describe("Cum ai plătit?", () => {
     await markPaidAs("Numerar");
     const out = await screen.findByRole("status");
     expect(api.posts().map((c) => [c.url, c.body])).toEqual([
-      ["/web/api/mark-paid", { co: "NORD", id: "102", method: "cash", detail: "" }],
+      ["/web/api/mark-paid", { co: "NORD", id: "102", left: "120.00", method: "cash", detail: "" }],
       ["/web/api/withdraw", { co: "NORD", id: "105", method: "cash", detail: "" }],
-      ["/web/api/mark-paid", { co: "STUDIO9", id: "201", method: "cash", detail: "" }],
+      ["/web/api/mark-paid", { co: "STUDIO9", id: "201", left: "230.00", method: "cash", detail: "" }],
     ]);
-    expect(out).toHaveTextContent(/^O factură a fost marcată ca plătită\. Nu se știe dacă a fost marcată .+\. Verifică factura\. O factură nu a fost trimisă\./);
+    expect(out).toHaveTextContent(/^O factură a fost marcată ca plătită\. Verifică dacă factura .+ a fost marcată ca plătită\. O factură a rămas nemodificată\./);
     expect(within(out).getByRole("listitem")).toHaveTextContent(/: Factura nu mai este la plată\.$/);
+    expect(within(out).getByRole("button", { name: "Închide" })).toHaveFocus();
     expect(onDone).not.toHaveBeenCalled();
     await userEvent.click(within(out).getByRole("button", { name: "Închide" }));
     expect(onDone).toHaveBeenCalledWith({ marked: 1, refused: [expect.stringMatching(/Factura nu mai este la plată\.$/)], unknown: expect.any(String), unsent: 1 });
+  });
+
+  it("blocks marking from an invoice sheet when its balance refreshes during review", async () => {
+    let s = fixture();
+    at("?co=NORD&tab=cheltuieli&inv=102");
+    const api = renderApp({ state: () => json(s) });
+    await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Marchează ca plătită" }));
+    const dialog = await screen.findByRole("dialog", { name: "Cum ai plătit?" });
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Numerar/ }));
+    const submit = within(dialog).getByRole("button", { name: "Marchează ca plătită" });
+    expect(submit).toBeEnabled();
+    s = structuredClone(s);
+    s.invoices.find((r) => r.id === "102")!.left = "70.00";
+    act(() => becomeVisible());
+    expect(await within(dialog).findByText(/Verifică din nou facturile/)).toBeVisible();
+    expect(submit).toBeDisabled();
+    expect(api.posts()).toEqual([]);
+  });
+
+  it("reports a partial batch when the connection drops mid-way and focuses Închide", async () => {
+    const api = server({ onPost: () => json({ ok: true, message: "", state: null }) });
+    let calls = 0;
+    const run = async <R,>(_co: string, send: () => Promise<R>) => (++calls === 1 ? send() : null);
+    const ctx = { view: fixture(), route: parse("?co=NORD"), go: vi.fn(), act: vi.fn(), run, busy: false, say: vi.fn(), refresh: async () => null };
+    render(<AppCtx.Provider value={ctx as unknown as Ctx}><Company s={fixture()}><MarkPaid invoices={pick("102", "101")} onDone={vi.fn()} /></Company></AppCtx.Provider>);
+    await markPaidAs("Numerar");
+    const out = await screen.findByRole("status");
+    expect(out).toHaveTextContent("O factură a fost marcată ca plătită. O factură a rămas nemodificată.");
+    expect(within(out).getByRole("button", { name: "Închide" })).toHaveFocus();
+    expect(api.posts()).toHaveLength(1);
   });
 
   // A session change keeps the sheet on screen: it says what was sent and closes; nothing unsent is sent later.
@@ -1033,7 +1215,7 @@ describe("Cum ai plătit?", () => {
     expect(onDone).not.toHaveBeenCalled();
     if (!kept) return;
     const out = screen.getByRole("status");
-    expect(out).toHaveTextContent("O factură a fost marcată ca plătită. O factură nu a fost trimisă.");
+    expect(out).toHaveTextContent("O factură a fost marcată ca plătită. O factură a rămas nemodificată.");
     await userEvent.click(within(out).getByRole("button", { name: "Închide" }));
     expect(onDone).toHaveBeenCalledWith({ marked: 1, refused: [], unknown: "", unsent: 1 });
     expect(api.posts()).toHaveLength(1);

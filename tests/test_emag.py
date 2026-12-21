@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import UTC, datetime
 from threading import Barrier
 
 import pytest
@@ -8,6 +9,7 @@ from test_api import server as server  # noqa: F401
 from test_invoicing import setup_invoice as setup_invoice  # noqa: F401
 
 from fiscalm import integrations
+from fiscalm.api import actions
 from fiscalm.commerce import emag, emag_sync as sync, orders as commerce
 from fiscalm.invoicing import engine as inv
 from fiscalm.ledger import Ledger
@@ -328,11 +330,35 @@ def test_refund_action_prepares_one_draft_and_clears_task(channel, home):
         (order["draft_id"], anaf.env()),
     )
     L.db.commit()
+    barrier = Barrier(2)
+
+    def prepare(_):
+        barrier.wait(timeout=5)
+        return actions.act(
+            "emag-refund",
+            "NORD",
+            {"id": task["id"], "review": task["review"]},
+            at=datetime.fromisoformat(TODAY).replace(tzinfo=UTC),
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(prepare, range(2)))
     draft = sync.refund(L, "NORD", task["id"], TODAY)
+    assert [r["done"] for r in results if r["ok"]] == [{"id": draft["draft_id"]}]
+    assert any(not r["ok"] and "schimbat" in r["message"] for r in results)
     assert inv.invoice(L, draft["draft_id"], company="NORD")["status"] == "draft"
     assert sync.tasks(L, "NORD") == []
     run(L, Fake([row]))
     assert sync.tasks(L, "NORD") == []
+
+
+def test_cancelled_order_has_no_draft_to_open(channel):
+    L, shop, row = channel
+    run(L, Fake([row]))
+    oid = L.db.execute("SELECT id FROM commerce_orders").fetchone()[0]
+    commerce.command(L, "NORD", oid, "orders_cancel", {}, TODAY)
+    sync.note(L, shop, str(row["id"]), "return_review")
+    assert sync.tasks(L, "NORD")[0]["draft_id"] is None
 
 
 def test_crashed_attachment_claim_replays_stable_url(channel, home):
@@ -430,7 +456,12 @@ def test_new_rma_after_acknowledgement_reopens_task(channel, home):
     task = sync.tasks(L, "NORD")[0]
     sync.resolve(L, "NORD", task["id"])
     run(L, Fake([row], [dict(emag_id=8, order_id=123, request_status=6)]))
-    assert sync.tasks(L, "NORD")[0]["id"] == task["id"]
+    current = sync.tasks(L, "NORD")[0]
+    assert current["id"] == task["id"] and current["review"] != task["review"]
+    for action in ("emag-resolve", "emag-refund"):
+        result = actions.act(action, "NORD", {"id": task["id"], "review": task["review"]})
+        assert not result["ok"] and "schimbat" in result["message"]
+    assert sync.tasks(L, "NORD") == [current]
 
 
 def test_two_live_ticks_attach_once(channel, home):

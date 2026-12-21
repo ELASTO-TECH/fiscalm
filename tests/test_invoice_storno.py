@@ -6,9 +6,9 @@ import pytest
 from test_invoicing import DATA, LINE, PARTY, PDF_TEXT, draft, next_number, race, setup_invoice as setup_invoice
 
 from fiscalm import companies
-from fiscalm.api import state as api
+from fiscalm.api import lists, state as api
 from fiscalm.efactura.inbox import parse_ubl
-from fiscalm.invoicing import engine as i, issued, pdf as invoice_pdf, ubl
+from fiscalm.invoicing import engine as i, issued, pdf as invoice_pdf, ubl, workspace
 from fiscalm.pdftext import pdf_text
 
 
@@ -31,6 +31,10 @@ def test_partial_then_full(setup_invoice, tmp_path):
     assert "Stornare pentru factura TEST-42 din 31.10.2026" in pdf_text(path)
     with pytest.raises(i.InvoiceError, match="deja stornate"):
         i.storno(L, iid, "2026-11-01", "Again", [1], company="NORD")
+    row = next(r for r in api.state(L, "NORD")["issued"] if r["local_id"] == iid)
+    assert row["can_storno"] and row["storno"] == dict(
+        version=before["version"], total="242.00", remaining=1, lines=[2]
+    )
     second = i.storno(L, iid, "2026-11-01", "Return rest", [2], company="NORD")
     assert second["number"] == 44
     original = i.invoice(L, iid, company="NORD")
@@ -38,6 +42,42 @@ def test_partial_then_full(setup_invoice, tmp_path):
     assert original["data"] == before["data"] and original["lines"] == before["lines"]
     with pytest.raises(i.InvoiceError):
         i.storno(L, first["id"], "2026-11-02", "No", company="NORD")
+
+
+def test_storno_respects_the_version_seen_and_pending_returns(setup_invoice):
+    L, _ = setup_invoice
+    iid = issue(setup_invoice)
+    row = next(r for r in api.state(L, "NORD")["issued"] if r["local_id"] == iid)
+    assert issued.mark_collected(L, row["id"], "cash")
+    shown = lists.detail(L, api.ALL, {"kind": "issued", "id": iid})["state"]["issued"][0]
+    assert not shown["edit"]
+    assert issued.unmark_collected(L, row["id"])
+    body = dict(id=iid, reason="Retur", version=shown["storno"]["version"])
+    i.edit_issued(L, iid, {"notes": "Altă versiune"}, company="NORD", version=body["version"])
+    number = next_number(L)
+    result = workspace.act(L, "storno", "NORD", body)
+    assert not result["ok"] and result["code"] == "stale_draft" and next_number(L) == number
+    i.storno(L, iid, DATA["issue_date"], "Retur", [1], company="NORD", draft=True)
+    row = next(r for r in api.state(L, "NORD")["issued"] if r["local_id"] == iid)
+    assert not row["can_storno"] and row["storno"] is None
+    blocked = workspace.act(L, "storno", "NORD", dict(id=iid, reason="Retur"))
+    assert not blocked["ok"] and blocked["message"] == "Există deja o ciornă de stornare pentru liniile alese."
+    assert next_number(L) == number
+
+
+def test_reverse_all_remaining_lines_beyond_the_first_page(setup_invoice):
+    L, _ = setup_invoice
+    iid = issue(setup_invoice, DATA | dict(lines=[LINE] * 54))
+    i.storno(L, iid, DATA["issue_date"], "Retur", [1, 2], company="NORD")
+    shown = lists.detail(L, api.ALL, {"kind": "issued", "id": iid})["state"]["issued"][0]["storno"]
+    assert shown["total"] == "6292.00" and shown["remaining"] == 52 and not shown["lines"]
+    body = dict(id=iid, reason="Restul", version=shown["version"], remaining=shown["remaining"])
+    i.storno(L, iid, DATA["issue_date"], "Retur", [3], company="NORD")
+    assert workspace.act(L, "storno", "NORD", body)["code"] == "stale_draft"
+    assert not workspace.act(L, "storno", "NORD", body | {"remaining": 51, "lines": [4]})["ok"]
+    result = workspace.act(L, "storno", "NORD", body | {"remaining": 51})
+    assert result["ok"] and len(i.invoice(L, result["id"], company="NORD")["lines"]) == 51
+    assert i.invoice(L, iid, company="NORD")["status"] == "storno"
 
 
 @pytest.mark.parametrize("positions", [[], [0], [2], [1, 1], [True]])
@@ -67,6 +107,21 @@ def test_reversal_race(setup_invoice):
     won, refused = race(L.path, lambda other, _: i.storno(other, iid, "2026-11-01", "Reason", company="NORD")["number"])
     assert won == [43] and len(refused) == 1
     assert next_number(L) == 44
+
+
+@pytest.mark.parametrize("price", ["0.02", "0.03"])
+def test_a_second_return_cannot_change_the_vat_of_a_confirmed_draft(setup_invoice, price, monkeypatch):
+    L, _ = setup_invoice
+    iid = issue(setup_invoice, DATA | dict(lines=[LINE | dict(unit_price=price)] * 2))
+    day = "2026-11-01"
+    refund = i.storno(L, iid, day, "Retur", [1], company="NORD", draft=True)
+    i.storno(L, iid, day, "Alt retur", [2], company="NORD")
+    number = next_number(L)
+    monkeypatch.setattr(workspace.ledger, "now", lambda: day + "T12:00:00+00:00")
+    result = workspace.act(L, "issue", "NORD", dict(id=refund["id"], version=refund["version"]))
+    assert not result["ok"] and result["code"] == "stale_refund"
+    assert next_number(L) == number and i.invoice(L, refund["id"], company="NORD") == refund
+    assert i.storno(L, iid, day, "Retur", [1], company="NORD", draft=True)["id"] == refund["id"]
 
 
 def test_partial_rounding_sums_to_original(setup_invoice):

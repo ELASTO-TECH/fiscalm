@@ -164,6 +164,7 @@ ISSUED = {
     "pdf",
     "storno_of",
     "reversed_by",
+    "storno",
     "local_id",
     "rejected",
 }
@@ -541,6 +542,8 @@ def test_paid_is_proved_only_by_a_statement_a_mail_or_a_bon(ledger, world):
     assert paid["104"] is False  # from the imported file; by_statement was in the current file, now paid
     inv = {r["id"]: (r["status"], r["proved"]) for r in s["invoices"]}
     assert inv["104"] == ("paid", False)  # its BT Go row was marked paid by hand
+    manual = next(r for r in s["invoices"] if r["id"] == "104")
+    assert manual["left"] == "0.00" and manual["payment_file"]["amount"] == "595.00"
     assert inv["105"] == ("paid", True)
     assert inv["111"] == ("paid", True)  # a statement debit
     assert (
@@ -651,7 +654,7 @@ def test_reports_per_month(ledger, world):
     assert (
         sent["status"] == "sent"
         and sent["sent_on"] == f"{m1}-05"
-        and [d["vendor"] for d in sent["docs"]] == ["GitHub", None]
+        and [d["vendor"] for d in sent["docs"]] == ["Bitlunca", None]
     )
     lab = {r["month"]: r for r in api.state(ledger, "STUDIO9")["reports"]}
     assert lab[m1]["status"] == "preparing" and lab[m1]["bank"]["statement"] is False
@@ -1066,9 +1069,9 @@ def test_withdraw_refuses_an_import_interrupted_by_a_crash(ledger, home, monkeyp
 
 def test_http_issued_mark_and_unmark(ledger, world, server):
     for body, message in (
-        ({"method": "other", "detail": "   "}, "Scrie cum a fost încasată."),
+        ({"method": "other", "detail": "   "}, "Scrie cum ai încasat factura."),
         ({"method": "other", "detail": "x" * 201}, "Textul poate avea cel mult 200 de caractere."),
-        ({"method": "own"}, "Alege cum a fost încasată."),
+        ({"method": "own"}, "Alege metoda de încasare."),
     ):
         code, r = _api(server, "issued-mark", {"co": "NORD", "id": "5001"} | body)
         assert (r["ok"], r["message"], ledger.issued("5001")["status"]) == (False, message, "open")
@@ -1128,6 +1131,7 @@ def test_http_compose_check_and_mail_answer(ledger, world, server, quiet, monkey
     assert r["state"]["record_counts"]["to_check"] == 1 and len(quiet) == 1
     code, r = _api(server, "mail-answer", {"co": "NORD", "key": scenario.MAIL_KEY, "who": "STUDIO9", "remember": "1"})
     assert r["ok"] and r["state"]["record_counts"]["to_check"] == 0 and r["state"]["to_check"] == []
+    assert "Regula se aplică" in r["message"]
     assert (
         ledger.db.execute("SELECT company FROM documents WHERE sha=?", (scenario.MAIL_KEY,)).fetchone()[0] == "STUDIO9"
     )
@@ -1137,6 +1141,17 @@ def test_http_compose_check_and_mail_answer(ledger, world, server, quiet, monkey
     )
     code, r = _api(server, "mail-answer", {"co": "NORD", "key": scenario.MAIL_KEY, "who": "STUDIO9"})  # double submit
     assert not r["ok"] and len(quiet) == 1  # an answer files at once: no tick is started
+
+
+def test_mail_answer_without_an_address_cannot_promise_a_sender_rule(ledger, world, server):
+    ledger.db.execute("UPDATE mail_questions SET address='', sender='Furnizor' WHERE sha=?", (scenario.MAIL_KEY,))
+    ledger.db.commit()
+    question = api._to_check(ledger, "NORD")[0]
+    body = {"co": "NORD", "key": scenario.MAIL_KEY, "who": "none", "remember": "1"}
+    code, r = _api(server, "mail-answer", body)
+    assert code == 200 and r["ok"] and r["message"] == "Documentul a fost exclus din dosarul contabilului."
+    assert question["rule_address"] is None
+    assert not ledger.db.execute("SELECT 1 FROM mail_senders WHERE address=''").fetchone()
 
 
 def test_http_bad_requests(ledger, world, server):

@@ -1,8 +1,8 @@
 "use client";
 // The desktop navigation column and the shared company switch.
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { andList, cap, dmt, nOf } from "@/lib/format";
-import { BOTH, type Tab } from "@/lib/nav";
+import { andList, cap, dmt, nOf, overdueLabel } from "@/lib/format";
+import { BOTH, NO_SHEET, useHash, type Tab } from "@/lib/nav";
 import { PALETTES, pal } from "@/lib/palette";
 import { Skeleton, buttonStyle, buttonTone, markerStyle, motion, useMarker } from "./Controls";
 import { Brand } from "./Brand";
@@ -10,7 +10,7 @@ import { FirmMark, markOf } from "./CompanyLogo";
 import { isAll, parts, type Companies, type CoView, type View } from "@/lib/types";
 import { useApp } from "./context";
 import { SearchButton } from "./Search";
-import { NewMenu } from "./Tabs";
+import { NewMenu, type MenuProps } from "./Tabs";
 import { I, L } from "./ui";
 
 const WIDE = "(min-width: 1100px)";
@@ -72,6 +72,8 @@ const nameStyle = "flex min-w-0 flex-col leading-tight [&_b]:truncate [&_b]:text
  * payments, so they show without opening it. Toate firmele from a tab that shows one company leads to Acasă. */
 export function CoMenu({ bar = false }: { bar?: boolean }) {
   const { route, view } = useApp();
+  const hash = useHash();
+  const firmSection = route.sec === "firme" && ["conn", "hist"].find(key => hash === `#${key}-${route.co}`);
   const ref = useRef<HTMLDetailsElement>(null);
   const cs = view.companies;
   const late = Object.fromEntries(cs.map((c) => [c.key, c.late]));
@@ -121,7 +123,8 @@ export function CoMenu({ bar = false }: { bar?: boolean }) {
           const o = look(cs, c);
           return (
             <L key={c} to={c === "ALL" && !BOTH.includes(route.tab) ? { co: c, tab: "home" }
-              : { co: c, tab: route.tab, side: route.side, f: route.f, per: route.per }} onGo={chose}
+              : { ...route, ...NO_SHEET, co: c }} onGo={chose}
+              at={firmSection && c !== "ALL" ? `${firmSection}-${c}` : undefined}
               className={`${choice} no-underline [&>svg]:ml-auto [&>svg]:size-4`} current={c === route.co}>
               <FirmMark co={c} logo={o.logo} letters={o.mark} pal={o.pal} style={o.style} className={`${markStyle}${c === "ALL" ? " text-[11px]" : ""}`} />
               <span className={`nm ${nameStyle}`} title={o.name}><b>{o.name}</b>{c !== "ALL" && late[c] ? <small>{cap(nOf(late[c], "o plată restantă", "plăți restante"))}</small> : o.sub ? <small>{o.sub}</small> : null}</span>
@@ -155,17 +158,17 @@ export function navCounts(view: View): { sarcini: number; tranzactii: number } {
   return { sarcini: view.task_summary.total, tranzactii: isAll(view) ? 0 : view.transactions?.to_explain ?? 0 };
 }
 
-/** The left column, navigation only (the amounts are on Acasă): company, Caută, Nou, the sections with their counts, and
+/** The left column, navigation only (the amounts are on Acasă): company, Caută, Adaugă, the sections with their counts, and
  * Setări with the last check. */
-export function Spine() {
+export function Spine({ menu }: MenuProps) {
   const { route, view } = useApp();
   const ss = parts(view);
   const n = navCounts(view);
   const counts: Partial<Record<Tab, string>> = {
     sarcini: String(n.sarcini || ""), tranzactii: String(n.tranzactii || ""),
-    cheltuieli: view.payable.late ? nOf(view.payable.late, "una restantă", "restante") : "",
+    cheltuieli: view.payable.late ? overdueLabel(view.payable.late) : "",
   };
-  const checked = ss.map((s) => s.system.last_check).filter(Boolean).sort().pop();
+  const synced = ss.map((s) => s.system.last_run).filter(Boolean).sort().pop();
   const on = route.tab === "setari";
   const { box, mark } = useMarker<HTMLElement>("nav [aria-current=page], .sys[aria-current=page]", route.tab);
   return (
@@ -173,7 +176,7 @@ export function Spine() {
       <span ref={mark} className={`${markerStyle} rounded-field bg-selected`} aria-hidden="true" />
       <Brand />
       <CoMenu />
-      <NewMenu className={`nou ${buttonStyle} ${buttonTone.primary} w-full`}><I n="plus:bold" />Nou</NewMenu>
+      <NewMenu menu={menu} className={`nou ${buttonStyle} ${buttonTone.primary} w-full`}><I n="plus:bold" />Adaugă</NewMenu>
       <SearchButton className={`find ${searchStyle}`} keys><I n="magnifying-glass" />Caută</SearchButton>
       <nav className="flex flex-col gap-0.5" aria-label="Secțiuni">
         {GROUPS.map(([group, items]) => (
@@ -193,13 +196,13 @@ export function Spine() {
         <I n="gear-six" />
         Setări
         {ss.some((s) => s.system.updates?.release) && <span className={`update-dot ${updateDot}`} role="img" aria-label="Versiune nouă disponibilă" />}
-        {checked ? <small className="w-full pl-7 text-xs font-normal text-muted">Verificat {dmt(checked, view.today)}</small> : null}
+        {synced ? <small className="w-full pl-7 text-xs font-normal text-muted">Sincronizat {dmt(synced, view.today)}</small> : null}
       </L>
     </aside>
   );
 }
 
-/** The column before the state is read (App.tsx ShellSkeleton): the same rows in the same places, the firm and Nou as shapes,
+/** The column before the state is read (App.tsx ShellSkeleton): the same rows in the same places, the firm and Adaugă as shapes,
  * nothing to press, so the real column replaces it without a move. */
 export function SpineSkeleton() {
   return (
@@ -208,7 +211,7 @@ export function SpineSkeleton() {
       <span className={`${choice} min-h-[60px] border border-line bg-surface`}>
         <Skeleton className="size-[38px]" /><span className="flex flex-col gap-1.5"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-3 w-32" /></span>
       </span>
-      <Skeleton className="h-[38px] w-full rounded-full" />
+      <Skeleton className="h-[38px] w-full rounded-control" />
       <span className={searchStyle}><I n="magnifying-glass" />Caută</span>
       <span className="flex flex-col gap-0.5">
         {GROUPS.map(([group, items]) => (

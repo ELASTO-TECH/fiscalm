@@ -2,13 +2,15 @@
 // "Cum ai plătit?": marking received invoices paid, with how the person paid. A fact, never proof: every marking stays
 // "În curs de confirmare" until a statement or a mail proves it (the engine decides).
 import { createPortal } from "react-dom";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { post, SESSION_CHANGED, SESSION_ENDED } from "@/lib/api";
-import { cap, curOf, lei, nOf } from "@/lib/format";
+import { cap, nOf } from "@/lib/format";
 import type { CollectedMethod, Invoice, PaidMethod } from "@/lib/types";
 import { Actions, Button, Input, Label, Select, useReason } from "./Controls";
 import { IdentityContext, useApp, useCompany } from "./context";
-import { CloseX, Sheet, SheetHead } from "./Sheets";
+import { useFirmLabel } from "./FirmScope";
+import { invoiceLabel, PaymentSelection, SELECTION_CHANGED } from "./PaymentSelection";
+import { CloseX, Sheet } from "./Sheets";
 
 /** One way to pay or collect, as a sheet names it, with its short line and what proof closes a marking made that way. */
 export type Method<T extends string> = { value: T; title: string; line: string; proof: string };
@@ -36,7 +38,10 @@ export const collectedOf = (m: CollectedMethod) => COLLECTED_METHODS.find((x) =>
 export function MethodList<T extends string>({ methods, value, onChange, name, line }: {
   methods: Method<T>[]; value: T | null; onChange: (m: T) => void; name: string; line?: (m: Method<T>) => string;
 }) {
+  const { route } = useApp();
+  const firm = useFirmLabel();
   return <div className="overflow-hidden rounded-card border border-solid border-line">
+    {route.co === "ALL" && <div className="px-4 py-2 text-sm text-muted wrap-anywhere">Firma <b className="font-semibold text-ink">{firm}</b></div>}
     {methods.map((m, i) => <label key={m.value}
       className="flex cursor-pointer items-start gap-3 border-0 border-t border-solid border-line px-4 py-3 first:border-t-0 has-[:checked]:bg-selected">
       <Input type="radio" name={name} className="mt-1" checked={value === m.value} onChange={() => onChange(m.value)}
@@ -54,7 +59,7 @@ export const cardName = (last4: string) => `Card ••\u00a0${last4}`; // the d
  * may have been recorded) and how many were not sent after it. */
 export type MarkPaidResult = { marked: number; refused: string[]; unknown: string; unsent: number };
 
-const name = (r: Invoice) => `${r.supplier}, nr. ${r.number}`;
+export const markPaidLabel = (count: number) => count === 1 ? "Marchează ca plătită" : "Marchează ca plătite";
 const DETAIL_MAX = 200;
 
 /** The sheet over everything else (on the page's body, so an open invoice sheet turns inert under it). `invoices`: one or
@@ -62,7 +67,7 @@ const DETAIL_MAX = 200;
  * stopping when an answer doesn't arrive or the sheet goes away. `onDone` runs once: null when closed without sending,
  * else the result. One invoice follows the usual rule after its answer (the sheet it was opened from closes); several stay
  * where they were, and the sheet shows what was refused before it closes. */
-export function MarkPaid({ invoices, onDone }: { invoices: Invoice[]; onDone: (result: MarkPaidResult | null) => void }) {
+export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; stale?: boolean; onDone: (result: MarkPaidResult | null) => void }) {
   const s = useCompany(); const { run, busy } = useApp();
   const me = useContext(IdentityContext)?.identity.me.display_name ?? "";
   const [method, setMethod] = useState<PaidMethod | null>(null);
@@ -72,6 +77,7 @@ export function MarkPaid({ invoices, onDone }: { invoices: Invoice[]; onDone: (r
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<MarkPaidResult | null>(null);
   const mounted = useRef(true), stopped = useRef(false);
+  const submit = useRef<HTMLButtonElement>(null);
   const ids = useId();
   // Another person's session (another tab signed in or out, or this one ended) stops it at once: nothing more is sent
   // with their cookie and this person's answer, and the sheet says what was sent and closes as usual.
@@ -83,40 +89,49 @@ export function MarkPaid({ invoices, onDone }: { invoices: Invoice[]; onDone: (r
     return () => { mounted.current = false; window.removeEventListener("storage", stop); window.removeEventListener(SESSION_ENDED, stop); };
   }, []);
   const detail = method === "card" ? card : method === "own" ? who.trim() : method === "other" ? note.trim() : "";
-  const why = !method ? "Alege cum ai plătit."
+  const why = stale ? SELECTION_CHANGED : !method ? "Alege cum ai plătit."
     : method === "card" && s.firm_cards.length && !card ? "Alege cardul."
       : method === "own" && !detail ? "Scrie cine a plătit."
         : method === "other" && !detail ? "Scrie cum s-a plătit." : "";
-  const reason = useReason(running ? "" : why);
+  const reason = useReason(running ? "" : why, undefined, true);
   const one = invoices.length === 1;
+  const inFile = invoices.some(r => r.status === "linked");
   const send = async () => {
-    if (!method || why || running) return;
+    if (!method || why || running || busy) return;
     const out: MarkPaidResult = { marked: 0, refused: [], unknown: "", unsent: invoices.length };
     setRunning(true);
     for (const r of invoices) {
       if (!mounted.current || stopped.current) break; // the sheet went away (another firm, another page), the session changed
       const action = r.status === "linked" ? "withdraw" : "mark-paid";
-      const answer = await run(r.company, () => post(action, { co: r.company, id: r.id, method, detail }), undefined,
-        one ? undefined : () => false);
+      let attempted = false;
+      const answer = await run(r.company, () => {
+        attempted = true;
+        const body = { co: r.company, id: r.id, method, detail };
+        return post(action, action === "mark-paid" ? { ...body, left: r.left } : body);
+      }, undefined, one ? undefined : () => false);
+      if (!attempted) break; // Offline before the request. The person can retry without re-entering the method.
       out.unsent--;
       // No answer: the marking may have gone through. Say so, send nothing more; the state read again shows where it is.
-      if (!answer) { out.unknown = name(r); break; }
+      if (!answer) { out.unknown = invoiceLabel(r); break; }
       if (answer.ok) out.marked++;
-      else out.refused.push(`${name(r)}: ${answer.message}`);
+      else out.refused.push(`${invoiceLabel(r)}: ${answer.message}`);
     }
     if (!mounted.current) return;
     setRunning(false);
+    if (out.unsent === invoices.length && !stopped.current) {
+      requestAnimationFrame(() => { if (mounted.current && document.activeElement === document.body) submit.current?.focus({ preventScroll: true }); });
+      return;
+    }
     if (one || (!out.refused.length && !out.unknown && !out.unsent)) onDone(out);
     else setResult(out);
   };
   const close = () => onDone(result);
-  const sub = one ? `${invoices[0].supplier}, ${lei(invoices[0].total)} ${curOf(invoices[0].currency)}` : cap(nOf(invoices.length, "o factură", "facturi"));
   return createPortal(
     <Sheet onClose={running ? () => undefined : close} label="Cum ai plătit?" cls="ask tall" busy={running}>
       <CloseX onClose={running ? () => undefined : close} />
-      <SheetHead title="Cum ai plătit?" sub={sub} />
+      <PaymentSelection title="Cum ai plătit?" invoices={invoices} />
       {result ? <Outcome result={result} onClose={close} /> : <>
-        <fieldset className="m-0 border-0 p-0" disabled={running}>
+        <fieldset className="m-0 border-0 p-0" disabled={running || stale}>
           <legend className="sr-only">Cum ai plătit?</legend>
           <MethodList methods={PAID_METHODS} value={method} onChange={setMethod} name={`${ids}-method`}
             line={(m) => m.value === "card" ? cardLine(s.firm_cards, card) : m.line} />
@@ -136,13 +151,17 @@ export function MarkPaid({ invoices, onDone }: { invoices: Invoice[]; onDone: (r
             <Input id={`${ids}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={DETAIL_MAX} autoComplete="off" />
           </> : null}
         </fieldset>
+        {inFile ? <p id={`${ids}-file`} className="mt-3! text-muted">
+          {one ? "Marcarea scoate factura din fișierul de plăți." : "Facturile marcate ies din fișierele de plăți."} Copiile descărcate rămân neschimbate.
+        </p> : null}
+        {method ? <p id={`${ids}-proof`} className="mt-2! text-muted">{methodOf(method).proof}</p> : null}
         <Actions>
-          <Button type="button" className="btn w-full!" disabled={!!why || running || busy} aria-busy={running || undefined}
-            aria-describedby={reason.id} onClick={() => void send()}>Marchează ca plătită</Button>
+          <Button ref={submit} type="button" className="btn" disabled={!!why || running || busy} aria-busy={running || undefined}
+            aria-describedby={[reason.id, inFile && `${ids}-file`, method && `${ids}-proof`].filter(Boolean).join(" ") || undefined}
+            onClick={() => void send()}>{markPaidLabel(invoices.length)}</Button>
           {reason.line}
+          <Button type="button" variant="quiet" disabled={running} onClick={close}>Renunță</Button>
         </Actions>
-        {invoices.some((r) => r.status === "linked") ? <p className="mt-3! text-muted">{one ? "Marcarea scoate factura din fișierul de plăți." : "Marcarea scoate din fișierul de plăți facturile aflate în el."}</p> : null}
-        {method ? <p className="mt-2! text-muted">{methodOf(method).proof}</p> : null}
       </>}
     </Sheet>,
     document.body,
@@ -157,12 +176,14 @@ function cardLine(cards: string[], chosen: string): string {
 
 /** After several: how many were marked, which the engine refused and why, and an invoice whose answer didn't arrive. */
 function Outcome({ result, onClose }: { result: MarkPaidResult; onClose: () => void }) {
-  const marked = !result.marked ? "Nicio factură nu a fost marcată ca plătită."
+  const close = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
+  const marked = !result.marked ? (result.unknown ? "" : "Nicio factură nu a fost marcată ca plătită.")
     : `${cap(nOf(result.marked, "o factură", "facturi"))} ${result.marked === 1 ? "a fost marcată ca plătită" : "au fost marcate ca plătite"}.`;
   return <div role="status">
-    <p>{marked}{result.unknown ? ` Nu se știe dacă a fost marcată ${result.unknown}. Verifică factura.` : ""}
-      {result.unsent ? ` ${cap(nOf(result.unsent, "o factură", "facturi"))} ${result.unsent === 1 ? "nu a fost trimisă" : "nu au fost trimise"}.` : ""}</p>
+    <p>{marked}{result.unknown ? ` Verifică dacă factura ${result.unknown} a fost marcată ca plătită.` : ""}
+      {result.unsent ? ` ${cap(nOf(result.unsent, "o factură", "facturi"))} ${result.unsent === 1 ? "a rămas nemodificată" : "au rămas nemodificate"}.` : ""}</p>
     {result.refused.length ? <ul className="m-0 mt-2 pl-5 text-sm">{result.refused.map((x) => <li key={x}>{x}</li>)}</ul> : null}
-    <Actions><Button type="button" className="btn g" data-autofocus onClick={onClose}>Închide</Button></Actions>
+    <Actions><Button ref={close} type="button" className="btn g" onClick={onClose}>Închide</Button></Actions>
   </div>;
 }

@@ -9,7 +9,7 @@ from test_commerce import (
 
 from fiscalm.api.v1 import Error
 from fiscalm.commerce import orders as c
-from fiscalm.invoicing import engine as i
+from fiscalm.invoicing import engine as i, recurring, workspace
 from fiscalm.ledger import Ledger
 
 
@@ -43,6 +43,10 @@ def test_refund_is_unnumbered_storno_draft_then_issues_same_id(shop):
     assert refund["lines"][0]["quantity"] == "-2"
     assert refund["data"]["totals"]["total"] == "-242.00"
     assert refund["data"]["billing_ref"] == "TEST-42"
+    assert workspace.draft_out(L, refund)["billing_ref"] == "TEST-42"
+    with pytest.raises(i.InvoiceError, match="stornare"):
+        recurring.create(L, "NORD", refund["id"], 15, 30, "2026-10-31", version=1)
+    assert not L.db.execute("SELECT 1 FROM invoice_recurrences").fetchone()
     assert L.db.execute("SELECT count(*) FROM invoice_reversals").fetchone()[0] == 0
     assert c.command(L, "NORD", order["id"], "orders_refund", {"lines": [1]}, "2026-10-31")["draft_id"] == refund["id"]
     with pytest.raises(i.InvoiceError):

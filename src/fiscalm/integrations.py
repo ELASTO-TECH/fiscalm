@@ -1,5 +1,5 @@
 """Integrations: every outside connection an install configures (Setări › Integrări), any number of each kind.
-A firm's own bank settings (its statement password) use the same store but are set only from Setări › Firme › Bănci
+A firm's own bank settings (its statement password) use the same store but are set only from Setări › Bănci și conturi
 (`set_statement_password`); Integrări neither lists nor changes them.
 
 Each kind declares its fields. Plain fields live in the ledger (`integrations` table); secret fields (API keys,
@@ -71,7 +71,7 @@ class Kind:
     label: str
     fields: tuple[Field, ...]
     single: bool = False  # at most one instance
-    firm: bool = False  # one firm's bank setting, set from Setări › Firme › Bănci, never through Integrări
+    firm: bool = False  # one firm's bank setting, set from Setări › Bănci și conturi, never through Integrări
     extra: dict = field(default_factory=dict)
 
 
@@ -204,8 +204,8 @@ KINDS: dict[str, Kind] = {
                     default="enablebanking",
                 ),
                 Field("application_id", "ID-ul aplicației", required=True),
-                Field("return_url", "Adresa principală de întoarcere", required=True, kind="url"),
-                Field("return_urls", "Alte adrese de întoarcere, separate prin spațiu"),
+                Field("return_url", "Adresa principală de redirecționare", required=True, kind="url"),
+                Field("return_urls", "Alte adrese de redirecționare, separate prin spații"),
             ),
             single=True,
         ),

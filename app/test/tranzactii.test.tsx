@@ -1,14 +1,14 @@
 // Tranzacții against a fake engine: the list opens on De explicat, then Toate, Intrări and Ieșiri, with search; every
 // explanation and proposal is the engine's (`transactions`) and only named here. Beside the list, the accounts (api/companies);
 // beside the title, Încarcă: a statement or a settlement report.
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderSignedIn as render, choose } from "./helpers";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/components/App";
 import { fixtureBrowseData } from "@/lib/fixtures";
 import type { State } from "@/lib/types";
-import { companiesConfig as config, at, becomeVisible, browseResult, deferred, fixture as scenario, json, server as fake, type Call } from "./helpers";
+import { companiesConfig as config, fixtureIdentity, renderApp, at, becomeVisible, browseResult, deferred, fixture as scenario, json, server as fake, type Call } from "./helpers";
 
 /** The scenario's state without Acasă's six months of account history (tests/synthetic_world.py HISTORY, all De explicat):
  * the lines these tests name, counted as the engine counts them. */
@@ -38,10 +38,10 @@ async function page(options: Parameters<typeof renderTransactions>[0] = {}) {
 }
 
 /** Încarcă, then one of its two choices; the statement's file input sits next to its button. */
-async function openUpload(choice: "Încarcă extras" | "Încarcă raport de decontare") {
-  await userEvent.click(screen.getByRole("button", { name: "Încarcă" }));
-  const item = within(screen.getByRole("dialog", { name: "Încarcă" })).getByRole("button", { name: choice });
-  if (choice === "Încarcă raport de decontare") {
+async function openUpload(choice: "Încarcă extrasul" | "Încarcă un raport de decontare") {
+  await userEvent.click(screen.getByRole("button", { name: "Încarcă extras sau raport" }));
+  const item = within(screen.getByRole("dialog", { name: "Încarcă extras sau raport" })).getByRole("button", { name: choice });
+  if (choice === "Încarcă un raport de decontare") {
     await userEvent.click(item);
     return void expect(screen.getByRole("heading", { name: choice })).toHaveFocus(); // focus stays in the sheet
   }
@@ -252,7 +252,7 @@ describe("Tranzacții", () => {
     expect(accounts.getByText("Banca Transilvania: accesul expiră pe 6 nov")).toBeInTheDocument();
     expect(accounts.queryByRole("button")).toBeNull(); // no Reconectează
     expect(accounts.queryByRole("link", { name: "Bănci și conturi" })).toBeNull(); // only an administrator adds accounts
-    expect(p.queryByRole("button", { name: "Încarcă" })).toBeNull();
+    expect(p.queryByRole("button", { name: "Încarcă extras sau raport" })).toBeNull();
   });
 
   it.each([["expiring", "Banca Transilvania: accesul expiră pe 6 nov"], ["expired", "Banca Transilvania: accesul a expirat"], ["ok", null]] as const)(
@@ -287,13 +287,40 @@ describe("Tranzacții", () => {
     expect(api.posts()).toEqual([]);
   });
 
+  it("keeps the statement picker closed for members even with a direct link", async () => {
+    at("?co=NORD&tab=tranzactii#incarca-extras");
+    const cfg = config();
+    cfg.companies[0].accounts = [];
+    renderApp({ principal: fixtureIdentity("member"), companies: () => json(cfg) });
+    await screen.findByRole("region", { name: "Conturi" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Încarcă/ })).toBeNull();
+  });
+
+  it("opens just the statement picker once the bank data arrives and returns focus on close", async () => {
+    at("?co=NORD&tab=tranzactii#incarca-extras");
+    const companies = deferred<Response>();
+    const api = renderTransactions({ companies: () => companies.promise });
+    await screen.findByRole("heading", { name: "Tranzacții", level: 1 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => companies.resolve(json(config())));
+    const dialog = within(await screen.findByRole("dialog", { name: "Încarcă extrasul" }));
+    expect(dialog.getByRole("button", { name: "Alege fișierele" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: /raport de decontare/ })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(location.hash).toBe("");
+    expect(screen.getByRole("button", { name: /^Încarcă/ })).toHaveFocus();
+    expect(api.posts()).toEqual([]);
+  });
+
   it.each([["extras.xml", "text/xml", "application/xml"], ["statement_2026-10.zip", "application/zip", "application/zip"]])("uploads a statement from Încarcă (%s): the file as it is, for that company, no bank named, and says what the engine answered", async (name, declared, sent) => {
     at("?co=NORD&tab=tranzactii");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], has_ron_account: true, iban_last4: "0001", accounts: [
       { id: "acc5", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania", pays: true, retired: null, opened: null, statement_senders: ["EmailExtrase@btrl.ro"], last_statement: null }] };
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => json({ ok: true, message: "Extrasul a fost încărcat.", next: null, done: { status: "added" }, state: null }) });
-    const input = (await openUpload("Încarcă extras"))!;
+    const input = (await openUpload("Încarcă extrasul"))!;
     const file = new File(["<Document/>"], name, { type: declared });
     await userEvent.upload(input, file);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
@@ -301,7 +328,7 @@ describe("Tranzacții", () => {
     expect(post.url).toBe("/web/api/statement-upload?co=NORD");
     expect(post.type).toBe(sent);
     // the answer stays beside the button, in the sheet, until the next upload
-    expect(await within(p.getByRole("dialog", { name: "Încarcă" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
+    expect(await within(p.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
   });
 
   it("several PDFs picked at once go in one request, as one month's statement; other files with them are not sent", async () => {
@@ -310,10 +337,10 @@ describe("Tranzacții", () => {
     cfg.companies[0] = { ...cfg.companies[0], accounts: [
       { id: "acc8", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania", pays: true, retired: null, opened: null, statement_senders: [], last_statement: null }] };
     const { api } = await page({ companies: () => json(cfg), onPost: () => json({ ok: true, message: "Extrasul a fost încărcat.", next: null, done: { status: "added" }, state: null }) });
-    const input = (await openUpload("Încarcă extras"))!;
+    const input = (await openUpload("Încarcă extrasul"))!;
     const pdf = (name: string) => new File(["%PDF-1.7"], name, { type: "application/pdf" });
     await userEvent.upload(input, [pdf("ron.pdf"), new File(["<Document/>"], "eur.xml", { type: "text/xml" })]);
-    expect(await within(screen.getByRole("dialog", { name: "Încarcă" })).findByRole("alert")).toHaveTextContent("Mai multe fișiere se încarcă împreună doar ca extrase PDF");
+    expect(await within(screen.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("alert")).toHaveTextContent("Mai multe fișiere se încarcă împreună doar ca extrase PDF");
     expect(api.posts()).toHaveLength(0);
     await userEvent.upload(input, [pdf("ron.pdf"), pdf("eur.pdf")]);
     await waitFor(() => expect(api.posts()).toHaveLength(1));
@@ -331,8 +358,8 @@ describe("Tranzacții", () => {
     let n = 0;
     const { api, p } = await page({ companies: () => json(cfg), onPost: () => (n++ ? json({ ok: true, message: "Extrasul a fost încărcat.", next: null, done: { status: "added" }, state: null })
       : json({ ok: false, message: why, next: null, done: null, state: null }, 422)) });
-    const input = (await openUpload("Încarcă extras"))!;
-    const sheet = within(p.getByRole("dialog", { name: "Încarcă" }));
+    const input = (await openUpload("Încarcă extrasul"))!;
+    const sheet = within(p.getByRole("dialog", { name: "Încarcă extras sau raport" }));
     await userEvent.upload(input, new File([":20:X"], "extras.sta", { type: "" }));
     expect(await sheet.findByRole("alert")).toHaveTextContent(why);
     await userEvent.upload(input, new File(["<Document/>"], "extras.xml", { type: "text/xml" }));
@@ -347,9 +374,9 @@ describe("Tranzacții", () => {
     cfg.companies[0] = { ...cfg.companies[0], accounts: [
       { id: "acc6", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania", pays: true, retired: null, opened: null, statement_senders: ["EmailExtrase@btrl.ro"], last_statement: null }] };
     const { api } = await page({ companies: () => json(cfg) });
-    const input = (await openUpload("Încarcă extras"))!;
+    const input = (await openUpload("Încarcă extrasul"))!;
     await userEvent.upload(input, new File(["x"], "poza.png", { type: "image/png" }), { applyAccept: false });
-    expect(await within(screen.getByRole("dialog", { name: "Încarcă" })).findByRole("alert")).toHaveTextContent("Se acceptă extrase PDF, CAMT (XML), MT940, CSV sau arhiva ZIP de extrase Wise.");
+    expect(await within(screen.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("alert")).toHaveTextContent("Se acceptă extrase PDF, CAMT (XML), MT940, CSV sau arhiva ZIP de extrase Wise.");
     expect(api.posts()).toHaveLength(0);
   });
 
@@ -361,7 +388,7 @@ describe("Tranzacții", () => {
     const csv = { columns: ["Data", "Detalii", "Suma"], account: "a-ron", detected: { dates: {}, decimals: {} } };
     await page({ companies: () => json(cfg), onPost: (c) => json({ ok: false, state: null,
       csv: { ...csv, rows: [["02.10.2026", (c.raw as File).name, "-100,00"]] } }, 409) });
-    const input = (await openUpload("Încarcă extras"))!;
+    const input = (await openUpload("Încarcă extrasul"))!;
     await userEvent.upload(input, new File(["a"], "a.csv", { type: "text/csv" }));
     await choose(await screen.findByLabelText("Data"), "Data");
     await userEvent.upload(input, new File(["b"], "b.csv", { type: "text/csv" }));
@@ -369,45 +396,166 @@ describe("Tranzacții", () => {
     expect(screen.getByLabelText("Data")).toHaveValue("");
   });
 
-  it("a CSV goes on an account, its first upload asks which column is what the engine could not tell, then it is sent again", async () => {
+  it.each([false, true])("shows the chosen account and asks for CSV columns before importing (replacement %s)", async replace => {
     at("?co=NORD&tab=tranzactii");
     const cfg = config();
     cfg.companies[0] = { ...cfg.companies[0], accounts: [
       { id: "a-ron", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania", pays: true, retired: null, opened: null, statement_senders: ["EmailExtrase@btrl.ro"], last_statement: null },
       { id: "a-eur", iban_last4: "0002", currency: "EUR", bank: "bt", bank_name: "Banca Transilvania", pays: false, retired: null, opened: null, statement_senders: ["EmailExtrase@btrl.ro"], last_statement: null }] };
+    const mapping = "a".repeat(32);
     let uploads = 0;
     const { api, p } = await page({ companies: () => json(cfg), onPost: (c: Call) => {
       if (c.url.includes("statement-upload")) {
         uploads += 1;
         return uploads === 1
-          ? json({ ok: false, message: "La primul extras CSV al contului, se aleg coloanele pentru dată, sumă și detalii.", state: null,
-            csv: { columns: ["Data", "Detalii", "Suma"], rows: [["02.10.2026", "Chirie", "-100,00"]], account: "a-eur",
-              detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }, 409)
+          ? json({ ok: false, message: "Alege coloanele pentru dată, sumă și detalii din extrasul CSV.", state: null,
+            csv: { replace, columns: ["Data", "Detalii", "Suma"], rows: [["02.10.2026", "Chirie", "-100,00"]], account: "a-eur",
+              detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }, replace ? 422 : 409)
           : json({ ok: true, message: "Extrasul a fost încărcat.", next: null, done: { status: "added" }, state: null });
       }
-      return json({ ok: true, message: "Coloanele au fost salvate.", next: null, done: null, state: null });
+      return json({ ok: true, message: "Coloanele au fost salvate.", next: null, done: { mapping }, state: null });
     } });
-    const input = (await openUpload("Încarcă extras"))!;
+    const input = (await openUpload("Încarcă extrasul"))!;
     await userEvent.upload(input, new File(["Data;Detalii;Suma\n"], "extras.csv", { type: "text/csv" }));
     const which = within(p.getByRole("form", { name: "Contul extrasului CSV" }));
-    await choose(which.getByLabelText("Contul acestui extras CSV"), "a-eur");
-    await userEvent.click(which.getByRole("button", { name: "Încarcă pe acest cont" }));
+    await choose(which.getByLabelText("Contul din extras"), "a-eur");
+    await userEvent.click(which.getByRole("button", { name: "Încarcă extrasul" }));
     await waitFor(() => expect(api.posts()).toHaveLength(1));
     expect(api.posts()[0].url).toBe("/web/api/statement-upload?co=NORD&account=a-eur");
     expect(api.posts()[0].type).toBe("text/csv");
     const cols = within(await p.findByRole("form", { name: "Coloanele extrasului CSV" }));
-    expect(cols.getByRole("region", { name: "Primele rânduri din fișier" })).toHaveTextContent("ChirieChirie".slice(0, 6));
+    const save = cols.getByRole("button", { name: replace ? /^Înlocuiește coloanele/ : /^Salvează coloanele/ });
+    expect(save).toBeDisabled();
+    expect(cols.getByLabelText("Data")).toHaveFocus();
+    expect(cols.getByRole("heading")).toHaveTextContent("0002");
+    expect(cols.getByRole("region", { name: "Primele rânduri din fișier" })).toHaveTextContent("Chirie");
     await choose(cols.getByLabelText("Data"), "Data"); // columns are always the person's pick
     expect(cols.queryByLabelText("Formatul datei")).toBeNull();
     await choose(cols.getByLabelText("Suma"), "Suma");
     expect(cols.queryByLabelText("Separatorul zecimal")).toBeNull();
-    await choose(cols.getByLabelText("Detaliile plății"), "Detalii");
-    await userEvent.click(cols.getByRole("button", { name: "Salvează coloanele și încarcă" }));
+    await choose(cols.getByLabelText("Detaliile tranzacției"), "Detalii");
+    await userEvent.click(save);
     await waitFor(() => expect(api.posts()).toHaveLength(3));
     expect(api.posts()[1]).toEqual({ url: "/web/api/statement-csv-format", method: "POST", body: {
       co: "NORD", account: "a-eur", date: "Data", date_format: "%d.%m.%Y", decimal: ",", amount: "Suma", description: "Detalii" } });
-    expect(api.posts()[2].url).toBe("/web/api/statement-upload?co=NORD&account=a-eur");
-    expect(await within(p.getByRole("dialog", { name: "Încarcă" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
+    expect(api.posts()[2].url).toBe(`/web/api/statement-upload?co=NORD&account=a-eur&mapping=${mapping}`);
+    expect(await within(p.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("status")).toHaveTextContent("Extrasul a fost încărcat.");
+  });
+
+  it("refuses to re-upload a CSV when the column save returns no valid receipt", async () => {
+    at("?co=NORD&tab=tranzactii");
+    const cfg = config();
+    cfg.companies[0].accounts = [{ id: "a-ron", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania",
+      pays: true, retired: null, opened: null, statement_senders: [], last_statement: null }];
+    const { api, p } = await page({ companies: () => json(cfg), onPost: (c: Call) => (
+      c.url.includes("statement-csv-format")
+        ? json({ ok: true, message: "Coloanele au fost salvate.", next: null, done: null, state: null })
+        : json({ ok: false, message: "Alege coloanele.", state: null,
+          csv: { columns: ["Data", "Detalii", "Suma"], rows: [["02.10.2026", "Chirie", "-100,00"]], account: "a-ron",
+            detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }, 409)
+    ) });
+    const input = (await openUpload("Încarcă extrasul"))!;
+    await userEvent.upload(input, new File(["Data;Detalii;Suma\n"], "extras.csv", { type: "text/csv" }));
+    const cols = within(await p.findByRole("form", { name: "Coloanele extrasului CSV" }));
+    await choose(cols.getByLabelText("Data"), "Data");
+    await choose(cols.getByLabelText("Suma"), "Suma");
+    await choose(cols.getByLabelText("Detaliile tranzacției"), "Detalii");
+    await userEvent.click(cols.getByRole("button", { name: /^Salvează coloanele/ }));
+    expect(await within(p.getByRole("dialog", { name: "Încarcă extras sau raport" })).findByRole("alert"))
+      .toHaveTextContent("Salvarea coloanelor nu a putut fi verificată");
+    expect(p.queryByRole("form", { name: "Coloanele extrasului CSV" })).toBeNull();
+    expect(api.posts()).toHaveLength(2);
+  });
+
+  it("cancelling restores focus without saving, and a mismatched preview account is refused", async () => {
+    at("?co=NORD&tab=tranzactii");
+    const cfg = config();
+    cfg.companies[0].accounts = [
+      { id: "a-ron", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania", pays: true, retired: null, opened: null, statement_senders: [], last_statement: null },
+      { id: "a-eur", iban_last4: "0002", currency: "EUR", bank: "bt", bank_name: "Banca Transilvania", pays: false, retired: null, opened: null, statement_senders: [], last_statement: null }];
+    let previewAccount = "a-eur";
+    const { api, p } = await page({ companies: () => json(cfg), onPost: () => json({
+      ok: false, message: "Coloanele din fișier diferă de cele salvate pentru acest cont. Alege din nou coloanele.", state: null,
+      csv: { replace: true, columns: ["Data", "Detalii", "Suma"], rows: [["02.10.2026", "Chirie", "-100,00"]], account: previewAccount,
+        detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }, 422) });
+    const input = (await openUpload("Încarcă extrasul"))!;
+    const dialog = within(p.getByRole("dialog", { name: "Încarcă extras sau raport" }));
+    const pickEur = async (name: string) => {
+      await userEvent.upload(input, new File(["Data;Detalii;Suma\n"], name, { type: "text/csv" }));
+      const which = within(p.getByRole("form", { name: "Contul extrasului CSV" }));
+      await choose(which.getByLabelText("Contul din extras"), "a-eur");
+      await userEvent.click(which.getByRole("button", { name: "Încarcă extrasul" }));
+    };
+    await pickEur("a.csv");
+    const cols = within(await p.findByRole("form", { name: "Coloanele extrasului CSV" }));
+    await userEvent.click(cols.getByRole("button", { name: "Renunță" }));
+    expect(p.queryByRole("form", { name: "Coloanele extrasului CSV" })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Încarcă extrasul" })).toHaveFocus();
+    expect(api.posts()).toHaveLength(1);
+
+    previewAccount = "a-ron"; // response names a different account than the one submitted
+    await pickEur("b.csv");
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Răspunsul nu corespunde contului ales");
+    expect(p.queryByRole("form", { name: "Coloanele extrasului CSV" })).toBeNull();
+    expect(api.posts()).toHaveLength(2);
+  });
+
+  it("drops a late CSV preview and skips re-upload when the firm changes while saving", async () => {
+    const only = (co: "NORD" | "STUDIO9", other: "NORD" | "STUDIO9") => fixture(co).transactions.rows.map((t) => t.counterparty)
+      .find((name) => name && !fixture(other).transactions.rows.some((t) => t.counterparty === name))!;
+    const switchTo = async (co: "NORD" | "STUDIO9") => {
+      window.history.pushState(null, "", `?co=${co}&tab=tranzactii`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await screen.findByText(only(co, co === "NORD" ? "STUDIO9" : "NORD"));
+    };
+    at("?co=STUDIO9&tab=tranzactii");
+    const cfg = config();
+    cfg.companies[0].accounts = [{ id: "a-ron", iban_last4: "0001", currency: "RON", bank: "bt", bank_name: "Banca Transilvania",
+      pays: true, retired: null, opened: null, statement_senders: [], last_statement: null }];
+    cfg.companies[1].accounts = [{ id: "s-ron", iban_last4: "0002", currency: "RON", bank: "bt", bank_name: "Banca Transilvania",
+      pays: true, retired: null, opened: null, statement_senders: [], last_statement: null }];
+    const pendingPreview = deferred<Response>();
+    const pendingSave = deferred<Response>();
+    let step = 0;
+    const { api, p } = await page({ companies: () => json(cfg), onPost: (c: Call) => {
+      if (c.url.includes("statement-csv-format")) return pendingSave.promise;
+      step += 1;
+      return step === 1 ? pendingPreview.promise : json({ ok: false, message: "Alege din nou coloanele.", state: null,
+        csv: { replace: true, columns: ["Data", "Detalii", "Suma"], rows: [["02.10.2026", "Chirie", "-100,00"]], account: "a-ron",
+          detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }, 422);
+    } });
+    await switchTo("NORD");
+    const input1 = (await openUpload("Încarcă extrasul"))!;
+    await userEvent.upload(input1, new File(["a"], "first.csv", { type: "text/csv" }));
+    await waitFor(() => expect(api.posts()).toHaveLength(1));
+    await switchTo("STUDIO9");
+    await act(async () => {
+      pendingPreview.resolve(json({ ok: false, message: "Preview întârziat.", state: null,
+        csv: { replace: true, columns: ["Data", "Detalii", "Suma"], rows: [["02.10.2026", "Chirie", "-100,00"]], account: "a-ron",
+          detected: { dates: { Data: "%d.%m.%Y" }, decimals: { Suma: "," } } } }, 422));
+      await pendingPreview.promise;
+    });
+    await screen.findByText("Preview întârziat.");
+    expect(p.queryByRole("form", { name: "Coloanele extrasului CSV" })).toBeNull();
+
+    await switchTo("NORD");
+    const input2 = (await openUpload("Încarcă extrasul"))!;
+    await userEvent.upload(input2, new File(["b"], "second.csv", { type: "text/csv" }));
+    const cols = within(await p.findByRole("form", { name: "Coloanele extrasului CSV" }));
+    await choose(cols.getByLabelText("Data"), "Data");
+    await choose(cols.getByLabelText("Suma"), "Suma");
+    await choose(cols.getByLabelText("Detaliile tranzacției"), "Detalii");
+    await userEvent.click(cols.getByRole("button", { name: /^Înlocuiește coloanele/ }));
+    await waitFor(() => expect(api.posts()).toHaveLength(3));
+    expect(cols.getByLabelText("Data")).toBeDisabled();
+    expect(cols.getByRole("button", { name: "Renunță" })).toBeDisabled();
+    await switchTo("STUDIO9");
+    await act(async () => {
+      pendingSave.resolve(json({ ok: true, message: "Coloanele au fost salvate.", next: null, done: { mapping: "a".repeat(32) }, state: null }));
+      await pendingSave.promise;
+    });
+    await screen.findByText("Coloanele au fost salvate.");
+    expect(api.posts()).toHaveLength(3); // detached on firm switch: no follow-up statement-upload sent
   });
 
   it("lists only the days and the direction an Acasă number counts (from, to, f)", async () => {
@@ -431,7 +579,8 @@ describe("Tranzacții", () => {
 });
 
 const PREVIEW = { columns: ["AWB", "Factura", "Ramburs", "Comision", "Data plata"], rows: [["1000000001", "TEST-1", "100.00", "2.00", "2026-10-25"]],
-  known: [], guess: { reference: "Factura", gross: "Ramburs", fee: "Comision" }, date: "2026-10-25", orders: false, payer: "", source: "", currency: "", proposed: "" as const,
+  date_min: "2025-10-25", date_max: "2026-10-26", known: [],
+  guess: { reference: "Factura", gross: "Ramburs", fee: "Comision" }, date: "2026-10-25", orders: false, payer: "", source: "", currency: "", proposed: "" as const,
   currencies: ["RON", "EUR"], payers: [{ source: "fan", name: "Curier Exemplu SRL", cui: "12345678", currency: "EUR", courier: "" }] };
 
 it("reads the report when the file is chosen and opens with the guessed columns, only the rest to choose", async () => {
@@ -439,12 +588,14 @@ it("reads the report when the file is chosen and opens with the guessed columns,
   const cfg = config();
   cfg.companies[0].accounts = [];
   const { api } = await page({ companies: () => json(cfg), onPost: () => json({ ok: false, message: "", state: null, report: PREVIEW }) });
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   const file = new File(["AWB,Factura,Ramburs,Comision,Data plata\n"], "report.csv", { type: "text/csv" });
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), file);
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   expect(Object.fromEntries(new URL(api.posts()[0].url, "http://example.test").searchParams)).toEqual({ co: "NORD", report: "1" });
   expect(await screen.findByLabelText("Data plății din raport")).toHaveValue("2026-10-25");
+  expect(screen.queryByLabelText("Formatul raportului")).toBeNull();
+  expect(screen.getByLabelText("Curier sau procesator")).toHaveFocus();
   expect(screen.getByLabelText("Numărul facturii")).toHaveValue("Factura");
   expect(screen.queryByLabelText("AWB")).toBeNull(); // a firm without shop orders is never offered the AWB
   expect(screen.getByRole("button", { name: "Încarcă raportul" })).toBeDisabled();
@@ -465,7 +616,7 @@ it.each([["preset", "Coloanele sunt recunoscute după antet."], ["ai", "Coloanel
     const cfg = config();
     cfg.companies[0].accounts = [];
     await page({ companies: () => json(cfg), onPost: () => json({ ok: false, message: "", state: null, report: { ...PREVIEW, proposed, source: "fan" } }) });
-    await openUpload("Încarcă raport de decontare");
+    await openUpload("Încarcă un raport de decontare");
     await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["x"], "report.csv", { type: "text/csv" }));
     expect(await screen.findByText(`${text} Verifică-le înainte de încărcare.`)).toBeVisible();
     expect(screen.getByLabelText("Curier sau procesator")).toHaveValue("fan");
@@ -480,7 +631,7 @@ it("starts the next file with no payer from the previous one", async () => {
   cfg.companies[0].accounts = [];
   const previews = [PREVIEW, { ...PREVIEW, proposed: "preset" as const, source: "fan" }, { ...PREVIEW, payers: [] }];
   await page({ companies: () => json(cfg), onPost: () => json({ ok: false, message: "", state: null, report: previews.shift() }) });
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["a"], "a.csv", { type: "text/csv" }));
   await choose(await screen.findByLabelText("Curier sau procesator"), "fan"); // fills the saved FAN payer
   expect(screen.getByLabelText("Numele partenerului din extras")).toHaveValue("Curier Exemplu SRL");
@@ -499,7 +650,7 @@ it("clears a saved payer's CUI when another courier is chosen, keeping the name 
   const cfg = config();
   cfg.companies[0].accounts = [];
   await page({ companies: () => json(cfg), onPost: () => json({ ok: false, message: "", state: null, report: PREVIEW }) });
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["x"], "report.csv", { type: "text/csv" }));
   await choose(await screen.findByLabelText("Curier sau procesator"), "fan");
   expect(screen.getByLabelText("CUI-ul partenerului (opțional)")).toHaveValue("12345678"); // shown, not folded away
@@ -516,7 +667,7 @@ it("starts each new file from its own currency, not the previous file's", async 
   cfg.companies[0].accounts = [];
   const previews = [{ ...PREVIEW, currency: "EUR" }, { ...PREVIEW, payers: [] }];
   await page({ companies: () => json(cfg), onPost: () => json({ ok: false, message: "", state: null, report: previews.shift() }) });
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["x"], "eur.csv", { type: "text/csv" }));
   await waitFor(() => expect(screen.getByLabelText("Moneda raportului")).toHaveValue("EUR"));
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["y"], "ron.csv", { type: "text/csv" }));
@@ -537,7 +688,7 @@ it("drops a report preview that answers after the firm changed", async () => {
   const pending = deferred<Response>();
   const { api } = await page({ companies: () => json(cfg), onPost: () => pending.promise });
   await go("NORD");
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["x"], "report.csv", { type: "text/csv" }));
   await waitFor(() => expect(api.posts()).toHaveLength(1));
   await go("STUDIO9");
@@ -553,9 +704,21 @@ it("preselects the payer saved for this header and sends only its id", async () 
   const known = [{ id: "NORD.n-curier", name: "Curier Exemplu SRL", source: "fan", company_cui_column: "" }];
   const { api } = await page({ companies: () => json(cfg),
     onPost: () => json({ ok: false, message: "", state: null, report: { ...PREVIEW, known, payer: known[0].id } }) });
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["x"], "report.csv", { type: "text/csv" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Încarcă raportul" }));
+  const payer = await screen.findByLabelText("Formatul raportului");
+  expect(payer).toHaveFocus();
+  const day = screen.getByLabelText("Data plății din raport");
+  const send = () => screen.getByRole("button", { name: "Încarcă raportul" });
+  for (const value of ["2026-10-27", "2025-10-24"]) {
+    fireEvent.change(day, { target: { value } });
+    expect(day).toHaveAttribute("aria-invalid", "true");
+    expect(send()).toBeDisabled();
+  }
+  expect(api.posts()).toHaveLength(1);
+  fireEvent.change(day, { target: { value: "2026-10-25" } });
+  expect(send()).toBeEnabled();
+  await userEvent.click(send());
   await waitFor(() => expect(api.posts()).toHaveLength(2));
   expect(Object.fromEntries(new URL(api.posts()[1].url, "http://example.test").searchParams))
     .toEqual({ co: "NORD", report: "1", date: "2026-10-25", partner: known[0].id });
@@ -566,7 +729,7 @@ it("allows local report inspection before activation", async () => {
   const s = fixture(); s.live = false;
   const cfg = config(); cfg.companies[0].accounts = [];
   const { api } = await page({ state: () => json(s), companies: () => json(cfg) });
-  await openUpload("Încarcă raport de decontare");
+  await openUpload("Încarcă un raport de decontare");
   await userEvent.upload(screen.getByLabelText("Raport de decontare"), new File(["Ref,Gross,Fee"], "report.csv"));
   await waitFor(() => expect(api.posts()).toHaveLength(1));
 });
