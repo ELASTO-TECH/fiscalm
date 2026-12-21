@@ -131,7 +131,7 @@ def test_two_connections_saving_a_first_password_at_once_keep_one_setting(ledger
 
 def test_another_banks_password_is_never_tried_on_a_bt_statement(ledger, sec):
     ig.add(ledger, "bank", "ING NORD", {"bank": "ing", "company": "NORD", "statement_password": "ing-pass"})
-    with pytest.raises(secrets.SecretError, match="Firme"):
+    with pytest.raises(secrets.SecretError, match="at bt: add it in Setări › Bănci și conturi"):
         secrets.bt_statement_password("NORD")
     ig.add(ledger, "bank", "BT NORD", {"bank": "bt", "company": "NORD", "statement_password": "new-bt-pass"})
     assert secrets.bt_statement_password("NORD") == "new-bt-pass"
