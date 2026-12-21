@@ -57,7 +57,7 @@ SHADOW = "Disponibil doar în modul Live."
 BAD = "Cererea nu a putut fi procesată."
 STALE_DOWNLOAD = "Fișierul s-a schimbat între timp. Descarcă-l din nou."
 ERROR = "Operațiunea nu a reușit. Încearcă din nou peste un minut."
-AUTOPAY_ON = "De acum, facturile de la {name} se pun automat în fișierul de plăți."
+AUTOPAY_ON = "Facturile eligibile de la {name} intră automat în fișierul de plăți."
 AUTOPAY_OFF = "Facturile de la {name} nu se mai pun automat în fișierul de plăți."
 AUTOPAY_UNKNOWN = "Firma nu are facturi de la acest furnizor."
 NOT_MAILED_ON = "Documentele de la {name} nu se mai pun în dosarul pentru contabil."
@@ -373,9 +373,9 @@ def _rule_supplier_autopay(L: Ledger, co: str, args: dict, ctx: Context) -> dict
         return _res(True, AUTOPAY_OFF.format(name=done["name"]), done={"cui": ctx.get("cui"), "on": False})
     n = done["waiting"]
     more = (
-        " O factură deschisă intră la următoarea verificare."
+        " O factură poate intra la următoarea verificare."
         if n == 1
-        else f" {n_of(n, 'factură deschisă', 'facturi deschise')} intră la următoarea verificare."
+        else f" {n_of(n, 'factură', 'facturi')} pot intra la următoarea verificare."
         if n
         else ""
     )

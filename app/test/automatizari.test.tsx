@@ -3,7 +3,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { answer as confirmRule, at, deferred, fixture, fixtureIdentity, json, renderApp } from "./helpers";
+import { answer as confirmRule, at, deferred, fixture, fixtureAll, fixtureIdentity, json, renderApp } from "./helpers";
 import type { Rule, State } from "@/lib/types";
 
 beforeEach(() => {
@@ -281,6 +281,27 @@ describe("Automatizări under Toate firmele", () => {
     expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/rule-resume", { co: "STUDIO9", id: "STUDIO9:spv_auto_upload" }]]);
     expect(window.location.search).toBe("?co=ALL&tab=automatizari");
     await waitFor(() => expect(api.gets("ALL").length).toBeGreaterThan(1)); // Toate firmele is read again
+  });
+
+  it("disambiguates namesake firms when confirming a paused supplier rule under Toate firmele", async () => {
+    at("?co=ALL&tab=automatizari");
+    const all = fixtureAll();
+    all.companies = all.companies.map((c) => ({ ...c, name: "Atelier" }));
+    all.parts = all.parts.map((p) => ({
+      ...p,
+      companies: all.companies,
+      rules: p.co === "STUDIO9"
+        ? [{ ...p.rules[0], id: "STUDIO9:supplier_autopay:99990001", kind: "supplier_autopay", company: "STUDIO9",
+          label: "Furnizor Exemplu SRL", enabled: false, reason: "paused", waiting_queue: 3, waiting_manual: 0,
+          settings: null, can_pause: false, can_resume: true, can_edit: false }]
+        : p.rules,
+    }));
+    const api = renderApp({ all: () => json(all) });
+    await page();
+    const studio = within(screen.getByRole("region", { name: "Atelier (STUDIO9)" }));
+    await userEvent.click(studio.getByRole("button", { name: "Pornește regula Furnizor Exemplu SRL" }));
+    expect(await confirmRule(false)).toMatch(/Atelier \(STUDIO9\).*Furnizor Exemplu SRL.*3 facturi pot intra.*doar în Live.*separat/);
+    expect(api.posts()).toEqual([]);
   });
 });
 

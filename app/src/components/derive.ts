@@ -1,6 +1,7 @@
 // Display helpers over the API state: lookups and words. Every rule about money comes from the engine.
 import type { Bank, CardInvoice, CardPayment, Expense, ExpenseSource, Invoice, Issued, PaidMethod, Refused, Report, ReportStatus, State, View } from "@/lib/types";
 import { parts } from "@/lib/types";
+import type { Ask } from "./Confirm";
 import { andList, dm, dueText, luna, previousMonth, nOf, phrase, type Tone } from "@/lib/format";
 
 export const openInvoices = (s: State) => s.invoices.filter((r) => r.status === "open");
@@ -8,6 +9,17 @@ export const openInvoices = (s: State) => s.invoices.filter((r) => r.status === 
 export const marked = (s: State) => s.invoices.filter((r) => r.status === "marked");
 export const PAID_AWAITING = "În curs de confirmare";
 export const FILE_LIVE_ONLY = "Confirmi importul sau refaci fișierul doar în Live.";
+
+/** The same rule is enabled from a supplier and resumed from Automatizări. */
+export function supplierFileQuestion(firm: string, supplier: string, waiting?: number): Ask {
+  const next = waiting === undefined ? "Regula se aplică și facturilor deja primite. "
+    : waiting ? `${nOf(waiting, "O factură poate intra", "facturi pot intra")} la următoarea verificare. ` : "";
+  return {
+    text: `Adaugi automat în fișierul de plăți al firmei ${firm} facturile eligibile de la ${supplier}? `
+      + next + "Poți descărca fișierul doar în Live. Plata se face separat, la bancă.",
+    yes: "Activează regula",
+  };
+}
 
 /** The engine's current reason for an automation refusal. */
 export const REFUSED_WHY: Record<Refused["why"], [string, string]> = {

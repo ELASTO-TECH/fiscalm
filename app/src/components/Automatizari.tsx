@@ -6,10 +6,11 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { post } from "@/lib/api";
 import { dm, nOf, type Tone } from "@/lib/format";
 import type { Route } from "@/lib/nav";
-import { coName, isAll, parts, type Rule, type State } from "@/lib/types";
+import { isAll, parts, type Rule, type State } from "@/lib/types";
 import { useApp, useCan } from "./context";
 import type { Ask } from "./Confirm";
-import { REFUSED_WHY } from "./derive";
+import { REFUSED_WHY, supplierFileQuestion } from "./derive";
+import { firmLabel } from "./FirmScope";
 import { RecurrenceRow } from "./Recurring";
 import { ABOUT as REMINDERS_ABOUT, ReminderRule, TITLE as REMINDERS } from "./ReminderRule";
 import { RememberedList } from "./RememberedList";
@@ -95,12 +96,7 @@ function ruleQuestion(r: Rule, firm: string): Ask | undefined {
   if (r.kind === "shop_auto_issue") return {
     text: `Activezi emiterea automată pentru ${firm}? În Live, comenzile din ${r.label || "magazin"} devin facturi.`, yes: "Activează emiterea",
   };
-  if (r.kind === "supplier_autopay") return {
-    text: `Adaugi automat în fișierul de plăți al firmei ${firm} facturile eligibile de la ${r.label || "acest furnizor"}? `
-      + (r.waiting_queue ? `${nOf(r.waiting_queue, "O factură poate intra", "facturi pot intra")} la următoarea verificare. ` : "")
-      + "Poți descărca fișierul doar în Live. Plata se face separat, la bancă.",
-    yes: "Activează regula",
-  };
+  if (r.kind === "supplier_autopay") return supplierFileQuestion(firm, r.label || "acest furnizor", r.waiting_queue);
 }
 
 /** One rule: its name, what it does, its state and why it is held, Oprește or Pornește when the engine allows it, and
@@ -223,8 +219,8 @@ function Groups({ s, head }: { s: State; head: (name: string, id: string) => Rea
         <Panel padded={false}>
           {rules.map((r) => (r.kind === "client_reminders"
             ? <ReminderRule key={r.id} r={r} why={r.reason ? WHY[r.reason] : undefined} />
-            : <RuleRow key={r.id} r={r} today={s.today} firm={coName(s)} />))}
-          {invoicing ? s.recurrences.map((x) => <RecurrenceRow key={x.id} x={x} today={s.today} firm={coName(s)} />) : null}
+            : <RuleRow key={r.id} r={r} today={s.today} firm={firmLabel(s)} />))}
+          {invoicing ? s.recurrences.map((x) => <RecurrenceRow key={x.id} x={x} today={s.today} firm={firmLabel(s)} />) : null}
           {invoicing ? <NewRecurring co={s.co} /> : null}
           {bondrop ? <NoLinks co={s.co} /> : null}
         </Panel>
@@ -241,7 +237,7 @@ export function Automatizari() {
       <Title>Automatizări</Title>
       {all ? parts(view).map((s) => (
         <section key={s.co} aria-labelledby={`r-${s.co}`}>
-          <div className={sectionHeadingStyle}><h2 id={`r-${s.co}`}>{coName(s)}</h2></div>
+          <div className={sectionHeadingStyle}><h2 id={`r-${s.co}`}>{firmLabel(s)}</h2></div>
           <Groups s={s} head={(name, id) => <h3 id={id} className="mb-3 mt-6 text-base font-semibold">{name}</h3>} />
         </section>
       )) : <Groups s={view} head={(name, id) => <div className={sectionHeadingStyle}><h2 id={id}>{name}</h2></div>} />}
