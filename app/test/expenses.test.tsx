@@ -614,8 +614,15 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     await userEvent.click(within(screen.getByRole("region", { name: "Facturi alese" })).getByRole("button", { name: "Marchează ca plătită" }));
     const dialog = await screen.findByRole("dialog", { name: "Cum ai plătit?" });
     await userEvent.click(within(dialog).getByRole("radio", { name: /^Numerar/ }));
-    await userEvent.click(within(dialog).getByRole("button", { name: "Marchează ca plătită" }));
-    await waitFor(() => expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/mark-paid", { co: "NORD", id: "101", method: "cash", detail: "" }]]));
+    const submit = within(dialog).getByRole("button", { name: "Marchează ca plătită" });
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await userEvent.click(submit);
+    expect(api.posts()).toEqual([]);
+    expect(within(dialog).getByRole("radio", { name: /^Numerar/ })).toBeChecked();
+    await waitFor(() => expect(submit).toHaveFocus());
+    online.mockRestore();
+    await userEvent.click(submit);
+    await waitFor(() => expect(api.posts().map((c) => [c.url, c.body])).toEqual([["/web/api/mark-paid", { co: "NORD", id: "101", left: "386.40", method: "cash", detail: "" }]]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Facturi alese" })).toBeNull());
   });
 
@@ -642,6 +649,13 @@ describe("Choosing invoices to pay in Cheltuieli", () => {
     await userEvent.tab({ shift: true });
     expect(search).toHaveFocus();
     await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 30)); // 22px covered, plus the 8px gap
+    // In a viewport shorter than the control above the bar, keep the control's top inside the screen.
+    scroll.mockClear();
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(8, 50, 624, 124));
+    vi.spyOn(search, "getBoundingClientRect").mockReturnValue(new DOMRect(28, 12, 584, 44));
+    within(bar).getByRole("button", { name: "Renunță" }).focus();
+    await userEvent.tab({ shift: true });
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(0, 4));
   });
 
   it("keeps scrolling totals reachable when a refresh changes the amounts on the same invoices", async () => {
@@ -1079,7 +1093,7 @@ describe("Cum ai plătit?", () => {
       await userEvent.type(within(dialog).getByRole("textbox", { name: "Cum s-a plătit" }), typed);
     }
     await userEvent.click(press);
-    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/mark-paid", method: "POST", body: { co: "NORD", id: "102", ...body } }]));
+    await waitFor(() => expect(api.posts()).toEqual([{ url: "/web/api/mark-paid", method: "POST", body: { co: "NORD", id: "102", left: "120.00", ...body } }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull()); // the invoice sheet closes, as before
   });
 
@@ -1132,7 +1146,7 @@ describe("Cum ai plătit?", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Marchează ca plătite" }));
     const out = await screen.findByRole("status");
     expect(out).toHaveTextContent(/^Verifică dacă factura Telecom Rapid SRL/);
-    expect(api.posts().map(c => c.body)).toEqual([{ co: "NORD", id: "102", method: "cash", detail: "" }]);
+    expect(api.posts().map(c => c.body)).toEqual([{ co: "NORD", id: "102", method: "cash", detail: "", left: "70.00" }]);
   });
 
   it("marks several one after another, says what the engine refused and stops where an answer didn't arrive", async () => {
@@ -1142,15 +1156,46 @@ describe("Cum ai plătit?", () => {
     await markPaidAs("Numerar");
     const out = await screen.findByRole("status");
     expect(api.posts().map((c) => [c.url, c.body])).toEqual([
-      ["/web/api/mark-paid", { co: "NORD", id: "102", method: "cash", detail: "" }],
+      ["/web/api/mark-paid", { co: "NORD", id: "102", left: "120.00", method: "cash", detail: "" }],
       ["/web/api/withdraw", { co: "NORD", id: "105", method: "cash", detail: "" }],
-      ["/web/api/mark-paid", { co: "STUDIO9", id: "201", method: "cash", detail: "" }],
+      ["/web/api/mark-paid", { co: "STUDIO9", id: "201", left: "230.00", method: "cash", detail: "" }],
     ]);
     expect(out).toHaveTextContent(/^O factură a fost marcată ca plătită\. Verifică dacă factura .+ a fost marcată ca plătită\. O factură a rămas nemodificată\./);
     expect(within(out).getByRole("listitem")).toHaveTextContent(/: Factura nu mai este la plată\.$/);
+    expect(within(out).getByRole("button", { name: "Închide" })).toHaveFocus();
     expect(onDone).not.toHaveBeenCalled();
     await userEvent.click(within(out).getByRole("button", { name: "Închide" }));
     expect(onDone).toHaveBeenCalledWith({ marked: 1, refused: [expect.stringMatching(/Factura nu mai este la plată\.$/)], unknown: expect.any(String), unsent: 1 });
+  });
+
+  it("blocks marking from an invoice sheet when its balance refreshes during review", async () => {
+    let s = fixture();
+    at("?co=NORD&tab=cheltuieli&inv=102");
+    const api = renderApp({ state: () => json(s) });
+    await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Marchează ca plătită" }));
+    const dialog = await screen.findByRole("dialog", { name: "Cum ai plătit?" });
+    await userEvent.click(within(dialog).getByRole("radio", { name: /^Numerar/ }));
+    const submit = within(dialog).getByRole("button", { name: "Marchează ca plătită" });
+    expect(submit).toBeEnabled();
+    s = structuredClone(s);
+    s.invoices.find((r) => r.id === "102")!.left = "70.00";
+    act(() => becomeVisible());
+    expect(await within(dialog).findByText(/Verifică din nou facturile/)).toBeVisible();
+    expect(submit).toBeDisabled();
+    expect(api.posts()).toEqual([]);
+  });
+
+  it("reports a partial batch when the connection drops mid-way and focuses Închide", async () => {
+    const api = server({ onPost: () => json({ ok: true, message: "", state: null }) });
+    let calls = 0;
+    const run = async <R,>(_co: string, send: () => Promise<R>) => (++calls === 1 ? send() : null);
+    const ctx = { view: fixture(), route: parse("?co=NORD"), go: vi.fn(), act: vi.fn(), run, busy: false, say: vi.fn(), refresh: async () => null };
+    render(<AppCtx.Provider value={ctx as unknown as Ctx}><Company s={fixture()}><MarkPaid invoices={pick("102", "101")} onDone={vi.fn()} /></Company></AppCtx.Provider>);
+    await markPaidAs("Numerar");
+    const out = await screen.findByRole("status");
+    expect(out).toHaveTextContent("O factură a fost marcată ca plătită. O factură a rămas nemodificată.");
+    expect(within(out).getByRole("button", { name: "Închide" })).toHaveFocus();
+    expect(api.posts()).toHaveLength(1);
   });
 
   // A session change keeps the sheet on screen: it says what was sent and closes; nothing unsent is sent later.

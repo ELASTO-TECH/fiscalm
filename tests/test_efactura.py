@@ -1875,6 +1875,39 @@ def _credit_note(number="COR 2", total="-50.00") -> bytes:
     )
 
 
+def test_marking_a_purchase_checks_its_balance_after_a_second_credit(ledger, monkeypatch):
+    _stored(ledger, monkeypatch, **{"3001": ubl(number="TEST 1"), "3002": _credit_note(), "3004": ubl(number="TEST 4")})
+    shown = {"id": "3001", "method": "cash", "left": "200.00"}
+    ready, raced, real_method = threading.Event(), [], efactura.paid_method
+
+    def mark_after_read(*args):
+        ready.set()
+        return real_method(*args)
+
+    monkeypatch.setattr(efactura, "paid_method", mark_after_read)
+    blobs = {"3003": anaf_zip(_credit_note("COR 3", "-20.00"))}
+    _fake_anaf(monkeypatch, {NORD_CUI: [msg("3003")]}, blobs)
+    with closing(Ledger(ledger.path)) as other:
+        with other.tx():
+            efactura.sync(other)
+            worker = threading.Thread(target=lambda: raced.append(actions.act("mark-paid", "NORD", shown)))
+            worker.start()
+            assert ready.wait(5)
+        worker.join(5)
+    assert raced and not raced[0]["ok"]
+    assert ledger.efactura("3001")["status"] == "open"
+    for co, body in (
+        ("NORD", shown | {"left": "180"}),
+        ("NORD", shown | {"left": ""}),
+        ("STUDIO9", shown | {"left": "180.00"}),
+    ):
+        assert not actions.act("mark-paid", co, body)["ok"]
+    assert not actions.act("withdraw", "NORD", shown | {"left": "180.00"})["ok"]
+    assert actions.act("mark-paid", "NORD", shown | {"left": "180.00"})["ok"]
+    assert not ledger.efactura("3001")["paid_tx"]
+    assert actions.act("mark-paid", "NORD", {"id": "3004", "method": "cash"})["ok"]
+
+
 def test_a_partly_credited_invoice_is_downloaded_for_its_net_and_a_credit_since_reading_writes_nothing(
     ledger, home, monkeypatch
 ):

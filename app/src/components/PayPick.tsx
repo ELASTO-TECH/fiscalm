@@ -88,7 +88,10 @@ function keepFocusClear(bar: HTMLElement) {
     const rect = field.getBoundingClientRect(), edge = bar.getBoundingClientRect().top - 8;
     if (!rect.height) return;
     if (rect.top < 8) window.scrollBy(0, rect.top - 8);
-    else if (rect.bottom > edge) window.scrollBy(0, rect.bottom - edge);
+    else if (rect.bottom > edge) {
+      const down = Math.min(rect.bottom - edge, rect.top - 8);
+      if (down > 0) window.scrollBy(0, down);
+    }
   };
   const focus = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(reveal); };
   page?.addEventListener("focusin", focus);

@@ -2,7 +2,7 @@
 // "Cum ai plătit?": marking received invoices paid, with how the person paid. A fact, never proof: every marking stays
 // "În curs de confirmare" until a statement or a mail proves it (the engine decides).
 import { createPortal } from "react-dom";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { post, SESSION_CHANGED, SESSION_ENDED } from "@/lib/api";
 import { cap, nOf } from "@/lib/format";
 import type { CollectedMethod, Invoice, PaidMethod } from "@/lib/types";
@@ -77,6 +77,7 @@ export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; sta
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<MarkPaidResult | null>(null);
   const mounted = useRef(true), stopped = useRef(false);
+  const submit = useRef<HTMLButtonElement>(null);
   const ids = useId();
   // Another person's session (another tab signed in or out, or this one ended) stops it at once: nothing more is sent
   // with their cookie and this person's answer, and the sheet says what was sent and closes as usual.
@@ -92,18 +93,23 @@ export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; sta
     : method === "card" && s.firm_cards.length && !card ? "Alege cardul."
       : method === "own" && !detail ? "Scrie cine a plătit."
         : method === "other" && !detail ? "Scrie cum s-a plătit." : "";
-  const reason = useReason(running ? "" : why);
+  const reason = useReason(running ? "" : why, undefined, true);
   const one = invoices.length === 1;
   const inFile = invoices.some(r => r.status === "linked");
   const send = async () => {
-    if (!method || why || running) return;
+    if (!method || why || running || busy) return;
     const out: MarkPaidResult = { marked: 0, refused: [], unknown: "", unsent: invoices.length };
     setRunning(true);
     for (const r of invoices) {
       if (!mounted.current || stopped.current) break; // the sheet went away (another firm, another page), the session changed
       const action = r.status === "linked" ? "withdraw" : "mark-paid";
-      const answer = await run(r.company, () => post(action, { co: r.company, id: r.id, method, detail }), undefined,
-        one ? undefined : () => false);
+      let attempted = false;
+      const answer = await run(r.company, () => {
+        attempted = true;
+        const body = { co: r.company, id: r.id, method, detail };
+        return post(action, action === "mark-paid" ? { ...body, left: r.left } : body);
+      }, undefined, one ? undefined : () => false);
+      if (!attempted) break; // Offline before the request. The person can retry without re-entering the method.
       out.unsent--;
       // No answer: the marking may have gone through. Say so, send nothing more; the state read again shows where it is.
       if (!answer) { out.unknown = invoiceLabel(r); break; }
@@ -112,6 +118,10 @@ export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; sta
     }
     if (!mounted.current) return;
     setRunning(false);
+    if (out.unsent === invoices.length && !stopped.current) {
+      requestAnimationFrame(() => { if (mounted.current && document.activeElement === document.body) submit.current?.focus({ preventScroll: true }); });
+      return;
+    }
     if (one || (!out.refused.length && !out.unknown && !out.unsent)) onDone(out);
     else setResult(out);
   };
@@ -146,7 +156,7 @@ export function MarkPaid({ invoices, stale, onDone }: { invoices: Invoice[]; sta
         </p> : null}
         {method ? <p id={`${ids}-proof`} className="mt-2! text-muted">{methodOf(method).proof}</p> : null}
         <Actions>
-          <Button type="button" className="btn" disabled={!!why || running || busy} aria-busy={running || undefined}
+          <Button ref={submit} type="button" className="btn" disabled={!!why || running || busy} aria-busy={running || undefined}
             aria-describedby={[reason.id, inFile && `${ids}-file`, method && `${ids}-proof`].filter(Boolean).join(" ") || undefined}
             onClick={() => void send()}>{markPaidLabel(invoices.length)}</Button>
           {reason.line}
@@ -166,12 +176,14 @@ function cardLine(cards: string[], chosen: string): string {
 
 /** After several: how many were marked, which the engine refused and why, and an invoice whose answer didn't arrive. */
 function Outcome({ result, onClose }: { result: MarkPaidResult; onClose: () => void }) {
+  const close = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
   const marked = !result.marked ? (result.unknown ? "" : "Nicio factură nu a fost marcată ca plătită.")
     : `${cap(nOf(result.marked, "o factură", "facturi"))} ${result.marked === 1 ? "a fost marcată ca plătită" : "au fost marcate ca plătite"}.`;
   return <div role="status">
     <p>{marked}{result.unknown ? ` Verifică dacă factura ${result.unknown} a fost marcată ca plătită.` : ""}
       {result.unsent ? ` ${cap(nOf(result.unsent, "o factură", "facturi"))} ${result.unsent === 1 ? "a rămas nemodificată" : "au rămas nemodificate"}.` : ""}</p>
     {result.refused.length ? <ul className="m-0 mt-2 pl-5 text-sm">{result.refused.map((x) => <li key={x}>{x}</li>)}</ul> : null}
-    <Actions><Button type="button" className="btn g" data-autofocus onClick={onClose}>Închide</Button></Actions>
+    <Actions><Button ref={close} type="button" className="btn g" onClick={onClose}>Închide</Button></Actions>
   </div>;
 }

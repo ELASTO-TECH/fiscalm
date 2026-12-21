@@ -589,7 +589,7 @@ describe("Toate firmele", () => {
     await userEvent.click(within(await screen.findByRole("dialog", { busy: false })).getByRole("button", { name: "Marchează ca plătită" }));
     await markPaidAs("Din contul firmei");
     await waitFor(() => expect(api.posts()).toHaveLength(1));
-    expect(api.posts()[0].body).toEqual({ co: "STUDIO9", id: "201", method: "bank", detail: "" });
+    expect(api.posts()[0].body).toEqual({ co: "STUDIO9", id: "201", left: "230.00", method: "bank", detail: "" });
     await waitFor(() => expect(api.gets("ALL")).toHaveLength(2));
     // the sheet closes where it was opened; the toast carries the answer
     expect(await screen.findByText("Am marcat factura ca plătită.")).toBeInTheDocument();
