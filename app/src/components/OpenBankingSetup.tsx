@@ -67,7 +67,7 @@ export function OpenBankingSetup({ item, fresh, loadError, onClose, known = "" }
             <details open={!known} className="my-3"><Summary>Adrese de redirecționare</Summary>
             <Label htmlFor="eb-primary">Adresa principală de redirecționare</Label><Input id="eb-primary" value={primary} onChange={(e) => { setPrimary(e.target.value); setSaved(false); setChecks([]); }} />
             <Label htmlFor="eb-extra">Alte adrese de redirecționare</Label><Input id="eb-extra" value={extra} onChange={(e) => { setExtra(e.target.value); setSaved(false); setChecks([]); }} />
-            <p className={noteLeftStyle}>Separă adresele prin spații. Pentru telefon, alege o adresă HTTPS pe care o poți deschide și pe mobil.</p></details>
+            <p className={noteLeftStyle}>Separă adresele prin spații. Conectarea de pe telefon cere o adresă HTTPS accesibilă pe mobil.</p></details>
             <Button type="button" disabled={busy || !admin || !fresh || !application || !primary || (saved && !item)} onClick={() => void save()}>Salvează aplicația</Button>
           </div></> : null}
         {step === 3 ? <><p>În panoul Enable Banking, autorizează conturile proprii pentru aplicația fiscalm, în modul restricted.</p>

@@ -45,14 +45,14 @@ TYPES = {
 ADDED = "Extrasul a fost încărcat."
 DUPLICATE = "Extrasul era deja încărcat."
 NOT_A_STATEMENT = "Fișierul nu este un extras de cont PDF, CAMT (XML), MT940, CSV sau o arhivă ZIP de extrase Wise."
-PICK_ACCOUNT = "Un extras CSV se încarcă pe un cont: trebuie ales contul din banca lui."
-NEEDS_COLUMNS = "E primul CSV al acestui cont: trebuie alese coloanele pentru dată, sumă și detalii."
+PICK_ACCOUNT = "Alege un cont activ pentru extrasul CSV sau adaugă contul în Setări › Bănci și conturi."
+NEEDS_COLUMNS = "Alege coloanele pentru dată, sumă și detalii din extrasul CSV."
 TOO_BIG = "Fișierul este prea mare pentru un extras."
 WRONG_COMPANY = "Extrasul nu este al acestei firme sau parola extraselor nu îl deschide."
 WRONG_BANK = "Extrasul are conturi de la altă bancă decât cea aleasă."
 STILL_MISSING = " Pentru aceeași lună mai lipsește extrasul pentru {accounts}."
 NOT_READ = "Extrasul nu a putut fi citit. Verifică fișierul, apoi încearcă din nou."
-NO_PASSWORD = "Parola extraselor acestei firme lipsește sau nu poate fi citită. Se adaugă în Setări › Firme › Bănci."
+NO_PASSWORD = "Parola extraselor lipsește sau nu poate fi citită. Introdu parola în Setări › Bănci și conturi."
 NOT_SAVED = "Extrasul nu a putut fi încărcat: {why}"
 
 
@@ -138,7 +138,8 @@ def _confined(company: str) -> Path:
 
 STORED = "Un extras încărcat mai demult nu mai poate fi citit. Verifică arhiva."
 OTHER_ACCOUNT = (
-    "Extrasul are un cont care nu este al acestei firme. Încarcă-l la firma contului sau adaugă contul la Conturi."
+    "Un cont din extras nu este printre conturile active ale firmei. "
+    "Verifică firma sau conturile în Setări › Bănci și conturi."
 )
 PARTIAL = "Extrasul trebuie să cuprindă toată luna (1–{last} {month}). Încarcă extrasul lunii încheiate."
 RESTATE = "Extrasul nu are toate zilele sau soldurile lunii. Descarcă din bancă extrasul lunii întregi, într-un singur fișier."
@@ -152,7 +153,7 @@ KNOWN = (
     ("holder is not the selected company", WRONG_COMPANY),
     (
         "add the firm's Wise account",
-        "Pentru extrasele Wise, adaugă întâi contul Wise al firmei (IBAN-ul lui) în Setări › Firme › Bănci.",
+        "Adaugă contul Wise al firmei în Setări › Bănci și conturi, apoi încarcă extrasul.",
     ),
     ("Wise statement: a line", "Extrasul Wise are rânduri care nu pot fi citite. Descarcă-l din nou din Wise."),
     ("Wise statement: account IBAN missing", "Extrasul Wise nu arată IBAN-ul contului. Descarcă-l din nou din Wise."),

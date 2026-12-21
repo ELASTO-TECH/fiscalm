@@ -180,7 +180,7 @@ def test_an_accounts_opening_month_is_set_from_the_cli(config, ledger, month, re
         ("EUR", "2024-03-14", "", None),  # the exact day; still open
         ("EUR", "2026-11", "2026-10-31", "nu se poate deschide"),  # opened after it was closed
         ("EUR", "", "31.10.2026", "AAAA-LL-ZZ"),
-        ("RON", "", "2026-10-31", "Plățile pleacă din acest cont"),  # payment files debit it: replaced first
+        ("RON", "", "2026-10-31", "Fișierele de plăți folosesc acest cont."),  # payment files debit it: replaced first
         ("STRANGER", "", "", "nu este al acestei firme"),
         ("EUR", "", "tomorrow", "o zi care a trecut"),  # a later day would stop reading the account now
         ("EUR", "2099-01", "", "o lună sau o zi care a trecut"),  # a typo would excuse it from every statement

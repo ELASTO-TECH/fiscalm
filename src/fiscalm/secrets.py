@@ -51,7 +51,7 @@ def read_secret(name: str) -> str:
 
 
 def statement_password(company_key: str, bank: str) -> str:
-    """The company's statement password at `bank` (a catalogue id), set in Setări › Firme › Bănci
+    """The company's statement password at `bank` (a catalogue id), set in Setări › Bănci și conturi
     (`integrations.statement_instance`). There is no other place a password is read from: without one, SecretError says
     where to add it."""
     from fiscalm import integrations
@@ -63,7 +63,7 @@ def statement_password(company_key: str, bank: str) -> str:
     finally:
         L.close()
     if not found:
-        raise SecretError(f"no statement password for {company_key} at {bank}: add it in Setări, Firme, Bănci")
+        raise SecretError(f"no statement password for {company_key} at {bank}: add it in Setări › Bănci și conturi")
     return found.secret("statement_password")
 
 

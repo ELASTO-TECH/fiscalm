@@ -691,7 +691,7 @@ export async function fixturePost(action: Action, body: Record<string, unknown> 
   if (action === "bank-setup") return { ok: true, message: "Exemplu de configurare, fără conexiune la bancă.", state,
     done: { id: "", held: "", ...(body.operation === "prepare"
       ? { certificate: "-----BEGIN CERTIFICATE-----\nCERTIFICAT PUBLIC SINTETIC PENTRU PREVIZUALIZARE\n-----END CERTIFICATE-----", return_urls: ["https://fiscalm.example.com/bank/return"] }
-      : { checks: [{ key: "return", ok: true, message: "Adresele de întoarcere sunt înregistrate." }] }) } };
+      : { checks: [{ key: "return", ok: true, message: "Adresele de redirecționare sunt înregistrate în Enable Banking." }] }) } };
   if (action === "tx-link" && body.tx && body.invoices && !body.kind) {
     linked.set(String(body.tx), String(body.invoices).split(",")[0]);
     return { ok: true, message: "Tranzacția a fost asociată cu factura.", state: (await fixtureSummary(body.co ?? "ALL")) as State,

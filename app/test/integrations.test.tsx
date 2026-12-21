@@ -42,7 +42,7 @@ describe("Integrări", () => {
     expect(screen.queryByRole("link", { name: /Webhook/ })).toBeNull();
     expect(within(screen.getByRole("region", { name: "Arhivă Google Drive" })).getByRole("link", { name: /Arhiva documentelor/ }))
       .toHaveTextContent(/Google Drive, firma NORD$/);
-    expect(screen.queryByRole("region", { name: "Bancă" })).toBeNull(); // a firm's bank is set in Firme › Bănci
+    expect(screen.queryByRole("region", { name: "Bancă" })).toBeNull(); // a firm's bank is set in Bănci și conturi
     expect(within(screen.getByRole("region", { name: "ANAF e-Factura" })).getByRole("link", { name: /Expiră curând/ }))
       .toHaveTextContent(/Expiră curând, până pe 16 nov\. ANAF Producție\. Toate firmele$/);
   });

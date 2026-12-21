@@ -290,7 +290,7 @@ def test_anaf_reads_only_the_integration(ledger, sec, monkeypatch):
 
 def test_bank_password_only_from_the_integration_its_default_wins(ledger, sec):
     secrets.write_secret("bt-NORD", "old-pass")  # a password file of the first install: never read
-    with pytest.raises(secrets.SecretError, match="Setări, Firme"):
+    with pytest.raises(secrets.SecretError, match="Setări › Bănci și conturi"):
         secrets.bt_statement_password("NORD")
     assert not secrets.has_statement_password("NORD")
     ig.add(ledger, "bank", "BT NORD", {"bank": "bt", "company": "NORD", "statement_password": "new-pass"})
