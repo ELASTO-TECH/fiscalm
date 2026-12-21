@@ -571,10 +571,12 @@ it.each([
   ["backup", "retry-timer"],
 ] as const)("aborts a stale admin %s read (%s) instead of retrying under another account", async (route, mode) => {
   at("?co=NORD&tab=setari");
+  const started = deferred<void>();
   const pending = deferred<Response>();
-  const firstApi = server({ [route]: () => pending.promise });
+  const firstApi = server({ [route]: () => { started.resolve(); return pending.promise; } });
   const first = render(<App />);
   await screen.findByRole("link", { name: /^Integrări/ });
+  await started.promise;
   expect(firstApi.calls.filter(c => c.url.endsWith(`/api/${route}`))).toHaveLength(1);
   vi.useFakeTimers();
   if (mode === "retry-timer") {
