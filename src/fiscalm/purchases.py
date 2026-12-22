@@ -7,8 +7,8 @@ paid and its charges, each with the firm that invoices it. The answer is data, k
 part of it and no other mail of the shop could be the order instead (order_mail).
 
 Settle: with no AI, on every run, each seller's total is matched to that firm's invoices still waiting for their debit
-(_match): exact amount, the seller's own invoice by its name or by the order number inside its XML, one possible
-answer. The debit pays all of them in one guarded write (Ledger.link_tx, rule 'order'), and the explanation names the
+(_match): exact amount, the seller's own invoice by its name or by the order it says it is for, one possible answer.
+Until then no other matcher may use the debit (Ledger._reserve). The debit pays all of them in one guarded write (Ledger.link_tx, rule 'order'), and the explanation names the
 sellers whose invoice is missing; one that arrives later joins it. No person is asked (maintainer decision,
 2026-12-22). Mails and invoices are untrusted: nothing in them chooses an action, a URL or a file.
 """
@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import cache
 from itertools import combinations
 
 from fiscalm import ai, companies, history, links, order_mail, recon
@@ -36,10 +37,13 @@ RECENT_DAYS = 150  # debits this old are still looked at
 RETRY_DAYS, LOOKS = 14, 3  # an order not found is looked for again, once a day, this long or this many times
 INVOICE_BEFORE, INVOICE_AFTER = 3, 60  # days around the order its sellers date their invoices
 LINES = 5  # debits asked about per run, in one request
-NEWEST = 40  # mails of the shop read per debit
+NEWEST = 80  # mails of the shop read per debit; with more of them, one that matters may be missing
 MAILS = 12  # mails shown per debit, the closest to it first
 SPLIT = 3  # invoices one seller may split its part of an order into
-LONG = 6  # digits of an order number that stands for its order wherever an invoice writes it: "2026" does not
+LONG = 6  # digits of an order number that can stand for its order in an invoice: "2026" does not
+# where an invoice (UBL) may write its order: the field for it, or free text
+ORDER_FIELDS = {"ID", "SalesOrderID"}  # of cac:OrderReference
+FREE_TEXT = {("Invoice", "Note"), ("Item", "Name"), ("Item", "Description")}
 SCHEMA = {
     "type": "object",
     "required": ["orders"],
@@ -150,6 +154,8 @@ def _new_mails(L: Ledger, company: str, r: dict, shop: str, today: date, read: C
     already shown for it: the look is recorded then, else once the AI answered."""
     day, firms = date.fromisoformat(r["date"]), companies.all(L)
     found = read(shop, day - timedelta(days=order_mail.BEFORE), day + timedelta(days=order_mail.AFTER))
+    if len(found) >= NEWEST:
+        found = []
     fit = [m for m in found if order_mail.usable(m, shop, company, r, firms)]
     fit.sort(key=lambda m: abs((m["date"] - day).days))
     if {m["key"] for m in fit} <= set(_looks(L, r)["mails"]):
@@ -159,7 +165,7 @@ def _new_mails(L: Ledger, company: str, r: dict, shop: str, today: date, read: C
 
 
 def _prompt(asked: list[tuple[dict, str]], shown: dict[str, list[dict]]) -> str:
-    keep = ("key", "sender", "date", "subject", "text")
+    keep = ("key", "sender", "date", "subject", "lines")
     mails = {m["key"]: {k: str(m[k]) for k in keep} for r, _ in asked for m in shown[r["id"]][:MAILS]}
     payments = [
         {"tx": r["id"], "date": r["date"], "amount": r["amount"], "currency": r["currency"], "shop": shop}
@@ -181,16 +187,18 @@ def _looked(L: Ledger, r: dict, today: date, shown: list[dict]) -> None:
 
 
 def _due(L: Ledger, r: dict, today: date) -> bool:
-    """Once a day, while the order's mails may still arrive, and LOOKS times for an older debit (a mailbox that could
-    not be read looks like an empty one)."""
-    before = _looks(L, r)
-    recent = (today - date.fromisoformat(r["date"])).days <= RETRY_DAYS
-    return before["on"] != today.isoformat() and (recent or before["times"] < LOOKS)
+    """Once a day, from when every mail that could be the order's is there (one to come could be another order of the
+    same amount), and LOOKS times for an older debit (a mailbox that could not be read looks like an empty one)."""
+    before, age = _looks(L, r), (today - date.fromisoformat(r["date"])).days
+    return (
+        before["on"] != today.isoformat() and age > order_mail.AFTER and (age <= RETRY_DAYS or before["times"] < LOOKS)
+    )
 
 
 def _twin(L: Ledger, company: str, r: dict, shop: str) -> bool:
-    """Another unexplained payment of the same amount to the same shop close by: which order each paid is a guess."""
-    day, near = date.fromisoformat(r["date"]), timedelta(days=order_mail.BEFORE)
+    """Another unexplained payment of the same amount to the same shop, so close that one mail could be the order of
+    both: which order each paid is a guess."""
+    day, near = date.fromisoformat(r["date"]), timedelta(days=order_mail.BEFORE + order_mail.AFTER)
     rows = L.db.execute(
         "SELECT tx FROM statement_txs s WHERE company=? AND direction='debit' AND tx_key!=? AND day BETWEEN ? AND ? "
         "AND tx IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tx_links l WHERE l.tx_key=s.tx_key) "
@@ -314,31 +322,54 @@ def _note(order: dict, missing: list[dict], filed: list[dict]) -> str:
 
 def _match(L: Ledger, company: str, order: dict) -> list[tuple]:
     """For each part of the order, its seller's invoices, or () when there is none or more than one answer. An invoice
-    two parts could take is neither's; nor is one that names no order and fits a part another order still waits for."""
+    two parts could take is neither's; nor is one that names no order when another order still waiting could take it,
+    alone or with others, or when two of the firm's suppliers have the seller's name."""
+    bills = {
+        r["message_id"]: r
+        for r in efactura._open_invoices(L, company)[0]
+        if (r["doc_type"] or "invoice") == "invoice" and r["issue_date"]
+    }
+    said = cache(lambda mid: _references(company, bills[mid]))
+    theirs = {
+        r["message_id"]
+        for other, part in _waiting(L, company, order)
+        for rows in _sets(part, _pool(other, bills, said))
+        for r, _ in rows
+    }
+    pool = [(r, names) for r, names in _pool(order, bills, said) if names or r["message_id"] not in theirs]
+    found = _allot(order, pool)
+    sure = {r["message_id"] for r, names in pool if names == "order"}
+    return [
+        rows if all(r["message_id"] in sure for r in rows) or not _two_firms(L, company, part["seller"]) else ()
+        for part, rows in zip(order["parts"], found, strict=True)
+    ]
+
+
+def _pool(order: dict, bills: dict[str, dict], said: Callable) -> list[tuple]:
+    """The invoices that may be the order's, by currency, date and amount, each with how it names it (_names); none
+    that names another order."""
     sent = date.fromisoformat(order["date"])
     lo, hi = sent - timedelta(days=INVOICE_BEFORE), sent + timedelta(days=INVOICE_AFTER)
     most = max(_total(p) for p in order["parts"]) + CENT
-    waiting = _waiting(L, company, order)
-    pool = []
-    for r in efactura._open_invoices(L, company)[0]:
-        if (
-            (r["doc_type"] or "invoice") == "invoice"
-            and (r["currency"] or "RON") == order["currency"]
-            and lo.isoformat() <= (r["issue_date"] or "") <= hi.isoformat()
-            and 0 < Decimal(r["total"]) <= most
-        ):
-            text = _written(company, r)
-            rival = any(_named(text, number) or _part_of(part, r) for number, part in waiting)
-            if _named(text, order["order"]):
-                pool.append((r, True))
-            elif not rival:
-                pool.append((r, False))
-    return _allot(order, pool)
+    near = [
+        r
+        for r in bills.values()
+        if (r["currency"] or "RON") == order["currency"]
+        and lo.isoformat() <= r["issue_date"] <= hi.isoformat()
+        and 0 < Decimal(r["total"]) <= most
+    ]
+    pool = [(r, _names(said(r["message_id"]), order["order"])) for r in near]
+    return [(r, names) for r, names in pool if names != "other"]
+
+
+def _two_firms(L: Ledger, company: str, seller: str) -> bool:
+    rows = L.db.execute("SELECT DISTINCT supplier_name, supplier_cui FROM efactura WHERE company=?", (company,))
+    return len({r["supplier_cui"] for r in rows if _same_seller(seller, r["supplier_name"])}) > 1
 
 
 def _allot(order: dict, pool: list[tuple]) -> list[tuple]:
-    """Each part's invoices (_invoices) from `pool` (invoice, whether its XML names the order), or () when they are
-    another part's too."""
+    """Each part's invoices (_invoices) from `pool` (invoice, how it names the order), or () when they are another
+    part's too."""
     found = [_invoices(part, pool) for part in order["parts"]]
     claims = Counter(r["message_id"] for rows in found for r in rows)
     return [rows if all(claims[r["message_id"]] == 1 for r in rows) else () for rows in found]
@@ -352,65 +383,91 @@ def _unmet(L: Ledger, order: dict) -> list[dict]:
         "SELECT e.* FROM tx_link_items i JOIN efactura e ON i.item='efactura '||e.message_id WHERE i.tx_key=?",
         (order["tx"],),
     ).fetchall()
-    found = _allot(order, [(r, _named(_written(order["company"], r), order["order"])) for r in rows])
+    found = _allot(order, [(r, _names(_references(order["company"], r), order["order"])) for r in rows])
     return [part for part, mine in zip(order["parts"], found, strict=True) if not mine]
 
 
-def _waiting(L: Ledger, company: str, order: dict) -> list[tuple[str, dict]]:
-    """(order number, part) of the firm's other orders whose part no invoice settles yet."""
+def _waiting(L: Ledger, company: str, order: dict) -> list[tuple[dict, dict]]:
+    """(order, part) of the firm's other orders whose part no invoice settles yet."""
     others = (o for o in map(json.loads, L.meta_values("order:")) if o["company"] == company and o["tx"] != order["tx"])
-    return [(o["order"], part) for o in others for part in _unmet(L, o)]
+    return [(o, part) for o in others for part in _unmet(L, o)]
 
 
-def _part_of(part: dict, r) -> bool:
-    return _total(part) == Decimal(r["total"]) and _same_seller(part["seller"], r["supplier_name"])
-
-
-def _invoices(part: dict, pool: list[tuple]) -> tuple:
-    """The one set of at most SPLIT invoices that is this part: of its seller by name, or naming the order (`pool`:
-    invoice, whether it does), and adding up to its amount to the cent; a shop's rounding of one cent is allowed only
-    to invoices that all name the order. Of several sets, the one that names the order, else the one of the part's own
-    seller; none when that still leaves two."""
+def _sets(part: dict, pool: list[tuple]) -> list[tuple]:
+    """Every set of at most SPLIT invoices of `pool` (invoice, how it names the order) that can be this part: of its
+    seller by name, or saying they are the order's, and adding up to its amount to the cent; a shop's rounding of one
+    cent is allowed only to invoices that all name the order."""
     most = _total(part) + CENT
     mine = [
-        (r, named)
-        for r, named in pool
-        if Decimal(r["total"]) <= most and (named or _same_seller(part["seller"], r["supplier_name"]))
+        (r, names)
+        for r, names in pool
+        if Decimal(r["total"]) <= most and (names == "order" or _same_seller(part["seller"], r["supplier_name"]))
     ]
 
     def fits(rows: tuple) -> bool:
         off = abs(sum(Decimal(r["total"]) for r, _ in rows) - _total(part))
-        return off == 0 or (off == CENT and all(named for _, named in rows))
+        return off == 0 or (off == CENT and all(names for _, names in rows))
 
-    hits = [rows for n in range(1, SPLIT + 1) for rows in combinations(mine, n) if fits(rows)]
+    return [rows for n in range(1, SPLIT + 1) for rows in combinations(mine, n) if fits(rows)]
+
+
+def _invoices(part: dict, pool: list[tuple]) -> tuple:
+    """The one set (_sets) that is this part. Of several, the one that names the order, else the one of the part's own
+    seller; none when that still leaves two."""
+    hits = _sets(part, pool)
     if len(hits) > 1:
-        hits = [h for h in hits if all(named for _, named in h)] or hits
+        hits = [h for h in hits if all(names for _, names in h)] or hits
     if len(hits) > 1:
         hits = [h for h in hits if all(_same_seller(part["seller"], r["supplier_name"]) for r, _ in h)]
     return tuple(r for r, _ in hits[0]) if len(hits) == 1 else ()
 
 
 def _same_seller(seller: str, supplier: str | None) -> bool:
-    """The mail's seller and the invoice's supplier are one firm by name: the same words, legal forms aside. Only a
-    name the mail writes without a legal form, a shop name, may be just the start of the supplier's ('Contact Exemplu',
-    'CONTACT EXEMPLU COM SRL'). "FBE" after a name is the marketplace's own mark (it delivers for that seller)."""
+    """The mail's seller and the invoice's supplier are one firm by name: the same words, and the same legal form when
+    both write one. Only a name the mail writes without a legal form, a shop name, may be just the start of the
+    supplier's ('Contact Exemplu', 'CONTACT EXEMPLU COM SRL'). "FBE" after a name is the marketplace's own mark (it
+    delivers for that seller)."""
     said = re.sub(r"\s+FBE$", "", seller)
     a, b = efactura.firm_core(said), efactura.firm_core(supplier)
-    if len(" ".join(a)) < 4:
+    form, other = (set(companies.name_words(n or "")) & (companies.LEGAL_SUFFIXES) for n in (said, supplier))
+    if len(" ".join(a)) < 4 or (form and other and form != other):
         return False
-    legal = "".join(a) != "".join(efactura._norm(said).split())  # firm_core dropped its legal form
-    return a == b or (not legal and b[: len(a)] == a)
+    return a == b or (not form and b[: len(a)] == a)
 
 
-def _written(company: str, r) -> str:
-    """What the invoice's XML says, as one text; "" when it can't be read."""
+def _references(company: str, r) -> list[tuple[bool, str]]:
+    """What the invoice's XML says where an order is named, as (it is the field for it, text); [] when it can't be
+    read. An address or an account is never read as one."""
     try:
         tree = efactura.stored_tree(company, r["raw_path"])
     except (efactura.UblError, OSError, ValueError):
+        return []
+    out = []
+    for parent in tree.iter() if tree is not None else ():
+        inside = parent.tag.rpartition("}")[2]
+        for el in parent:
+            tag, said = el.tag.rpartition("}")[2], " ".join((el.text or "").split())
+            if said and inside == "OrderReference" and tag in ORDER_FIELDS:
+                out.append((True, said))
+            elif said and (inside, tag) in FREE_TEXT:
+                out.append((False, said))
+    return out
+
+
+def _names(references: list[tuple[bool, str]], number: str) -> str:
+    """How an invoice names the order: "order" when it says it is that order's, whoever issued it; "mention" when its
+    number stands in free text, proof only next to the seller's name; "other" when it has another number of that shape,
+    so it is another order's; else "". A short number may be anything, a year or a quantity."""
+    if len(re.sub(r"\D", "", number)) < LONG:
         return ""
-    return " ".join(" ".join(tree.itertext()).split()) if tree is not None else ""
-
-
-def _named(text: str, number: str) -> bool:
-    """The invoice says it is this order's; a short number may be anything there, a year or a quantity."""
-    return len(re.sub(r"\D", "", number)) >= LONG and order_mail.names(text, number)
+    if any(
+        said == number
+        if field
+        else re.search(rf"(?i)(?:\bcomand|\border)\D{{0,25}}(?<![A-Za-z0-9]){re.escape(number)}(?![A-Za-z0-9])", said)
+        for field, said in references
+    ):
+        return "order"
+    if any(order_mail.names(said, number) for _, said in references):
+        return "mention"
+    shape = "".join(r"\d" if c.isdigit() else "[A-Za-z]" if c.isalpha() else re.escape(c) for c in number)
+    return "other" if any(re.search(rf"(?<![A-Za-z0-9]){shape}(?![A-Za-z0-9])", said) for _, said in references) else ""

@@ -414,6 +414,12 @@ def test_texts_and_sent_are_read_only_searches(ledger, fake):
     assert [len(imapread.texts(ledger, TODAY, TODAY, [w], **by)) for w in ("lumen.example", "486,00")] == [1, 0]
     account(ledger, fake, name="Second")  # the same mail seen through a second account is still one proof
     assert len(imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)) == 1
+    rich = EmailMessage()  # each cell and link of an HTML mail stands on a line of its own
+    rich["From"], rich["Date"], rich["Message-ID"] = "shop@cells.example", "Mon, 02 Nov 2026 10:00:00 +0000", "<h@x>"
+    rich.set_content("<td>Sold\n by <a href='#'>Atelier&nbsp;Unu</a></td><td> 9,00 lei</td>", subtype="html")
+    fake.add(rich.as_bytes(), TODAY)
+    (got,) = imapread.texts(ledger, TODAY, TODAY, ["cells.example"], **by)
+    assert (got["text"], got["lines"]) == ("Sold by Atelier Unu 9,00 lei", "Sold by\nAtelier Unu\n9,00 lei")
     two = EmailMessage()  # a confirmation, and a second text that _text never reads: never complete
     two["From"], two["Subject"], two["Date"] = "Lumen <shop@lumen.example>", "Plata", "Mon, 02 Nov 2026 10:00:00 +0000"
     two["Message-ID"] = "<two@lumen.example>"

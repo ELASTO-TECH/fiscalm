@@ -528,8 +528,9 @@ def _search(m: imaplib.IMAP4, *criteria: str) -> list[int]:
     return sorted({int(x) for x in data[0].split()}) if typ == "OK" and data and data[0] else []
 
 
-def _text(msg) -> str:
-    """The message's text: its plain parts, else its HTML with the tags removed (never rendered)."""
+def _text(msg, *, lines: bool = False) -> str:
+    """The message's text: its plain parts, else its HTML with the tags removed (never rendered). `lines` keeps its
+    lines apart, every HTML tag ending one: what a cell or a link says stands alone."""
     plain, rich = [], []
     for part in msg.walk():
         if part.get_content_type() in ("text/plain", "text/html") and not part.get_filename():
@@ -537,9 +538,11 @@ def _text(msg) -> str:
                 (plain if part.get_content_type() == "text/plain" else rich).append(part.get_content())
             except Exception:  # a part that can't be decoded reads as empty
                 continue
-    raw = " ".join(plain) or html.unescape(
-        re.sub(r"<(style|script)\b.*?</\1>|<[^>]+>", " ", " ".join(rich), flags=re.S | re.I)
-    )
+    tag = r"<(style|script)\b.*?</\1>|<[^>]+>"
+    source = re.sub(r"\s+", " ", " ".join(rich))  # a line break in HTML's source is a space
+    raw = " ".join(plain) or html.unescape(re.sub(tag, "\n" if lines else " ", source, flags=re.S | re.I))
+    if lines:
+        return "\n".join(said for line in raw.splitlines() if (said := " ".join(line.split())))
     return re.sub(r"\s+", " ", raw).strip()
 
 
@@ -659,6 +662,7 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
         "subject": _plain(msg.get("Subject")),
         "date": date.fromisoformat(_date(msg, end)),
         "text": _text(msg),
+        "lines": _text(msg, lines=True),
         "domain": authenticated_domain(msg, authserv),
         "firms": account.firm_scope,
         "digest": _digest(msg),
@@ -681,7 +685,7 @@ def texts(
     connect=None,
 ) -> list[dict]:
     """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
-    per account, as {"key", "sender", "subject", "date", "text", "domain", "firms"} (key: imap:<Message-ID>, the same in every
+    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms"} (key: imap:<Message-ID>, the same in every
     account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
     firms: the firm scope of the account it was read in, of the first account when several hold it).
     Read-only, bounded like read();

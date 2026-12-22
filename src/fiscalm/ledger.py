@@ -1835,9 +1835,13 @@ class Ledger:
     @staticmethod
     def _reserve(db, tx: str | None, what: str) -> bool:
         """One debit (or credit) settles one thing, ever: reserve `tx` first, inside the caller's transaction, so
-        a second caller (another connection too: the insert takes the write lock) finds it taken. No tx: nothing to do."""
+        a second caller (another connection too: the insert takes the write lock) finds it taken. A debit known to have
+        paid an online order (meta `order:<tx>`, purchases) settles that order's invoices only, as an explanation. No tx:
+        nothing to do."""
         if not tx:
             return True
+        if what != "link" and db.execute("SELECT 1 FROM meta WHERE key=?", ("order:" + tx,)).fetchone():
+            return False
         if db.execute("SELECT 1 FROM efactura WHERE paid_tx=?", (tx,)).fetchone():  # rows settled before settled_tx
             return False
         return db.execute("INSERT OR IGNORE INTO settled_tx VALUES(?,?,?)", (tx, what, now())).rowcount == 1
@@ -1848,8 +1852,13 @@ class Ledger:
             db.execute("DELETE FROM settled_tx WHERE tx_key=?", (tx,))
 
     def used_txs(self) -> set[str]:
-        return {r[0] for r in self.db.execute("SELECT tx_key FROM settled_tx")} | {
-            r[0] for r in self.db.execute("SELECT paid_tx FROM efactura WHERE paid_tx IS NOT NULL")
+        """The transactions no matcher may use: spent, or known to have paid an online order (_reserve)."""
+        return {
+            r[0]
+            for r in self.db.execute(
+                "SELECT tx_key FROM settled_tx UNION SELECT paid_tx FROM efactura WHERE paid_tx IS NOT NULL "
+                "UNION SELECT substr(key, 7) FROM meta WHERE substr(key, 1, 6)='order:'"
+            )
         }
 
     # ---- ambiguous debits (efactura.note_ambiguous): refreshed on every match, the user picks one (resolve_debit)

@@ -70,7 +70,8 @@ def explain(L: Ledger, company: str, full: dict, ask: Callable | None = None) ->
         r
         for r in rows
         if r["can_link"]
-        and not (r["explanation"] or r["proposal"] or r["awaiting"] or (r["card"] and not r["card_owner"]))
+        and not (r["explanation"] or r["proposal"] or r["awaiting"] or r["order"])
+        and not (r["card"] and not r["card_owner"])
     ]
     lines = [r for r in lines if r["id"] not in asked][:BATCH]
     if not lines:
