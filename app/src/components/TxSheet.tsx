@@ -67,6 +67,7 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
         {t.details && t.details !== who ? <><dt>Detalii</dt><dd>{t.details}</dd></> : null}
         {t.awaiting && !link ? <><dt>Aștept factura</dt>
           <dd>{phrase(t.awaiting.note, dm(t.awaiting.at.slice(0, 10), s.today))}</dd></> : null}
+        {t.order && !link ? <><dt>Comandă</dt><dd>{t.order}</dd></> : null}
         {what && !link ? (
           <><dt>{what.proposal ? "Propunere" : "Explicație"}</dt>
             <dd>{what.to ? <L to={what.to}>{what.text}</L> : what.text}</dd></>
@@ -144,7 +145,7 @@ function unlinkEffect(kind: TxLink["kind"]) {
 
 /** Who made an explanation no person made (links.apply_rules). */
 const BY_RULE = { saved: "prin regula salvată", bank: "conform extrasului", transfer: "transfer identificat în ambele conturi",
-  ai: "prin serviciul AI" };
+  ai: "prin serviciul AI", order: "după e-mailul comenzii" };
 
 /** What a label, an advance, a transfer or a bon says; a transfer's other end and a bon open their own sheets. */
 function Marked({ t }: { t: Transaction }) {
@@ -179,7 +180,8 @@ function Covered({ t, link }: { t: Transaction; link: TxLink }) {
       : <Row key={`p-${row.id}`} icon="bank" title={row.payment.payee} sub={row.payment.details || row.payment.ref || "Plată pregătită"} to={{ tab: "plati" }} />)}</Panel>
     <Panel className="my-4">
       {partner ? <dl className={`${detailListStyle} py-2`}><dt>{credit ? "Plătitor" : "Beneficiar"}</dt><dd><L to={{ p: partner.id }}>{partnerName(partner)}</L></dd></dl> : null}
-      {diff !== 0n && link.reason ? <dl className={`${detailListStyle} py-2`}><dt>Diferența</dt>
+      {link.rule === "order" ? <dl className={`${detailListStyle} py-2`}><dt>Comandă</dt><dd>{link.note}</dd></dl>
+        : diff !== 0n && link.reason ? <dl className={`${detailListStyle} py-2`}><dt>Diferența</dt>
         <dd>{`${lei(fromCents(diff < 0n ? -diff : diff))} ${curOf(link.currency)}, ${link.reason === "other" ? link.note : reasonLabel(link.reason as Reason, t.direction)}`}</dd></dl> : null}
     </Panel>
   </>;

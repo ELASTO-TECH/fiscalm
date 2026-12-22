@@ -528,8 +528,9 @@ def _search(m: imaplib.IMAP4, *criteria: str) -> list[int]:
     return sorted({int(x) for x in data[0].split()}) if typ == "OK" and data and data[0] else []
 
 
-def _text(msg) -> str:
-    """The message's text: its plain parts, else its HTML with the tags removed (never rendered)."""
+def _text(msg, *, lines: bool = False) -> str:
+    """The message's text: its plain parts, else its HTML with the tags removed (never rendered). `lines` keeps its
+    lines apart, every HTML tag ending one, and reads the HTML first: some plain parts only say to open the other."""
     plain, rich = [], []
     for part in msg.walk():
         if part.get_content_type() in ("text/plain", "text/html") and not part.get_filename():
@@ -537,9 +538,12 @@ def _text(msg) -> str:
                 (plain if part.get_content_type() == "text/plain" else rich).append(part.get_content())
             except Exception:  # a part that can't be decoded reads as empty
                 continue
-    raw = " ".join(plain) or html.unescape(
-        re.sub(r"<(style|script)\b.*?</\1>|<[^>]+>", " ", " ".join(rich), flags=re.S | re.I)
-    )
+    tag = r"<(style|script)\b.*?</\1>|<[^>]+>"
+    source = re.sub(r"\s+", " ", " ".join(rich))  # a line break in HTML's source is a space
+    said = html.unescape(re.sub(tag, "\n" if lines else " ", source, flags=re.S | re.I))
+    raw = (said.strip() and said if lines else "") or " ".join(plain) or said
+    if lines:
+        return "\n".join(said for line in raw.splitlines() if (said := " ".join(line.split())))
     return re.sub(r"\s+", " ", raw).strip()
 
 
@@ -642,6 +646,16 @@ def _digest(msg) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
+def _carries_file(msg) -> bool:
+    """A PDF or a named file, other than a picture shown inside the text (a logo)."""
+    return any(
+        p.get_content_type() == "application/pdf"
+        or p.get_filename()
+        and not (p.get_content_maintype() == "image" and (p["Content-ID"] or p.get_content_disposition() == "inline"))
+        for p in msg.walk()
+    )
+
+
 def _text_record(msg, mid: str, end: date, account: integrations.Instance, size: int) -> dict:
     """complete: the whole message was fetched, it has one text (_text reads only the plain parts of several, so they
     must agree), its
@@ -659,8 +673,12 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
         "subject": _plain(msg.get("Subject")),
         "date": date.fromisoformat(_date(msg, end)),
         "text": _text(msg),
+        "lines": _text(msg, lines=True),
         "domain": authenticated_domain(msg, authserv),
         "firms": account.firm_scope,
+        "account": account.id,
+        "attached": _carries_file(msg),
+        "cut": size >= TEXT_BYTES,
         "digest": _digest(msg),
         "complete": size < TEXT_BYTES
         and _bodies(msg) == 1
@@ -670,18 +688,29 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
     }
 
 
-def texts(L: Ledger, start: date, end: date, words: list[str], *, connect=None) -> list[dict]:
-    """Messages of the reading folders dated start..end whose text holds one of `words`, newest SEARCH_MAX per account,
-    as {"key", "sender", "subject", "date", "text", "domain", "firms"} (key: imap:<Message-ID>, the same in every
+def texts(
+    L: Ledger,
+    start: date,
+    end: date,
+    words: list[str],
+    *,
+    field: str = "TEXT",
+    newest: int = SEARCH_MAX,
+    connect=None,
+) -> list[dict]:
+    """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
+    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "account", "attached", "cut"} (key:
+    imap:<Message-ID>, the same in every
     account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
-    firms: the firm scope of the account it was read in, of the first account when several hold it).
+    account, firms: the account it was read in and its firm scope, the first when several hold it; attached: it carries
+    a file; cut: only its first TEXT_BYTES were read).
     Read-only, bounded like read();
     an account that can't be read is skipped. Untrusted content: callers look only for fixed phrases and amounts."""
     words = [w for w in words if w.isascii() and w.strip()]
     if not words:
         return []
     criteria = ["SINCE", _day(start), "BEFORE", _day(end + timedelta(days=1))]
-    ors = [("TEXT", _quote(w)) for w in words]
+    ors = [(field, _quote(w)) for w in words]
     for _i in range(len(ors) - 1):
         criteria.append("OR")
     for c in ors:
@@ -696,7 +725,7 @@ def texts(L: Ledger, start: date, end: date, words: list[str], *, connect=None) 
             continue
         try:
             typ, _ = m.select(_folder(account.config.get("read_folder") or "INBOX"), readonly=True)
-            for uid in (_search(m, *criteria) if typ == "OK" else [])[-SEARCH_MAX:]:
+            for uid in (_search(m, *criteria) if typ == "OK" else [])[-newest:]:
                 limit[0] = TEXT_BYTES
                 typ, data = m.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{TEXT_BYTES}>)")
                 rec = _record_for(data, uid, b"BODY[]") if typ == "OK" else None

@@ -525,6 +525,11 @@ its configuration by the administrator consents to document text being sent to t
 where rules cannot decide; checked answers never choose the firm or settle a payment. Statement lines the rules
 left to explain are sent with the firm's open invoices and partners (`tx-rules`, each tick); the answer is a proposal
 on the transaction's sheet, applied alone only as a Fără document label on a line no open document fits by amount.
+For a card debit nothing explains, the mails its merchant sent around that day are sent whole (`tx-mails`, each tick, one
+request, a few looks per debit): the AI says which is its receipt, or the order it paid and who invoices each part. A
+receipt whose text writes the exact amount is filed as a PDF of the mail; an order settles its sellers' invoices only when
+the mail writes every amount and they are the debit to the cent. Only the mailbox's reading folder is searched, never a
+Microsoft account.
 
 Existing payment files encountered in Sandbox are journalled and moved to
 `.shadow/*.blocked` under the payment folder, preserving their bytes

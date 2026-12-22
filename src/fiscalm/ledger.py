@@ -1845,11 +1845,15 @@ class Ledger:
         return False
 
     @staticmethod
-    def _reserve(db, tx: str | None, what: str) -> bool:
+    def _reserve(db, tx: str | None, what: str, *, ordered: bool = False) -> bool:
         """One debit (or credit) settles one thing, ever: reserve `tx` first, inside the caller's transaction, so
-        a second caller (another connection too: the insert takes the write lock) finds it taken. No tx: nothing to do."""
+        a second caller (another connection too: the insert takes the write lock) finds it taken. A debit known to have
+        paid an online order (meta `order:<tx>`, purchases) is free only to whoever may have it, `ordered`: that order's
+        own explanation, or a person's. No tx: nothing to do."""
         if not tx:
             return True
+        if not ordered and db.execute("SELECT 1 FROM meta WHERE key=?", ("order:" + tx,)).fetchone():
+            return False
         if db.execute("SELECT 1 FROM efactura WHERE paid_tx=?", (tx,)).fetchone():  # rows settled before settled_tx
             return False
         return db.execute("INSERT OR IGNORE INTO settled_tx VALUES(?,?,?)", (tx, what, now())).rowcount == 1
@@ -1860,8 +1864,13 @@ class Ledger:
             db.execute("DELETE FROM settled_tx WHERE tx_key=?", (tx,))
 
     def used_txs(self) -> set[str]:
-        return {r[0] for r in self.db.execute("SELECT tx_key FROM settled_tx")} | {
-            r[0] for r in self.db.execute("SELECT paid_tx FROM efactura WHERE paid_tx IS NOT NULL")
+        """The transactions no matcher may use: spent, or known to have paid an online order (_reserve)."""
+        return {
+            r[0]
+            for r in self.db.execute(
+                "SELECT tx_key FROM settled_tx UNION SELECT paid_tx FROM efactura WHERE paid_tx IS NOT NULL "
+                "UNION SELECT substr(key, 7) FROM meta WHERE substr(key, 1, 6)='order:'"
+            )
         }
 
     # ---- ambiguous debits (efactura.note_ambiguous): refreshed on every match, the user picks one (resolve_debit)
@@ -2557,16 +2566,18 @@ class Ledger:
         is left of each item is read in the same transaction that settles it. An item is closed once the parts
         every explanation settles reach `need(item)` (links.need). An item 'tx <key>' is the other end of a transfer
         between the firm's accounts: that transaction is reserved by this explanation too, or nothing is written.
-        `rule` names an explanation no person made (links.apply_rules). Returns the new explanation's id."""
+        `rule` names an explanation no person made (links.apply_rules, purchases): it replaces only its own. Returns the
+        new explanation's id."""
+        ordered = rule in (None, "order")
         with self.tx() as db:
             if not db.execute("SELECT 1 FROM statement_txs WHERE tx_key=? AND company=?", (tx_key, company)).fetchone():
                 raise LinkRefused("unknown")
             cur = db.execute("SELECT * FROM tx_links WHERE tx_key=?", (tx_key,)).fetchone()
-            if (cur["id"] if cur else "") != was:
+            if (cur["id"] if cur else "") != was or (cur and rule and cur["rule"] != rule):
                 raise LinkRefused("changed")
             if cur:
-                self._drop_link(db, cur, need)
-            elif not self._reserve(db, tx_key, "link"):
+                self._drop_link(db, cur, need, person=rule is None)
+            elif not self._reserve(db, tx_key, "link", ordered=ordered):
                 raise LinkRefused("used")
             plan = build()
             ident = uuid4().hex[:16]
@@ -2593,7 +2604,7 @@ class Ledger:
                 )
             for item, _ in plan["items"]:
                 if item.startswith("tx "):
-                    if not self._reserve(db, item[3:], "link"):
+                    if not self._reserve(db, item[3:], "link", ordered=ordered):
                         raise LinkRefused("used")
                 else:
                     self._settle_item(db, company, item, need(item))
@@ -2649,12 +2660,13 @@ class Ledger:
         """The transactions whose explanation a person removed or replaced: no rule explains them again."""
         return {r[0] for r in self.db.execute("SELECT tx_key FROM tx_rules_off WHERE company=?", (company,))}
 
-    def _drop_link(self, db, link, need: Callable[[str], object]) -> list[str]:
-        # only a person drops an explanation (a replacement or Anulează legătura): rules leave the line, and a
-        # transfer's other end, to them
+    def _drop_link(self, db, link, need: Callable[[str], object], *, person: bool = True) -> list[str]:
+        # an explanation a person drops (a replacement or Anulează legătura) leaves the line, and a transfer's other
+        # end, to them: no rule explains it again. A rule replacing its own (purchases) leaves it to the rule
         items = db.execute("SELECT * FROM tx_link_items WHERE tx_key=?", (link["tx_key"],)).fetchall()
         for key in [link["tx_key"], *(it["item"][3:] for it in items if it["item"].startswith("tx "))]:
-            db.execute("INSERT OR IGNORE INTO tx_rules_off VALUES(?,?)", (key, link["company"]))
+            if person:
+                db.execute("INSERT OR IGNORE INTO tx_rules_off VALUES(?,?)", (key, link["company"]))
         for it in items:
             if it["closed"]:
                 self._reopen_item(db, link["company"], it)
@@ -2699,15 +2711,16 @@ class Ledger:
 
     def _close_item(self, db, company: str, item: str, tx_key: str) -> None:
         """Settle `item` with the statement transaction `tx_key`, guarded by its state still being one an explanation
-        may close (re-checked here, in the write): an issued invoice open or marked, a received invoice open or
-        marked paid by the user (the transaction is the proof it waited for), a payment row not paid yet and, when its
+        may close (re-checked here, in the write): an issued invoice open or marked, a received invoice open, marked
+        paid by the user or proved by a mail (the transaction is the proof it waited for), a payment row not paid yet and, when its
         payment file named the account it debits, debited from that account."""
         kind, _, ident = item.partition(" ")
         table, key, cols = self._ITEM_COLUMNS[kind]
         row = db.execute(
             f"SELECT {','.join(cols)} FROM {table} WHERE {key}=? AND company=?", (ident, company)
         ).fetchone()
-        note = audit.note(f"statement {tx_key}, linked by the user")
+        rule = db.execute("SELECT rule FROM tx_links WHERE tx_key=?", (tx_key,)).fetchone()["rule"]
+        note = audit.note(f"statement {tx_key}, linked by {'the rule ' + rule if rule else 'the user'}")
         if kind == "issued":
             cur = db.execute(
                 "UPDATE issued SET status='collected', collected_at=?, collected_note=?, collected_tx=?, "
@@ -2718,8 +2731,14 @@ class Ledger:
         elif kind == "efactura":
             cur = db.execute(
                 "UPDATE efactura SET status='paid', paid_at=?, paid_note=?, paid_tx=? WHERE message_id=? "
-                f"AND company=? AND (status='open' OR ({USER_MARKED})) AND parse_error IS NULL",
+                f"AND company=? AND (status='open' OR ({USER_MARKED}) OR ({MAIL_PROVED})) AND parse_error IS NULL",
                 (now(), note, tx_key, ident, company),
+            )
+        elif kind == "receipt" and rule:  # a merchant's mail (links.mailed_receipt) has its own day and amount
+            cur = db.execute(
+                "UPDATE documents SET card_last4=(SELECT json_extract(tx, '$.card_last4') FROM statement_txs WHERE tx_key=?) "
+                "WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'mail:receipt:%' AND sent_at IS NULL",
+                (tx_key, ident, company),
             )
         elif kind == "receipt":
             t = json.loads(db.execute("SELECT tx FROM statement_txs WHERE tx_key=?", (tx_key,)).fetchone()["tx"])

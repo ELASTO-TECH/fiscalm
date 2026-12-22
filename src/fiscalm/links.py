@@ -53,7 +53,7 @@ NOTE_MAX = 200
 # Fără document: a transaction no document explains, named for the accountant
 LABELS = ("bank_fee", "interest", "personal", "other")
 WHO_MAX = 100  # an advance's administrator or associate, by name
-KINDS = ("documents", "label", "transfer", "advance")  # and "receipt", only from an upload (receipt)
+KINDS = ("documents", "label", "transfer", "advance")  # and "receipt" (receipt, mailed_receipt)
 # What a saved rule explains on its own (apply_rules): kinds that link and settle nothing. A rule naming a partner's
 # documents stays a proposal: picking the invoice is a person's (AGENTS.md rules 2 and 3).
 AUTOMATIC = ("label", "advance")
@@ -444,9 +444,7 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
     def build() -> dict:
         t, _ = _transaction(L, company, key)
         item = "receipt " + sha
-        amount, currency = (
-            (t.amount, t.currency) if t.orig_amount is None else (t.orig_amount, t.orig_currency or t.currency)
-        )
+        amount, currency = t.charged
         # the file itself, read under the same lock as the write: this firm's upload, with no data of its own yet
         mine = L.db.execute(
             "SELECT 1 FROM documents WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
@@ -469,6 +467,19 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
         raise LinkRefused({"item_changed": "receipt", "changed": "used"}.get(e.code, e.code)) from None
     L.drop_ambiguous(key)
     return explanations(L, company)[key]
+
+
+def mailed_receipt(L: Ledger, company: str, key: str, sha: str, paid: tuple[Decimal, str]) -> None:
+    """The AI integration read which debit a merchant's mail is the receipt of (purchases): this one, still free, that was
+    charged exactly `paid`. Written as an explanation no person made (rule 'ai'); refused once anybody decided."""
+
+    def build() -> dict:
+        t, _ = _transaction(L, company, key)
+        if _decided(L, key) or t.direction != "debit" or t.charged != paid or not L.card_allows(company, t.card_last4):
+            raise LinkRefused("changed")
+        return {"kind": "receipt", "difference": Decimal(0), "items": [("receipt " + sha, paid[0])]}
+
+    L.link_tx(company, key, "", build, need(L, company), None, "ai")
 
 
 def _memory_key(L: Ledger, company: str, key: str, kind: str, how: str) -> str:

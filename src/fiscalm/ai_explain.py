@@ -70,7 +70,8 @@ def explain(L: Ledger, company: str, full: dict, ask: Callable | None = None) ->
         r
         for r in rows
         if r["can_link"]
-        and not (r["explanation"] or r["proposal"] or r["awaiting"] or (r["card"] and not r["card_owner"]))
+        and not (r["explanation"] or r["proposal"] or r["awaiting"] or r["order"])
+        and not (r["card"] and not r["card_owner"])
     ]
     lines = [r for r in lines if r["id"] not in asked][:BATCH]
     if not lines:
@@ -156,8 +157,8 @@ def enabled(L: Ledger) -> bool:
     return integrations.default(L, "ai") is not None and ai.available(L)
 
 
-def in_turn(L: Ledger, firms: list[str]) -> list[str]:
-    """The firms in the order their lines are asked about: after the one asked last (explain), round the list."""
-    last = L.get_meta(TURN) or ""
+def in_turn(L: Ledger, firms: list[str], turn: str = TURN) -> list[str]:
+    """The firms in the order their lines are asked about: after the one asked last (meta `turn`), round the list."""
+    last = L.get_meta(turn) or ""
     after = firms.index(last) + 1 if last in firms else 0
     return firms[after:] + firms[:after]

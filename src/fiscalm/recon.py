@@ -533,11 +533,13 @@ def auto_mark_paid(ledger: Ledger, st: statements.Statement) -> list[str]:
 
 def _receipts(ledger: Ledger, company: str):
     """Receipts a matcher may still give to a debit: dated and priced, not an upload the user named for one, not one
-    read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits). `wallet`: it
-    names a card no statement of the firm shows (Ledger.cards_shown), maybe a phone's own number (wallet_matches)."""
+    read as paid in cash, not a bon that paid its invoice at the till (Ledger.receipts_off_debits), and not a merchant's
+    mail, which is the receipt of the one debit it was read for (links.mailed_receipt). `wallet`: it names a card no
+    statement of the firm shows (Ledger.cards_shown), maybe a phone's own number (wallet_matches)."""
     rows = ledger.documents(company=company, kind="receipt", joined=True)
     out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
     out = [d for d in out if not invoice_copy(d)]  # the invoice explains its debit, never its copy
+    out = [d for d in out if not (d["source"] or "").startswith("mail:receipt:")]
     off = ledger.receipts_off_debits(company)
     paid: dict[str, dict] = {}  # an invoice whose receipt joined it (same_invoice): the receipt's date and card
     for r in rows:
@@ -598,8 +600,7 @@ def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, d
         )
 
     for i, t in enumerate(txs):
-        amt = t.orig_amount if t.orig_amount is not None else t.amount
-        cur = t.orig_currency or t.currency
+        amt, cur = t.charged
         for _, r in nearby(t.date):
             if r["sha"] in used or r["currency"] != cur or other_card(t, r):
                 continue
@@ -628,10 +629,9 @@ def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, d
 
 def _fits(t: statements.Tx, r: dict) -> bool:
     """A card debit of exactly what the receipt says a card paid, close to its day, on no other card of the firm."""
-    size = (t.amount, t.currency) if t.orig_amount is None else (t.orig_amount, t.orig_currency or t.currency)
     near = abs((t.date - date.fromisoformat(r["doc_date"])).days) <= MATCH_DAYS
     mine = bool(t.card_last4) and (r["wallet"] or not other_card(t, r))
-    return mine and near and size == (Decimal(r.get("card_amount") or r["amount"]), r["currency"])
+    return mine and near and t.charged == (Decimal(r.get("card_amount") or r["amount"]), r["currency"])
 
 
 def wallet_matches(txs: dict[str, statements.Tx], receipts: list[dict]) -> dict[str, dict]:

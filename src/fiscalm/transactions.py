@@ -18,7 +18,7 @@ import re
 from collections import defaultdict
 from datetime import date, timedelta
 
-from fiscalm import links, recon
+from fiscalm import links, purchases, recon
 from fiscalm.bank import statements
 from fiscalm.companies import Company
 from fiscalm.efactura import inbox as efactura
@@ -57,7 +57,8 @@ def view(
     is left out, a twin without one is a real payment and stays, to explain. `settlements` and `ambiguous` are the state's own lists
     (settlements.snapshot, api.ambiguous), so a proposal is exactly what Sarcini shows. `can_link`: the user may
     explain the row on its sheet now (live; not a twin, not explained by the engine, not a Decontare's credit waiting
-    for a person); `awaiting`: the user's note on a debit still to explain whose invoice has not arrived; `partner`: the user's explanation's partner, else the one the bank's text points to."""
+    for a person); `awaiting`: the user's note on a debit still to explain whose invoice has not arrived; `order`: the online order
+    it paid, while none of its invoices arrived (purchases.notes); `partner`: the user's explanation's partner, else the one the bank's text points to."""
     owners = L.card_owners()
     co = company.key
     found = [r for r in L.account_lines(co, cutoff(today)) if r["tx"] is not None]
@@ -92,9 +93,10 @@ def view(
         else:
             _explain_credit(row, settled, collected, waiting)
         row["can_link"] = not row["explanation"] and key not in verified_waiting
-    awaited = L.awaited(co)
+    awaited, orders = L.awaited(co), purchases.notes(L)
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
+        row["order"] = None if row["explanation"] else orders.get(row["id"])
     loose, kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
     return {
         "rows": rows,
@@ -199,6 +201,7 @@ def _transaction_rows(found: list[dict], owners: dict, co: str) -> tuple[list[di
                 # what the bank's own codes or words say the line is (statements.pays_nothing): a fee or interest
                 "bank_says": t.category if t.category in (statements.BANK_FEE, statements.INTEREST) else None,
                 "awaiting": None,
+                "order": None,
                 "partner": None,
                 "can_link": False,
                 "_what": r["what"] or "",

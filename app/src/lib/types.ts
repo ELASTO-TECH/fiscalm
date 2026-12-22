@@ -641,9 +641,10 @@ export type TxLink = {
   /** What the parts and the difference are counted in: the documents' currency (for a card, maybe its original one). */
   currency: string;
   note: string;
-  /** Made by no person: a saved rule, the bank's own fee or interest line, or both ends of a transfer between the
-   * firm's accounts. Undoing it leaves the line to people. */
-  rule: "saved" | "bank" | "transfer" | "ai" | null;
+  /** Made by no person: a saved rule, the bank's own fee or interest line, both ends of a transfer between the firm's
+   * accounts, or an online order the debit paid (`note` names it and the invoices missing). Undoing it leaves the line
+   * to people. */
+  rule: "saved" | "bank" | "transfer" | "ai" | "order" | null;
   by: string;
   at: string;
 };
@@ -684,6 +685,8 @@ export type Transaction = {
   bank_says: "bank_fee" | "interest" | null;
   /** Aștept factura (`tx-await`): a debit still to explain whose invoice has not arrived. */
   awaiting: { note: string; by: string; at: string } | null;
+  /** The online order this debit paid, while none of its sellers' invoices arrived. */
+  order: string | null;
   /** The user's explanation's partner, else the one the bank's text points to: Plătitor's default, never an explanation. */
   partner: string | null;
   /** Can be explained, or its explanation changed, on its sheet now (the engine decides). */

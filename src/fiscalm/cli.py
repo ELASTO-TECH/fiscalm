@@ -18,6 +18,7 @@ from pathlib import Path
 from fiscalm import (
     PRODUCT,
     __version__,
+    ai,
     ai_explain,
     archive,
     backup,
@@ -28,6 +29,7 @@ from fiscalm import (
     integrations as ig,
     links,
     pack,
+    purchases,
     receipt_header,
     receipt_invoice,
     recon,
@@ -1246,6 +1248,20 @@ def build_parser() -> argparse.ArgumentParser:
         return 0
 
     sy.set_defaults(fn=shopify_sync)
+    od = sub.add_parser(
+        "tx-mails", help="explain card debits by their merchants' mails: receipts, and orders with several sellers"
+    )
+
+    def tx_mails(a, L: Ledger) -> int:
+        firms, today, out = list(companies.all(L)), date.today(), {}
+        ask = (lambda s, p, sc: ai.ask_json(L, s, p, sc)) if ai_explain.enabled(L) else None
+        for co in ai_explain.in_turn(L, firms, purchases.TURN):  # one request a run, as tx-rules
+            out[co] = purchases.settle(L, co, api.state(L, co)["transactions"]["rows"], today, ask)
+            ask = None if out[co]["sent"] else ask
+        print(json.dumps(out))
+        return 0
+
+    od.set_defaults(fn=tx_mails)
     tr = sub.add_parser(
         "tx-rules", help="explain free statement lines by saved rules, the bank's own fee lines, transfers and the AI"
     )

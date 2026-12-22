@@ -12843,6 +12843,13 @@
                       ],
                       "description": "Aștept factura (tx-await): a debit still to explain whose invoice has not arrived."
                     },
+                    "order": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The online order a debit still to explain paid, as the shop's own mail describes it, with the sellers whose invoices are missing; null once an invoice explains it (then link.note)."
+                    },
                     "partner": {
                       "type": [
                         "string",
@@ -12877,6 +12884,7 @@
                     "proposal",
                     "bank_says",
                     "awaiting",
+                    "order",
                     "partner",
                     "can_link",
                     "remember"
@@ -17149,9 +17157,10 @@
               "saved",
               "bank",
               "transfer",
-              "ai"
+              "ai",
+              "order"
             ],
-            "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line (bank), or both ends of a transfer between the firm's accounts, one naming the other's account (transfer), or a Fără document label the AI integration was sure of on a line no open document fits by amount (ai). Undoing or changing it leaves the transaction to people."
+            "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line (bank), or both ends of a transfer between the firm's accounts, one naming the other's account (transfer), or a Fără document label the AI integration was sure of on a line no open document fits by amount (ai), or an online order this one debit paid, with the sellers' invoices found so far: `partner` is null and `note` names the order and the sellers whose invoice is missing (order). Undoing or changing it leaves the transaction to people."
           }
         },
         "required": [
@@ -20554,6 +20563,13 @@
                           ],
                           "description": "Aștept factura (tx-await): a debit still to explain whose invoice has not arrived."
                         },
+                        "order": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The online order a debit still to explain paid, as the shop's own mail describes it, with the sellers whose invoices are missing; null once an invoice explains it (then link.note)."
+                        },
                         "partner": {
                           "type": [
                             "string",
@@ -20588,6 +20604,7 @@
                         "proposal",
                         "bank_says",
                         "awaiting",
+                        "order",
                         "partner",
                         "can_link",
                         "remember"
