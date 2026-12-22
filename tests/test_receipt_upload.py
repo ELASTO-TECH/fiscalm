@@ -1018,6 +1018,12 @@ def test_a_bon_already_uploaded_is_named_for_its_card_payment(ledger):
         ("2026-10-07", {"total": "106.40", "card_amount": "86.40", "voucher_amount": "20.00"}, True),
         (
             "2026-10-07",
+            {"total": "106.40", "card_amount": "86,40", "voucher_amount": "50.00"},
+            False,
+        ),  # card part refused
+        ("2026-10-07", {"total": "126.40", "card_amount": "86,40", "voucher_amount": "20.00"}, True),
+        (
+            "2026-10-07",
             {"total": "106.40", "card_amount": "86.40", "voucher_amount": "20.00", "currency": "EUR"},
             False,
         ),
@@ -1041,7 +1047,7 @@ def test_only_an_upload_that_can_be_a_debits_bon_is_offered_for_it(ledger, monke
     if fields == {}:  # named by what was read, its own fields still empty
         d = pages["receipts"]["data"][0]
         read = {"vendor": "Benzinaria Exemplu", "date": "2026-10-06", "amount": "86.40", "currency": "RON"}
-        read |= {"payment": "card", "card_amount": None, "card": "1234"}
+        read |= {"payment": "card", "card_amount": None, "voucher_amount": None, "card": "1234"}
         assert d["upload"] == {"uploaded": day, "read": read} and d["amount"] is None
 
 

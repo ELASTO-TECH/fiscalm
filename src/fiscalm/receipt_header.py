@@ -264,6 +264,7 @@ def unfilled(L: Ledger, company: str) -> dict[str, dict]:
             "currency": _currency(x) or None,
             "payment": x.get("payment") or None,
             "card_amount": x.get("card_amount") or None,
+            "voucher_amount": x.get("voucher_said") or None,
             "card": card if (card := _card(x)) in cards else None,
         }
         out[row["sha"]] = {"uploaded": row["uploaded_at"][:10], "read": read}
@@ -274,7 +275,7 @@ def may_pay(upload: dict | None, day: date, paid: Decimal, currency: str, card: 
     """An upload with no data of its own (unfilled) may be the bon of a debit of `paid` on `day`: it was uploaded once
     the purchase was made, and nothing read of it says otherwise. That is another day (recon.MATCH_DAYS), currency or
     card of the firm, cash or vouchers, and another amount than the part a card paid, or than the total; a larger total
-    paid in several ways may be, at a till and so not after the debit."""
+    paid in several ways may be, at a till and so not after the debit, unless vouchers paid too much of it."""
     near = timedelta(days=recon.MATCH_DAYS)
     if not upload or date.fromisoformat(upload["uploaded"]) < day - near:
         return False
@@ -292,7 +293,9 @@ def may_pay(upload: dict | None, day: date, paid: Decimal, currency: str, card: 
     if read["card_amount"]:
         return Decimal(read["card_amount"]) == paid
     if read["payment"] == "mixed":
-        return not read["amount"] or (Decimal(read["amount"]) > paid and (not bought or bought <= day))
+        rest = Decimal(read["amount"] or 0) - Decimal(read["voucher_amount"] or 0)
+        late = bought and bought > day
+        return not read["amount"] or (rest >= paid and Decimal(read["amount"]) > paid and not late)
     return not read["amount"] or Decimal(read["amount"]) == paid
 
 

@@ -11639,6 +11639,18 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "voucher_amount": {
+                            "anyOf": [
+                              {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -11648,7 +11660,8 @@
                           "payment",
                           "card",
                           "amount",
-                          "card_amount"
+                          "card_amount",
+                          "voucher_amount"
                         ]
                       },
                       {
@@ -14257,6 +14270,18 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "voucher_amount": {
+                                  "anyOf": [
+                                    {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -14266,7 +14291,8 @@
                                 "payment",
                                 "card",
                                 "amount",
-                                "card_amount"
+                                "card_amount",
+                                "voucher_amount"
                               ]
                             },
                             {
@@ -18488,6 +18514,18 @@
                                                   "type": "null"
                                                 }
                                               ]
+                                            },
+                                            "voucher_amount": {
+                                              "anyOf": [
+                                                {
+                                                  "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                  "type": "string",
+                                                  "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
                                             }
                                           },
                                           "required": [
@@ -18497,7 +18535,8 @@
                                             "payment",
                                             "card",
                                             "amount",
-                                            "card_amount"
+                                            "card_amount",
+                                            "voucher_amount"
                                           ]
                                         },
                                         {
@@ -19111,6 +19150,18 @@
                                                           "type": "null"
                                                         }
                                                       ]
+                                                    },
+                                                    "voucher_amount": {
+                                                      "anyOf": [
+                                                        {
+                                                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                          "type": "string",
+                                                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
                                                     }
                                                   },
                                                   "required": [
@@ -19120,7 +19171,8 @@
                                                     "payment",
                                                     "card",
                                                     "amount",
-                                                    "card_amount"
+                                                    "card_amount",
+                                                    "voucher_amount"
                                                   ]
                                                 },
                                                 {
