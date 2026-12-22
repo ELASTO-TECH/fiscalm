@@ -55,7 +55,7 @@ def _read_upload(L, sha: str, **fields) -> None:
     """An upload of NORD the AI read as an invoice of Terra SRL."""
     read = Extraction("invoice", "", "", "", "", "Terra SRL", "", "", "2026-10-12", "120.00", "RON", "", True)
     L.add_document(sha, "NORD", "2026-10", "receipt", f"/fake/{sha}.pdf", source="upload:x")
-    header = json.dumps(asdict(replace(read, **fields)))
+    header = json.dumps(asdict(read) | fields)
     L.db.execute("INSERT INTO receipt_headers(sha,header,tries,at) VALUES(?,?,1,'2026-10-20')", (sha, header))
     L.db.commit()
 
@@ -207,6 +207,12 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "other's": _tx(40, "debit", "79.00", description="Plata FE-700 TERRA"),  # Terra's own FE-700, not here
         "billed elsewhere": _tx(41, "debit", "81.00", description="Plata PP-825 TERRA"),
         "old": _tx(42, "debit", "82.00", description="Rata 3 factura QA-51"),
+        "year": _tx(43, "debit", "83.00", description="Factura AA-717 din 12.10.2026"),
+        "sum": _tx(44, "debit", "84.00", description="Factura MN-889 valoare 120.00 RON"),
+        "namesake": _tx(45, "debit", "85.00", description="Rata FE-386 ATELIER ALBASTRU"),  # Atelier Verde's is here
+        "longer series": _tx(46, "debit", "86.00", description="Rata FE-915 TERRA"),  # XFE-915 is
+        "credit note": _tx(47, "debit", "87.00", description="Rata FE-535 TERRA"),
+        "pro forma": _tx(48, "debit", "88.00", description="Rata PF-606 TERRA"),
     }
     key = dict(zip(lines, _record(ledger, "NORD", *lines.values()), strict=True))
     assert ledger.assign_card("NORD", key["card back"], "NORD")
@@ -220,6 +226,12 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
     _read_upload(ledger, "up", number="AB12CD34-0007")
     _read_upload(ledger, "up2", number="PP-825", buyer="STUDIO9")
     _read_upload(ledger, "up3", number="605", doc_type="receipt")
+    _read_upload(ledger, "up4", number="PF-606", printed={"refused": True})
+    for mid, supplier in (("386", "Atelier Verde SRL"), ("387", "Atelier Albastru SRL"), ("915", "Terra SRL")):
+        _bill(ledger, mid, "161.00", supplier=supplier)
+    ledger.db.execute("UPDATE efactura SET number='XFE-915' WHERE message_id='915'")
+    _bill(ledger, "535", "162.00", supplier="Terra SRL")
+    ledger.db.execute("UPDATE efactura SET doc_type='credit_note' WHERE message_id='535'")
     answers = [
         _answer(key["named"], "missing", document="invoice", number="AA 7150", note="energie"),
         _answer(key["bon"], "missing", document="receipt", number="22", note="combustibil"),
@@ -243,9 +255,15 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         _answer(key["other's"], "missing", document="invoice", number="FE-700"),
         _answer(key["billed elsewhere"], "missing", document="invoice", number="PP-825"),
         _answer(key["old"], "missing", document="invoice", number="QA-51"),
+        _answer(key["year"], "missing", document="invoice", number="2026"),
+        _answer(key["sum"], "missing", document="invoice", number="120.00"),
+        _answer(key["namesake"], "missing", document="invoice", number="FE-386"),
+        _answer(key["longer series"], "missing", document="invoice", number="FE-915"),
+        _answer(key["credit note"], "missing", document="invoice", number="FE-535"),
+        _answer(key["pro forma"], "missing", document="invoice", number="PF-606"),
     ]
     got, prompts = _run(ledger, answers)
-    assert got == {"sent": 1, "asked": 22, "applied": 0} and "Restituire plata" in prompts[0]
+    assert got == {"sent": 1, "asked": 28, "applied": 0} and "Restituire plata" in prompts[0]
 
     def texts() -> dict:
         rows = lists.browse(ledger, "NORD", {"screen": "tranzactii"}, NOW)["data"]
@@ -259,7 +277,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "credit": None,
         "here": None,
         "long": "Lipsește factura",
-        "other": "Lipsește factura 700",
+        "other": "Lipsește factura",
         "ours": "Lipsește factura NRD 0444",
         "zeros": "Lipsește factura",
         "broken": "Lipsește factura AB nr. 1234",
@@ -275,8 +293,14 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "other's": "Lipsește factura FE-700",
         "billed elsewhere": "Lipsește factura PP-825",
         "old": None,
+        "year": "Lipsește factura",
+        "sum": "Lipsește factura",
+        "namesake": "Lipsește factura FE-386",
+        "longer series": "Lipsește factura FE-915",
+        "credit note": "Lipsește factura FE-535",
+        "pro forma": "Lipsește factura PF-606",
     }
-    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 22
+    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 28
     ledger.await_invoice("NORD", key["long"], "", None)
     _bill(ledger, "7150", "41.00", supplier="Lumen SRL")  # another sum, so no match, but it is that one
     ledger.db.execute("UPDATE efactura SET number='FV SERIA AA NR 7150' WHERE message_id='7150'")

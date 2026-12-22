@@ -19,6 +19,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, timedelta
+from operator import eq
 
 from fiscalm import history_matches, links, receipt_header, recon
 from fiscalm.bank import statements
@@ -379,13 +380,18 @@ def _guessed(p: dict | None, row: dict, on_file: Callable[[str, dict], bool] | N
 
 def invoice_on_file(L: Ledger, co: str) -> Callable[[str, dict], bool]:
     """Whether the firm has the invoice whose `number` a transaction's row writes: for a debit a received one (tracked,
-    in history or an upload read as its own), for a credit an issued one. It is that one by its whole number with a
-    series, unless the row shows another supplier or client the firm knows; or by its digits, in no other series, when
-    the row shows its own."""
-    known = [("debit", r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co)]
-    known += [("credit", r["number"], r["client_name"]) for r in L.issued_rows(company=co)]
-    old = "SELECT CASE direction WHEN 'issued' THEN 'credit' ELSE 'debit' END, number, party_name FROM history WHERE company=?"
-    known += [tuple(r) for r in L.db.execute(old, (co,))]
+    in history or an upload read as its own), for a credit an issued one; never a credit note. It is that one by its
+    whole number with a series, unless the row shows another supplier or client the firm knows; or by its digits, in no
+    other series, when the row shows its own. A row shows the known name it has the most words of."""
+    invoice = lambda r: (r["doc_type"] or "invoice") == "invoice"  # noqa: E731
+    known = [("debit", r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co) if invoice(r)]
+    known += [("credit", r["number"], r["client_name"]) for r in L.issued_rows(company=co) if invoice(r)]
+    old = "SELECT direction, doc_type, number, party_name FROM history WHERE company=?"
+    known += [
+        ("credit" if r["direction"] == "issued" else "debit", r["number"], r["party_name"])
+        for r in L.db.execute(old, (co,))
+        if invoice(r)
+    ]
     read = (
         "SELECT h.header FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company=? AND h.header IS NOT NULL"
     )
@@ -403,18 +409,21 @@ def invoice_on_file(L: Ledger, co: str) -> Callable[[str, dict], bool]:
 
     def on_file(number: str, row: dict) -> bool:
         way, whole, series = row["direction"], issued._ref(number), _series(number)
-        shows = lambda name: efactura.name_on(name, f"{row['counterparty']} {row['details']}")  # noqa: E731
+        said = set(issued._norm(f"{row['counterparty']} {row['details']}").split())
+        words = [said & set(efactura.name_words(name)) for name in names[way]]
+        shown = {n for n, mine in zip(names[way], words, strict=True) if mine and not any(mine < w for w in words)}
         same = invoices.get((way, whole), set())
-        if any(shows(name) for _, name in same):
+        if any(name in shown for _, name in same):
             return True
         if same and series:
-            return not any(map(shows, names[way]))
+            return not shown
         alike = invoices.get((way, efactura.number_of(number)), set())
-        return any((s.endswith(series) or series.endswith(s)) and shows(name) for s, name in alike)
+        return any(name in shown and all(map(eq, reversed(s), reversed(series))) for s, name in alike)
 
     return on_file
 
 
-def _series(number: str | None) -> str:
-    """The letters of an invoice's number, without the words written around it ("Seria AA nr. 7150": "AA")."""
-    return re.sub(r"\b(?:SERIA|SERIE|NR|NO|FACT|FACTURA|INV|INVOICE)\b|[^A-Z]", "", issued._norm(number or ""))
+def _series(number: str | None) -> tuple[str, ...]:
+    """The words of letters in an invoice's number, without those written around it ("Seria AA nr. 7150": "AA")."""
+    around = {"SERIA", "SERIE", "NR", "NO", "FACT", "FACTURA", "INV", "INVOICE"}
+    return tuple(w for w in re.findall("[A-Z]+", issued._norm(number or "")) if w not in around)

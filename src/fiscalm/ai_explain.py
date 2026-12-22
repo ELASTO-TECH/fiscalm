@@ -38,6 +38,13 @@ _REFUND = re.compile(  # "bilet dus-retur" is a purchase
     r"(?<!\bDUS )(?<!\bTUR )\b(?:RETUR|RETURNARE|RAMBURSARE|RESTITUIRE|STORNO|STORNARE|REFUND|CHARGEBACK)\b"
 )
 _DAY = re.compile(r"\d{1,2}([ ./-])\d{1,2}\1(?:\d{2}|\d{4})|\d{4}([ ./-])\d{1,2}\2\d{1,2}")  # a date, whole
+_UNITS = "RON|LEI|EUR|EURO|USD|GBP"
+_WORDS = re.compile(
+    rf"\b(?:{_UNITS}|DIN|DATA|IAN|FEB|MAR|APR|MAI|IUN|IUL|AUG|SEP|SEPT|OCT|NOI|DEC)\b"
+)  # an amount's, a day's
+_CUT = re.compile(rf"[.,]\d\d(?!\d)|\s?(?:{_UNITS})\b", re.IGNORECASE)  # after the digits of an amount
+# what stands right before a number of digits alone when it is an invoice's: "fact. nr. 841", never "din 2026"
+_INVOICE = re.compile(r"\b(?:FACT[A-Z]*|FCT|FF|FV|INV[A-Z]*)(?: (?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*|FISCALA))*$")
 _OTHER = re.compile(  # what the words before a number (issued._norm) say it is, when that is no invoice
     r"\b(?:CONTRACT[A-Z]*|CONTR|CTR)(?: (?!FACT|FCT|FF|FV|INV)[A-Z]+){0,4}$|"
     r"\b(?:COMAND[A-Z]*|COMENZI[A-Z]*|CMD|ORDER|AWB|OFERTA|PROFORM[A-Z]*|AVIZ|CHITANTA|POLITA|DOSAR|CLIENT|ABONAT|CUI|CIF|"
@@ -235,14 +242,22 @@ def _missing(tx: dict, a: dict, note: str, text: str, on_file: Callable[[str, di
 def _written(number: str, text: str) -> str | None:
     """An invoice's number, when the line's own `text` writes all of it and nothing else in it: the same letters and
     digits, whatever stands between them, and a word the bank broke ("A;A 7150", "AB12;34"). None when it doesn't, when
-    it is a date, or when every place that writes it says it is something else ("Contract CT-88")."""
+    it is a date or an amount, or when every place that writes it says it is something else ("Contract CT-88"); digits
+    alone may be a part of either, so they count only right after the word for an invoice."""
     number = " ".join(number.split())
     if len(number) > NUMBER_MAX or not re.fullmatch(r"[A-Z0-9 ./_#-]*[0-9][A-Z0-9 ./_#-]*", number, re.IGNORECASE):
         return None
+    if _DAY.fullmatch(number) or _WORDS.search(issued._norm(number)):
+        return None
     parts = r"[^A-Z0-9]{0,3}".join("[; ]{0,2}".join(p) for p in re.findall(r"[A-Z]+|[0-9]+", number.upper()))
-    places = re.finditer(rf"(?<![A-Z0-9]){parts}(?![A-Z0-9])", text, re.IGNORECASE)
-    invoice = any(not _OTHER.search(issued._norm(text[: m.start()])) for m in places)
-    return number if invoice and not _DAY.fullmatch(number) else None
+    digits = not re.search("[A-Z]", number, re.IGNORECASE)
+    for m in re.finditer(rf"(?<![A-Z0-9]){parts}(?![A-Z0-9])", text, re.IGNORECASE):
+        before = text[: m.start()]
+        before = [issued._norm(b) for b in (before, re.sub(r";\s?", "", before))]  # as written, and a broken word whole
+        said = any(map(_INVOICE.search, before)) if digits else not any(map(_OTHER.search, before))
+        if said and not _CUT.match(text, m.end()):
+            return number
+    return None
 
 
 def enabled(L: Ledger) -> bool:
