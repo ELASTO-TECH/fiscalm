@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
 
-from fiscalm import companies
+from fiscalm import companies, scheduler
 from fiscalm.api import uploads as upload_links
 from fiscalm.ledger import Ledger, finance_home
 
@@ -482,9 +482,12 @@ def _store(
                     stored.append((sha, bool(result.rowcount)))
                 if record:
                     record(db, at, stored)
-        return stored
     except OSError:
         raise Refused(409) from None
+    if any(new for _, new in stored):
+        with suppress(OSError):  # stored either way: the next tick reads it
+            scheduler.request(scheduler.UPLOADS)
+    return stored
 
 
 def inbox(L: Ledger, company: str) -> list[dict]:

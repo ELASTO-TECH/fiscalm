@@ -1582,6 +1582,25 @@ def test_a_stored_reading_fills_its_upload_after_a_stopped_tick_without_asking_a
     assert len(sent) == 1 and ledger.document(sha)["amount"] == "86.40"
 
 
+def test_a_new_upload_is_read_and_matched_at_once_and_retried_only_by_the_ticks(ledger, monkeypatch, home):
+    key, asked = card_debit(ledger), home / "state/uploads.request"
+    sent = reading(ledger, monkeypatch, fail=True)
+    sha = uploaded(ledger)
+    assert asked.exists()  # the scheduler reads it now, not at the next tick
+    asked.unlink()
+    uploaded(ledger)
+    assert not asked.exists()  # the same bytes again: nothing new to read
+    for _ in range(2):  # an outage: other uploads meanwhile don't use up this one's tries
+        assert cli.cmd_doc_read(None, ledger) == 0
+    assert len(sent) == 1
+    reading(ledger, monkeypatch)
+    receipt_header.extract_pending(ledger)
+    assert explanation(ledger, key)["document"] == sha
+    photos = [uploaded(ledger, data=JPEG + bytes([n])) for n in range(receipt_header.BATCH + 1)]
+    cli.cmd_doc_read(None, ledger)
+    assert all(ledger.document(photo)["amount"] for photo in photos)  # every new one, not a tick's few
+
+
 def test_a_scanned_pdf_is_read_from_its_first_page(ledger, monkeypatch):
     sent = reading(ledger, monkeypatch)
     monkeypatch.setattr(invoices, "pdf_text", lambda data: "")

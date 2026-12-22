@@ -1,10 +1,11 @@
 """An uploaded receipt's header, read by the install's AI (ai_extract) and checked before anything uses it.
 
-An upload (Bondrop, Cheltuieli, an install-wide link) arrives as bytes only. The tick reads each one with the AI and
-keeps the answer in `receipt_headers`, so a file is read once: a request that brought no answer (an outage, a refusal),
-or one with fields that failed their rule (`rejected`), is made again on later ticks, at most TRIES times. A reading fills the document's date, amount, currency, shop and
-card only when it is complete, plausible and contradicts nothing, is a receipt or an invoice, and names as buyer the
-upload's own firm or no buyer at all (a till receipt rarely names one). Anything else leaves the document as it was: unread, out of
+An upload (Bondrop, Cheltuieli, an install-wide link) arrives as bytes only. The scheduler reads it with the AI within
+seconds (scheduler.UPLOADS), or at the next tick, and keeps the answer in `receipt_headers`, so a file is read once: a
+request that brought no answer (an outage, a refusal), or one with fields that failed their rule (`rejected`), is made
+again on later ticks, at most TRIES times. A reading fills the document's date, amount, currency, shop and card only
+when it is complete, plausible and contradicts nothing, is a receipt or an invoice, and names as buyer the upload's own
+firm or no buyer at all (a till receipt rarely names one). Anything else leaves the document as it was: unread, out of
 the accountant's pack (pack.held_upload), unmatched. A HEIC photo is never read: no provider takes it, and fiscalm has
 no decoder; a person gives its date and amount (docs.correct) or names its card payment (links.receipt) instead.
 
@@ -30,6 +31,7 @@ from fiscalm.pdftext import first_page_png
 from fiscalm.storage import read_file
 
 BATCH = 3  # readings per tick: each is one AI request
+NEW_BATCH = 40  # first readings when new uploads ask for theirs (scheduler.UPLOADS); the rest wait for the ticks
 TRIES = 3  # requests per upload that brought no answer its rules accept before it stays unread
 IMAGES = {"jpg": "image/jpeg", "png": "image/png"}
 # what a reading says of the purchase, and the names it writes, which two readings may spell differently (completed)
@@ -305,9 +307,10 @@ def _note_ready(L: Ledger, checked: str, ready: bool) -> None:
         L.set_meta(UNAVAILABLE, value)
 
 
-def extract_pending(L: Ledger) -> None:
+def extract_pending(L: Ledger, new: bool = False) -> None:
     """Bounded scheduled work. First every stored reading a stopped tick left unapplied (no request), a linked bon's
-    card part too; then, with an AI integration, the oldest unread uploads, BATCH at a time."""
+    card part too; then, with an AI integration, the oldest unread uploads, BATCH at a time;
+    with `new`, right after an upload, only those never asked about: an outage never uses up every try at once."""
     for row in L.db.execute(
         "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND (d.amount IS NULL "
         "OR d.card_amount IS NULL AND json_extract(h.header, '$.card_amount')!='' "
@@ -324,10 +327,10 @@ def extract_pending(L: Ledger) -> None:
         return
     rows = L.db.execute(
         "SELECT d.sha, COALESCE(h.tries, 0) AS tries, h.header FROM documents d JOIN receipt_uploads u USING(sha) "
-        f"LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR {REREAD} AND h.tries<?) "
+        f"LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR {REREAD} AND h.tries<? AND NOT ?) "
         "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR d.card_amount IS NULL AND "
         "EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) ORDER BY u.uploaded_at LIMIT ?",
-        (TRIES, BATCH),
+        (TRIES, new, NEW_BATCH if new else BATCH),
     ).fetchall()
     for row in rows:
         sha, tries = row["sha"], row["tries"] + 1

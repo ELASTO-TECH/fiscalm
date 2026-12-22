@@ -1,4 +1,5 @@
 import ast
+import fcntl
 import json
 import os
 import shutil
@@ -12,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from fiscalm import scheduler
-from fiscalm.api import actions
 
 FISCALM = [sys.executable, "-m", "fiscalm"]
 
@@ -35,14 +35,14 @@ def poll(home, command):
 
 
 def test_check_now_asks_the_scheduler(home):
-    actions._tick()
+    scheduler.request(scheduler.TICK)
     assert (home / "state/tick.request").is_file()
-    actions._tick()
+    scheduler.request(scheduler.TICK)
     outside = home.parent / "outside"
     (home / "state/tick.request").unlink()
     (home / "state/tick.request").symlink_to(outside)
     with pytest.raises(OSError):
-        actions._tick()  # a link at the request's name is refused, never followed
+        scheduler.request(scheduler.TICK)  # a link at the request's name is refused, never followed
     assert not outside.exists()
 
 
@@ -56,7 +56,7 @@ def test_check_now_refuses_what_is_not_a_regular_file_without_blocking(home, kin
 
     def ask():
         try:
-            actions._tick()
+            scheduler.request(scheduler.TICK)
             outcome.append("written")
         except OSError:
             outcome.append("refused")
@@ -169,6 +169,38 @@ def test_scheduler_consumes_request(home, tmp_path):
     poll(home, fake_tick(tmp_path, 'echo tick > "$FISCALM_HOME/ran"'))
     assert (home / "ran").read_text().strip() == "tick"
     assert not (home / "state/tick.request").exists()
+
+
+def test_scheduler_reads_new_uploads_on_their_own_and_after_a_tick(home, tmp_path, capfd):
+    command = fake_tick(tmp_path, 'echo "tick $*" >> "$FISCALM_HOME/ran"\n[ "$*" != --uploads ]')
+
+    def ran():
+        return (home / "ran").read_text().split("\n")[:-1]
+
+    scheduler.request(scheduler.UPLOADS)
+    due = int(time.time()) + 4
+    (home / "state/tick.next").write_text(str(due))
+    poll(home, command)
+    assert ran() == ["tick --uploads"] and (home / "state/tick.next").read_text() == str(due)
+    assert "Reading the new uploads failed" in capfd.readouterr().err
+    poll(home, command)
+    assert ran() == ["tick --uploads"]  # asked once, also when it failed
+    scheduler.request(scheduler.UPLOADS)
+    scheduler.request(scheduler.TICK)
+    poll(home, command)
+    assert ran()[1:] == ["tick "] and (home / "state/uploads.request").exists()  # next, never at the same time
+    poll(home, command)
+    assert ran()[2:] == ["tick --uploads"]
+
+
+def test_the_uploads_run_is_one_step_under_the_tick_lock(home, tmp_path):
+    fiscalm = fake_tick(tmp_path, 'echo "$*" >> "$FISCALM_HOME/ran"')
+    assert scheduler.tick(home, fiscalm, uploads=True) == 0
+    assert (home / "ran").read_text() == "doc read\n"
+    with open(home / "state/tick.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert scheduler.tick(home, fiscalm, uploads=True) == 0
+    assert (home / "ran").read_text() == "doc read\n"
 
 
 def test_scheduler_restart_waits_and_failed_tick_does_not_loop(home, tmp_path, capfd):

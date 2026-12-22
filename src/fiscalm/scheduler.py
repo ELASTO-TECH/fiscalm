@@ -3,7 +3,8 @@
 `fiscalm tick` runs each step as its own `fiscalm` process with a time limit, so a hung or crashing step cannot hold the
 tick lock or stop the steps after it. All state is under FISCALM_HOME; shadow mode is enforced by each step, which
 blocks outward effects. `fiscalm scheduler` runs a tick every FISCALM_TICK_INTERVAL seconds and whenever the app
-asks for one (`state/tick.request`); `fiscalm scheduler --backup` makes a backup every FISCALM_BACKUP_INTERVAL.
+asks for one (`state/tick.request`); a new upload asks only for its own step (`state/uploads.request`), so a receipt is
+read while it is still in the person's hand. `fiscalm scheduler --backup` makes a backup every FISCALM_BACKUP_INTERVAL.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from fiscalm.paths import finance_home
 FISCALM = (sys.executable, "-m", "fiscalm")
 TIMED_OUT = 124  # the exit code timeout(1) uses, kept for the log lines people already read
 POLL = 5
+TICK, UPLOADS = "tick.request", "uploads.request"  # files under state/ that ask the scheduler for work now
 STOP_GRACE = 10.0  # seconds a stopped step's process group gets after SIGTERM, before SIGKILL
 # Steps whose failure is logged and the tick goes on: (seconds, arguments, what the log calls the step).
 RELEASE_AND_PAYMENTS = ((10, ("update-check",), "release check"), (120, ("pay", "redate"), "pay redate"))
@@ -45,6 +47,25 @@ SHOPS_AND_UPLOADS = (
     (120, ("emag", "tick"), "eMAG tick"),
     (120, ("invoice", "partner-status"), "partner status refresh"),
 )
+
+
+READ_UPLOADS = ((900, ("doc", "read"), "reading the new uploads"),)
+
+
+def request(name: str) -> None:
+    """Ask the scheduler for a tick (TICK) or for reading the new uploads (UPLOADS) now: it polls for this file. A link,
+    FIFO, socket, device or directory at that name is refused (OSError): the request never blocks and never touches a
+    file outside the installation."""
+    state = finance_home().resolve() / "state"
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Non-blocking, so a FIFO at that name cannot hang the request; only a regular file counts as one.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    fd = os.open(state / name, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"state/{name} is not a regular file")
+    finally:
+        os.close(fd)
 
 
 def _write(log: BinaryIO, line: str) -> None:
@@ -186,8 +207,11 @@ def _seconds(name: str, default: float) -> float:
     return float(value)
 
 
-def tick(home: Path | None = None, fiscalm: list[str] | None = None, today: date | None = None) -> int:
-    """One scheduled run; returns the process exit code. A second tick while one runs only logs and leaves."""
+def tick(
+    home: Path | None = None, fiscalm: list[str] | None = None, today: date | None = None, uploads: bool = False
+) -> int:
+    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. A second one while one
+    runs only logs and leaves."""
     check = _seconds("FISCALM_COMPANY_CHECK_TIMEOUT", 15)
     home = home or finance_home()
     backup.refuse_unfinished_restore(home)
@@ -203,7 +227,10 @@ def tick(home: Path | None = None, fiscalm: list[str] | None = None, today: date
         except BlockingIOError:
             _write(log, "already running, skip")
             return 0
-        return _pipeline(Run(list(fiscalm or FISCALM), log, lock.fileno()), home, today, check)
+        job = Run(list(fiscalm or FISCALM), log, lock.fileno())
+        if uploads:
+            return 0 if _steps(job, READ_UPLOADS) else 1
+        return _pipeline(job, home, today, check)
 
 
 def _due(state: Path, every: int, now: int) -> int:
@@ -229,10 +256,10 @@ def _child(command: list[str]) -> int:
         raise
 
 
-def _requested(state: Path) -> bool:
-    """A manual check asked for a tick: a regular file at state/tick.request, consumed here. Anything else at that
-    name (a link, a FIFO, a directory) is removed without acting on it, never followed."""
-    request = state / "tick.request"
+def _requested(state: Path, name: str) -> bool:
+    """Work was asked for (request): a regular file at state/`name`, consumed here. Anything else at that name (a link,
+    a FIFO, a directory) is removed without acting on it, never followed."""
+    request = state / name
     try:
         mode = os.lstat(request).st_mode
     except FileNotFoundError:
@@ -243,25 +270,27 @@ def _requested(state: Path) -> bool:
         request.unlink(missing_ok=True)
     if stat.S_ISREG(mode):
         return True
-    print("Removed state/tick.request: not a regular file, no tick started.", file=sys.stderr, flush=True)
+    print(f"Removed state/{name}: not a regular file, nothing started.", file=sys.stderr, flush=True)
     return False
 
 
 def ticks(every: int, command: list[str], home: Path | None = None, sleep: Callable = time.sleep) -> None:
-    """Run `command` when due or requested, forever. The next due time is recorded before the run, so a crash or a
-    failed tick does not cause a restart loop."""
+    """Run `command` when due or requested, forever, and only its uploads step when one was uploaded since. The next due
+    time is recorded, and a request consumed, before the run, so a crash or a failure does not cause a restart loop."""
     backup.refuse_unfinished_restore(home or finance_home())
     state = (home or finance_home()) / "state"
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     due = _due(state, every, int(time.time()))
     while True:
         now = int(time.time())
-        if _requested(state) or now >= due:
+        if _requested(state, TICK) or now >= due:
             due = now + every
             (state / "tick.next.tmp").write_text(str(due))
             (state / "tick.next.tmp").replace(state / "tick.next")
             if _child(command):
                 print("Scheduled tick failed; waiting until next due time.", file=sys.stderr, flush=True)
+        elif _requested(state, UPLOADS) and _child([*command, "--uploads"]):
+            print("Reading the new uploads failed; the next tick tries again.", file=sys.stderr, flush=True)
         sleep(POLL)
 
 
@@ -303,7 +332,9 @@ def _stopped(*_: object) -> None:
 
 def register(sub: argparse._SubParsersAction) -> None:
     """`tick` and `scheduler`: they need no configured company; each step opens the ledger in its own process."""
-    sub.add_parser("tick", help="run the scheduled pipeline once").set_defaults(run=run)
+    t = sub.add_parser("tick", help="run the scheduled pipeline once")
+    t.add_argument("--uploads", action="store_true", help="only read the new uploads and match them")
+    t.set_defaults(run=run)
     s = sub.add_parser("scheduler", help="run ticks (or, with --backup, backups) on an interval, in the foreground")
     s.add_argument("--backup", action="store_true")
     s.set_defaults(run=run)
@@ -313,7 +344,7 @@ def run(a: argparse.Namespace) -> int:
     os.umask(0o077)
     if a.cmd == "tick":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
-        return tick()
+        return tick(uploads=a.uploads)
     if a.backup:
         every, keep = _number("FISCALM_BACKUP_INTERVAL", 86400, 60), _number("FISCALM_BACKUP_KEEP", 7, 1)
         return backups(every, keep)
