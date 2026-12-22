@@ -366,7 +366,17 @@ def test_an_old_invoice_explains_the_line_that_paid_or_collected_it(ledger, home
         [debit("595.00", date(2026, 9, 14), "Plata factura ALT-100")],  # its digits, another series
         [debit("595.00", date(2026, 9, 14), "Plata ALT-100")],
         [debit("595.00", date(2026, 9, 14), "Plata ALT 100")],
-        [debit("595.00", date(2026, 9, 14), "Plata FZ 100 / ALT-101")],
+        *(
+            [debit("595.00", date(2026, 9, 14), text)]
+            for text in (
+                "Plata FZ 100 / ALT-101",
+                "Plata FZ 100 / ALT 101",
+                "Plata ALT 101, FZ 100",
+                "Plata factura RFB-101",  # a series, not the bank's own reference
+                "Plata factura TID 101",
+                "Plata REF-101",
+            )
+        ),
         [debit("595.00", date(2026, 9, 14), "ATM retragere numerar FZ 100")],
         [debit("595.00", date(2026, 9, 14), "Plata FZ 100 si FZ 101")],  # it and another
         [debit("595.00", date(2026, 9, 14), "Plata FZ 100 si 101")],
