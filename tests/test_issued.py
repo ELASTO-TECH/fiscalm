@@ -413,22 +413,39 @@ def _owed(*totals):
         (("100.00",) * 6 + ("400.00",), "plata", ["7001", "7002", "7003", "7004", "7005", "7006", "7007"]),  # all
         (("1000.00", "400.00", "600.00"), "plata", ["7001"]),  # one invoice of the amount comes first
         (("400.00", "600.00"), "Plata factura NRD 0099", []),  # it pays an invoice the firm doesn't have yet
-        (("400.00", "600.00"), "S.C. BETA S.R.L. 047RONCRT C.I.F.: 88888888 C.U.I. 88888888", ["7001", "7002"]),
+        (("400.00", "600.00"), "BETA S R L;047RONCRT C.I.F.: 88888888 C.U.I. 88888888", ["7001", "7002"]),
         (("400.00", "600.00"), "BETA S.R.L. C.I.F.: 88888888 F. L 0099", []),
-        (("400.00", "600.00"), "plata S.A. 12", []),  # the firm's own series SA, written with dots
+        (("400.00", "600.00"), "BETA S.R.L.; D 0099", []),
+        (("400.00", "600.00"), "BETA S.R.L0099", []),  # glued to its letter, it may be an invoice of series L
+        (("400.00", "600.00"), "plata NØR 0099", []),  # its series NØR reads NR
+        (("400.00", "600.00", "300.00", "700.00"), "BETA S.R.L. 0050 C.I.F. 0051", []),  # digits alone pick no set
     ],
 )
 def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(
     ledger, home, sec, monkeypatch, totals, desc, collected
 ):
     _stored(ledger, monkeypatch, **_owed(*totals))
-    for i, series in enumerate(("F", "I", "L", "SA")):  # another client's invoices, in series that short words end in
+    for i, series in enumerate(("F", "I", "L", "D", "NØR")):  # another client's, in series that words end in
         _stored(ledger, monkeypatch, **_gamma(f"600{i}", f"{series} 0001", "5.00"))
     t = _credit("1000.00", date(2026, 10, 20), desc=desc)
     assert sorted(issued.match_statement(ledger, _st(t))) == collected
     if collected:
         assert {ledger.issued(m)["collected_tx"] for m in collected} == {statements.tx_key(t)}
         assert ledger.db.execute("SELECT count(*) FROM settled_tx").fetchone()[0] == 1
+
+
+def test_a_series_spelled_like_a_tax_ids_name_still_names_a_missing_invoice(ledger, home, sec, monkeypatch):
+    _stored(ledger, monkeypatch, **_owed("400.00", "600.00"), **_gamma("6000", "CUI 0001", "5.00"))
+    assert issued.match_statement(ledger, _st(_credit("1000.00", date(2026, 10, 20), desc="plata C.U.I. 0099"))) == []
+
+
+def test_a_dotted_word_names_no_invoice_of_a_set(ledger, home, sec, monkeypatch):
+    """Two pairs make the sum; the last letters of S.R.L. and C.I.F. don't choose the one of series L and F."""
+    owed = {"7001": ("L 0047", "400.00"), "7002": ("F 88888888", "600.00"), "7003": ("I 1", "300.00")}
+    owed["7004"] = ("I 2", "700.00")
+    _stored(ledger, monkeypatch, **{m: ubl(number=n, total=t, issue="2026-10-11") for m, (n, t) in owed.items()})
+    t = _credit("1000.00", date(2026, 10, 20), desc="BETA SOFTWARE S.R.L. 047 C.I.F.: 88888888; C.U.I. 88888888")
+    assert issued.match_statement(ledger, _st(t)) == []
 
 
 def test_a_set_needs_its_client_and_one_credit(ledger, home, sec, monkeypatch):
