@@ -484,6 +484,48 @@ def test_an_old_invoice_is_found_by_its_number_or_beside_a_tax_id(ledger, home):
     assert {r["explanation"]["number"] for r in _explained(ledger).values()} == {"NRD 0001", "F 100"}
 
 
+OTHERS = {"counterparty": "ALT FURNIZOR SRL", "counterparty_iban": synthetic_iban("RO00INGB0000999900001234")}
+
+
+@pytest.mark.parametrize(
+    ("line", "number"),
+    [
+        (debit("77.00", date(2026, 10, 20), "BTGo:F123456 Plata factura F;Z 50/10.01.2026"), "FZ 50"),
+        (debit("77.00", date(2026, 10, 20), "Plata"), None),  # late, and doesn't say which
+        (debit("78.00", date(2026, 10, 20), "Plata FZ 50"), None),
+        (replace(debit("77.00", date(2026, 10, 20), "Plata FZ 50"), **OTHERS), None),  # paid to somebody else
+        (replace(debit("77.00", date(2026, 10, 20), "Plata FZ 50", iban=""), counterparty="MAGAZIN"), None),
+        (debit("77.00", date(2026, 1, 2), "Plata FZ 50"), None),  # before it was issued
+        (_credit("90.00", date(2026, 9, 1), desc="C.I.F.:5551;f002;823"), "NRD 2"),  # of two alike, the one it names
+        (_credit("90.00", date(2026, 9, 1), desc="C.I.F.:5551;Factura 1/03.08.26"), "NRD 1"),
+        (_credit("90.00", date(2026, 9, 1)), None),
+        (_credit("55.00", date(2026, 9, 1), desc="Plata STD 42"), None),  # names another the firm has
+        (_credit("55.00", date(2026, 9, 1)), "NRD 3"),  # not the other client's of that sum
+        (_credit("55.00", date(2026, 9, 1), desc="Plata ALB 7"), "ALB 7"),  # unless it names it
+        (_credit("33.00", date(2026, 9, 1), desc="Plata F9"), "F9"),
+    ],
+)
+def test_a_line_pays_the_old_invoice_it_names_however_late(ledger, home, line, number):
+    sold = (("NRD 1", "90.00"), ("NRD 2", "90.00"), ("NRD 3", "55.00"), ("STD 42", "10.00"), ("F9", "33.00"))
+    old = [ubl(number=n, issue="2026-08-03", total=total) for n, total in sold]
+    old.append(ubl(number="ALB 7", issue="2026-08-03", total="55.00", client="ALB SRL", client_cui="RO66666666"))
+    old.append(supplier_ubl("FZ 50", "2026-01-10", "77.00"))
+    run(ledger, zipped(*((f"{n}.xml", xml) for n, xml in enumerate(old))))
+    ledger.record_statement(_st(line))
+    (row,) = _explained(ledger).values()
+    assert (row["explanation"] or {}).get("number") == number
+
+
+@pytest.mark.parametrize(("owner", "explained"), [("NORD", True), ("STUDIO9", False)])
+def test_a_card_of_another_firm_pays_no_old_invoice(ledger, home, owner, explained):
+    run(ledger, supplier_ubl("FZ 50", "2026-01-10", "77.00"))
+    line = replace(debit("77.00", date(2026, 10, 20), "Plata FZ 50 FURNIZOR", iban=""), card_last4="0005")
+    ledger.record_statement(_st(line))
+    assert ledger.assign_card("NORD", statements.tx_key(line), owner)
+    (row,) = _explained(ledger).values()
+    assert bool(row["explanation"]) is explained
+
+
 def test_what_a_person_said_of_a_line_comes_before_an_old_invoice(ledger, home):
     """Aștept factura, or a rule saved for its account, even before the rule is applied."""
     run(ledger, export())

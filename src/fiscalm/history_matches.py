@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 
 from fiscalm import companies, history
 from fiscalm.bank import statements
@@ -24,10 +25,10 @@ from fiscalm.ledger import Ledger
 
 # In a line's text as issued._norm writes it: the words before an invoice's number, then a number of any series, after
 # at most two other words ("FACTURA ENERGIE 3384") but no date's ("FACTURA DIN 14 09 2026").
-_SAYS = r"(?<![A-Z0-9])(?:FACT(?:UR[A-Z]*)?|FCT|FF|FV|INV|INVOICE)(?![A-Z]) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
+_SAYS = r"(?<![A-Z0-9])(?:FACT(?:UR[A-Z]*)?|FCT|FF|FV|F|INV|INVOICE)(?![A-Z]) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
 _NAMES_ONE = re.compile(_SAYS + r"(?:(?!(?:DIN|LUNA|DATA)\b)[A-Z]+ ){0,2}(?!(?:DIN|LUNA|DATA)\b)[A-Z]* ?\d")
 _SEVERAL = re.compile(r"\b(?:FACTURI|FACTURILE|FACTURILOR|INVOICES)\b")
-_TAX_IDS = re.compile(r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+")
+_BANK = re.compile(r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+|\bBTGO\W{0,2}F\d+")  # a tax id, BT's own reference
 _CODE = re.compile(r"(?<![A-Z0-9])(?!(?:RO|NR|OP)\W?\d)[A-Z]{1,6}[-/]?\d+(?![A-Z0-9])")  # "ALT-100", maybe a number
 
 # A line that may have paid or collected the same invoice as another is at most this many days before it.
@@ -42,7 +43,7 @@ def explained(L: Ledger, company: str, lines: dict[str, statements.Tx], free: Co
     sums = {(r["direction"], Decimal(r["total"]), r["currency"]) for r in old.values()}
     due = {key: t for key, t in lines.items() if _sizes(t) & sums}  # the rest needs no candidate read for it
     fits = _paid(L, company, due) | _collected(L, company, due)
-    said = {key: _said(due[key], {i: old[i]["number"] for i in found if i in old}) for key, found in fits.items()}
+    said = {key: {i: _said(due[key], old[i]["number"]) for i in found if i in old} for key, found in fits.items()}
     claims = Counter(ident for found in fits.values() for ident in found)  # by a line that names another one too
     named = Counter(ident for names in said.values() for ident, how in names.items() if how == "this")
     notes = _credit_notes(L, company, known) if claims else []
@@ -70,30 +71,54 @@ def _paid(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict[str,
     if not debits:
         return {}
     free, rivals = efactura.free_debit(L, company), efactura.rivals(L, company)
-    received = {r["message_id"]: r for r in history.rivals(L, company, "received")}
-    return {
-        key: {ident: efactura._fits(received[ident], t) if ident in received else "" for _, ident in rivals(t)}
-        for key, t in debits.items()
-        if free(t)
-    }
+    received, out = {r["message_id"]: r for r in history.rivals(L, company, "received")}, {}
+    for key, t in debits.items():
+        if free(t):
+            fits = {ident: efactura._fits(received[ident], t) if ident in received else "" for _, ident in rivals(t)}
+            late = lambda r, day, t=t: efactura._fits(r | {"issue_date": day}, t)  # noqa: E731
+            out[key] = fits or (_late(received, t, late) if L.card_allows(company, t.card_last4) else {})
+    return out
 
 
 def _collected(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict[str, dict[str, str]]:
-    """Every invoice each credit fits, and how; none for the firm's own money."""
+    """Every invoice each credit fits, and how; none for the firm's own money. One that names an invoice the firm has by
+    its whole number fits no other, and one that shows a client fits another client's only by its number."""
     own = companies.get(company, L=L).own_ibans
     credits = {key: t for key, t in lines.items() if t.direction == "credit" and t.counterparty_iban not in own}
     if not credits:
         return {}
-    pool = issued._Pool(L, company, set())
-    return {key: {r["message_id"]: how for r, how in pool.candidates(t, ())} for key, t in credits.items()}
+    pool, out = issued._Pool(L, company, set()), {}
+    old = {r["message_id"]: r for r in history.rivals(L, company, "issued")}
+    for key, t in credits.items():
+        names, kind = pool.named(t)
+        fits = {r["message_id"]: how for r in pool.rows if (how := pool.fits(r, t))}
+        fits = {i: how for i, how in fits.items() if kind != "series" or i in names}
+        named = {i for i in fits if i in old and _said(t, old[i]["number"]) == "this"}
+        fits = {i: how for i, how in fits.items() if how != "other" or i in named}  # "other": it shows another client
+        late = lambda r, day, t=t: pool.fits(r | {"issue_date": day}, t)  # noqa: E731
+        out[key] = fits or _late(old, t, late)
+    return out
 
 
-def _said(t: statements.Tx, numbers: dict[str, str]) -> dict[str, str]:
-    """What the line's text says of each invoice (its number by ident): "this" is the only one it names, it names
-    "another" (or several), or nothing ("")."""
-    raw = _TAX_IDS.sub(" ", efactura._BANK_FIELDS.sub(" ", t.description or t.title or "").upper())
-    text = issued._norm(raw)
-    return {ident: _names(number, text, bool(_CODE.search(raw))) for ident, number in numbers.items()}
+def _late(old: dict[str, dict], t: statements.Tx, shows: Callable[[dict, str], str]) -> dict[str, str]:
+    """The old invoices a line that fits nothing in time names by number while it shows their supplier or client
+    (`shows`: how a line of that day fits one): paid or collected however late."""
+    day = t.date.isoformat()
+    late = {i: r for i, r in old.items() if r["issue_date"] < day and _said(t, r["number"]) == "this"}
+    return {i: how for i, r in late.items() if (how := shows(r, day)) not in ("", "amount", "other")}
+
+
+@lru_cache(maxsize=4096)
+def _text(description: str) -> tuple[str, bool]:
+    """A line's text without the bank's own fields, as issued._norm writes it; and whether it holds a code."""
+    raw = _BANK.sub(" ", efactura._BANK_FIELDS.sub(" ", description).upper())
+    return issued._norm(raw), bool(_CODE.search(raw))
+
+
+def _said(t: statements.Tx, number: str) -> str:
+    """What the line's text says of the invoice `number`: "this" is the only one it names, it names "another" (or
+    several), or nothing ("")."""
+    return _names(number, *_text(t.description or t.title or ""))
 
 
 def _names(number: str, text: str, code: bool) -> str:
