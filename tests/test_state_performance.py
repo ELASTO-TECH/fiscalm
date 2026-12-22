@@ -47,8 +47,8 @@ def test_state_equivalence_and_query_budget(ledger, home, co, scale, monkeypatch
     # ALL: 145 since the enabled shops are read once per request for their Emitere automată rules; 147 since each
     # firm with an open invoice reads its credit lines once for client reminders (mail.reminders, #52); 149 since each
     # firm's paying account record (lines, month sources, feeds, statements) is read in one query for the payment
-    # hold (bank.coverage), whatever the number of lines; 150 since the payment mails waiting for a person are read
-    # once per request (efactura.reviews), and invoices only when one waits; 151 since reminders read each current
+    # hold (bank.coverage), whatever the number of lines; 150 since the noted payment mails are read once for
+    # each firm's invoices (efactura.payment_mails); 151 since reminders read each current
     # account's bank coverage once instead of parsing statement files (bank.coverage).
     assert metrics["queries"] <= (102 if co == "NORD" else 151)
     assert metrics["queries"] < before["queries"]

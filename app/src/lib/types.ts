@@ -82,6 +82,9 @@ export type Invoice = {
   payment_file?: { id: number; name: string; amount: string } | null;
   /** In a payment file whose row is no longer the invoice's net (a credit note since): check it in the bank. */
   amount_changed?: boolean;
+  /** Still to pay, though the AI read a mail that says it was paid: its sender, its day and whether it fits other invoices
+   * too. No proof: the invoice waits for its bank debit. */
+  payment_mail: { from: string; date: string; others: boolean } | null;
   item_id: string | null;
   paid_at: string | null;
   /** How the person who marked it said they paid (`mark-paid`), null when unsaid: a fact, never proof. */
@@ -580,8 +583,6 @@ export type State = {
   unreadable: { id: string; listed: string | null }[];
   /** Statement debits that fit several invoices and settled none: the user picks the one each paid (resolve-debit). */
   ambiguous: Ambiguous[];
-  /** Payment mails the AI read as proof that settled nothing on their own: the user picks the invoice each paid, or none (mail-proof). */
-  mail_proofs: MailProof[];
   /** Tranzacții: the statement transactions of the last 13 months, newest first, and how many have no explanation. */
   transactions: { rows: Transaction[]; to_explain: number; reasons: Record<Transaction["direction"], { less: Reason[]; more: Reason[] }>;
     remembered: Remembered[];
@@ -691,15 +692,6 @@ export type Transaction = {
   remember: Partial<Record<MemoryKey, string>>;
 };
 
-export type MailProof = {
-  id: string;
-  from: string;
-  subject: string;
-  date: string;
-  candidates: { id: string; number: string; supplier: string; amount: string; currency: string; date: string }[];
-  /** All of them; a task page carries at most 50. */
-  candidate_count: number;
-};
 export type Ambiguous = {
   candidate_count?: number;
   tx: string;

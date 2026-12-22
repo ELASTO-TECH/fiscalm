@@ -413,13 +413,27 @@ def _owed(*totals):
         (("100.00",) * 6 + ("400.00",), "plata", ["7001", "7002", "7003", "7004", "7005", "7006", "7007"]),  # all
         (("1000.00", "400.00", "600.00"), "plata", ["7001"]),  # one invoice of the amount comes first
         (("400.00", "600.00"), "Plata factura NRD 0099", []),  # it pays an invoice the firm doesn't have yet
+        (("400.00", "600.00"), "BETA S R L;047RONCRT C.I.F.: CUI C.U.I. CUI", ["7001", "7002"]),
+        (("400.00", "600.00"), "BETA S.R.L. C.I.F.: CUI F. L 0099", []),
+        (("400.00", "600.00"), "BETA C.I.F.: 123456", []),  # no client's tax id: maybe an invoice
+        (("400.00", "600.00"), "BETA S.R.L. 0099", []),
+        (("400.00", "600.00"), "pentru Popescu C.I. F-99", []),
+        (("400.00", "600.00"), "pentru Popescu C.I.; F-0CUI", []),  # not the tax id: another word begins
+        (("400.00", "600.00"), "pentru Popescu C.U.; I-CUI", []),
+        (("400.00", "600.00"), "pentru Popescu C.I.; FACT-CUI", []),
+        (("400.00", "600.00"), "BETA C.I.F.: 48123", []),  # another client's tax id
+        (("400.00", "600.00"), "Plata factura F-0047din 11.10.2026", []),  # names one the firm has, cut short
     ],
 )
 def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(
     ledger, home, sec, monkeypatch, totals, desc, collected
 ):
     _stored(ledger, monkeypatch, **_owed(*totals))
-    t = _credit("1000.00", date(2026, 10, 20), desc=desc)
+    for i, series in enumerate(("F", "I", "L", "FACT")):  # another client's, in series that spelled words end in
+        gamma = ubl(number=f"{series}-47", total="5.00", client="GAMMA LABS SRL", client_cui="RO48123")
+        _stored(ledger, monkeypatch, **{f"600{i}": gamma})
+    cui = ledger.issued("7001")["client_cui"]
+    t = _credit("1000.00", date(2026, 10, 20), desc=desc.replace("CUI", cui))
     assert sorted(issued.match_statement(ledger, _st(t))) == collected
     if collected:
         assert {ledger.issued(m)["collected_tx"] for m in collected} == {statements.tx_key(t)}
@@ -436,6 +450,13 @@ def test_a_set_needs_its_client_and_one_credit(ledger, home, sec, monkeypatch):
 
 def _gamma(mid, number, total):
     return {mid: ubl(number=number, total=total, client="GAMMA LABS SRL", client_cui="RO77777777", issue="2026-10-11")}
+
+
+def test_a_credit_with_a_misread_word_still_competes_for_its_clients_invoices(ledger, home, sec, monkeypatch):
+    _stored(ledger, monkeypatch, **_owed("400.00", "600.00", "700.00") | _gamma("7004", "L 01000", "5.00"))
+    day = date(2026, 10, 20)  # both sums need the 400
+    credits = [_credit("1000.00", day, desc="BETA S.R.L.;1000RON"), _credit("1100.00", day, desc="Plata")]
+    assert issued.match_statement(ledger, _st(*credits)) == []
 
 
 @pytest.mark.parametrize(
@@ -459,6 +480,7 @@ def _gamma(mid, number, total):
         ("one private buyer's invoices without an id", []),
         ("an anonymous single inside a named set", []),
         ("a named invoice next to an unknown one", []),
+        ("words spelled like the client's own series", []),
     ],
 )
 def test_a_set_never_mixes_clients_marks_or_competing_credits(ledger, home, sec, monkeypatch, case, collected):
@@ -542,6 +564,11 @@ def test_a_set_never_mixes_clients_marks_or_competing_credits(ledger, home, sec,
     elif case == "a named invoice next to an unknown one":
         _stored(ledger, monkeypatch, **_owed("400.00", "600.00"))
         credits = [c("900.00", "Plata NRD 0050 si NRD 0099"), c("1000.00", "plata")]
+    elif case == "words spelled like the client's own series":  # S.R.L. 047 and C.I.F. 66666666 read as two invoices
+        own = {"7001": ("L 0047", "400.00"), "7002": ("F 66666666", "600.00")}
+        own |= {"7003": ("NRD 0050", "300.00"), "7004": ("NRD 0051", "700.00")}
+        _stored(ledger, monkeypatch, **{m: ubl(number=n, total=t) for m, (n, t) in own.items()})
+        credits = [c("1100.00", "S.R.L. 047 NRD 0051"), c("900.00", "NRD 0050 C.I.F.: 66666666")]
     else:
         b2b = {"7001": "400.00", "7002": "600.00"}
         _stored(ledger, monkeypatch, **{m: ubl(number=f"B2B-00{m[-2:]}", total=t) for m, t in b2b.items()})
@@ -915,7 +942,7 @@ echo "$*" >> {calls}
 case "$*" in
   "efactura sync-issued") exit {2 if fails else 0} ;;
   sync) echo '{{"mode":"shadow","actions_needed":[],"fetched":[],"ingested":[],"missing_attachments":[],"drive_archive":[]}}' ;;
-  "efactura judge") echo '{{"invoices":0,"settled":[],"review":[]}}' ;;
+  "efactura judge") echo '{{"invoices":0,"settled":[],"noted":[]}}' ;;
 esac
 exit 0
 """)
@@ -929,7 +956,7 @@ exit 0
     assert not {"check", "dispatch", "notify"} & set(ran)  # no agent thread
     log = next((fh / "logs").glob("finance-*.log")).read_text()
     assert ("efactura sync-issued failed (rc=2)" in log) is fails and ("saved rules skipped" in log) is fails
-    assert "efactura judge: 0 invoice(s) read, 0 paid by mail, 0 for review" in log
+    assert "efactura judge: 0 invoice(s) read, 0 paid by mail, 0 said paid by mail, waiting for the bank" in log
 
 
 def test_full_identifier_wins_over_bare_digits(ledger, home, sec, monkeypatch):

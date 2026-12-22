@@ -694,6 +694,37 @@ def uploads_read_again_and_checked(db: sqlite3.Connection) -> None:
     )
 
 
+def payment_mails_ask_nobody(db: sqlite3.Connection) -> None:
+    # A payment mail that proves nothing on its own is noted on its invoices and no longer waits for a person's answer
+    # (inbox.note_payment). It keeps proving nothing for a firm that called it no payment, and for every firm when what
+    # was stored of it can't be read or is gone, as for a key two mails share. An answer that names no mail is about
+    # none. Only the invoices still open were stored with a mail, so each may be about another one (`others`).
+    refused: dict[str, list[str]] = {}
+    for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'ef-review-no:%'"):
+        company, _, mail = key.removeprefix("ef-review-no:").partition(":")
+        if mail:
+            refused.setdefault(mail, []).append(company)
+    stored = db.execute("SELECT substr(key,11),value FROM meta WHERE key LIKE 'ef-review:%'").fetchall()
+    for mail, value in (dict.fromkeys(refused, "") | dict(stored)).items():
+        item = _noted_mail(value) | {"mail_key": mail, "refused_by": refused.get(mail, []), "others": True}
+        db.execute("INSERT INTO meta(key,value) VALUES(?,?)", ("ef-mail:" + mail, json.dumps(item, ensure_ascii=False)))
+    db.execute("DELETE FROM meta WHERE key LIKE 'ef-review:%' OR key LIKE 'ef-review-no:%'")
+
+
+def _noted_mail(value: str) -> dict:
+    try:
+        said = json.loads(value)
+        date.fromisoformat(said["date"])
+        ids, sender, seen = said["message_ids"], said["from"], said.get("print", "")
+        if not isinstance(ids, list) or not all(isinstance(value, str) for value in (sender, seen, *ids)):
+            raise TypeError
+        json.dumps(said, ensure_ascii=False).encode()  # text no database takes
+    except (ValueError, KeyError, TypeError):
+        return {"message_ids": [], "from": "", "date": "", "print": "", "conflict": True}
+    conflict = said.get("conflict", False) is not False
+    return {"message_ids": ids, "from": sender, "date": said["date"], "print": seen, "conflict": conflict}
+
+
 def wise_accounts(db: sqlite3.Connection) -> None:
     # Wise joined the bank catalogue (Belgian IBANs, bank codes 905 and 967). An account saved before then has no
     # bank, which the catalogue would now contradict: it gets Wise.
@@ -769,6 +800,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     wise_accounts,
     document_same_as,
     uploads_read_again_and_checked,
+    payment_mails_ask_nobody,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

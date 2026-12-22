@@ -84,6 +84,7 @@ def state__invoices(
                 "bon": (L.paid_proofs(co).get("efactura " + r["message_id"]) or "")[4:] or None
                 if status == "paid" and (L.paid_proofs(co).get("efactura " + r["message_id"]) or "").startswith("bon:")
                 else None,
+                "payment_mail": None,  # no synthetic mail
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
