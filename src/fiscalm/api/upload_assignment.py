@@ -102,14 +102,16 @@ def owner(L: Ledger, sha: str) -> str | None:
 
 
 def waiting(L: Ledger) -> list[str]:
-    """New install-wide uploads to assign now: once read, or at once with no AI to read them. One a person was asked
-    about comes back here once, when a reading arrives (Ledger.save_receipt_header)."""
+    """New install-wide uploads to assign now, as many as one run reads: once read, or at once with no AI.
+    One a person was asked about comes back here once, when a reading arrives (Ledger.save_receipt_header)."""
     rows = L.db.execute(
         "SELECT d.sha, h.header, h.tries FROM documents d LEFT JOIN receipt_headers h USING(sha) "
         "WHERE d.company='ALL' AND d.source LIKE 'upload:%' AND d.issues='[\"to-check\"]' ORDER BY d.created_at"
     ).fetchall()
     reading = ai_extract.ready(L)
-    return [r["sha"] for r in rows if not reading or r["header"] is not None or (r["tries"] or 0) >= TRIES][:3]
+    return [r["sha"] for r in rows if not reading or r["header"] is not None or (r["tries"] or 0) >= TRIES][
+        : receipt_header.NEW_BATCH
+    ]
 
 
 def process_pending(L: Ledger) -> None:

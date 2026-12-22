@@ -171,7 +171,7 @@ def test_scheduler_consumes_request(home, tmp_path):
     assert not (home / "state/tick.request").exists()
 
 
-def test_scheduler_reads_new_uploads_on_their_own_and_after_a_tick(home, tmp_path, capfd):
+def test_scheduler_reads_new_uploads_on_their_own_and_after_a_tick(home, tmp_path, capfd, monkeypatch):
     command = fake_tick(tmp_path, 'echo "tick $*" >> "$FISCALM_HOME/ran"\n[ "$*" != --uploads ]')
 
     def ran():
@@ -179,6 +179,7 @@ def test_scheduler_reads_new_uploads_on_their_own_and_after_a_tick(home, tmp_pat
 
     scheduler.request(scheduler.UPLOADS)
     due = int(time.time()) + 4
+    monkeypatch.setattr(scheduler.time, "time", lambda: due - 4)
     (home / "state/tick.next").write_text(str(due))
     poll(home, command)
     assert ran() == ["tick --uploads"] and (home / "state/tick.next").read_text() == str(due)
@@ -197,10 +198,10 @@ def test_the_uploads_run_is_one_step_under_the_tick_lock(home, tmp_path):
     fiscalm = fake_tick(tmp_path, 'echo "$*" >> "$FISCALM_HOME/ran"')
     assert scheduler.tick(home, fiscalm, uploads=True) == 0
     assert (home / "ran").read_text() == "doc read\n"
-    with open(home / "state/tick.lock", "a") as lock:
+    with open(home / "state/tick.lock", "a") as lock:  # a tick started by hand, maybe past reading uploads
         fcntl.flock(lock, fcntl.LOCK_EX)
         assert scheduler.tick(home, fiscalm, uploads=True) == 0
-    assert (home / "ran").read_text() == "doc read\n"
+    assert (home / "ran").read_text() == "doc read\n" and (home / "state/uploads.request").exists()  # asked again
 
 
 def test_scheduler_restart_waits_and_failed_tick_does_not_loop(home, tmp_path, capfd):

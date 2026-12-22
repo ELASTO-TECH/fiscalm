@@ -1630,6 +1630,10 @@ def test_a_new_upload_is_read_and_matched_at_once_and_retried_only_by_the_ticks(
     photos = [uploaded(ledger, data=JPEG + bytes([n])) for n in range(receipt_header.BATCH + 1)]
     cli.cmd_doc_read(None, ledger)
     assert all(ledger.document(photo)["amount"] for photo in photos)  # every new one, not a tick's few
+    reading(ledger, monkeypatch, buyer_tax_id="RO11111111")
+    shared = [uploaded(ledger, "ALL", JPEG + b"all" + bytes([n])) for n in range(receipt_header.BATCH + 1)]
+    cli.cmd_doc_read(None, ledger)
+    assert {ledger.document(photo)["company"] for photo in shared} == {"NORD"}  # and assigned in the same run
 
 
 def test_a_scanned_pdf_is_read_from_its_first_page(ledger, monkeypatch):

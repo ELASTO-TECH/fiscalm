@@ -49,14 +49,15 @@ SHOPS_AND_UPLOADS = (
 )
 
 
+# A tick that falls due meanwhile starts when this ends.
 READ_UPLOADS = ((900, ("doc", "read"), "reading the new uploads"),)
 
 
-def request(name: str) -> None:
+def request(name: str, home: Path | None = None) -> None:
     """Ask the scheduler for a tick (TICK) or for reading the new uploads (UPLOADS) now: it polls for this file. A link,
     FIFO, socket, device or directory at that name is refused (OSError): the request never blocks and never touches a
     file outside the installation."""
-    state = finance_home().resolve() / "state"
+    state = (home or finance_home()).resolve() / "state"
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Non-blocking, so a FIFO at that name cannot hang the request; only a regular file counts as one.
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -210,8 +211,8 @@ def _seconds(name: str, default: float) -> float:
 def tick(
     home: Path | None = None, fiscalm: list[str] | None = None, today: date | None = None, uploads: bool = False
 ) -> int:
-    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. A second one while one
-    runs only logs and leaves."""
+    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. While another one runs, a
+    run only logs and leaves; the uploads are asked for again, since that one may be past reading them."""
     check = _seconds("FISCALM_COMPANY_CHECK_TIMEOUT", 15)
     home = home or finance_home()
     backup.refuse_unfinished_restore(home)
@@ -225,7 +226,10 @@ def tick(
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            _write(log, "already running, skip")
+            if uploads:
+                request(UPLOADS, home)
+            else:
+                _write(log, "already running, skip")
             return 0
         job = Run(list(fiscalm or FISCALM), log, lock.fileno())
         if uploads:
