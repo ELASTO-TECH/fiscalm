@@ -484,10 +484,14 @@ def _store(
                     record(db, at, stored)
     except OSError:
         raise Refused(409) from None
-    if any(new for _, new in stored):
-        with suppress(OSError):  # stored either way: the next tick reads it
-            scheduler.request(scheduler.UPLOADS)
     return stored
+
+
+def ask_reading() -> None:
+    """Have the stored uploads read now, not at the next tick. For the end of a request: a reading that comes first
+    would fill the receipt a person is giving to a debit, and links.receipt takes only one with no data of its own."""
+    with suppress(OSError):  # stored either way: the next tick reads it
+        scheduler.request(scheduler.UPLOADS)
 
 
 def inbox(L: Ledger, company: str) -> list[dict]:

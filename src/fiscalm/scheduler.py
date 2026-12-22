@@ -47,8 +47,6 @@ SHOPS_AND_UPLOADS = (
     (120, ("emag", "tick"), "eMAG tick"),
     (120, ("invoice", "partner-status"), "partner status refresh"),
 )
-
-
 # A tick that falls due meanwhile starts when this ends.
 READ_UPLOADS = ((900, ("doc", "read"), "reading the new uploads"),)
 
@@ -211,8 +209,9 @@ def _seconds(name: str, default: float) -> float:
 def tick(
     home: Path | None = None, fiscalm: list[str] | None = None, today: date | None = None, uploads: bool = False
 ) -> int:
-    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. While another one runs, a
-    run only logs and leaves; the uploads are asked for again, since that one may be past reading them."""
+    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. While a scheduled run is
+    on, a second one only logs and leaves. Anything else is asked for again: a run that reads uploads does nothing of a
+    scheduled one, which in turn may be past reading them."""
     check = _seconds("FISCALM_COMPANY_CHECK_TIMEOUT", 15)
     home = home or finance_home()
     backup.refuse_unfinished_restore(home)
@@ -226,11 +225,14 @@ def tick(
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if uploads:
-                request(UPLOADS, home)
+            if uploads or (home / "state" / "tick.lock").read_text() == UPLOADS:
+                request(UPLOADS if uploads else TICK, home)
             else:
                 _write(log, "already running, skip")
             return 0
+        lock.truncate(0)  # what holds the lock, for the run it refuses
+        lock.write(UPLOADS if uploads else TICK)
+        lock.flush()
         job = Run(list(fiscalm or FISCALM), log, lock.fileno())
         if uploads:
             return 0 if _steps(job, READ_UPLOADS) else 1
@@ -293,7 +295,8 @@ def ticks(every: int, command: list[str], home: Path | None = None, sleep: Calla
             (state / "tick.next.tmp").replace(state / "tick.next")
             if _child(command):
                 print("Scheduled tick failed; waiting until next due time.", file=sys.stderr, flush=True)
-        elif _requested(state, UPLOADS) and _child([*command, "--uploads"]):
+        # After a tick too, or a short interval whose ticks are always due would leave the uploads waiting.
+        if _requested(state, UPLOADS) and _child([*command, "--uploads"]):
             print("Reading the new uploads failed; the next tick tries again.", file=sys.stderr, flush=True)
         sleep(POLL)
 

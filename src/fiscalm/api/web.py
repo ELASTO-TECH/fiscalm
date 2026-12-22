@@ -456,6 +456,7 @@ class Handler(BaseHTTPRequestHandler):
             reservation = receipt_upload.reserve_bytes(L, token, n)
             with receipt_upload.multipart(ctype, received, n, link["company"], self.connection, deadline) as files:
                 result = receipt_upload.accept(L, token, files, reserved=True, deadline=deadline)
+            receipt_upload.ask_reading()
             status, response = 200, {"ok": True, "files": result}
         except receipt_upload.Refused as e:
             status, response = e.status, {"ok": False}
@@ -575,6 +576,8 @@ class Handler(BaseHTTPRequestHandler):
                 if admitted:
                     receipt_upload.ADMISSION.release()
                 L.close()
+        if files:  # after the link, and also when it was refused: the file is stored
+            receipt_upload.ask_reading()
         log(f"document-upload {co}: {len(files)} stored" if files else f"document-upload {co}: refused {status}")
         self._json(status, body)
 

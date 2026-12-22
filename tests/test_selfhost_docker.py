@@ -189,19 +189,24 @@ def test_scheduler_reads_new_uploads_on_their_own_and_after_a_tick(home, tmp_pat
     scheduler.request(scheduler.UPLOADS)
     scheduler.request(scheduler.TICK)
     poll(home, command)
-    assert ran()[1:] == ["tick "] and (home / "state/uploads.request").exists()  # next, never at the same time
-    poll(home, command)
-    assert ran()[2:] == ["tick --uploads"]
+    assert ran()[1:] == ["tick ", "tick --uploads"]  # one after the other, also when every poll finds a tick due
 
 
 def test_the_uploads_run_is_one_step_under_the_tick_lock(home, tmp_path):
+    asked = {name: home / "state" / name for name in (scheduler.TICK, scheduler.UPLOADS)}
     fiscalm = fake_tick(tmp_path, 'echo "$*" >> "$FISCALM_HOME/ran"')
     assert scheduler.tick(home, fiscalm, uploads=True) == 0
     assert (home / "ran").read_text() == "doc read\n"
-    with open(home / "state/tick.lock", "a") as lock:  # a tick started by hand, maybe past reading uploads
+    with open(home / "state/tick.lock", "a") as lock:  # still reading uploads: nothing of a scheduled run is done
         fcntl.flock(lock, fcntl.LOCK_EX)
-        assert scheduler.tick(home, fiscalm, uploads=True) == 0
-    assert (home / "ran").read_text() == "doc read\n" and (home / "state/uploads.request").exists()  # asked again
+        assert scheduler.tick(home, fiscalm) == 0 and asked[scheduler.TICK].exists()
+    asked[scheduler.TICK].unlink()
+    assert scheduler.tick(home, fake_tick(tmp_path, "exit 3")) == 0
+    with open(home / "state/tick.lock", "a") as lock:  # a scheduled run, maybe past reading uploads
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert scheduler.tick(home, fiscalm, uploads=True) == 0 and asked[scheduler.UPLOADS].exists()
+        assert scheduler.tick(home, fiscalm) == 0 and not asked[scheduler.TICK].exists()
+    assert (home / "ran").read_text() == "doc read\n"
 
 
 def test_scheduler_restart_waits_and_failed_tick_does_not_loop(home, tmp_path, capfd):

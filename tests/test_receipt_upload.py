@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import hashlib
 import io
 import json
@@ -86,6 +87,7 @@ def test_http_intake_and_isolation(ledger, server, home, world):
     assert code == 200 and json.loads(raw) == {"company": "NORD", "label": "Phone"}
     code, _, raw = post(server, path, [("../../escape.pdf", JPEG), ("photo.jpg", PNG)])
     assert code == 200 and json.loads(raw)["ok"]
+    assert (home / "state/uploads.request").exists()  # the scheduler reads them now, not at the next tick
     sha = hashlib.sha256(JPEG).hexdigest()
     row = ledger.document(sha)
     assert row["kind"] == "receipt" and json.loads(row["issues"]) == ["to-check"]
@@ -891,10 +893,16 @@ def explanation(ledger, key):
 
 
 def test_a_bon_uploaded_from_a_card_payment_explains_it_once(ledger, server, home, monkeypatch):
-    key = card_debit(ledger)
+    key, sha, asked = card_debit(ledger), hashlib.sha256(JPEG).hexdigest(), []
+
+    def request(name):  # as the reader sees it, on a connection of its own
+        with contextlib.closing(Ledger(readonly=True)) as L:
+            asked.append((name, L.document(sha)["amount"]))
+
+    monkeypatch.setattr(intake.scheduler, "request", request)
     code, body = member_post(server, "co=NORD&tx=" + key, [("photo.jpg", JPEG)])
-    sha = hashlib.sha256(JPEG).hexdigest()
     assert code == 200 and body == {"ok": True, "files": [{"sha": sha, "duplicate": False}]}
+    assert asked == [("uploads.request", "86.40")]  # only once linked: a reading before it would fill the bon itself
     doc = ledger.document(sha)
     assert (doc["month"], doc["doc_date"], doc["amount"], doc["currency"], doc["card_last4"]) == (
         "2026-10",
@@ -1613,14 +1621,9 @@ def test_a_stored_reading_fills_its_upload_after_a_stopped_tick_without_asking_a
     assert len(sent) == 1 and ledger.document(sha)["amount"] == "86.40"
 
 
-def test_a_new_upload_is_read_and_matched_at_once_and_retried_only_by_the_ticks(ledger, monkeypatch, home):
-    key, asked = card_debit(ledger), home / "state/uploads.request"
-    sent = reading(ledger, monkeypatch, fail=True)
+def test_a_new_upload_is_read_and_matched_at_once_and_retried_only_by_the_ticks(ledger, monkeypatch):
+    key, sent = card_debit(ledger), reading(ledger, monkeypatch, fail=True)
     sha = uploaded(ledger)
-    assert asked.exists()  # the scheduler reads it now, not at the next tick
-    asked.unlink()
-    uploaded(ledger)
-    assert not asked.exists()  # the same bytes again: nothing new to read
     for _ in range(2):  # an outage: other uploads meanwhile don't use up this one's tries
         assert cli.cmd_doc_read(None, ledger) == 0
     assert len(sent) == 1
