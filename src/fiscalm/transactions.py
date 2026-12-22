@@ -4,7 +4,8 @@
 Read only. It shows what the engine already decided and decides nothing itself: a debit is a payment when
 Ledger.paid_proofs proves it paid an invoice or a payment row, a credit is a collection when an issued invoice or a
 settlement report holds it, a card debit is a receipt when a bon settled its invoice or recon.match_receipts finds the
-receipt by its exact amount. The user's own explanation (fiscalm.links) comes before all of them. A transaction without
+receipt by its exact amount; what none of them explains, an invoice from before the firm's start may
+(fiscalm.history_matches). The user's own explanation (fiscalm.links) comes before all of them. A transaction without
 one is "de explicat"; what the engine would propose for it (the invoices an ambiguous debit fits, a settlement waiting
 for a person, a receipt found by the shop's name) is shown as a proposal and never counts as an explanation, and so is
 the partner its text points to (links.suggest).
@@ -18,7 +19,7 @@ import re
 from collections import defaultdict
 from datetime import date, timedelta
 
-from fiscalm import links, recon
+from fiscalm import history_matches, links, recon
 from fiscalm.bank import statements
 from fiscalm.companies import Company
 from fiscalm.efactura import inbox as efactura
@@ -92,6 +93,7 @@ def view(
         else:
             _explain_credit(row, settled, collected, waiting)
         row["can_link"] = not row["explanation"] and key not in verified_waiting
+    _explain_by_history(L, co, rows, txs)
     awaited = L.awaited(co)
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
@@ -298,6 +300,13 @@ def _explain_credit(row: dict, settled: dict, collected: dict, waiting: dict) ->
         row["explanation"] = {"kind": "collection", "issued": sorted(collected[key]), "settlement": None}
     elif key in waiting:
         row["proposal"] = {"kind": "settlement", "settlement": waiting[key]}
+
+
+def _explain_by_history(L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx]) -> None:
+    """The rows left whose old invoice is known; a person may still explain them otherwise (can_link)."""
+    left = {r["id"]: r for r in rows if r["can_link"] and not r["explanation"]}
+    for key, ident in history_matches.explained(L, co, {k: txs[k] for k in left}).items():
+        left[key] |= {"explanation": {"kind": "history", "invoice": ident}, "proposal": None}
 
 
 def _mine(m: dict, key: str, direction: str) -> dict:

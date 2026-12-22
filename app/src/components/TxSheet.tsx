@@ -76,8 +76,10 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
         <dl className={`${detailListStyle} py-2`}><dt>Comision curier sau procesator</dt><dd>{lei(s.settlements?.find((r) => r.id === (t.explanation?.kind === "collection" ? t.explanation.settlement : null))?.fee ?? "0.00")} {cur}</dd></dl>
       </Panel> : null}
       {t.card && !t.card_owner ? allowed && <CardOwner t={t} /> : link && (!allowed || editing !== link.id) ? <Linked key={link.id} t={t} link={link} onChange={() => setEditing(link.id)} />
+        : allowed && t.explanation?.kind === "history" && editing !== "history"
+          ? <Actions><Button type="button" className="btn g" onClick={() => setEditing("history")}>Schimbă explicația</Button></Actions>
         : allowed && t.can_link ? <Explain key={link?.id ?? ""} t={t} link={link} onDone={() => setEditing(null)}
-          onCancel={link ? () => setEditing(null) : undefined} />
+          onCancel={t.explanation ? () => setEditing(null) : undefined} />
         : null}
     </Sheet>
   );
@@ -445,10 +447,10 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
   // one tap confirms one invoice; several (the AI's) start the form preselected, confirmed there
   const offer = link || proposed.length !== 1 ? undefined : proposed[0];
   // a bon only explains a debit nothing explains yet (its matcher skips the user's explanations), so not when changing one
-  const debit = t.direction === "debit";
-  const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : link ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
+  const debit = t.direction === "debit", changing = !!t.explanation;
+  const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : changing ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
   const [kind, setKind] = useState<Kind>(link?.kind ?? (debit && t.awaiting ? "await" : kept?.kind
-    ?? (t.bank_says && !offer ? "label" : debit && t.card && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
+    ?? (t.bank_says && !offer ? "label" : debit && t.card && !changing && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
   const first = useTakeFocus<HTMLInputElement>();
   const { busy } = useApp();
   return (

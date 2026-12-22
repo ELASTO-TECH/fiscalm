@@ -246,6 +246,7 @@ between them. The transaction list and sheets show those explanations.
 | **Încasare** | a credit: the issued invoices it covers, the difference named | fiscalm (exact rules), a Decontare, or the user |
 | **Plată** | a debit: the payment it confirms, and so the received invoice or tax it pays | fiscalm (the payment's IBAN, amount and reference), or the user |
 | **Bon** | a card debit: the receipt that proves it | fiscalm (the receipt's amount and day) |
+| **Din istoric** | a payment or a collection of an invoice from before the firm's start, which stays without a payment state | fiscalm (it fits that one invoice of all the firm has, and no other line does), said when the list is read; the user may explain it otherwise |
 | **Transfer între conturi** | money between two of the firm's own accounts | fiscalm (both ends seen, one naming the other's account), or the user |
 | **Avans de trezorerie** | the owner's money in or out | the user, or an association the user made |
 | **Fără document** | a bank fee, interest, a personal card spend: a label the user picks, kept for the accountant | the user, an association the user made, or the AI integration when sure and no open document fits the amount |

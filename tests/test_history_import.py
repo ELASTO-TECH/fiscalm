@@ -9,6 +9,7 @@ import stat
 import threading
 import zipfile
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from html import escape
@@ -20,7 +21,7 @@ from pdf_fake import text_pdf
 from test_issued import _credit, _st, anaf_zip, ubl
 from test_settlement_import import workbook
 
-from fiscalm import ai, cli, history, history_invoices, history_pdf, integrations
+from fiscalm import ai, cli, history, history_invoices, history_pdf, integrations, links
 from fiscalm.api import lists, state as api
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
@@ -325,6 +326,77 @@ def test_a_debit_naming_or_fitting_a_history_invoice_pays_nothing(ledger, home, 
     with pytest.raises(efactura.ResolveError):
         efactura.resolve_debit(ledger, "NORD", amb["tx"], old["message_id"])
     assert [r["status"] for r in ledger.efactura_rows(company="NORD")] == ["open"]
+
+
+def _explained(L) -> dict[str, dict]:
+    return {r["id"]: r for r in api.state(L, "NORD")["transactions"]["rows"]}
+
+
+def test_an_old_invoice_explains_the_line_that_paid_or_collected_it(ledger, home):
+    """Said when the list is read and written nowhere: the invoice keeps no payment state and a person's word wins."""
+    run(ledger, export())
+    old = {r["number"]: f"history:{r['xml_sha']}" for r in history.rows(ledger, "NORD")}
+    lines = [_credit("1190.00", date(2026, 8, 20)), debit("595.00", date(2026, 9, 14))]
+    ledger.record_statement(_st(*lines, _credit("77.00", date(2026, 10, 2))))
+    ledger.keep_ai_proposals("NORD", {statements.tx_key(t): {"kind": "label", "reason": "other"} for t in lines})
+    recorded = "\n".join(ledger.db.iterdump())
+    said = _explained(ledger)
+    collected, paid = (statements.tx_key(t) for t in lines)
+    assert said[collected]["explanation"] == {"kind": "history", "invoice": old["NRD 0001"]}
+    assert said[paid]["explanation"] == {"kind": "history", "invoice": old["FZ 100"]}
+    assert all(said[k]["can_link"] and not said[k]["proposal"] for k in (collected, paid))
+    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 1
+    assert recorded == "\n".join(ledger.db.iterdump())
+    rows = lists.browse(ledger, "NORD", {"screen": "tranzactii", "f": "all"}, NOW)["data"]
+    texts = {r["id"]: r["said"] for r in rows}
+    assert texts[paid] == {"text": "Plata facturii FZ 100 din istoric"}
+    assert texts[collected] == {"text": "Încasarea facturii NRD 0001 din istoric"}
+    links.link(ledger, "NORD", paid, kind="label", reason="personal")
+    assert _explained(ledger)[paid]["explanation"]["kind"] == "label"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [debit("595.00", date(2026, 9, 14), "Plata factura FZ 101")],  # another of that supplier's
+        [debit("595.00", date(2026, 9, 14), "Plata FZ-101")],
+        [debit("595.00", date(2026, 9, 14), "Plata factura nr. 8841")],
+        [debit("595.00", date(2026, 9, 14), "Plata"), debit("595.00", date(2026, 9, 15), "Plata")],  # which of them
+        [debit("595.00", date(2026, 10, 10), "EPOS MAGAZIN", iban="")],  # weeks later, by the amount alone
+        [debit("595.01", date(2026, 9, 14))],
+        [debit("300.00", date(2026, 10, 6), "Plata")],  # a tracked invoice has that amount too
+        [_credit("1190.00", date(2026, 8, 20), desc="Incasare;BETA SOFTWARE SRL;plata fact NRD 0009")],
+        [_credit("1190.00", date(2026, 8, 20), "ALT CLIENT SRL", synthetic_iban("RO00INGB0000999900001234"))],
+        [_credit("1190.00", date(2026, 8, 20)), _credit("1190.00", date(2026, 8, 21))],
+    ],
+)
+def test_an_old_invoice_explains_no_line_it_may_not_be_of(ledger, home, lines):
+    same = [
+        ("o.xml", supplier_ubl("FZ 7", "2026-09-20", "300.00")),
+        ("n.xml", supplier_ubl("FZ 8", "2026-10-02", "300.00")),
+    ]
+    run(ledger, zipped(*same, ("e.xml", ubl(number="NRD 0001", issue="2026-08-03", total="1190.00"))))
+    run(ledger, supplier_ubl())
+    if not lines[0].counterparty_iban:
+        lines[0].counterparty = "MAGAZIN"
+    ledger.record_statement(_st(*lines))
+    assert [r["explanation"] for r in _explained(ledger).values()] == [None] * len(lines)
+
+
+def test_an_old_invoice_waits_for_the_statement_and_is_known_by_its_number(ledger, home):
+    """A bank read of part of a month has a copy to come, which will be the line (transactions: a twin). An unnamed
+    supplier weeks later is no proof, unless the text names the invoice."""
+    run(ledger, supplier_ubl())
+    named = debit("595.00", date(2026, 10, 20), "EPOS plata FZ 100", iban="")
+    named.counterparty = "MAGAZIN"
+    st = _st(replace(named, ref="eb:1"))
+    st.period_start, st.source = date(2026, 10, 15), "ob"
+    ledger.record_statement(st)
+    assert [(r["explanation"], r["can_link"]) for r in _explained(ledger).values()] == [(None, False)]
+    st = _st(named)
+    st.period_start = date(2026, 10, 1)
+    ledger.record_statement(st)
+    assert [r["explanation"]["kind"] for r in _explained(ledger).values()] == ["history"]
 
 
 def test_foreign_suppliers_with_the_same_digits_are_two_suppliers(ledger, home):

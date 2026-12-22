@@ -12508,6 +12508,22 @@
                           ]
                         },
                         {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "history",
+                              "description": "An invoice from before the firm's start (`history`), which stays without a payment state. Found by the engine; a person may explain the transaction otherwise (can_link)."
+                            },
+                            "invoice": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "invoice"
+                          ]
+                        },
+                        {
                           "type": "null"
                         }
                       ]
@@ -19853,6 +19869,22 @@
                                 "kind",
                                 "other",
                                 "link"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "history",
+                                  "description": "An invoice from before the firm's start (`history`), which stays without a payment state. Found by the engine; a person may explain the transaction otherwise (can_link)."
+                                },
+                                "invoice": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "invoice"
                               ]
                             },
                             {

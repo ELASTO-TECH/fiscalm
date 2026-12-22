@@ -76,6 +76,10 @@ def _explained(e: dict, refs: dict) -> dict | None:
             )
             return {"text": name, "to": {"doc": doc["id"]}}
         return {"text": f"Bon pentru factura {row['number']}", "to": {"inv": row["id"]}} if row else {"text": "Bon"}
+    if e["kind"] == "history":
+        row = refs["history"][e["invoice"]]
+        what = "Încasarea" if row["direction"] == "issued" else "Plata"
+        return {"text": f"{what} facturii {row['number']} din istoric"}
     return _simple(e)
 
 
@@ -134,7 +138,7 @@ def _typed(amount: str) -> list[str]:
 def items(part: dict) -> Iterator[tuple]:
     refs = {
         key: {r["id"]: r for r in part.get(key, [])}
-        for key in ("invoices", "issued", "documents", "partners", "settlements")
+        for key in ("invoices", "issued", "documents", "partners", "settlements", "history")
     }
     for tx in part["transactions"]["rows"]:
         said = (

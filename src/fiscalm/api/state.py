@@ -276,8 +276,14 @@ def _month_view(L: Ledger, co: str, mo: str, tx_rows: list[dict] | None = None) 
         reports, _ = settlements.snapshot(L, co)
         tx_rows = _transactions(L, companies.get(co, L=L), today, reports, [])["rows"]
     names = {d["sha"]: statements.masked(Path(d["path"]).name) for d in L.documents(company=co, kind="receipt")}
+    names |= _old_names(_history(L, co))
     rows = [t | {"explanation_text": _explained(t["explanation"], names, t["direction"])} for t in tx_rows]
     return recon.month_view(L, co, mo, rows, parse=_statement)
+
+
+def _old_names(rows: list[dict]) -> dict[str, str]:
+    side = {"issued": "Factura emisă {} către {}", "received": "Factura {} de la {}"}
+    return {r["id"]: side[r["direction"]].format(r["number"], r["party_name"]) + " (istoric)" for r in rows}
 
 
 def log_tail(now: datetime, n: int = 25) -> list[str]:
@@ -1335,7 +1341,8 @@ def _explained(x: dict | None, names: dict[str, str], direction: str) -> str:
         return "Avans de trezorerie" + (f": {x['who']}" if x.get("who") else "")
     if x["kind"] == "transfer":
         return "Transfer între conturile firmei"
-    ids = x.get("invoices") or x.get("issued") or ([x["document"]] if x.get("document") else [])
+    one = x.get("document") or x.get("invoice")
+    ids = x.get("invoices") or x.get("issued") or ([one] if one else [])
     words = [names.get(i, "document") for i in ids]
     words += [" ".join(filter(None, [p["payee"], p["ref"]])) for p in x.get("payments") or []]
     return "; ".join(dict.fromkeys(w for w in words if w)) or "Explicată"
@@ -1355,7 +1362,7 @@ def summary_rows(s: dict, month: str) -> list[list[str]]:
     """rezumat.csv's rows for `month`, from one company's state."""
     names = {r["id"]: f"Factura {r['number'] or ''} de la {r['supplier'] or ''}" for r in s["invoices"]}
     names |= {r["id"]: f"Factura emisă {r['number'] or ''} către {r['client'] or ''}" for r in s["issued"]}
-    names |= {d["id"]: f"Document {d['vendor'] or ''}" for d in s["documents"]}
+    names |= {d["id"]: f"Document {d['vendor'] or ''}" for d in s["documents"]} | _old_names(s["history"])
     rows = sorted((t for t in s["transactions"]["rows"] if t["date"].startswith(month)), key=lambda t: t["date"])
     return [["Data", "Tip", "Suma", "Moneda", "Partener", "Detalii", "Ce o explică"]] + [
         [

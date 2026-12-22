@@ -391,6 +391,16 @@ def schemas() -> dict:
             ),
             obj({"kind": {"const": "advance"}, "who": STRING, "link": ref("TxLink")}),
             obj({"kind": {"const": "transfer"}, "other": NULL_STRING, "link": ref("TxLink")}),
+            obj(
+                {
+                    "kind": {
+                        "const": "history",
+                        "description": "An invoice from before the firm's start (`history`), which stays without a "
+                        "payment state. Found by the engine; a person may explain the transaction otherwise (can_link).",
+                    },
+                    "invoice": STRING,
+                }
+            ),
             {"type": "null"},
         ]
     }

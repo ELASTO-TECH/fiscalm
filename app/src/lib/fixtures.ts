@@ -437,6 +437,9 @@ function transactionDescription(t: Transaction, s: State): TransactionSaid | nul
   if (e?.kind === "label") return { text: `Fără document, ${LABEL_NAME[e.label].toLowerCase()}` };
   if (e?.kind === "advance") return { text: `Avans, ${e.who}` };
   if (e?.kind === "transfer") return { text: "Transfer între conturi" };
+  if (e?.kind === "history") {
+    return { text: `${t.direction === "credit" ? "Încasarea" : "Plata"} facturii ${s.history.find((r) => r.id === e.invoice)!.number} din istoric` };
+  }
   const p = t.proposal;
   if (p?.kind === "invoices") {
     return { text: `Se potrivește cu ${nOf(p.invoices.length, "o factură", "facturi")}`, to: { tab: "sarcini" }, proposal: true };

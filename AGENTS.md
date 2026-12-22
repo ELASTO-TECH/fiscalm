@@ -55,6 +55,8 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    open invoices it names by whole identifier, or the only set of 2 to 5 of them (or all of them) summing to it;
    it is reserved once, collects the whole set or nothing, and an ambiguous set settles none (maintainer
    decision, 2026-11-25).
+   An invoice from before the firm's start (`history`) is never settled. A line that fits it and no other invoice or
+   payment is only shown as explained by it when the list is read (`history_matches.py`); nothing is written.
    A settlement is identified by firm + payer + report reference. The credit, report and every invoice
    belong to that same firm; a line naming another firm refuses the whole report.
    A batch requires an identified payer, a report from that payer dated within a fixed window before a trustworthy statement credit,

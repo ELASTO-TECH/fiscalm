@@ -29,7 +29,7 @@ export function TxRow({ t, s, description }: { t: Transaction; s: State; descrip
     <Row icon={credit ? "arrow-down-left" : "arrow-up-right"} title={who} sub={sub} subcls={tone} badge={tone}
       val={`${credit ? "+" : "−"}${lei(t.amount)} ${curOf(t.currency)}`}
       vsub={phrase(orig, t.account ? `cont ${t.account}` : "")} cls="tx"
-      to={(t.explanation && !("link" in t.explanation && t.explanation.link)) || (t.proposal?.kind === "settlement" && !t.can_link) ? description?.to : { tx: t.id }} />
+      to={(t.explanation && t.explanation.kind !== "history" && !("link" in t.explanation && t.explanation.link)) || (t.proposal?.kind === "settlement" && !t.can_link) ? description?.to : { tx: t.id }} />
   );
 }
 
