@@ -236,6 +236,11 @@ def _new_id(kind: str) -> str:
     return f"{kind}-{pysecrets.token_hex(4)}"
 
 
+def _new_version() -> str:
+    """Long enough never to be drawn twice: a save deletes the version it replaced after its commit (_drop)."""
+    return pysecrets.token_hex(16)
+
+
 def _db(L: Ledger):
     return L.db  # the table is part of the ledger's schema: reads never write
 
@@ -273,7 +278,8 @@ def _sweep(iid: str, keep: dict[str, str]) -> None:
 
 
 def _drop(iid: str, old: dict[str, str], new: dict[str, str]) -> None:
-    """After the commit that replaced `old` with `new`: delete the files it replaced or cleared, and no other."""
+    """Delete the files of `old` that `new` doesn't name, and no other: after the commit that replaced or cleared them,
+    or those a refused save wrote."""
     for k, v in old.items():
         if new.get(k) != v:
             (secrets.secrets_dir() / _secret_name(iid, k, v)).unlink(missing_ok=True)
@@ -509,7 +515,7 @@ def add(L: Ledger, kind: str, name: str, values: dict, *, firm_scope="all") -> d
         raise IntegrationError("Acest tip nu are un domeniu de firme")
     _validate(k, plain, {f: bool(v) for f, v in secret.items()})
     iid, t = _new_id(kind), now()
-    vers = {f: pysecrets.token_hex(4) for f, v in secret.items() if v}
+    vers = {f: _new_version() for f, v in secret.items() if v}
     try:
         with _write(L) as db:
             if (
@@ -531,10 +537,10 @@ def add(L: Ledger, kind: str, name: str, values: dict, *, firm_scope="all") -> d
                 (iid, kind, name, json.dumps(plain | {"_v": vers}), int(first), t, t),
             )
     except sqlite3.IntegrityError:
-        _sweep(iid, {})
+        _drop(iid, vers, {})
         raise IntegrationError(f"{k.label}: există deja; modific-o pe cea existentă") from None
     except BaseException:
-        _sweep(iid, {})
+        _drop(iid, vers, {})
         raise
     return public(_row(L, iid))
 
@@ -563,7 +569,7 @@ def update(L: Ledger, iid: str, values: dict, name: str | None = None, *, firm_s
             if k.key == "shop" and cfg.get("platform") == "emag" and not cfg.get("emag_since"):
                 cfg["emag_since"] = now().replace("T", " ")[:19]
             _validate(k, cfg, _secrets_set(iid, k, cfg) | {f: True for f, v in secret.items() if v})
-            fresh = {f: pysecrets.token_hex(4) for f, v in secret.items() if v}
+            fresh = {f: _new_version() for f, v in secret.items() if v}
             _sweep(iid, _versions(before))
             for f, ver in fresh.items():
                 secrets.write_secret(_secret_name(iid, f, ver), secret[f])
@@ -648,7 +654,7 @@ def put_oauth(
     another app, saves nothing and returns False; so does a `guard(db)` that answers False under the same lock. The new
     file is written under the write lock and the replaced one is deleted after the commit; a refusal or a crash leaves
     the row and the file it names in agreement, and files a crash left behind are deleted by the next save."""
-    ver = pysecrets.token_hex(4)
+    ver = _new_version()
     name = _secret_name(iid, OAUTH, ver)
     old = None
     try:
@@ -704,7 +710,7 @@ def set_statement_password(L: Ledger, company: str, bank: str, password: str) ->
     value = _clean(KINDS["bank"], field_, password)
     if not value:
         raise IntegrationError("Parola extraselor: obligatoriu")
-    ver, iid, old = pysecrets.token_hex(4), "", {}
+    ver, iid, old = _new_version(), "", {}
     try:
         with _write(L) as db:
             current = statement_instance(L, company, bank)

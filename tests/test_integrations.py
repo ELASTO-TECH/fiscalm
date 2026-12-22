@@ -244,6 +244,14 @@ ig.update(Ledger(), {i["id"]!r}, {{"client_id": "new-client", "client_secret": "
     assert len(list(sec.glob(f"int-{i['id']}-*"))) == 1
 
 
+def test_a_refused_new_integration_deletes_only_its_own_files(ledger, sec, monkeypatch):
+    kept = ig.add(ledger, "ai", "AI", {"provider": "anthropic", "api_key": "kept"})
+    monkeypatch.setattr(ig, "_new_id", lambda kind: kept["id"])  # the same random id drawn again
+    with pytest.raises(ig.IntegrationError, match="există deja"):
+        ig.add(ledger, "ai", "AI 2", {"provider": "anthropic", "api_key": "refused"})
+    assert [f.read_text() for f in sec.iterdir()] == ["kept"]
+
+
 def test_secret_files_must_be_private(sec):
     with pytest.raises(secrets.SecretError, match="not found"):
         secrets.read_secret("synthetic-secret")
