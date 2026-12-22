@@ -9,7 +9,7 @@ import { FirmStatementUpload } from "./Accounts";
 import { choiceName } from "./FirmScope";
 import { coName, isAll, parts, type Ambiguous, type Invoice, type PartnerTask, type PaymentFile, type ReminderTask, type Report, type State, type TaskEntry, type View } from "@/lib/types";
 import { Company, useApp, useCan, useCompany } from "./context";
-import { anafExpiringSoon, FILE_LIVE_ONLY, findIssued, openInvoices, PAID_HOW, refusalReason, packLabel } from "./derive";
+import { anafExpiringSoon, FILE_LIVE_ONLY, findIssued, mailSays, openInvoices, PAID_HOW, refusalReason, packLabel } from "./derive";
 import { ANAF_PORTAL } from "./AnafConnect";
 import { NewInvoice, questionLine } from "./Tabs";
 import { Dashboard, Overview } from "./Dashboard";
@@ -273,7 +273,7 @@ export function taskCards(s: State, { tag = false, fileAccess = NO_FILE_ACCESS }
     const n = -(daysTo(r.due_date, today) ?? 0);
     add(
       <Task co={own} key={`${co}late${r.id}`} icon="warning-circle" title={`Plată restantă către ${r.supplier}`} late
-        body={`Factura ${r.number}, ${lei(r.left)} ${curOf(r.currency)} de plată. Scadența a trecut de ${nOf(n, "o zi", "zile")}.`}>
+        body={`Factura ${r.number}, ${lei(r.left)} ${curOf(r.currency)} de plată. Scadența a trecut de ${nOf(n, "o zi", "zile")}.${r.payment_mail ? ` Un e-mail din ${dm(r.payment_mail.date, today)} ${mailSays(r.payment_mail)}` : ""}`}>
         <L to={{ inv: r.id }} className="btn g">Vezi factura</L>
       </Task>,
     );

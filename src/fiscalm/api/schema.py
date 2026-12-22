@@ -96,9 +96,10 @@ def schemas() -> dict:
         "credit_question": array(obj({"id": STRING, "number": STRING, "amount": MONEY, "date": NULL_STRING})),
         "credit_note": BOOL,
         "payment_mail": {
-            "anyOf": [obj(strings("from", "date")), {"type": "null"}],
-            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender and day. "
-            "It proves nothing: the invoice closes when its debit shows in the bank. Null for every other invoice.",
+            "anyOf": [obj({**strings("from", "date"), "others": BOOL}), {"type": "null"}],
+            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day "
+            "and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the "
+            "bank. Null for every other invoice.",
         },
         "covered": MONEY,
         "left": MONEY,

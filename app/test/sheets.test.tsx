@@ -297,14 +297,14 @@ describe("Document corrections", () => {
     expect(within(dialog).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining(`inv=${encodeURIComponent(s.invoices[0].id)}`));
     expect(within(dialog).queryByRole("button", { name: "Am trimis documentul separat" })).toBeNull();
   });
-  it("says on an owed invoice which mail seems to confirm its payment", async () => {
+  it.each([[false, "pare să confirme plata."], [true, "arată o plată care se potrivește și cu alte facturi."]])("says on an owed invoice what a payment mail tells of it (others: %s)", async (others, says) => {
     const s = fixture();
     const r = s.invoices.find((x) => x.status === "open")!;
-    r.payment_mail = { from: "Plăți <no@processor.example>", date: "2026-10-21" };
+    r.payment_mail = { from: "Plăți <no@processor.example>", date: "2026-10-21", others };
     at(`?co=NORD&tab=cheltuieli&inv=${encodeURIComponent(r.id)}`);
     renderApp({ state: () => json(s), detail: (url) => json(detailResult(s, Object.fromEntries(new URL(url, "http://local").searchParams))) });
     const dialog = await screen.findByRole("dialog", { busy: false });
-    expect(dialog).toHaveTextContent("Un e-mail de la Plăți <no@processor.example> din 21 oct pare să confirme plata.");
+    expect(dialog).toHaveTextContent(`Un e-mail de la Plăți <no@processor.example> din 21 oct ${says} Factura rămâne deschisă până apare plata în extras.`);
   });
   it("raises an upload nothing could read as a task and takes its date and amount from a person", async () => {
     const s = fixture();

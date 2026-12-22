@@ -522,7 +522,7 @@ def _invoices(
                 "unproved": status == "marked" and r["message_id"] in unproved,
                 "proved": proof is not None,
                 "bon": proof[4:] if proof and proof.startswith("bon:") else None,
-                "payment_mail": mail and {k: statements.masked(v) for k, v in mail.items()},
+                "payment_mail": mail and mail | {"from": statements.masked(mail["from"])},
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)

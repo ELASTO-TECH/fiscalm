@@ -82,8 +82,9 @@ export type Invoice = {
   payment_file?: { id: number; name: string; amount: string } | null;
   /** In a payment file whose row is no longer the invoice's net (a credit note since): check it in the bank. */
   amount_changed?: boolean;
-  /** Still to pay, though the AI read a mail that says it was paid: its sender and day. No proof: its bank debit closes it. */
-  payment_mail: { from: string; date: string } | null;
+  /** Still to pay, though the AI read a mail that says it was paid: its sender, its day and whether it fits other invoices
+   * too. No proof: the invoice waits for its bank debit. */
+  payment_mail: { from: string; date: string; others: boolean } | null;
   item_id: string | null;
   paid_at: string | null;
   /** How the person who marked it said they paid (`mark-paid`), null when unsaid: a fact, never proof. */

@@ -22,6 +22,7 @@ from test_invoicing import DATA, LINE, PARTY
 
 from fiscalm import __version__, backup, bnr, cli, migrations as m
 from fiscalm.api import state as api
+from fiscalm.efactura import inbox as efactura
 from fiscalm.invoicing import engine as invoicing, issued, ubl
 from fiscalm.ledger import Ledger
 
@@ -142,18 +143,20 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             "INSERT INTO efactura(message_id,company,raw_path,status,paid_at,paid_note,created_at) "
             "VALUES('9001','EXAMPLE','/synthetic.zip','paid','2026-01-02','user: already paid (page)','2026-01-01')"
         )
-        if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # one mail still asked about, one answered "no"
-            for mail in ("imap:<a:b@x>", "imap:<no@x>"):
+        if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):
+            for mail, ids in ("imap:<a:b@x>", ["9001"]), ("imap:<two@x>", ["9001", "9002"]), ("imap:<no@x>", ["9002"]):
                 said = {
                     "mail_key": mail,
-                    "message_ids": ["9001"],
+                    "message_ids": ids,
                     "from": "Plati",
                     "subject": "Plata",
                     "reason": "plata",
                 }
-                said |= {"date": "2026-01-02", "print": "p", "conflict": False}
+                said |= {"date": "2026-01-02", "print": "p"}  # no `conflict`: from before it was kept
                 db.execute("INSERT INTO meta VALUES(?,?)", ("ef-review:" + mail, json.dumps(said)))
             db.execute("INSERT INTO meta VALUES('ef-review-no:EXAMPLE:imap:<no@x>','2026-01-03')")
+            for n, damaged in enumerate(("{", "[]", "null", '{"message_ids": 7}')):
+                db.execute("INSERT INTO meta VALUES(?,?)", (f"ef-review:imap:<bad{n}@x>", damaged))
         if version >= 2:  # a person's explanation from before rules explained lines: still the person's
             db.execute(
                 "INSERT INTO tx_links(tx_key,id,company,kind,difference,at) "
@@ -184,13 +187,16 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
     }
     assert ledger.pack("EXAMPLE", "2026-01")["status"] == "built"
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='client_reminders'").fetchone()
-    if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # the answer still holds: that mail proves nothing
+    if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # the answer holds for the firm that gave it alone
         kept = {k: json.loads(v) for k, v in ledger.db.execute("SELECT key,value FROM meta WHERE key LIKE 'ef-%'")}
-        assert {k: v["conflict"] for k, v in kept.items()} == {
-            "ef-mail:imap:<a:b@x>": False,
-            "ef-mail:imap:<no@x>": True,
+        damaged = {f"ef-mail:imap:<bad{n}@x>": (True, False, []) for n in range(4)}
+        assert {k: (v["conflict"], v["others"], v["refused_by"]) for k, v in kept.items()} == damaged | {
+            "ef-mail:imap:<a:b@x>": (False, False, []),
+            "ef-mail:imap:<two@x>": (False, True, []),
+            "ef-mail:imap:<no@x>": (False, False, ["EXAMPLE"]),
         }
         assert not {"subject", "reason"} & set(kept["ef-mail:imap:<a:b@x>"])
+        assert set(efactura.payment_mails(ledger)) == {"9001", "9002"}
     assert m.read_version(path) == m.SCHEMA_VERSION
     assert ledger.payment("synthetic")["amount"] == "12.34"
     assert ledger.payment("synthetic")["origin"] is None  # unknown: it waits for the statement like an automatic one

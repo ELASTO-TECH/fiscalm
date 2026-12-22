@@ -696,17 +696,31 @@ def uploads_read_again_and_checked(db: sqlite3.Connection) -> None:
 
 def payment_mails_ask_nobody(db: sqlite3.Connection) -> None:
     # A payment mail that proves nothing on its own is noted on its invoices and no longer waits for a person's answer
-    # (inbox.note_payment). One a person called no payment keeps proving nothing, like a key two mails share.
-    for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'ef-review-no:%'").fetchall():
-        db.execute(
-            "UPDATE meta SET value=json_set(value, '$.conflict', json('true')) WHERE key=?",
-            ("ef-review:" + key.split(":", 2)[2],),
-        )
-    db.execute("DELETE FROM meta WHERE key LIKE 'ef-review-no:%'")
-    db.execute(
-        "UPDATE meta SET key='ef-mail:'||substr(key,11), value=json_remove(value, '$.reason', '$.subject') "
-        "WHERE key LIKE 'ef-review:%'"
-    )
+    # (inbox.note_payment). It keeps proving nothing for a firm that called it no payment, and for every firm when what
+    # was stored of it can't be read, as for a key two mails share.
+    refused: dict[str, list[str]] = {}
+    for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'ef-review-no:%'"):
+        _, company, mail = key.split(":", 2)
+        refused.setdefault(mail, []).append(company)
+    for key, value in db.execute("SELECT key,value FROM meta WHERE key LIKE 'ef-review:%'").fetchall():
+        mail = key.split(":", 1)[1]
+        item = _noted_mail(value) | {"mail_key": mail, "refused_by": refused.get(mail, [])}
+        db.execute("INSERT INTO meta(key,value) VALUES(?,?)", ("ef-mail:" + mail, json.dumps(item, ensure_ascii=False)))
+    db.execute("DELETE FROM meta WHERE key LIKE 'ef-review:%' OR key LIKE 'ef-review-no:%'")
+
+
+def _noted_mail(value: str) -> dict:
+    try:
+        said = json.loads(value)
+        date.fromisoformat(said["date"])
+        ids, sender = said["message_ids"], said["from"]
+        if not isinstance(sender, str) or not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise TypeError
+    except (ValueError, KeyError, TypeError):
+        return {"message_ids": [], "from": "", "date": "", "print": "", "others": False, "conflict": True}
+    # the invoices the mail fit were stored beside the ones the AI read it for: with several, any may be the one
+    kept = {"message_ids": ids, "from": sender, "date": said["date"], "print": said.get("print")}
+    return kept | {"others": len(ids) > 1, "conflict": said.get("conflict", False) is not False}
 
 
 def wise_accounts(db: sqlite3.Connection) -> None:

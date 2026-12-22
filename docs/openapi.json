@@ -11008,18 +11008,22 @@
                   },
                   "date": {
                     "type": "string"
+                  },
+                  "others": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "from",
-                  "date"
+                  "date",
+                  "others"
                 ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender and day. It proves nothing: the invoice closes when its debit shows in the bank. Null for every other invoice."
+            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
           },
           "covered": {
             "description": "Amount covered by explicit transaction links.",
@@ -13508,18 +13512,22 @@
                         },
                         "date": {
                           "type": "string"
+                        },
+                        "others": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "from",
-                        "date"
+                        "date",
+                        "others"
                       ]
                     },
                     {
                       "type": "null"
                     }
                   ],
-                  "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender and day. It proves nothing: the invoice closes when its debit shows in the bank. Null for every other invoice."
+                  "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
                 },
                 "covered": {
                   "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
@@ -17994,18 +18002,22 @@
                                     },
                                     "date": {
                                       "type": "string"
+                                    },
+                                    "others": {
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
                                     "from",
-                                    "date"
+                                    "date",
+                                    "others"
                                   ]
                                 },
                                 {
                                   "type": "null"
                                 }
                               ],
-                              "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender and day. It proves nothing: the invoice closes when its debit shows in the bank. Null for every other invoice."
+                              "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
                             },
                             "covered": {
                               "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
@@ -18548,18 +18560,22 @@
                                             },
                                             "date": {
                                               "type": "string"
+                                            },
+                                            "others": {
+                                              "type": "boolean"
                                             }
                                           },
                                           "required": [
                                             "from",
-                                            "date"
+                                            "date",
+                                            "others"
                                           ]
                                         },
                                         {
                                           "type": "null"
                                         }
                                       ],
-                                      "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender and day. It proves nothing: the invoice closes when its debit shows in the bank. Null for every other invoice."
+                                      "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
                                     },
                                     "covered": {
                                       "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
