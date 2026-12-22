@@ -42,7 +42,8 @@ _UNITS = "RON|LEI|EUR|EURO|USD|GBP"
 _WORDS = re.compile(
     rf"\b(?:{_UNITS}|DIN|DATA|IAN|FEB|MAR|APR|MAI|IUN|IUL|AUG|SEP|SEPT|OCT|NOI|DEC)\b"
 )  # an amount's, a day's
-_CUT = re.compile(rf"[.,]\d\d(?!\d)|\s?(?:{_UNITS})\b", re.IGNORECASE)  # after the digits of an amount
+# after the digits of an amount; in "841 RON 75,00" the currency is the next one's
+_CUT = re.compile(rf"[.,]\d\d(?!\d)|\s?(?:{_UNITS})\b(?!\s?\d[\d.]*,\d\d(?!\d))", re.IGNORECASE)
 # what stands right before a number of digits alone when it is an invoice's: "fact. nr. 841", never "din 2026"
 _INVOICE = re.compile(r"\b(?:FACT[A-Z]*|FCT|FF|FV|INV[A-Z]*)(?: (?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*|FISCALA))*$")
 _OTHER = re.compile(  # what the words before a number (issued._norm) say it is, when that is no invoice
@@ -251,11 +252,14 @@ def _written(number: str, text: str) -> str | None:
         return None
     parts = r"[^A-Z0-9]{0,3}".join("[; ]{0,2}".join(p) for p in re.findall(r"[A-Z]+|[0-9]+", number.upper()))
     digits = not re.search("[A-Z]", number, re.IGNORECASE)
+    days = [d.span() for d in re.finditer(rf"(?<!\d)(?:{_DAY.pattern})(?!\d)", text)] if digits else []
     for m in re.finditer(rf"(?<![A-Z0-9]){parts}(?![A-Z0-9])", text, re.IGNORECASE):
+        if any(m.start() < end and start < m.end() for start, end in days):
+            continue  # a part of a date
         before = text[: m.start()]
         before = [issued._norm(b) for b in (before, re.sub(r";\s?", "", before))]  # as written, and a broken word whole
         said = any(map(_INVOICE.search, before)) if digits else not any(map(_OTHER.search, before))
-        if said and not _CUT.match(text, m.end()):
+        if said and not (digits and _CUT.match(text, m.end())):
             return number
     return None
 

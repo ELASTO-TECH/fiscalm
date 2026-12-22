@@ -382,7 +382,8 @@ def invoice_on_file(L: Ledger, co: str) -> Callable[[str, dict], bool]:
     """Whether the firm has the invoice whose `number` a transaction's row writes: for a debit a received one (tracked,
     in history or an upload read as its own), for a credit an issued one; never a credit note. It is that one by its
     whole number with a series, unless the row shows another supplier or client the firm knows; or by its digits, in no
-    other series, when the row shows its own. A row shows the known name it has the most words of."""
+    other series, when the row shows its own. A row shows the known name its payee has the most words of, or, when that
+    is none, its text."""
     invoice = lambda r: (r["doc_type"] or "invoice") == "invoice"  # noqa: E731
     known = [("debit", r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co) if invoice(r)]
     known += [("credit", r["number"], r["client_name"]) for r in L.issued_rows(company=co) if invoice(r)]
@@ -407,11 +408,14 @@ def invoice_on_file(L: Ledger, co: str) -> Callable[[str, dict], bool]:
         for written in {issued._ref(number), efactura.number_of(number)} - {""}:
             invoices[way, written].add((_series(number), name or ""))
 
+    def showing(known: set[str], text: str | None) -> set[str]:
+        said = set(issued._norm(text or "").split())
+        words = [said & set(efactura.name_words(name)) for name in known]
+        return {n for n, mine in zip(known, words, strict=True) if mine and not any(mine < w for w in words)}
+
     def on_file(number: str, row: dict) -> bool:
         way, whole, series = row["direction"], issued._ref(number), _series(number)
-        said = set(issued._norm(f"{row['counterparty']} {row['details']}").split())
-        words = [said & set(efactura.name_words(name)) for name in names[way]]
-        shown = {n for n, mine in zip(names[way], words, strict=True) if mine and not any(mine < w for w in words)}
+        shown = showing(names[way], row["counterparty"]) or showing(names[way], row["details"])
         same = invoices.get((way, whole), set())
         if any(name in shown for _, name in same):
             return True
