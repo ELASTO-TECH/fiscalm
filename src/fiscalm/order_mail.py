@@ -27,8 +27,11 @@ CHARGE = {
 _SITE = re.compile(
     r"(?<![\w.-])(?:www\.)?((?:[a-z0-9-]+\.)*[a-z0-9-]{3,}\.(?:ro|com|net|eu|org|shop|store|[a-z]{2}))(?!\.?[\w-])"
 )
-# an order's number as a mail introduces it; a mail without one (a newsletter, a ride's receipt) describes no order
-_NUMBER = re.compile(r"(?i)(?:#|\bcomand\w*|\border\b)\D{0,20}\d{4}")
+# the words that may stand between "comanda" and its number, beside the shop's own name: never "cod produs"
+_BETWEEN = (
+    r"[\s#:.,|()\[\]–-]|\b(?:nr|no|num[aă]r\w*|number|id|cu|de|la|pe|ta|dvs|dumneavoastr[aă]|your|is|este|online)\b"
+)
+_CANCELLED = re.compile(r"(?i)\b(?:anulat\w*|cancell?ed|rambursat\w*|refunded)\b")
 _DIGITS = r"(\d{1,3}(?:[ \u00a0.,]\d{3})+|\d+)\s?[.,](\d{2})"
 # who sells what follows, up to the end of the line: "Produse vândute și livrate de X", "Sold by: X"
 _SELLER = re.compile(
@@ -37,11 +40,11 @@ _SELLER = re.compile(
 )
 # what the words right before an amount call it; a charge with no such word is a product
 _TOTAL = re.compile(r"(?i)\btotal\b\D{0,40}$")
-_FEE = re.compile(
-    r"(?i)\b(?:cost\w*|livrare\w*|transport\w*|curier\w*|procesare\w*|servicii\w*|tax[aăe]\w*|delivery|shipping|fees?|handling)\b"
-    r"\D{0,40}$"
-)
-_SPLITS = 5000  # ways of giving the fees to the firms that are tried
+_DELIVERY = r"livrare\w*|transport\w*|curier\w*|delivery|shipping"
+_FEE = re.compile(rf"(?i)\b(?:{_DELIVERY}|cost\w*|procesare\w*|servicii\w*|tax[aăe]\w*|fees?|handling)\b\D{{0,40}}$")
+# in what introduces a seller: it delivers what it sells
+_DELIVERS = re.compile(r"(?i)livrat|shipped|delivered")
+_SPLITS = 5000  # ways of giving the discounts to the firms that are tried
 _UNITS = {"RON": "lei|ron", "EUR": "eur|euro|€", "USD": r"usd|\$", "GBP": "gbp|£"}
 
 
@@ -66,7 +69,7 @@ def usable(m: dict, shop: str, company: str, r: dict, firms: dict[str, companies
         and -BEFORE <= away <= AFTER
         and (m["firms"] == "all" or company in m["firms"])
         and len(m["lines"]) <= MAIL_MAX
-        and _NUMBER.search(said)
+        and numbers(said, shop)
         and sum(v for _, _, v in amounts(said, r["currency"]) if v > 0) >= Decimal(r["amount"])
         and not any(k != company and (co.named_in(said) or co.tax_id_match(said)) for k, co in firms.items())
     )
@@ -89,15 +92,27 @@ def amounts(said: str, currency: str) -> list[tuple[int, int, Decimal]]:
     return out
 
 
-def names(said: str, number: str) -> bool:
-    return re.search(rf"(?<![A-Za-z0-9]){re.escape(number)}(?![A-Za-z0-9])", said) is not None
+def numbers(said: str, shop: str) -> set[str]:
+    """Every order number the text writes as one: right after "comanda" or "order", or with only the shop's name and
+    words like "nr." between. A product's code, a postal code or an amount is none."""
+    own = "|".join(map(re.escape, (shop, shop.rsplit(".", 1)[0])))
+    rx = rf"(?i)\b(?:comand\w*|order)\b(?:{_BETWEEN}|\b(?:{own})\b){{1,12}}(?<![A-Za-z0-9])([A-Za-z0-9][A-Za-z0-9-]*)(?![\w-]|[.,]\d)"
+    units = "|".join(_UNITS.values())
+    found = (m for m in re.finditer(rx, said) if not re.match(rf"(?i)\s?(?:{units})(?!\w)", said[m.end() :]))
+    return {m[1] for m in found if re.search(r"\d{4}", m[1])}
 
 
-def rival(m: dict, number: str, r: dict) -> bool:
-    """Another order of the shop could be the one the debit paid: a mail that doesn't name this order, whose totals, or
+def cancelled(m: dict, number: str, shop: str, *, own: bool) -> bool:
+    """The mail says the order, or something of it, was cancelled or paid back. The order's own mail (`own`) may explain
+    how that is done, so only its subject counts."""
+    return bool(_CANCELLED.search(m["subject"] if own else text(m))) and (own or number in numbers(text(m), shop))
+
+
+def rival(m: dict, number: str, shop: str, r: dict) -> bool:
+    """Another order of the shop could be the one the debit paid: a mail of any order but this one, whose totals, or
     any charges written one after another, make its whole amount."""
     said, due = text(m), Decimal(r["amount"])
-    if names(said, number):
+    if numbers(said, shop) == {number}:
         return False
     values = [v for _, _, v in amounts(said, r["currency"])]
     runs = (sum(values[i:j]) for i in range(len(values)) for j in range(i + 1, len(values) + 1))
@@ -105,10 +120,12 @@ def rival(m: dict, number: str, r: dict) -> bool:
 
 
 def order(answer: dict, m: dict, shop: str, r: dict) -> dict | None:
-    """The answer as an order the mail really describes, or None: the mail writes its number and every firm, and its own
-    totals are the debit to the cent, each firm's part included (_described)."""
+    """The answer as an order the mail really describes, or None: the mail is about this order alone and writes every
+    firm, and its own totals are the debit to the cent, each firm's part included (_described). The shop goes by its
+    legal name only when the mail itself says whose it is (_owner), else by its site: then only an invoice that names
+    the order is its."""
     said, number, due = text(m), answer["order"].strip().lstrip("#"), Decimal(r["amount"])
-    if not _is_number(number) or not names(said, number):
+    if not _is_number(number) or numbers(said, shop) != {number}:
         return None
     parts = _parts(answer["charges"])
     if not parts or sum(p["amount"] for p in parts) != due or not _described(parts, said, shop, r["currency"], due):
@@ -121,7 +138,10 @@ def order(answer: dict, m: dict, shop: str, r: dict) -> dict | None:
         "mail": m["key"],
         "date": m["date"].isoformat(),
         "currency": r["currency"],
-        "parts": [{"seller": p["seller"], "amount": f"{p['amount']:.2f}"} for p in parts],
+        "parts": [
+            {"seller": shop if p["own"] and not _owner(p, said, shop) else p["seller"], "amount": f"{p['amount']:.2f}"}
+            for p in parts
+        ],
     }
 
 
@@ -141,15 +161,39 @@ def _parts(charges: list[dict]) -> list[dict] | None:
     return out if all(p["amount"] > 0 for p in out) and sum(p["own"] for p in out) <= 1 else None
 
 
+def _brand(shop: str) -> str:
+    """How the shop's own goods name it, alone or in its legal name."""
+    return efactura._norm(shop.rsplit(".", 1)[0])
+
+
+def _branded(part: dict, shop: str) -> bool:
+    return f"{part['name']} ".startswith(_brand(shop) + " ")
+
+
+def _owner(part: dict, said: str, shop: str) -> bool:
+    """The firm the answer calls the shop is it: its name starts with the shop's, or it is the firm that signs a
+    marketplace's mail, the last one written with its legal form at the start of a line. A courier is neither."""
+    signed = [name for line in said.splitlines() if (name := _legal_name(line))]
+    return _branded(part, shop) or bool(_SELLER.search(said) and signed and signed[-1] == part["name"])
+
+
+def _legal_name(line: str) -> str:
+    """The normal name of a firm a line starts with, up to its address: "Piata Retail SA, Str. Exemplu 1"."""
+    said = re.split(r"[,;|]", line, maxsplit=1)[0]
+    words = companies.name_words(said)
+    return efactura._norm(said) if len(words) > 1 and words[-1] in companies.LEGAL_SUFFIXES else ""
+
+
 def _described(parts: list[dict], said: str, shop: str, currency: str, due: Decimal) -> bool:
-    """The mail says these parts. A marketplace's mail names who sells what (_groups): the answer only decides who
-    invoices each fee. A mail that names no seller is the shop's own sale, whole: its largest total is the debit."""
+    """The mail says these parts. A marketplace's mail names who sells what and whose each fee is (_groups): the answer
+    only decides whose a discount is. A mail that names no seller is the shop's own sale, whole: its largest total is
+    the debit."""
     if not all(_written(p["seller"], said) for p in parts):
         return False
     if not _SELLER.search(said):
         return [p["own"] for p in parts] == [True] and max(_totals(said, currency), default=None) == due
-    brand = efactura._norm(shop.rsplit(".", 1)[0])  # how the shop's own goods name it, alone or in its legal name
-    legal = {p["name"] for p in parts if p["own"] and f"{p['name']} ".startswith(brand + " ")}
+    brand = _brand(shop)
+    legal = {p["name"] for p in parts if p["own"] and _branded(p, shop)}
     want = {None if p["own"] else p["name"]: p["amount"] for p in parts}
     return _borne_out(_groups(said, currency), want, {brand, efactura._norm(shop)} | legal)
 
@@ -193,45 +237,65 @@ def _totals(said: str, currency: str) -> list[Decimal]:
     return found
 
 
-def _groups(said: str, currency: str) -> list[tuple[dict[str, Decimal], list[Decimal]]] | None:
-    """What a marketplace's mail charges: up to each total it prints, (each named seller's products, the fees and
-    discounts written with them). None unless every amount is accounted for: a product comes after its seller's name,
-    and each total is what was written since the one before it, or since the start."""
-    marks = [(m.start(), m.end(), None, efactura._norm(m[1])) for m in _SELLER.finditer(said)]
-    marks += [(start, end, value, "") for start, end, value in amounts(said, currency)]
+def _groups(said: str, currency: str) -> list[tuple[dict[str | None, Decimal], list[Decimal]]] | None:
+    """What a marketplace's mail charges: up to each total it prints, (what each named seller, and the shop: None, is
+    owed, the discounts written with them). None unless every amount is accounted for: a product comes after its
+    seller's name, a fee is one firm's by the mail's own words (_billed_by), and each total is what was written since
+    the one before it, or since the start."""
+    marks = [(m.start(), m.end(), None, m) for m in _SELLER.finditer(said)]
+    marks += [(start, end, value, None) for start, end, value in amounts(said, currency)]
     groups, before, since = [], Decimal(0), 0
-    sold: dict[str, Decimal] = {}
+    owed: dict[str | None, Decimal] = {}
+    delivers: dict[str, bool] = {}
     loose: list[Decimal] = []
     seller = ""
-    for start, end, value, name in sorted(marks, key=lambda mark: mark[0]):
+    for start, end, value, m in sorted(marks, key=lambda mark: mark[0]):
         label, since = _label(said, since, start), end
         if value is None:
-            seller = name
-            sold.setdefault(seller, Decimal(0))
+            seller = efactura._norm(m[1])
+            owed.setdefault(seller, Decimal(0))
+            delivers[seller] = bool(_DELIVERS.search(said[start : m.start(1)]))
         elif _TOTAL.search(label):
-            here = sum(sold.values()) + sum(loose)
+            here = sum(owed.values()) + sum(loose)
             if value not in (here, before + here):
                 return None
-            groups.append((sold, loose))
-            before, sold, loose, seller = before + here, {}, [], ""
-        elif value < 0 or _FEE.search(label):
+            groups.append((owed, loose))
+            before, owed, delivers, loose, seller = before + here, {}, {}, [], ""
+        elif value < 0:
             loose.append(value)
+        elif _FEE.search(label):
+            who = _billed_by(label, seller, delivers)
+            if who == "":
+                return None
+            owed[who] = owed.get(who, Decimal(0)) + value
         elif seller:
-            sold[seller] += value
+            owed[seller] += value
         else:
             return None
-    return None if sold or loose else groups
+    return None if owed or loose else groups
+
+
+def _billed_by(label: str, seller: str, delivers: dict[str, bool]) -> str | None:
+    """Who invoices a fee written after `seller`'s products: a delivery is the seller's that delivers what it sells,
+    else the shop's (None); any other fee is the shop's. "" when that is not clear: some of the sellers it is written
+    with deliver and this one doesn't, or its own words name a firm of them that would not be the one."""
+    line = [x for x in label.splitlines() if x.strip() and _FEE.search(x)][-1:] or [label]
+    who = seller if re.search(rf"(?i)\b(?:{_DELIVERY})\b", line[0]) and delivers.get(seller) else None
+    if who is None and any(delivers.values()) and not delivers.get(seller):
+        return ""
+    named = {name for name in delivers if f" {name} " in f" {efactura._norm(line[0])} "}
+    return "" if named - {who} else who
 
 
 def _borne_out(groups: list | None, want: dict, shops: set[str]) -> bool:
-    """`want` ({firm: what it invoices}, None: the shop) is what the mail charges: every seller's products are its own,
-    and each fee or discount belongs to the shop or to a seller it is written with."""
+    """`want` ({firm: what it invoices}, None: the shop) is what the mail charges each, once every discount is given to
+    the shop or to a seller it is written with."""
     fixed: Counter = Counter()
     choices = []
-    for sold, loose in groups or []:
-        for name, value in sold.items():
+    for owed, loose in groups or []:
+        for name, value in owed.items():
             fixed[None if name in shops else name] += value
-        choices += [[(who, value) for who in {None, *(set(sold) - shops)}] for value in loose]
+        choices += [[(who, value) for who in {None, *(set(owed) - shops)}] for value in loose]
     if not fixed or prod(map(len, choices)) > _SPLITS:
         return False
     for given in product(*choices):

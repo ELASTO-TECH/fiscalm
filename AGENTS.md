@@ -50,10 +50,12 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    that could settle the wrong item must refuse instead.
 3. **One statement transaction settles one item, or exactly the items of one verified settlement report or online order.**
    A debit pays one invoice or payment, or the sellers' invoices of one online order (`purchases.py`): the order comes
-   from a mail whose authenticated domain is the shop the bank text names, and that mail's own totals say who sells what
-   and are the debit to the cent; each seller's invoice is matched by exact amount and by its name or the order it says
-   it is for (one cent of rounding only with the order number), an ambiguous one settles nothing, the explanation names
-   the missing ones, one order takes one debit, and no other matcher uses that debit (maintainer decision, 2026-12-22); a credit collects one issued invoice, or one complete batch.
+   from a mail whose authenticated domain is the shop the bank text names, and that mail's own totals and words say who
+   invoices what and are the debit to the cent; each seller's invoice is matched by exact amount and by its name or the
+   order it says it is for (one cent of rounding only with the order number), an ambiguous one settles nothing, the
+   explanation names the missing ones, one order takes one debit, no other matcher or rule uses that debit, and before
+   the first invoice is paid the mailboxes are read again: another order of that amount or a cancellation refuses
+   (maintainer decision, 2026-12-22); a credit collects one issued invoice, or one complete batch.
    A credit collects the one open issued invoice it fits by exact amount: from its client, or, from a bank account
    that shows no other client, naming it or alone of its amount with no other credit of the statement fitting it
    too. A credit from an identified client that fits no single invoice collects the one exact set of that client's

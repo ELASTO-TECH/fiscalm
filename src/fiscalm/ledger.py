@@ -1833,14 +1833,14 @@ class Ledger:
         return False
 
     @staticmethod
-    def _reserve(db, tx: str | None, what: str) -> bool:
+    def _reserve(db, tx: str | None, what: str, *, ordered: bool = False) -> bool:
         """One debit (or credit) settles one thing, ever: reserve `tx` first, inside the caller's transaction, so
         a second caller (another connection too: the insert takes the write lock) finds it taken. A debit known to have
-        paid an online order (meta `order:<tx>`, purchases) settles that order's invoices only, as an explanation. No tx:
-        nothing to do."""
+        paid an online order (meta `order:<tx>`, purchases) is free only to whoever may have it, `ordered`: that order's
+        own explanation, or a person's. No tx: nothing to do."""
         if not tx:
             return True
-        if what != "link" and db.execute("SELECT 1 FROM meta WHERE key=?", ("order:" + tx,)).fetchone():
+        if not ordered and db.execute("SELECT 1 FROM meta WHERE key=?", ("order:" + tx,)).fetchone():
             return False
         if db.execute("SELECT 1 FROM efactura WHERE paid_tx=?", (tx,)).fetchone():  # rows settled before settled_tx
             return False
@@ -2556,6 +2556,7 @@ class Ledger:
         between the firm's accounts: that transaction is reserved by this explanation too, or nothing is written.
         `rule` names an explanation no person made (links.apply_rules, purchases): it replaces only its own. Returns the
         new explanation's id."""
+        ordered = rule in (None, "order")
         with self.tx() as db:
             if not db.execute("SELECT 1 FROM statement_txs WHERE tx_key=? AND company=?", (tx_key, company)).fetchone():
                 raise LinkRefused("unknown")
@@ -2564,7 +2565,7 @@ class Ledger:
                 raise LinkRefused("changed")
             if cur:
                 self._drop_link(db, cur, need, person=rule is None)
-            elif not self._reserve(db, tx_key, "link"):
+            elif not self._reserve(db, tx_key, "link", ordered=ordered):
                 raise LinkRefused("used")
             plan = build()
             ident = uuid4().hex[:16]
@@ -2591,7 +2592,7 @@ class Ledger:
                 )
             for item, _ in plan["items"]:
                 if item.startswith("tx "):
-                    if not self._reserve(db, item[3:], "link"):
+                    if not self._reserve(db, item[3:], "link", ordered=ordered):
                         raise LinkRefused("used")
                 else:
                     self._settle_item(db, company, item, need(item))

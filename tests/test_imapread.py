@@ -469,6 +469,12 @@ def test_texts_and_sent_are_read_only_searches(ledger, fake):
         fake.add(both.as_bytes(), TODAY)
     got = imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)
     assert {m["key"]: m.get("collides") for m in got}["imap:both@lumen.example"]
+    bad = account(ledger, fake, name="Bad", password="wrong-password")  # skipped, unless every account must be read
+    assert len(imapread.texts(ledger, TODAY, TODAY, ["lumen"], connect=plain_connect)) == len(got)
+    with pytest.raises(imapread.ReadError):
+        imapread.texts(ledger, TODAY, TODAY, ["lumen"], whole=True, connect=plain_connect)
+    integrations.set_enabled(ledger, bad.id, False)
+    assert len(imapread.texts(ledger, TODAY, TODAY, ["lumen"], whole=True, connect=plain_connect)) == len(got)
     account(ledger, fake, name="Copy")  # the same mails through a second account: one each, the same flags
     again = imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)
     assert [(m["key"], m["complete"]) for m in again] == [(m["key"], m["complete"]) for m in got]

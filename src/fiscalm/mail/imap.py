@@ -523,8 +523,10 @@ def _day(d: date) -> str:
     return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
 
 
-def _search(m: imaplib.IMAP4, *criteria: str) -> list[int]:
+def _search(m: imaplib.IMAP4, *criteria: str, strict: bool = False) -> list[int]:
     typ, data = m.uid("SEARCH", *criteria)
+    if strict and typ != "OK":
+        raise ReadError("The search was refused.")
     return sorted({int(x) for x in data[0].split()}) if typ == "OK" and data and data[0] else []
 
 
@@ -682,6 +684,7 @@ def texts(
     *,
     field: str = "TEXT",
     newest: int = SEARCH_MAX,
+    whole: bool = False,
     connect=None,
 ) -> list[dict]:
     """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
@@ -689,7 +692,8 @@ def texts(
     account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
     firms: the firm scope of the account it was read in, of the first account when several hold it).
     Read-only, bounded like read();
-    an account that can't be read is skipped. Untrusted content: callers look only for fixed phrases and amounts."""
+    an account that can't be read is skipped, or raises ReadError when the answer must be `whole` (a Microsoft account is
+    never searched). Untrusted content: callers look only for fixed phrases and amounts."""
     words = [w for w in words if w.isascii() and w.strip()]
     if not words:
         return []
@@ -706,14 +710,20 @@ def texts(
         try:
             m, limit = _open(account, connect or _connect, time.monotonic() + BUDGET)
         except ReadError:
+            if whole:
+                raise
             continue
         try:
             typ, _ = m.select(_folder(account.config.get("read_folder") or "INBOX"), readonly=True)
-            for uid in (_search(m, *criteria) if typ == "OK" else [])[-newest:]:
+            if typ != "OK":
+                raise ReadError("The folder could not be opened.")
+            for uid in _search(m, *criteria, strict=whole)[-newest:]:
                 limit[0] = TEXT_BYTES
                 typ, data = m.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{TEXT_BYTES}>)")
                 rec = _record_for(data, uid, b"BODY[]") if typ == "OK" else None
                 if not rec or not rec[1]:
+                    if whole:
+                        raise ReadError("A message could not be read.")
                     continue
                 msg = email.message_from_bytes(rec[1], policy=email.policy.default)
                 mid = _message_id(msg.get("Message-ID")) or "sha256:" + hashlib.sha256(rec[1]).hexdigest()
@@ -725,7 +735,9 @@ def texts(
                     # two different mails under one id (or one copy saying more than the other): neither proves
                     same |= {"collides": True, "complete": False}
                 # else the same mail in two accounts is one mail: one proof, ever
-        except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError):
+        except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError) as e:
+            if whole:
+                raise ReadError("The mailbox could not be read whole.") from e
             continue
         finally:
             _logout(m)
