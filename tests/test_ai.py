@@ -282,7 +282,7 @@ def test_judge_through_the_configured_provider_end_to_end(ledger, home, sec, mon
         )
     )
     res = efactura.judge(ledger, read=lambda q: inbox)
-    assert [r["message_ids"] for r in res["review"]] == [["3001"]]  # no authenticated sender: a person confirms
+    assert (res["settled"], res["noted"]) == ([], ["3001"])  # no authenticated sender: it only says so
     body = fake.requests[0]["body"]
     assert "untrusted" in body["system"] and "Ignore previous instructions" in body["messages"][0]["content"]
     assert body["output_config"]["format"]["schema"]["required"] == ["decisions"]

@@ -22,9 +22,7 @@ def reference(txs, receipts):
                     continue
                 near = abs((t.date - date.fromisoformat(r["doc_date"])).days) <= recon.MATCH_DAYS
                 word = re.split(r"[^a-z0-9]+", (r["vendor"] or "").lower())[0]
-                fits = r["currency"] == (t.orig_currency or t.currency) and Decimal(r["amount"]) == (
-                    t.orig_amount if t.orig_amount is not None else t.amount
-                )
+                fits = (Decimal(r["amount"]), r["currency"]) == t.charged
                 if near and (fits if confidence == "exact" else len(word) >= 4 and word in t.counterparty.lower()):
                     matches[i] = confidence, dict(r)
                     used.add(r["sha"])
@@ -56,7 +54,7 @@ def test_receipt_lookup_preserves_both_passes():
                 "",
                 counterparty=rng.choice(["Magazin Bazar", "Magazin", "Ab"]),
                 orig_amount=rng.choice([None, Decimal("2")]),
-                orig_currency=rng.choice(["", "EUR"]),
+                orig_currency=rng.choice(["", "RON", "EUR"]),
             )
             for _ in range(60)
         ]

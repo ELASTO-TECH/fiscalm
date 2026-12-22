@@ -1239,10 +1239,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sy.set_defaults(fn=shopify_sync)
     od = sub.add_parser(
-        "tx-orders", help="settle the invoices of online orders one card debit paid, by the shop's mail"
+        "tx-mails", help="explain card debits by their merchants' mails: receipts, and orders with several sellers"
     )
 
-    def tx_orders(a, L: Ledger) -> int:
+    def tx_mails(a, L: Ledger) -> int:
         firms, today, out = list(companies.all(L)), date.today(), {}
         ask = (lambda s, p, sc: ai.ask_json(L, s, p, sc)) if ai_explain.enabled(L) else None
         for co in ai_explain.in_turn(L, firms, purchases.TURN):  # one request a run, as tx-rules
@@ -1251,7 +1251,7 @@ def build_parser() -> argparse.ArgumentParser:
         print(json.dumps(out))
         return 0
 
-    od.set_defaults(fn=tx_orders)
+    od.set_defaults(fn=tx_mails)
     tr = sub.add_parser(
         "tx-rules", help="explain free statement lines by saved rules, the bank's own fee lines, transfers and the AI"
     )

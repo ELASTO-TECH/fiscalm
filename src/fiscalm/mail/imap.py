@@ -523,16 +523,14 @@ def _day(d: date) -> str:
     return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
 
 
-def _search(m: imaplib.IMAP4, *criteria: str, strict: bool = False) -> list[int]:
+def _search(m: imaplib.IMAP4, *criteria: str) -> list[int]:
     typ, data = m.uid("SEARCH", *criteria)
-    if strict and typ != "OK":
-        raise ReadError("The search was refused.")
     return sorted({int(x) for x in data[0].split()}) if typ == "OK" and data and data[0] else []
 
 
 def _text(msg, *, lines: bool = False) -> str:
     """The message's text: its plain parts, else its HTML with the tags removed (never rendered). `lines` keeps its
-    lines apart, every HTML tag ending one: what a cell or a link says stands alone."""
+    lines apart, every HTML tag ending one, and reads the HTML first: some plain parts only say to open the other."""
     plain, rich = [], []
     for part in msg.walk():
         if part.get_content_type() in ("text/plain", "text/html") and not part.get_filename():
@@ -542,7 +540,8 @@ def _text(msg, *, lines: bool = False) -> str:
                 continue
     tag = r"<(style|script)\b.*?</\1>|<[^>]+>"
     source = re.sub(r"\s+", " ", " ".join(rich))  # a line break in HTML's source is a space
-    raw = " ".join(plain) or html.unescape(re.sub(tag, "\n" if lines else " ", source, flags=re.S | re.I))
+    said = html.unescape(re.sub(tag, "\n" if lines else " ", source, flags=re.S | re.I))
+    raw = (said.strip() and said if lines else "") or " ".join(plain) or said
     if lines:
         return "\n".join(said for line in raw.splitlines() if (said := " ".join(line.split())))
     return re.sub(r"\s+", " ", raw).strip()
@@ -647,6 +646,16 @@ def _digest(msg) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
+def _carries_file(msg) -> bool:
+    """A PDF or a named file, other than a picture shown inside the text (a logo)."""
+    return any(
+        p.get_content_type() == "application/pdf"
+        or p.get_filename()
+        and not (p.get_content_maintype() == "image" and (p["Content-ID"] or p.get_content_disposition() == "inline"))
+        for p in msg.walk()
+    )
+
+
 def _text_record(msg, mid: str, end: date, account: integrations.Instance, size: int) -> dict:
     """complete: the whole message was fetched, it has one text (_text reads only the plain parts of several, so they
     must agree), its
@@ -667,6 +676,9 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
         "lines": _text(msg, lines=True),
         "domain": authenticated_domain(msg, authserv),
         "firms": account.firm_scope,
+        "account": account.id,
+        "attached": _carries_file(msg),
+        "cut": size >= TEXT_BYTES,
         "digest": _digest(msg),
         "complete": size < TEXT_BYTES
         and _bodies(msg) == 1
@@ -684,16 +696,16 @@ def texts(
     *,
     field: str = "TEXT",
     newest: int = SEARCH_MAX,
-    whole: bool = False,
     connect=None,
 ) -> list[dict]:
     """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
-    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms"} (key: imap:<Message-ID>, the same in every
+    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "account", "attached", "cut"} (key:
+    imap:<Message-ID>, the same in every
     account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
-    firms: the firm scope of the account it was read in, of the first account when several hold it).
+    account, firms: the account it was read in and its firm scope, the first when several hold it; attached: it carries
+    a file; cut: only its first TEXT_BYTES were read).
     Read-only, bounded like read();
-    an account that can't be read is skipped, or raises ReadError when the answer must be `whole` (a Microsoft account is
-    never searched). Untrusted content: callers look only for fixed phrases and amounts."""
+    an account that can't be read is skipped. Untrusted content: callers look only for fixed phrases and amounts."""
     words = [w for w in words if w.isascii() and w.strip()]
     if not words:
         return []
@@ -710,20 +722,14 @@ def texts(
         try:
             m, limit = _open(account, connect or _connect, time.monotonic() + BUDGET)
         except ReadError:
-            if whole:
-                raise
             continue
         try:
             typ, _ = m.select(_folder(account.config.get("read_folder") or "INBOX"), readonly=True)
-            if typ != "OK":
-                raise ReadError("The folder could not be opened.")
-            for uid in _search(m, *criteria, strict=whole)[-newest:]:
+            for uid in (_search(m, *criteria) if typ == "OK" else [])[-newest:]:
                 limit[0] = TEXT_BYTES
                 typ, data = m.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{TEXT_BYTES}>)")
                 rec = _record_for(data, uid, b"BODY[]") if typ == "OK" else None
                 if not rec or not rec[1]:
-                    if whole:
-                        raise ReadError("A message could not be read.")
                     continue
                 msg = email.message_from_bytes(rec[1], policy=email.policy.default)
                 mid = _message_id(msg.get("Message-ID")) or "sha256:" + hashlib.sha256(rec[1]).hexdigest()
@@ -735,9 +741,7 @@ def texts(
                     # two different mails under one id (or one copy saying more than the other): neither proves
                     same |= {"collides": True, "complete": False}
                 # else the same mail in two accounts is one mail: one proof, ever
-        except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError) as e:
-            if whole:
-                raise ReadError("The mailbox could not be read whole.") from e
+        except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError):
             continue
         finally:
             _logout(m)

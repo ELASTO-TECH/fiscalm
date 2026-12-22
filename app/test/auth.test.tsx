@@ -329,11 +329,14 @@ it("ends the server session on sign-out, while unconfirmed sign-out keeps a retr
   expect(api.posts()).toEqual([0, 1].map(() => ({ url: "/auth/signout", method: "POST", body: {} })));
 });
 
+/** The wait is on screen before the effect that counts it down has run: time moved before that counts for nothing. */
+const countdownStarted = () => act(async () => {});
+
 it("honours Retry-After without resubmitting credentials and counts the wait down", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true }); const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   const api = server({ onPost: () => new Response(JSON.stringify({ ok: false }), { status: 429, headers: { "Retry-After": "2" } }) });
   render(<PasswordCode onDone={vi.fn()} />); await account(user);
-  expect(screen.getByRole("button", { name: "Continuă" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Continuă" })).toBeDisabled(); await countdownStarted();
   await act(async () => vi.advanceTimersByTime(1000)); expect(screen.getByRole("status")).toHaveTextContent("o secundă");
   await act(async () => vi.advanceTimersByTime(1000)); expect(screen.getByRole("button", { name: "Continuă" })).toBeEnabled();
   expect(api.posts()).toHaveLength(1);
@@ -715,7 +718,8 @@ it("honours Retry-After before another setup-link inspection", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true }); window.history.replaceState(null, "", `/setup#${setupLink}`);
   const api = server({ identity: () => json({}, 401), onPost: () => new Response(JSON.stringify({ ok: false }), { status: 429, headers: { "Retry-After": "2" } }) });
   render(privateApp); await screen.findByRole("alert"); const retry = screen.getByRole("button", { name: "Reîncearcă" });
-  expect(retry).toBeDisabled(); await act(async () => vi.advanceTimersByTime(1000)); await act(async () => vi.advanceTimersByTime(1000)); expect(retry).toBeEnabled();
+  expect(retry).toBeDisabled(); await countdownStarted();
+  await act(async () => vi.advanceTimersByTime(1000)); await act(async () => vi.advanceTimersByTime(1000)); expect(retry).toBeEnabled();
   expect(api.posts()).toHaveLength(1);
 });
 

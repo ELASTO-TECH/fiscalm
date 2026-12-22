@@ -37,9 +37,9 @@ STOP_GRACE = 10.0  # seconds a stopped step's process group gets after SIGTERM, 
 RELEASE_AND_PAYMENTS = ((10, ("update-check",), "release check"), (120, ("pay", "redate"), "pay redate"))
 EFACTURA = ((600, ("efactura", "sync"), "efactura sync"), (600, ("efactura", "sync-issued"), "efactura sync-issued"))
 # Only after every matcher ran (sync, EFACTURA): a rule explains what they left, never what a failed one would take.
-# Online orders first (purchases: a few mail searches and one AI request), then the saved rules; the AI integration then
+# The merchants' mails first (purchases: a few searches and one AI request), then the saved rules; the AI integration then
 # reads what the rules left (ai_explain), with ai.TIMEOUT for its one request.
-RULES = ((1200, ("tx-orders",), "online orders"), (660, ("tx-rules",), "saved rules"))
+RULES = ((1200, ("tx-mails",), "merchants' mails"), (660, ("tx-rules",), "saved rules"))
 SHOPS_AND_UPLOADS = (
     (600, ("shopify-sync",), "Shopify sync"),
     (600, ("invoice", "tick"), "invoice tick"),
@@ -126,7 +126,7 @@ def _sync_summary(out: str) -> str:
 
 def _judge_summary(out: str) -> str:
     d = json.loads(out)
-    counts = f"{d['invoices']} invoice(s) read, {len(d['settled'])} paid by mail, {len(d['review'])} for review"
+    counts = f"{d['invoices']} invoice(s) read, {len(d['settled'])} paid by mail, {len(d['noted'])} said paid by mail, waiting for the bank"
     return "efactura judge: " + (d.get("error") or counts)
 
 
