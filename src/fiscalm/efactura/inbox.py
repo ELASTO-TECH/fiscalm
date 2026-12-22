@@ -24,7 +24,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -1093,15 +1093,15 @@ def _settle_debits(L: Ledger, st: statements.Statement) -> list[str]:
     return done
 
 
-def free_debit(L: Ledger, company: str) -> Callable[[statements.Tx], bool]:
+def free_debit(L: Ledger, company: str, unsettled: Collection[str] = ()) -> Callable[[statements.Tx], bool]:
     """A debit a person or a matcher may give to a supplier's invoice: unused, and not the bank's own line, a tax, nor
-    the owner's advance (stated or remembered)."""
+    the owner's advance (stated or remembered). `unsettled`: lines whose reservation, if any, settled nothing."""
     used, advance = L.used_txs(), remembered_advance(L, company)
 
     def free(t: statements.Tx) -> bool:
         return (
             t.direction == "debit"
-            and tx_key(t) not in used
+            and (tx_key(t) not in used or tx_key(t) in unsettled)
             and statements.classify_tx(t) not in (statements.TAX, statements.OWNER_ADVANCE)
             and not statements.pays_nothing(t)
             and not advance(t)

@@ -365,6 +365,9 @@ def test_an_old_invoice_explains_the_line_that_paid_or_collected_it(ledger, home
         [debit("595.00", date(2026, 9, 14), "Plata factura nr. 8841")],
         [debit("595.00", date(2026, 9, 14), "Plata factura ALT-100")],  # its digits, another series
         [debit("595.00", date(2026, 9, 14), "Plata ALT-100")],
+        [debit("595.00", date(2026, 9, 14), "Plata ALT 100")],
+        [debit("595.00", date(2026, 9, 14), "Plata FZ 100 / ALT-101")],
+        [debit("595.00", date(2026, 9, 14), "ATM retragere numerar FZ 100")],
         [debit("595.00", date(2026, 9, 14), "Plata FZ 100 si FZ 101")],  # it and another
         [debit("595.00", date(2026, 9, 14), "Plata FZ 100 si 101")],
         [debit("595.00", date(2026, 9, 14), "Plata FZ 100 / FZ 101")],
@@ -490,11 +493,10 @@ OTHERS = {"counterparty": "ALT FURNIZOR SRL", "counterparty_iban": synthetic_iba
 @pytest.mark.parametrize(
     ("line", "number"),
     [
-        (debit("77.00", date(2026, 10, 20), "BTGo:F123456 Plata factura F;Z 50/10.01.2026"), "FZ 50"),
-        (debit("77.00", date(2026, 10, 20), "Plata"), None),  # late, and doesn't say which
-        (debit("78.00", date(2026, 10, 20), "Plata FZ 50"), None),
-        (replace(debit("77.00", date(2026, 10, 20), "Plata FZ 50"), **OTHERS), None),  # paid to somebody else
-        (replace(debit("77.00", date(2026, 10, 20), "Plata FZ 50", iban=""), counterparty="MAGAZIN"), None),
+        (debit("77.00", date(2026, 1, 20), "BTGo:F123456 Plata factura F;Z 50/10.01.2026"), "FZ 50"),
+        (debit("77.00", date(2026, 10, 20), "Plata FZ 50"), None),  # too late to be sure, named or not
+        (debit("78.00", date(2026, 1, 20), "Plata FZ 50"), None),
+        (replace(debit("77.00", date(2026, 1, 20), "Plata FZ 50"), **OTHERS), None),  # paid to somebody else
         (debit("77.00", date(2026, 1, 2), "Plata FZ 50"), None),  # before it was issued
         (_credit("90.00", date(2026, 9, 1), desc="C.I.F.:5551;f002;823"), "NRD 2"),  # of two alike, the one it names
         (_credit("90.00", date(2026, 9, 1), desc="C.I.F.:5551;Factura 1/03.08.26"), "NRD 1"),
@@ -505,7 +507,7 @@ OTHERS = {"counterparty": "ALT FURNIZOR SRL", "counterparty_iban": synthetic_iba
         (_credit("33.00", date(2026, 9, 1), desc="Plata F9"), "F9"),
     ],
 )
-def test_a_line_pays_the_old_invoice_it_names_however_late(ledger, home, line, number):
+def test_a_line_pays_the_old_invoice_it_names(ledger, home, line, number):
     sold = (("NRD 1", "90.00"), ("NRD 2", "90.00"), ("NRD 3", "55.00"), ("STD 42", "10.00"), ("F9", "33.00"))
     old = [ubl(number=n, issue="2026-08-03", total=total) for n, total in sold]
     old.append(ubl(number="ALB 7", issue="2026-08-03", total="55.00", client="ALB SRL", client_cui="RO66666666"))
@@ -519,7 +521,7 @@ def test_a_line_pays_the_old_invoice_it_names_however_late(ledger, home, line, n
 @pytest.mark.parametrize(("owner", "explained"), [("NORD", True), ("STUDIO9", False)])
 def test_a_card_of_another_firm_pays_no_old_invoice(ledger, home, owner, explained):
     run(ledger, supplier_ubl("FZ 50", "2026-01-10", "77.00"))
-    line = replace(debit("77.00", date(2026, 10, 20), "Plata FZ 50 FURNIZOR", iban=""), card_last4="0005")
+    line = replace(debit("77.00", date(2026, 1, 20), "Plata FZ 50 FURNIZOR", iban=""), card_last4="0005")
     ledger.record_statement(_st(line))
     assert ledger.assign_card("NORD", statements.tx_key(line), owner)
     (row,) = _explained(ledger).values()
@@ -555,6 +557,27 @@ def test_an_old_invoice_waits_for_the_statement_and_is_known_by_its_number(ledge
     st.period_start = date(2026, 10, 1)
     ledger.record_statement(st)
     assert [r["explanation"]["kind"] for r in _explained(ledger).values()] == ["history"] * 2
+
+
+def test_a_reservation_that_settled_nothing_competes_and_is_never_explained(ledger, home):
+    """A bank read's line without its statement copy may be the payment as well; a reference sent with two sums is held."""
+    run(
+        ledger,
+        zipped(("i.xml", supplier_ubl()), ("s.xml", ubl(number="NRD 0001", issue="2026-08-03", total="1190.00"))),
+    )
+    paid, twin = debit("595.00", date(2026, 9, 14), "Plata"), debit("595.00", date(2026, 10, 1), "Plata")
+    conflict = _credit("1190.00", date(2026, 8, 20))
+    ledger.record_statement(_st(paid, conflict))
+    assert [r["explanation"]["number"] for r in _explained(ledger).values()] == ["FZ 100", "NRD 0001"]
+    reserve = "INSERT INTO settled_tx(tx_key,what,at) VALUES(?,?,'')"
+    ledger.db.execute(reserve, (statements.tx_key(conflict), "bank reference conflict"))
+    ledger.record_statement(_st(twin))
+    ledger.db.execute(reserve, (statements.tx_key(twin), "twin ob"))
+    rows = _explained(ledger)
+    assert [
+        (rows[statements.tx_key(t)]["explanation"], rows[statements.tx_key(t)]["can_link"])
+        for t in (twin, paid, conflict)
+    ] == [(None, False), (None, True), (None, False)]
 
 
 def test_foreign_suppliers_with_the_same_digits_are_two_suppliers(ledger, home):
