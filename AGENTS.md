@@ -41,8 +41,9 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    An invoice the user marks paid stays "În curs de confirmare" until a statement or a mail proves it.
    A payment mail settles a received invoice on its own only when the AI reads it as sure proof, the engine finds
    that invoice alone fits it (supplier, exact total and currency, date window) and the mailbox's own provider
-   authenticated a payment processor's domain; anything less waits as a Sarcină, and the invoice's later bank debit
-   replaces the mail as proof (maintainer decision, 2026-11-25). An uploaded till receipt proves an e-Factura invoice
+   authenticated a payment processor's domain (maintainer decision, 2026-11-25); anything less settles nothing and
+   asks nobody: the invoice shows what the mail says and waits for its bank debit (maintainer decision, 2026-12-22).
+   The invoice's later bank debit replaces a mail as proof. An uploaded till receipt proves an e-Factura invoice
    paid at the till (`Ledger.link_bon`) on its own, without a confirmation, when its AI reading passed the engine's
    checks, shows card or cash, and the two fit only each other: same supplier, exact total and currency, invoice dated
    within a week after the receipt (maintainer decision, #44, 2026-11-25). A wrong "paid" hides a debt, so any rule

@@ -296,31 +296,6 @@ def _redact(line: str) -> str:
     return _PATH.sub(lambda m: m.group(0).rstrip("/").rsplit("/", 1)[-1] or "…", line)
 
 
-def mail_proofs(L: Ledger, co: str) -> list[dict]:
-    """Payment mails the AI read as proof that settled nothing on their own (efactura.reviews): the mail's sender,
-    date and subject (IBANs and cards masked), and the invoices of this company it may prove, for a
-    person to pick one or dismiss it."""
-    out = []
-    for r in efactura.reviews(L, co):
-        rows = [x for m in r["message_ids"] if (x := L.efactura(m))]
-        cands = [
-            {
-                "id": x["message_id"],
-                "number": x["number"],
-                "supplier": x["supplier_name"],
-                "amount": money(x["total"]),
-                "currency": x["currency"] or "RON",
-                "date": x["issue_date"],
-            }
-            for x in rows
-        ]
-        said = {
-            k: statements.masked(r[k]) for k in ("from", "subject", "date")
-        }  # the AI's reason may name another firm's
-        out.append({"id": r["id"], **said, "candidates": cands, "candidate_count": len(cands)})
-    return out
-
-
 def ambiguous(L: Ledger, co: str, live: bool = False) -> list[dict]:
     """Statement debits that settled none and wait for a person (efactura.note_ambiguous), with their candidates."""
     used, fits_of, out = L.used_txs(), efactura.candidates(L, co), []
@@ -465,7 +440,7 @@ def _invoices(
                 (co,),
             )
         }
-    proofs = L.paid_proofs(co)
+    proofs, mails = L.paid_proofs(co), efactura.payment_mails(L, co)
     have = covered(L, co, "efactura")
     credits, questions = received_credits.links(L, co)
     grouped = {c["message_id"] for group in credits.values() for c in group}
@@ -496,6 +471,7 @@ def _invoices(
         owed = received_owed(status, ps)
         proof = proofs.get("efactura " + r["message_id"]) if status == "paid" else None
         part = have.get(r["message_id"], Decimal(0))  # what debits the user linked to it settle
+        mail = mails.get(r["message_id"]) if owed else None
         out.append(
             {
                 "id": r["message_id"],
@@ -546,6 +522,7 @@ def _invoices(
                 "unproved": status == "marked" and r["message_id"] in unproved,
                 "proved": proof is not None,
                 "bon": proof[4:] if proof and proof.startswith("bon:") else None,
+                "payment_mail": mail and mail | {"from": statements.masked(mail["from"])},
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
@@ -1765,7 +1742,6 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
             if r["company"] == co
         ],
         "ambiguous": unclear,
-        "mail_proofs": mail_proofs(L, co),
         "transactions": txs,
     }
     for r in out["reports"]:  # a prepared pack is checked against the summary preparing it now would write
