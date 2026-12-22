@@ -998,11 +998,17 @@ def test_a_bon_already_uploaded_is_named_for_its_card_payment(ledger):
         ("2026-10-07", {"total": "106.40", "payment": "mixed"}, True),  # vouchers may have paid the rest
         ("2026-10-07", {"total": "56.40", "payment": "mixed"}, False),
         ("2026-10-08", {"total": "106.40", "payment": "mixed", "issue_date": "2026-10-07"}, False),  # after the debit
-        ("2026-10-07", {"payment": "cash", "card_last4": ""}, False),  # the same amount, but no card paid it
-        ("2026-10-07", {"payment": "voucher", "card_last4": ""}, False),
-        ("2026-10-07", {"total": "90.00", "card_amount": "40.00", "voucher_amount": "50.00"}, False),
+        ("2026-10-07", {"payment": "cash", "card_last4": ""}, "refused"),  # the same amount, but no card paid it
+        ("2026-10-07", {"payment": "voucher", "card_last4": ""}, "refused"),
+        ("2026-10-07", {"payment": "mixed"}, "refused"),  # nor all of it
+        ("2026-10-07", {"total": "90.00", "card_amount": "40.00", "voucher_amount": "50.00"}, "refused"),
         ("2026-10-07", {"total": "106.40", "card_amount": "86.40", "voucher_amount": "20.00"}, True),
-        ("2026-10-07", {"currency": "EUR"}, False),
+        (
+            "2026-10-07",
+            {"total": "106.40", "card_amount": "86.40", "voucher_amount": "20.00", "currency": "EUR"},
+            "refused",
+        ),
+        ("2026-10-07", {"currency": "EUR"}, "refused"),
         ("2026-12-07", {"issue_date": "2026-12-06"}, False),
     ],
 )
@@ -1013,9 +1019,8 @@ def test_only_an_upload_that_can_be_a_debits_bon_is_offered_for_it(ledger, monke
     sha = uploaded(ledger, day=day)
     receipt_header.extract_pending(ledger)
     pages = transaction_choices.project(api.state(ledger, "NORD"), {"id": key, "collection": "receipts"})["pages"]
-    assert [d["id"] for d in pages["receipts"]["data"]] == ([sha] if offered else [])
-    tender = fields and (fields.get("payment") in ("cash", "voucher") or fields.get("card_amount") == "40.00")
-    if tender:  # nor linked by hand from a page opened before it was read
+    assert [d["id"] for d in pages["receipts"]["data"]] == ([sha] if offered is True else [])
+    if offered == "refused":  # nor linked by hand from a page opened before it was read
         assert "plătit altfel" in actions.act("tx-receipt", "NORD", {"tx": key, "id": sha})["message"]
     if offered and fields == {}:  # named by what was read, its own fields still empty
         d = pages["receipts"]["data"][0]
@@ -1392,6 +1397,7 @@ def test_a_read_upload_tied_to_its_card_part_or_an_invoice_is_not_retyped(ledger
         ({"currency": ""}, True),  # its currency unread: still that invoice, nothing for a person to complete
         ({"number": "SER AT 1311"}, True),  # the paper prints the series the e-Factura leaves out
         ({"number": "2026-AT-1311"}, False),  # a year or a branch before it is another number, not a series
+        ({"number": "SER\uff12 AT 1311"}, False),  # a series with a digit in it, whatever sign writes it
         ({"number": "AT-1312"}, False),  # another number
         ({"number": "A-T1311"}, False),  # the same signs grouped otherwise: another number
         ({"tax_id": ""}, False),  # the invoice was kept without its whole tax id: never guessed from digits
@@ -1473,25 +1479,50 @@ def test_a_reading_with_a_refused_field_is_made_again_and_kept_when_it_passes(le
     assert (doc["amount"], doc["card_amount"], len(sent)) == ("90.00", "40.00", 1)
 
 
+SPLIT = {"total": "90.00", "card_amount": "40,00", "voucher_amount": "50.00"}  # the card part not as asked: refused
+
+
 @pytest.mark.parametrize(
-    "again",
+    "first, again",
     [
-        {"payment": "card", "card_amount": "", "voucher_amount": ""},  # the cash it saw first
-        {"buyer_name": "", "buyer_tax_id": ""},  # a name left out now is no name taken back
-        {"total": "86.40"},
-        {"card_last4": "4321"},
+        ({"payment": "cash"}, {"payment": "card"}),
+        ({"payment": "cash"}, {"payment": ""}),  # a fact left out now is taken back too
+        ({}, {"total": "68.40"}),
+        ({}, {"card_last4": "4321"}),
+        ({"buyer_name": "Alt Client SRL"}, {"buyer_name": ""}),
+        ({"buyer_name": "Alt Client SRL"}, {"buyer_name": "", "buyer_tax_id": "RO11111111"}),  # never half of each
+        (SPLIT, {"card_amount": "", "voucher_amount": ""}),  # vouchers paid a part: not all of it by card
     ],
 )
-def test_a_second_reading_takes_back_nothing_the_first_one_accepted(ledger, monkeypatch, again):
-    first = {"payment": "cash", "total": "90.00", "issue_date": "06.10", "buyer_name": "Alt Client SRL"}
-    reading(ledger, monkeypatch, **first)  # its date is not as asked: refused, the rest accepted
+def test_a_second_reading_that_takes_back_a_fact_replaces_nothing(ledger, monkeypatch, first, again):
+    first = first if first is SPLIT else first | {"issue_date": "06.10"}  # not as asked: refused, the rest accepted
+    reading(ledger, monkeypatch, **first)
     sha = uploaded(ledger)
     receipt_header.extract_pending(ledger)
+    kept = ledger.db.execute("SELECT header FROM receipt_headers WHERE sha=?", (sha,)).fetchone()[0]
     reading(ledger, monkeypatch, **(first | {"issue_date": "2026-10-06"} | again))
     receipt_header.extract_pending(ledger)
-    kept = json.loads(ledger.db.execute("SELECT header FROM receipt_headers WHERE sha=?", (sha,)).fetchone()[0])
-    said = (kept["payment"], kept["total"], kept["buyer_name"], kept["card_last4"])
-    assert said == ("cash", "90.00", "Alt Client SRL", "1234") and ledger.document(sha)["amount"] is None
+    after = ledger.db.execute("SELECT header, tries FROM receipt_headers WHERE sha=?", (sha,)).fetchone()
+    assert tuple(after) == (kept, 2) and ledger.document(sha)["amount"] is None
+
+
+def test_a_reading_another_worker_stored_meanwhile_counts_as_the_first(ledger, monkeypatch):
+    reading(ledger, monkeypatch, payment="cash", issue_date="06.10")
+    sha = uploaded(ledger)
+    save, claim = ledger.save_receipt_header, ledger.claim_reading
+    said = []
+    monkeypatch.setattr(ledger, "save_receipt_header", lambda *a: said.append(a))
+    receipt_header.extract_pending(ledger)  # one worker has its answer (cash), not stored yet
+
+    def late(*a):  # the other one saw no reading; the first is stored just before it counts its own request
+        assert save(*said[0])
+        return claim(*a)
+
+    monkeypatch.setattr(ledger, "save_receipt_header", save)
+    monkeypatch.setattr(ledger, "claim_reading", late)
+    reading(ledger, monkeypatch, payment="card")
+    receipt_header.extract_pending(ledger)
+    assert ledger.document(sha)["amount"] is None
 
 
 def test_two_workers_never_ask_more_than_the_tries_between_them(ledger, monkeypatch):
@@ -1664,32 +1695,43 @@ def test_a_receipt_of_another_card_explains_no_debit(ledger, monkeypatch, shown_
     assert ((explanation(ledger, card_debit(ledger)) or {}).get("document") == sha) is explained
 
 
+def pos_debit(ledger, day, who="", amount="86.40"):
+    t = statements.Tx(date.fromisoformat(day), "POS", "Plata", "debit", Decimal(amount), "RON", "", ref=day + who)
+    t.card_last4, t.counterparty = "1234", who
+    ledger.record_statement(statements.Statement("NORD", None, None, [statements.Account("x", "RON", [t])]))
+    ledger.assign_card("NORD", statements.tx_key(t), "NORD")
+    return statements.tx_key(t)
+
+
+def filled(ledger, n, day, vendor="Magazin Unu", amount="86.40", card="9876"):
+    sha = uploaded(ledger, data=JPEG + bytes([n]), day=day)
+    said = {"vendor": vendor, "doc_date": day, "amount": amount, "currency": "RON"}
+    assert ledger.fill_upload(sha, "NORD", said | {"card_last4": card, "card_amount": None})
+    return sha
+
+
 @pytest.mark.parametrize(
-    "vendors, debits, pairs",
+    "receipts, debits, explained",
     [
-        (["Magazin Unu"], [("2026-10-30", "Plata 1")], {0: 0}),
-        (["Magazin Unu", "Farmacia Doi"], [("2026-10-30", "Plata 1")], {}),  # two receipts for one debit
-        (["Magazin Unu"], [("2026-10-30", "Plata 1"), ("2026-11-02", "Plata 2")], {}),  # the twin may be a month later
-        (["Magazin Unu"], [("2026-10-30", "Plata 1"), ("2026-11-02", "MAGAZIN UNU 7")], {1: 0}),  # its shop is named
-        (["Magazin Unu", "Magazin Trei"], [("2026-10-30", "MAGAZIN 7")], {}),  # a name both have decides nothing
-        (["Magazin Unu"], [("2026-11-20", "Plata 1")], {}),  # too late
+        (["2026-10-29"], ["2026-10-30"], True),
+        (["2026-10-29", "2026-10-30"], ["2026-10-30"], False),  # two receipts for one debit
+        (["2026-10-29"], ["2026-10-30", "2026-11-02"], False),  # two debits for one receipt, a month apart
+        (["2026-10-29"], ["2026-11-20"], False),  # too late
+        (["2025-10-14"], ["2025-10-15"], True),
+        (["2025-10-03"], ["2025-09-29", "2025-10-04"], False),  # one of them is from before the first day listed
     ],
 )
-def test_a_phone_s_receipt_explains_only_the_one_debit_that_fits_it_alone(ledger, vendors, debits, pairs):
-    keys = []
-    for n, (day, who) in enumerate(debits):
-        t = statements.Tx(date.fromisoformat(day), "POS", who, "debit", Decimal("86.40"), "RON", "", ref=f"W{n}")
-        t.card_last4, t.counterparty = "1234", who
-        ledger.record_statement(statements.Statement("NORD", None, None, [statements.Account("x", "RON", [t])]))
-        keys.append(statements.tx_key(t))
-    assert ledger.assign_card("NORD", keys[0], "NORD")
-    for n, vendor in enumerate(vendors):
-        said = {"vendor": vendor, "doc_date": "2026-10-29", "amount": "86.40", "currency": "RON"}
-        sha = uploaded(ledger, data=JPEG + bytes([n]), day="2026-10-30")
-        assert ledger.fill_upload(sha, "NORD", said | {"card_last4": "9876", "card_amount": None})
-    shas = [hashlib.sha256(JPEG + bytes([n])).hexdigest() for n in range(len(vendors))]
-    found = {i: (explanation(ledger, k) or {}).get("document") for i, k in enumerate(keys)}
-    assert {i: shas.index(sha) for i, sha in found.items() if sha} == pairs
+def test_a_phone_s_receipt_explains_only_the_one_debit_that_fits_it_alone(ledger, receipts, debits, explained):
+    keys = [pos_debit(ledger, day) for day in debits]
+    shas = [filled(ledger, n, day) for n, day in enumerate(receipts)]
+    assert (explanation(ledger, keys[-1]) or {}).get("document") == (shas[0] if explained else None)
+
+
+def test_a_debit_with_only_a_proposal_is_a_rival_for_a_phone_s_receipt(ledger):
+    named, other = pos_debit(ledger, "2026-10-06", "FARMACIA DOI"), pos_debit(ledger, "2026-10-07", "MAGAZIN UNU")
+    filled(ledger, 1, "2026-10-06", "Farmacia Doi", "9.00", "1234")  # proposed for the first by its shop alone
+    filled(ledger, 2, "2026-10-06")  # fits both: the shop's name in the bank's text decides nothing
+    assert explanation(ledger, named) is None and explanation(ledger, other) is None
 
 
 @pytest.mark.parametrize("confidence", ["high", "low"])

@@ -156,9 +156,14 @@ def _number(value: str | None) -> tuple[str, ...]:
     return tuple(re.findall(r"[A-Z0-9]+", (value or "").upper()))
 
 
-def _after_series(printed: tuple[str, ...], number: tuple[str, ...]) -> bool:
+# letters, a separator, then a number of plain signs only: nothing the paper prints is dropped unseen (_number)
+SERIES = re.compile(r"[A-Z]+[ .:/-]+([A-Z0-9][A-Z0-9 ./-]*)")
+
+
+def _after_series(printed: str, number: tuple[str, ...]) -> bool:
     """The paper prints the e-Factura's number after a series of letters: "SER 2895" where the e-Factura says "2895"."""
-    return bool(number) and printed[1:] == number and printed[0].isalpha()
+    m = SERIES.fullmatch(printed.strip().upper())
+    return bool(m and number) and _number(m.group(1)) == number
 
 
 def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
@@ -199,7 +204,7 @@ def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
             and (i["total"], i["issue_date"]) == (x["total"], x["issue_date"])
             and x["currency"] in ("", i["currency"])
         ]
-        same = [mid for mid, n in alike if n == number] or [mid for mid, n in alike if _after_series(number, n)]
+        same = [mid for mid, n in alike if n == number] or [mid for mid, n in alike if _after_series(x["number"], n)]
         if len(same) == 1:
             out.append((row["sha"], same[0]))
     return out

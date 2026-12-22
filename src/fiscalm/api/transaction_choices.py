@@ -74,10 +74,8 @@ def may_pay(d: dict, tx: dict) -> bool:
         return False
     if read.get("date") and abs(date.fromisoformat(read["date"]) - day) > near:
         return False
-    if read.get("currency") not in (None, size["currency"]):
-        return False
     paid, total = abs(Decimal(size["amount"])), read.get("amount")
-    if read and receipt_header.paid_otherwise(read, paid):
+    if read and receipt_header.paid_otherwise(read, paid, size["currency"]):
         return False
     if not total or Decimal(total) == paid or read["card_amount"]:
         return True
