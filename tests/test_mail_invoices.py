@@ -18,7 +18,7 @@ from firms import iban, set_firms
 from imap_fake import Fake, mail, plain_connect
 from pdf_fake import text_pdf
 
-from fiscalm import ai, ai_extract, companies, history_pdf, integrations, recon
+from fiscalm import ai, ai_extract, companies, history_pdf, integrations, receipt_match, recon
 from fiscalm.api import browse, state as api
 from fiscalm.bank import statements
 from fiscalm.ledger import Ledger
@@ -234,7 +234,7 @@ def test_a_card_debit_matches_the_mailed_invoice(ledger):
         orig_currency="EUR",
         counterparty="CLOUD EXAMPLE",
     )
-    assert recon.match_receipts([tx], recon._receipts(ledger, "NORD"))[0][0] == "exact"
+    assert receipt_match.match_receipts([tx], recon._receipts(ledger, "NORD"))[0][0] == "exact"
 
 
 @pytest.mark.parametrize(

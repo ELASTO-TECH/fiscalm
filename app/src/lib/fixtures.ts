@@ -180,7 +180,7 @@ function fixtureProposed(s: State, t: Transaction): TransactionInvoiceChoice[] {
   const cur = new Set(rows.map((x) => x.currency || "RON")), one = cur.size === 1 ? [...cur][0] : "";
   const due = t.currency === one ? t.amount : t.orig?.currency === one ? t.orig.amount : null;
   const sum = rows.reduce((n, x) => n + cents(x.left), 0n);
-  const theirs = rows.every((x) => x.partner === ai?.as.partner);
+  const theirs = rows.every((x) => ai && ai.as.kind !== "missing" && x.partner === ai.as.partner);
   return ids.length && rows.length === ids.length && theirs && due && sum === cents(due.replace("-", "")) ? rows.map(pick) : [];
 }
 
@@ -434,17 +434,24 @@ function transactionDescription(t: Transaction, s: State): TransactionSaid | nul
     if (r) return { text: `Bon pentru factura ${r.number}`, to: { inv: r.id } };
     return { text: "Bon" };
   }
-  if (e?.kind === "label") return { text: `Fără document, ${LABEL_NAME[e.label].toLowerCase()}` };
+  if (e?.kind === "label") return { text: e.label === "other" && e.note ? e.note : `Fără document, ${LABEL_NAME[e.label].toLowerCase()}` };
   if (e?.kind === "advance") return { text: `Avans, ${e.who}` };
   if (e?.kind === "transfer") return { text: "Transfer între conturi" };
+  if (e?.kind === "history") return { text: `${t.direction === "credit" ? "Încasarea" : "Plata"} facturii ${e.number} din istoric` };
+  if (e?.kind === "refund") return { text: t.direction === "debit" ? "Bani returnați" : "Returnarea unei plăți" };
   const p = t.proposal;
   if (p?.kind === "invoices") {
     return { text: `Se potrivește cu ${nOf(p.invoices.length, "o factură", "facturi")}`, to: { tab: "sarcini" }, proposal: true };
   }
   if (p?.kind === "settlement") return { text: "Decontare de verificat", to: { set: p.settlement }, proposal: true };
   if (p?.kind === "remembered" || p?.kind === "ai") {
-    const text = keptText(p.as, s.partners.find((x) => x.id === p.as.partner)).toLowerCase();
-    return { text: `${p.kind === "ai" ? "Propunere AI" : "Regulă salvată"}: ${text}`, proposal: true };
+    const as = p.as;
+    if (as.kind === "missing") {
+      const what = as.document === "invoice" ? "factura" : "bonul";
+      return { text: `Lipsește ${phrase(as.number ? `${what} ${as.number}` : what, as.note)}` };
+    }
+    const text = keptText(as, s.partners.find((x) => x.id === as.partner));
+    return { text: `${p.kind === "ai" ? "Propunere AI" : "Regulă salvată"}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, proposal: true };
   }
   if (p?.kind === "receipt") {
     const d = doc(p.document);

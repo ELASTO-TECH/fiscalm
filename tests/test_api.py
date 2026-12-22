@@ -435,7 +435,7 @@ def test_state_shape_for_both_companies(ledger, world):
         set(d) == DOCUMENT for d in s["documents"]
     )
     assert s["documents"][2]["mail"]["number"] == "CL-2026-1042" and s["documents"][2]["amount"] == "49.01"
-    assert {d["currency"] for d in s["documents"]} == {"RON", "EUR"}
+    assert {d["currency"] for d in s["documents"]} == {"RON", "EUR", "USD"}
     lab = api.state(ledger, "STUDIO9")
     assert lab["statement_hold"]["count"] == 1  # a different file is missing; this invoice still needs its statement
     assert {p["ef_id"]: p["waits_statement"] for p in api.prepared_payments(ledger, "STUDIO9")["held"]} == {

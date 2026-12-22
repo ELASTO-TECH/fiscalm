@@ -9,6 +9,7 @@ import re
 import stat
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 
 from fiscalm import ai_extract, companies, docs, identity
 from fiscalm.efactura.inbox import Invoice, tax_token
@@ -242,6 +243,7 @@ def valid(data: dict) -> bool:
     )
 
 
+@lru_cache(maxsize=10_000)  # each history invoice is compared with every tracked one (tracked)
 def number_key(number: str | None) -> tuple[str, str]:
     """Preserve the series and every digit, including invoice numbers below 100."""
     compact = re.sub(r"[\s./_-]+", "", (number or "").upper())

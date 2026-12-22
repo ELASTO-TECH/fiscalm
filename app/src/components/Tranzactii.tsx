@@ -10,7 +10,7 @@ import { Accounts, UploadMenu } from "./Accounts";
 import { HeldMoney } from "./Dashboard";
 import { useCompanies } from "./Companies";
 import { useApp, useCan, useCompany } from "./context";
-import { bankLine, bankSign, fold } from "./derive";
+import { bankLine, bankSign, fold, foundOnly } from "./derive";
 import { Empty, L, Row, Title } from "./ui";
 
 const FILTERS: [Route["f"], string][] = [["", "De explicat"], ["all", "Toate"], ["in", "Intrări"], ["out", "Ieșiri"]];
@@ -22,6 +22,7 @@ export function TxRow({ t, s, description }: { t: Transaction; s: State; descrip
   const credit = t.direction === "credit";
   const who = t.counterparty || t.details || (credit ? "Intrare în cont" : "Ieșire din cont");
   const tone: Tone = t.explanation ? "ok" : "";
+  // a missing document says by itself what is left to do
   const pending = (!description || description.proposal) && (t.awaiting ? "Aștept factura" : "De explicat");
   const sub = phrase(pending, description?.text, dm(t.date, s.today));
   const orig = t.orig ? `${lei(t.orig.amount)} ${curOf(t.orig.currency)}` : "";
@@ -29,7 +30,7 @@ export function TxRow({ t, s, description }: { t: Transaction; s: State; descrip
     <Row icon={credit ? "arrow-down-left" : "arrow-up-right"} title={who} sub={sub} subcls={tone} badge={tone}
       val={`${credit ? "+" : "−"}${lei(t.amount)} ${curOf(t.currency)}`}
       vsub={phrase(orig, t.account ? `cont ${t.account}` : "")} cls="tx"
-      to={(t.explanation && !("link" in t.explanation && t.explanation.link)) || (t.proposal?.kind === "settlement" && !t.can_link) ? description?.to : { tx: t.id }} />
+      to={(t.explanation && !foundOnly(t) && !("link" in t.explanation && t.explanation.link)) || (t.proposal?.kind === "settlement" && !t.can_link) ? description?.to : { tx: t.id }} />
   );
 }
 

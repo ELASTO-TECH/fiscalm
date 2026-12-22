@@ -10,6 +10,7 @@ import { cents, fromCents, curOf, dm, lei, phrase } from "@/lib/format";
 import { type CardInvoice, type Label as TransactionLabel, type LinkKind, type MemoryKey, type Partner, type Reason, type Transaction,
   type TxLink, type CoveredRow, type TransactionChoices, type TransactionInvoiceChoice, type TransactionChoiceRows } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
+import { foundOnly } from "./derive";
 import { AddSupplier } from "./NewPartner";
 import { partnerName } from "./Partners";
 import { KEPT_BY } from "./RememberedList";
@@ -69,7 +70,7 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
           <dd>{phrase(t.awaiting.note, dm(t.awaiting.at.slice(0, 10), s.today))}</dd></> : null}
         {t.order && !link ? <><dt>Comandă</dt><dd>{t.order}</dd></> : null}
         {what && !link ? (
-          <><dt>{what.proposal ? "Propunere" : "Explicație"}</dt>
+          <><dt>{what.proposal ? "Propunere" : t.explanation ? "Explicație" : "Document"}</dt>
             <dd>{what.to ? <L to={what.to}>{what.text}</L> : what.text}</dd></>
         ) : null}
       </dl>
@@ -77,8 +78,10 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
         <dl className={`${detailListStyle} py-2`}><dt>Comision curier sau procesator</dt><dd>{lei(s.settlements?.find((r) => r.id === (t.explanation?.kind === "collection" ? t.explanation.settlement : null))?.fee ?? "0.00")} {cur}</dd></dl>
       </Panel> : null}
       {t.card && !t.card_owner ? allowed && <CardOwner t={t} /> : link && (!allowed || editing !== link.id) ? <Linked key={link.id} t={t} link={link} onChange={() => setEditing(link.id)} />
+        : allowed && foundOnly(t) && editing !== "found"
+          ? <Actions><Button type="button" className="btn g" onClick={() => setEditing("found")}>Schimbă explicația</Button></Actions>
         : allowed && t.can_link ? <Explain key={link?.id ?? ""} t={t} link={link} onDone={() => setEditing(null)}
-          onCancel={link ? () => setEditing(null) : undefined} />
+          onCancel={t.explanation ? () => setEditing(null) : undefined} />
         : null}
     </Sheet>
   );
@@ -442,7 +445,7 @@ function ChoiceGrid<T extends string>({ name, labels, value, onChange, selectedR
  * (MarkForm). A line the bank marks as its fee or interest starts on Fără document with that label; a card payment no
  * partner or invoice points to starts on its bon (a merchant abroad has no invoice to cover). */
 function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink; onDone: () => void; onCancel?: () => void }) {
-  const kept = t.proposal?.kind === "remembered" || t.proposal?.kind === "ai" ? t.proposal.as : undefined;
+  const kept = keptOf(t), missing = t.proposal?.kind === "ai" && t.proposal.as.kind === "missing" ? t.proposal.as : undefined;
   const proposed = useDetail().transaction!.choices.proposed?.data ?? [];
   // one tap confirms one invoice; several (the AI's) start the form preselected, confirmed there
   const offer = link || proposed.length !== 1 ? undefined : proposed[0];
@@ -450,7 +453,8 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
   const debit = t.direction === "debit";
   const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : link ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
   const [kind, setKind] = useState<Kind>(link?.kind ?? (debit && t.awaiting ? "await" : kept?.kind
-    ?? (t.bank_says && !offer ? "label" : debit && t.card && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
+    ?? (t.bank_says && !offer ? "label" : debit && !offer && (missing ? missing.document === "receipt" : t.card && !t.partner && !t.proposal)
+      ? "receipt" : "documents")));
   const first = useTakeFocus<HTMLInputElement>();
   const { busy } = useApp();
   return (
@@ -459,7 +463,10 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
         <legend>Cum explici tranzacția?</legend>
         <ChoiceGrid name="tx-kind" labels={labels} value={kind} onChange={setKind} selectedRef={first} />
       </fieldset></div>
-      {kind === "documents" ? <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
+      {kind === "documents" ? <>
+        {debit && missing?.document === "invoice" ? <Upload label="Încarcă factura" /> : null}
+        <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
+      </>
         : kind === "receipt" ? <Receipt t={t} />
         : kind === "await" ? <Awaiting t={t} />
         : <MarkForm key={kind} t={t} kind={kind} link={link} onDone={onDone} onCancel={onCancel} />}
@@ -470,7 +477,6 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
 /** Bon / chitanță: one photo, uploaded as this debit's bon, or a file already uploaded with no data of its own yet
  * (`tx-receipt`); either takes the debit's amount, day and card. */
 function Receipt({ t }: { t: Transaction }) {
-  const up = useExpenseUpload(t.id);
   const { today } = useCompany();
   const amount = t.orig ?? t;
   const payment = `${lei(amount.amount.replace("-", ""))} ${curOf(amount.currency)} din ${dm(t.date, today)}`;
@@ -478,12 +484,7 @@ function Receipt({ t }: { t: Transaction }) {
   const unread = useChoicePage(t.id, "receipts", first, "", undefined, !first);
   return <>
     <p className={noteLeftStyle}>Bonul preia data și suma plății.</p>
-    {up ? <Actions>
-      {up.input}
-      <Button type="button" className="btn" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
-        <I n="camera" />{up.busy ? "Se încarcă…" : "Încarcă bonul"}
-      </Button>
-    </Actions> : null}
+    <Upload tx={t.id} label="Încarcă bonul" />
     {unread.total ? <section aria-label="Bonuri încărcate fără date" className="grid gap-2">
       <h3 className={sectionHeadingStyle}>Sau alege un bon deja încărcat</h3>
       <PageNav page={unread} label="Bonuri încărcate" />
@@ -502,6 +503,18 @@ function uploadName(d: CardInvoice, today: string): string {
   const { uploaded, read } = d.upload!;
   const amount = read?.amount ? `${lei(read.amount)}${read.currency ? ` ${curOf(read.currency)}` : ""}` : "";
   return phrase(read?.vendor, amount, read?.date && dm(read.date, today)) || `Bon încărcat pe ${dm(uploaded, today)}`;
+}
+
+/** A document uploaded from a debit's sheet: as its bon, which takes the debit's sum and day (`tx`), or as an invoice that
+ * keeps its own, read like any upload and matched by them. */
+function Upload({ tx, label }: { tx?: string; label: string }) {
+  const up = useExpenseUpload(tx);
+  return up ? <Actions>
+    {up.input}
+    <Button type="button" className="btn" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
+      <I n="camera" />{up.busy ? "Se încarcă…" : label}
+    </Button>
+  </Actions> : null;
 }
 
 /** Aștept factura: the debit stays to explain, last in De explicat, with an optional note; it can stop waiting. */
@@ -528,7 +541,7 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
   const s = useCompany();
   const { run, busy } = useApp();
   const [was] = useState(link?.id ?? "");
-  const kept = (t.proposal?.kind === "remembered" || t.proposal?.kind === "ai") && t.proposal.as.kind === kind ? t.proposal.as : undefined;
+  const said = keptOf(t), kept = said?.kind === kind ? said : undefined;
   const same = link?.kind === kind ? link : kept;
   const [label, setLabel] = useState<TransactionLabel | "">(kind === "label" ? (same?.reason as TransactionLabel | null) ?? t.bank_says ?? "" : "");
   const [text, setText] = useState(same?.note ?? "");
@@ -572,6 +585,12 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
   );
 }
 
+/** The explanation a saved rule or the AI proposes: the form starts from it. */
+function keptOf(t: Transaction) {
+  const p = t.proposal;
+  return (p?.kind === "remembered" || p?.kind === "ai") && p.as.kind !== "missing" ? p.as : undefined;
+}
+
 /** What an explanation is remembered by (fiscalm.links.memory_keys): a personal card by its card, else the account,
  * else the merchant; nothing for a transfer. */
 function keyFor(t: Transaction, kind: LinkKind, label: TransactionLabel | ""): MemoryKey | undefined {
@@ -599,7 +618,7 @@ function Keep({ t, by, on, onChange, auto = false }: { t: Transaction; by: Memor
 
 /** What a remembered explanation proposes, in words. */
 export function keptText(k: { kind: LinkKind; reason: string | null; note: string | null }, partner?: Partner): string {
-  if (k.kind === "label") return `Fără document, ${LABEL_NAME[k.reason as TransactionLabel].toLowerCase()}`;
+  if (k.kind === "label") return k.reason === "other" && k.note ? k.note : `Fără document, ${LABEL_NAME[k.reason as TransactionLabel].toLowerCase()}`;
   if (k.kind === "advance") return `Avans, ${k.note ?? ""}`;
   return partner ? `De la ${partnerName(partner)}` : KIND_LABEL[k.kind];
 }

@@ -1,5 +1,5 @@
 // Display helpers over the API state: lookups and words. Every rule about money comes from the engine.
-import type { Bank, CardInvoice, CardPayment, Expense, ExpenseSource, Invoice, Issued, PaidMethod, Refused, Report, ReportStatus, State, View } from "@/lib/types";
+import type { Bank, CardInvoice, CardPayment, Expense, ExpenseSource, Invoice, Issued, PaidMethod, Refused, Report, ReportStatus, State, Transaction, View } from "@/lib/types";
 import { parts } from "@/lib/types";
 import type { Ask } from "./Confirm";
 import { andList, dm, dueText, luna, previousMonth, nOf, phrase, type Tone } from "@/lib/format";
@@ -310,3 +310,6 @@ export function sourceText(sources: ExpenseSource[] = []): string {
 export function expenseSource(s: State, field: "invoice" | "document", id: string): string {
   return sourceText(s.expenses.find((e) => e[field] === id)?.sources) || "-";
 }
+
+/** The engine found what explains it and wrote nothing down: the user may explain it otherwise. */
+export const foundOnly = (t: Transaction) => t.explanation?.kind === "history" || t.explanation?.kind === "refund";

@@ -244,17 +244,20 @@ between them. The transaction list and sheets show those explanations.
 | Explanation | For | Made by |
 |---|---|---|
 | **Încasare** | a credit: the issued invoices it covers, the difference named | fiscalm (exact rules), a Decontare, or the user |
-| **Plată** | a debit: the payment it confirms, and so the received invoice or tax it pays | fiscalm (the payment's IBAN, amount and reference), or the user |
-| **Bon** | a card debit: the receipt that proves it | fiscalm (the receipt's amount and day) |
+| **Plată** | a debit: the payment it confirms, and so the received invoice or tax it pays | fiscalm (the payment's IBAN, amount and reference), the AI integration when sure and the invoices are its exact sum, or the user |
+| **Bon** | a debit: the receipt or foreign invoice that proves it | fiscalm (the document's exact amount, or its amount at the statements' own rate, its day and its supplier, by name or as the AI knows it) |
+| **Bani returnați** | a purchase whose merchant returned the whole sum, and the credits that returned it | fiscalm, said when the list is read; the user may explain it otherwise |
+| **Din istoric** | a payment or a collection of an invoice from before the firm's start, which stays without a payment state | fiscalm (it fits that one invoice of all the firm has, and no other line does), said when the list is read; the user may explain it otherwise |
 | **Transfer între conturi** | money between two of the firm's own accounts | fiscalm (both ends seen, one naming the other's account), or the user |
 | **Avans de trezorerie** | the owner's money in or out | the user, or an association the user made |
-| **Fără document** | a bank fee, interest, a personal card spend: a label the user picks, kept for the accountant | the user, an association the user made, or the AI integration when sure and no open document fits the amount |
+| **Fără document** | a bank fee, interest, a tax paid to the budget, a personal card spend: a label the user picks, kept for the accountant | the user, an association the user made, the bank's own fee and Treasury lines, or the AI integration when sure and no open document fits the amount |
 
 A transaction without one is **de explicat**. Acasă shows the count and opens that list in Tranzacții.
 Under Toate firmele, the total has a separate link for each firm with transactions to explain. fiscalm proposes an explanation when it has one and never applies on its own a proposal that could be
 wrong (AGENTS.md non-negotiables 2 and 3); the user confirms it or picks something else. With an AI integration, the
 lines left to explain get its proposal (Propunere AI: a label, an advance, a partner and the invoices that add up to
-the amount), checked by the engine and confirmed on the sheet.
+the amount), checked by the engine and confirmed on the sheet when the AI isn't sure, or say which document isn't here ("Lipsește factura
+AA 7150", "Lipsește bonul, combustibil"): an invoice's number only when the bank's text writes it and the firm doesn't have it.
 
 ### The user explains what fiscalm can't
 

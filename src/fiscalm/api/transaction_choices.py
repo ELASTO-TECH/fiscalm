@@ -139,7 +139,7 @@ def _currencies(tx: dict) -> set[str]:
     return {c for c in (tx["currency"], (tx.get("orig") or {}).get("currency")) if c}
 
 
-def _open(full: dict, tx: dict) -> list[dict]:
+def open_for(full: dict, tx: dict) -> list[dict]:
     """The firm's invoices a transaction of this direction may still close, in one of its currencies."""
     credit, currencies = tx["direction"] == "credit", _currencies(tx)
     return [
@@ -172,7 +172,7 @@ def _guessed(full: dict, tx: dict) -> list[dict]:
 def exactly(full: dict, tx: dict, ids: list[str]) -> list[dict]:
     """The picks of invoices `ids` when every one is open for the transaction, all in one currency, and what is left of
     them is its amount in that currency to the cent; else none."""
-    left = {r["id"]: r for r in _open(full, tx)}
+    left = {r["id"]: r for r in open_for(full, tx)}
     rows = [left[i] for i in dict.fromkeys(ids) if i in left]
     currencies = {r.get("currency") or "RON" for r in rows}
     if not rows or len(rows) != len(ids) or len(currencies) != 1:
@@ -188,7 +188,7 @@ def _named(full: dict, tx: dict) -> list[dict]:
     if not tx.get("details"):
         return []
     text = f" {links.plain(tx['details'])} "
-    found = [r for r in _open(full, tx) if links.names_number(text, r["number"] or "")]
+    found = [r for r in open_for(full, tx) if links.names_number(text, r["number"] or "")]
     if len(found) != 1:
         return []
     r, orig = found[0], tx.get("orig") or {}
@@ -202,7 +202,7 @@ def invoices(full: dict, tx: dict, partner: str) -> list[dict]:
     link = (tx.get("explanation") or {}).get("link") or {}
     mine = {p["id"]: p["amount"] for p in link.get("parts", [])} if link.get("kind") == "documents" else {}
     held = {h["invoice"] for p in full["partners"] if p["id"] == partner for h in p.get("held", [])}
-    rows = [r for r in _open(full, tx) if partner and (r["partner"] == partner or (credit and r["id"] in held))]
+    rows = [r for r in open_for(full, tx) if partner and (r["partner"] == partner or (credit and r["id"] in held))]
     rows.sort(key=lambda r: (r["issue_date"] or "", r["number"].casefold()))
     picks = [pick(r, f"{Decimal(r['left']) + Decimal(mine.get(r['id'], '0')):.2f}", r["id"] in mine) for r in rows]
     present, by_id = {r["id"] for r in rows}, {r["id"]: r for r in source}

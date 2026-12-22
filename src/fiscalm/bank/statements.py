@@ -824,12 +824,36 @@ def pays_nothing(tx: Tx) -> bool:
     return classify_tx(tx) in (BANK_FEE, INTEREST, OWN_FUNDS)
 
 
+def to_the_budget(tx: Tx) -> bool:
+    """A tax or contribution: a payment to the Treasury account of a budget ("BUGETUL DE STAT"). An institution's own
+    account there may be the price of a service."""
+    return tx.direction == "debit" and "TREZ" in tx.counterparty_iban and tx.counterparty.upper().startswith("BUGET")
+
+
 _CASH = re.compile(r"\bATM\b|RETRAGERE\s+(?:DE\s+)?NUMERAR|CASH\s+WITHDRAWAL")
 
 
 def cash_withdrawal(tx: Tx) -> bool:
     """Cash taken out of the account (an ATM): money the firm still holds, never an invoice's payment."""
     return tx.category == CASH or bool(_CASH.search(f"{tx.title} {tx.description}".upper()))
+
+
+_BOUGHT = re.compile(r"\bE?POS (\d\d)/(\d\d)/(\d{4})\b")  # "EPOS 28/10/2026": the day the card was used
+
+
+def bought_on(tx: Tx) -> date:
+    """The day of a card purchase when the bank's text prints it (it books the line days later), else the booking day."""
+    return bought(f"{tx.title} {tx.description}", tx.date)
+
+
+def bought(text: str, booked: date) -> date:
+    if m := _BOUGHT.search(text.upper()):
+        try:
+            day = date(int(m[3]), int(m[2]), int(m[1]))
+        except ValueError:
+            return booked
+        return day if 0 <= (booked - day).days <= 31 else booked
+    return booked
 
 
 def classify_tx(tx: Tx) -> str:

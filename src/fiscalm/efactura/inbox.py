@@ -24,7 +24,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -32,7 +32,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from fiscalm import ai, audit, companies, history_invoices, integrations
+from fiscalm import ai, audit, companies, history_invoices, integrations, merchants
 from fiscalm.bank import catalogue as banks, statements
 from fiscalm.efactura import client as anaf, partners as partner_anaf
 from fiscalm.efactura.credits import UNCLEAR_REFERENCE, blocking_issues, credit_number, credited, net_invoices
@@ -83,6 +83,8 @@ def awaiting(L: Ledger, company: str | None = None) -> list:
 
 
 EARLY_DAYS = 5  # a card payment can precede its invoice by a few days (_fits)
+LATE_DAYS = 180  # and this many days after it
+NAMED_DAYS = 730  # or this many, for a transfer that writes the invoice's whole reference
 DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
 
 
@@ -802,29 +804,35 @@ def number_of(n: str | None) -> str:
     return d if len(d) >= 3 else ""
 
 
-def _fits(r, t: statements.Tx) -> str:
+def _fits(r, t: statements.Tx, known: merchants.Known | None = None) -> str:
     """How a debit fits an e-Factura invoice ("iban", "full name", "number", "name", "amount"), "" when it doesn't. A
     transfer to another IBAN fits only when it names exactly this firm, or its payee is the firm's name cut short
     (_cut_short) and its text writes this invoice's whole reference, one with a letter in it (a supplier collects
     through an account its invoice doesn't list, and the bank shortens its name; a number alone could be a date or
     someone else's contract, a shared word another firm);
     a debit without an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often
-    naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
+    naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals).
+    `known` (merchants.known) says when the line's merchant is this supplier under another name, or somebody else."""
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
-    issued = date.fromisoformat(r["issue_date"])
-    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=180)):
+    days = (t.date - date.fromisoformat(r["issue_date"])).days
+    if days < -EARLY_DAYS or days > (
+        NAMED_DAYS if t.counterparty_iban and _names_reference(r["number"], t) else LATE_DAYS
+    ):
         return ""  # card payments can precede the invoice by a few days
     if t.counterparty_iban:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):
             return "iban"
         # Paid to another account of the same firm (e.g. its bank account when the invoice lists only
         # the Treasury one): only when the transfer names exactly this supplier, or this very invoice.
-        if same_firm(r["supplier_name"], t.counterparty):
+        if same_firm(r["supplier_name"], t.counterparty) or (known and known(t, r["supplier_name"])):
             return "full name"
         named = _cut_short(r["supplier_name"], t.counterparty) and _names_reference(r["number"], t)
         return "number" if named else ""
-    return "name" if name_on(r["supplier_name"], f"{t.counterparty} {t.description}") else "amount"
+    if name_on(r["supplier_name"], f"{t.counterparty} {t.description}"):
+        return "name"
+    said = known(t, r["supplier_name"]) if known else None
+    return "" if said is False else "name" if said else "amount"
 
 
 def payment_fits(p, t: statements.Tx) -> bool:
@@ -870,7 +878,7 @@ def _payment_rival(p, t: statements.Tx) -> bool:
 def payment_number(p) -> str:
     if p["kind"] == "efactura":
         return number_of(p["doc_ref"])
-    m = re.fullmatch(r"[A-Z]+ ?(\d{3,})", p["doc_ref"] or "")  # 'AA 3384' -> '3384'; OPs carry no invoice number
+    m = re.fullmatch(r"[A-Z]+ ?(\d{3,})", p["doc_ref"] or "")  # 'AA 7150' -> '7150'; OPs carry no invoice number
     return m.group(1) if m else ""
 
 
@@ -896,14 +904,15 @@ def rivals(L: Ledger, company: str):
     items = L.payments(status=("pending", "exported"), company=company)
     refs = {ref for r in [*L.efactura_rows(company=company), *old] if (ref := _reference(r["number"]))}
     named = _naming(_known_numbers(L, company, old), refs)
-    cands = [(("efactura", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in invoices]
+    known = merchants.known(L, company)
+    cands = [(("efactura", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t, known)) for r in invoices]
     cands += [(("payment", p["item_id"]), {payment_number(p)}, lambda t, p=p: _payment_rival(p, t)) for p in items]
     cands += [
         (("efactura", r["message_id"]), _idents(r["number"]), lambda t, r=r: _bon_card_fits(r, t))
         for r in bon_paid(L, company)
     ]
-    cands += [(("history", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in old]
-    cands += [(("partial", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in partial]
+    cands += [(("history", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t, known)) for r in old]
+    cands += [(("partial", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t, known)) for r in partial]
 
     own = companies.get(company, L=L).own_ibans
 
@@ -1070,7 +1079,7 @@ def _settle_debits(L: Ledger, st: statements.Statement) -> list[str]:
     }
     rows = {r["message_id"]: r for r in open_rows}
     bons = {r["message_id"] for r in bon_paid(L, st.company)}
-    fit, free = rivals(L, st.company), free_debit(L, st.company)
+    fit, free, known = rivals(L, st.company), free_debit(L, st.company), merchants.known(L, st.company)
     debits = [t for t in st.settlement_txs if free(t) and (t.counterparty_iban, t.amount) not in tracked]
 
     done: list[str] = []
@@ -1086,21 +1095,24 @@ def _settle_debits(L: Ledger, st: statements.Statement) -> list[str]:
         elif key[1] in rows:
             r = rows[key[1]]
             if L.mark_efactura_paid(
-                r["message_id"], f"statement {t.date} {_fits(r, t)} REF {t.ref}", tx_key(t), to_iban=t.counterparty_iban
+                r["message_id"],
+                f"statement {t.date} {_fits(r, t, known)} REF {t.ref}",
+                tx_key(t),
+                to_iban=t.counterparty_iban,
             ):
                 done.append(r["message_id"])
     return done
 
 
-def free_debit(L: Ledger, company: str) -> Callable[[statements.Tx], bool]:
+def free_debit(L: Ledger, company: str, unsettled: Collection[str] = ()) -> Callable[[statements.Tx], bool]:
     """A debit a person or a matcher may give to a supplier's invoice: unused, and not the bank's own line, a tax, nor
-    the owner's advance (stated or remembered)."""
+    the owner's advance (stated or remembered). `unsettled`: lines whose reservation, if any, settled nothing."""
     used, advance = L.used_txs(), remembered_advance(L, company)
 
     def free(t: statements.Tx) -> bool:
         return (
             t.direction == "debit"
-            and tx_key(t) not in used
+            and (tx_key(t) not in used or tx_key(t) in unsettled)
             and statements.classify_tx(t) not in (statements.TAX, statements.OWNER_ADVANCE)
             and not statements.pays_nothing(t)
             and not advance(t)

@@ -47,10 +47,16 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    paid at the till (`Ledger.link_bon`) on its own, without a confirmation, when its AI reading passed the engine's
    checks, shows card or cash, and the two fit only each other: same supplier, exact total and currency, invoice dated
    within a week after the receipt (maintainer decision, #44, 2026-11-25). Automation is the default: a person is not
-   asked what the evidence already answers (maintainer decision, 2026-12-22). A wrong "paid" hides a debt, so any rule
-   that could settle the wrong item must refuse instead.
+   asked what the evidence already answers (maintainer decision, 2026-12-22). The AI reads and decides who is who and
+   what a line is; the engine checks the money, never the other way round: that a merchant and a supplier are one
+   business counts as the supplier's name on the line (`merchants.py`), and the open invoices it is sure of settle only
+   when they are the line's exact sum, or one invoice in lei rounded to whole lei, and no other open invoices of that
+   partner are too (`links.apply_ai_documents`). Prefer that to another text rule. A card belongs to the firm whose own
+   invoices at least three of its debits paid (`cards.py`) (maintainer decision, 2026-12-22). A wrong "paid" hides a
+   debt, so any rule that could settle the wrong item must refuse instead.
 3. **One statement transaction settles one item, or exactly the items of one verified settlement report or online order.**
-   A debit pays one invoice or payment, or the sellers' invoices of one online order (`purchases.py`): the AI reads
+   A debit pays one invoice or payment, the one exact set of a supplier's open invoices the AI is sure it pays (rule 2;
+   maintainer decision, 2026-12-22), or the sellers' invoices of one online order (`purchases.py`): the AI reads
    the order in the mails of the merchant the bank text names (authenticated domain) and says who invoices what; the engine
    takes it only when that mail writes the order's number, every seller and every amount, and they are the debit to the
    cent. Each seller's invoice is matched by exact amount and by its name or the order it says it is for (one cent of
@@ -64,6 +70,8 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    open invoices it names by whole identifier, or the only set of 2 to 5 of them (or all of them) summing to it;
    it is reserved once, collects the whole set or nothing, and an ambiguous set settles none (maintainer
    decision, 2026-11-25).
+   An invoice from before the firm's start (`history`) is never settled. A line that fits it and no other invoice or
+   payment is only shown as explained by it when the list is read (`history_matches.py`); nothing is written.
    A settlement is identified by firm + payer + report reference. The credit, report and every invoice
    belong to that same firm; a line naming another firm refuses the whole report.
    A batch requires an identified payer, a report from that payer dated within a fixed window before a trustworthy statement credit,

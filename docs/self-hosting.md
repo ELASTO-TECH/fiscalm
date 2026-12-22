@@ -521,10 +521,14 @@ It allows manual SPV/ANAF uploads only to ANAF TEST and refuses production uploa
 and payment-file generation/downloads. Local work retains every authorization and money guard. Read-only integrations can also contact external services in Sandbox; Sandbox is not
 an offline mode. ANAF reads, IMAP intake and bank reads use their respective credentials and
 configuration. Adding a firm by CUI contacts ANAF’s public service without credentials. The configured AI integration also works in Sandbox:
-its configuration by the administrator consents to document text being sent to that provider. AI only assists
-where rules cannot decide; checked answers never choose the firm or settle a payment. Statement lines the rules
-left to explain are sent with the firm's open invoices and partners (`tx-rules`, each tick); the answer is a proposal
-on the transaction's sheet, applied alone only as a Fără document label on a line no open document fits by amount.
+its configuration by the administrator consents to document text being sent to that provider. The engine checks every
+answer (the exact money, one use of a document, the state when it is written); an answer never chooses the firm. A
+document of a mail or of Drive whose text gave no total is sent once, to read it. Statement lines the rules left to
+explain are sent with the firm's open invoices and partners (`tx-rules`, each tick, one request after another
+for a few minutes). An answer the AI is sure of explains the line alone: the open invoices whose exact sum it is, or a
+Fără document label on a line no open document fits by amount. Any other is a proposal on the transaction's sheet, or
+the document that is missing. A merchant and a supplier whose payment and document agree in amount and day but not in
+name are sent as a pair, with the start of the document, to learn whether they are one business.
 For a card debit nothing explains, the mails its merchant sent around that day are sent whole (`tx-mails`, each tick, one
 request, a few looks per debit): the AI says which is its receipt, or the order it paid and who invoices each part. A
 receipt whose text writes the exact amount is filed as a PDF of the mail; an order settles its sellers' invoices only when

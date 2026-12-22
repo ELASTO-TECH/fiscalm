@@ -1315,6 +1315,10 @@ def _explained(x: dict | None, names: dict[str, str], direction: str) -> str:
         return "Avans de trezorerie" + (f": {x['who']}" if x.get("who") else "")
     if x["kind"] == "transfer":
         return "Transfer între conturile firmei"
+    if x["kind"] == "history":
+        return f"Factura {x['number']} din istoric"
+    if x["kind"] == "refund":
+        return "Plată returnată integral" if direction == "debit" else "Returnarea integrală a unei plăți"
     ids = x.get("invoices") or x.get("issued") or ([x["document"]] if x.get("document") else [])
     words = [names.get(i, "document") for i in ids]
     words += [" ".join(filter(None, [p["payee"], p["ref"]])) for p in x.get("payments") or []]
