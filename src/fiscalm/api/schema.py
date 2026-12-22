@@ -437,6 +437,11 @@ def schemas() -> dict:
                 "anyOf": [obj({**strings("note", "by", "at")}), {"type": "null"}],
                 "description": "Aștept factura (tx-await): a debit still to explain whose invoice has not arrived.",
             },
+            "order": {
+                **NULL_STRING,
+                "description": "The online order a debit still to explain paid, as the shop's own mail describes it, "
+                "with the sellers whose invoices are missing; null once an invoice explains it (then link.note).",
+            },
             "partner": NULL_STRING,
             "can_link": BOOL,
             "remember": {"type": "object", "additionalProperties": STRING},

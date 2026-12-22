@@ -67,6 +67,7 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
         {t.details && t.details !== who ? <><dt>Detalii</dt><dd>{t.details}</dd></> : null}
         {t.awaiting && !link ? <><dt>Aștept factura</dt>
           <dd>{phrase(t.awaiting.note, dm(t.awaiting.at.slice(0, 10), s.today))}</dd></> : null}
+        {t.order && !link ? <><dt>Comandă</dt><dd>{t.order}</dd></> : null}
         {what && !link ? (
           <><dt>{what.proposal ? "Propunere" : "Explicație"}</dt>
             <dd>{what.to ? <L to={what.to}>{what.text}</L> : what.text}</dd></>

@@ -4,20 +4,22 @@ what; the engine settles each seller's own invoice only when everything adds up,
 from __future__ import annotations
 
 import json
+import re
 import threading
 from datetime import date, timedelta
 
 import pytest
-from synthetic_world import _ef, store_lines
+from synthetic_world import _ef, _iban, store_lines
 from test_links import TODAY, _record, _rows, _tx
 
-from fiscalm import links, purchases
-from fiscalm.ai import AIError
+from fiscalm import links, order_mail, purchases
+from fiscalm.ai import AIError, Unavailable
 from fiscalm.api import state as api
 from fiscalm.ledger import USER, Ledger
 
-SHOP, ORDER = "piata-exemplu.ro", "712345678"
+SHOP, ORDER, OWNER = "piata-exemplu.ro", "712345678", "Piata Exemplu Retail SA"
 DAY = TODAY - timedelta(days=3)  # test_links._tx's day
+IBAN = _iban("BTRL0000000000000001")
 MAIL = {
     "key": "imap:order@piata-exemplu.ro",
     "sender": f"Piata <comenzi@{SHOP}>",
@@ -25,7 +27,8 @@ MAIL = {
     "date": DAY,
     "text": "Plata cu cardul a fost acceptată. Produse vândute de Atelier Unu 2 buc 1.200,50 LEI Produse vândute de "
     "depozitul-doi 1 buc 30,00 LEI Cost livrare 12,99 LEI Servicii 1,01 Lei Total: 1.244,50 Lei Produse vândute și "
-    "livrate de Casa Trei 1 buc 55,50 LEI Total: 55,50 Lei Piata Exemplu Retail SA",
+    "livrate de Casa Trei 1 buc 55,50 LEI Total: 55,50 Lei "
+    f"Piata Exemplu Retail SA {IBAN}",
     "domain": SHOP,
     "firms": "all",
     "complete": True,
@@ -44,7 +47,11 @@ def _bill(L, mid: str, total: str, *, supplier: str, **kw) -> None:
 
 
 def _debit(L, n: int = 1, amount: str = "1300.00", **kw) -> str:
-    return _record(L, "NORD", _tx(n, "debit", amount, counterparty=f"PayU*{SHOP} Bucuresti", **kw))[0]
+    card = {"card_last4": "1234"} | kw
+    key = _record(L, "NORD", _tx(n, "debit", amount, counterparty=f"PayU*{SHOP} Bucuresti", **card))[0]
+    if card["card_last4"] and not L.card_owner("NORD", card["card_last4"]):
+        L.assign_card("NORD", key, "NORD")
+    return key
 
 
 def _answer(tx: str, charges=CHARGES, *, order: str = ORDER, mail: str = MAIL["key"]) -> dict:
@@ -52,7 +59,7 @@ def _answer(tx: str, charges=CHARGES, *, order: str = ORDER, mail: str = MAIL["k
         "tx": tx,
         "mail": mail,
         "order": order,
-        "charges": [{"seller": s, "amount": a} for s, a in charges],
+        "charges": [{"seller": s, "amount": a, "shop": s == OWNER} for s, a in charges],
     }
 
 
@@ -118,8 +125,11 @@ def test_an_order_settles_every_sellers_invoice_and_one_arriving_later_joins_it(
         {"charges": [*CHARGES[:-1], ("Alt Magazin", "55.50")]},  # a seller the mail doesn't name
         {"charges": [*CHARGES[:-1], ("Casa Trei", "55,5")]},
         {"charges": [*CHARGES, ("Casa Trei", "30.00"), ("Casa Trei", "-30.00")]},  # 30.00 is there once
+        {"charges": [("depozitul-doi", "1200.50"), ("Atelier Unu", "30.00"), *CHARGES[2:]]},  # each other's amounts
+        {"charges": [(OWNER, "1200.50"), *CHARGES[1:4], ("Atelier Unu", "55.50")]},  # nor with one said to be the shop
         {"order": "799999999"},
         {"order": "comanda"},
+        {"order": IBAN},  # an account the mail shows is no order number
         {"mail": "imap:other"},
     ],
     ids=str,
@@ -143,9 +153,14 @@ def test_an_answer_the_mail_does_not_bear_out_settles_nothing(ledger, live, chan
         {"collides": True},
         {"firms": ["STUDIO9"]},
         {"text": f"Comanda #{ORDER} 12,00 lei"},  # nothing that adds up to the debit
-        {"text": MAIL["text"] + " x" * purchases.MAIL_MAX},
+        {"text": MAIL["text"] + " x" * order_mail.MAIL_MAX},
+        {"text": re.sub("(?i)lei", "EUR", MAIL["text"])},  # charged in another currency
+        {"text": re.sub(r"(\d[\d.]*,\d\d)", r"-\1", MAIL["text"])},  # money given back
+        {"text": MAIL["text"] + " Facturat către Studio 9 SRL"},  # another firm's order, in a shared mailbox
+        {"date": DAY - timedelta(days=11)},
+        {"date": DAY + timedelta(days=3)},
     ],
-    ids=lambda c: next(iter(c)),
+    ids=lambda c: " ".join(map(str, *c.items()))[:40],
 )
 def test_only_the_shops_own_whole_mail_reaches_the_ai(ledger, live, change):
     key = _debit(ledger)
@@ -155,20 +170,111 @@ def test_only_the_shops_own_whole_mail_reaches_the_ai(ledger, live, change):
     assert got["sent"] == 1 and ledger.get_meta("order:" + key)
 
 
-def test_no_usable_answer_is_asked_again_and_a_debit_without_a_shop_never(ledger, live):
+def test_a_failed_request_is_made_again_the_next_day_and_only_for_card_debits_at_a_shop(ledger, live):
     key = _debit(ledger)
     _record(ledger, "NORD", _tx(2, "debit", "1300.00", counterparty="Magazin fara site"))
+    _debit(ledger, 3, "1299.00", card_last4="", counterparty_iban=IBAN)  # a transfer
 
-    def fail(*_):
-        raise AIError("synthetic")
+    def fail(error):
+        def ask(*_):
+            raise error("synthetic")
 
-    assert _settle(ledger, ask=fail) == {"sent": 1, "settled": 0}
-    assert _settle(ledger, _answer(key))["sent"] == 1 and len(_settle.prompts[0]["payments"]) == 1
+        return ask
+
+    assert _settle(ledger, ask=fail(Unavailable)) == {"sent": 0, "settled": 0}  # nothing was asked: no look is spent
+    assert _settle(ledger, ask=fail(AIError)) == {"sent": 1, "settled": 0}
+    assert _settle(ledger, _answer(key))["sent"] == 0  # once a day, whatever the answer
+    assert _settle(ledger, _answer(key), today=TODAY + timedelta(days=1))["sent"] == 1
+    assert [p["tx"] for p in _settle.prompts[0]["payments"]] == [key]
+
+
+@pytest.mark.parametrize("case", ["both answered", "only one answered"])
+def test_a_debit_two_orders_could_have_is_left_alone(ledger, live, case):
+    key = _debit(ledger)
+    _bill(ledger, "1", "1200.50", supplier="ATELIER UNU SRL")
+    other = MAIL | {"key": "imap:other", "subject": "Confirmare comandă #799999999"}
+    other |= {"text": MAIL["text"] + " Total comandă: 1.300,00 Lei"}
+    answers = [_answer(key), _answer(key, order="799999999", mail="imap:other")]
+    got = _settle(ledger, *answers[: 2 if case == "both answered" else 1], mails=[MAIL, other])
+    assert got == {"sent": 1, "settled": 0} and _status(ledger, "1") == [("open", None)]
 
 
 def test_two_equal_payments_to_one_shop_are_left_alone(ledger, live):
-    _debit(ledger), _debit(ledger, 2, day=DAY - timedelta(days=1))
-    assert _settle(ledger) == {"sent": 0, "settled": 0}
+    key = _debit(ledger)
+    assert _settle(ledger, _answer(key)) == {"sent": 1, "settled": 0}  # its order is known, no invoice yet
+    twin = _debit(ledger, 2, day=DAY - timedelta(days=1))
+    _bill(ledger, "1", "1200.50", supplier="ATELIER UNU SRL")
+    assert _settle(ledger, _answer(twin), today=TODAY + timedelta(days=1)) == {"sent": 0, "settled": 0}
+    assert _status(ledger, "1") == [("open", None)]
+
+
+def test_an_order_another_connection_read_meanwhile_is_kept(ledger, live):
+    key = _debit(ledger)
+
+    def ask(*_):
+        with Ledger(timeout=10).tx() as db:  # the other scheduler run answers first
+            db.execute("INSERT INTO meta(key,value) VALUES(?,?)", ("order:" + key, json.dumps(first)))
+        return {"orders": [_answer(key)]}
+
+    first = {"tx": key, "company": "NORD", "shop": SHOP, "order": "700000001", "date": DAY.isoformat()}
+    first |= {"currency": "RON", "parts": [{"seller": "Casa Trei", "amount": "1300.00"}]}
+    _settle(ledger, ask=ask)
+    assert purchases._order(ledger, key)["order"] == "700000001"
+
+
+def test_an_order_with_no_invoice_yet_says_what_is_missing(ledger, live):
+    key = _debit(ledger, amount="1230.50")
+    _settle(ledger, _answer(key, [("Atelier Unu", "1200.50"), ("depozitul-doi", "30.00")]))
+    assert _rows(ledger)[key]["order"] == (
+        f"Comanda {ORDER} de la {SHOP}. Facturi lipsă: Atelier Unu (1200,50 lei), depozitul-doi (30,00 lei)."
+    )
+    _bill(ledger, "1", "1200.50", supplier="ATELIER UNU SRL")
+    assert _settle(ledger, today=TODAY + timedelta(days=1))["settled"] == 1
+    assert _rows(ledger)[key]["order"] is None
+
+
+def test_a_part_of_two_cents_is_still_waited_for(ledger, live):
+    mail = MAIL | {"text": "Vândut de Atelier Unu 99,98 lei Vândut de Casa Trei 0,02 lei"}
+    key = _debit(ledger, amount="100.00")
+    _bill(ledger, "1", "99.98", supplier="Atelier Unu SRL")
+    assert _settle(ledger, _answer(key, [("Atelier Unu", "99.98"), ("Casa Trei", "0.02")]), mails=[mail])["settled"]
+    _bill(ledger, "2", "0.02", supplier="Casa Trei SRL")
+    assert _settle(ledger, today=TODAY + timedelta(days=1))["settled"] == 1
+    assert _status(ledger, "1", "2") == [("paid", key)] * 2
+
+
+@pytest.mark.parametrize(
+    "seller, supplier, same",
+    [
+        ("Atelier Unu", "ATELIER UNU COM SRL", True),  # a shop name: the start of the firm's
+        ("Atelier Unu FBE", "Atelier Unu S.R.L.", True),
+        ("S.C. Atelier Unu S.R.L.", "ATELIER UNU SRL", True),
+        ("Atelier Unu SRL", "Atelier Unu Construct SRL", False),  # a whole legal name is another firm's
+        ("Atelier Unu Construct", "Atelier Unu SRL", False),
+        ("Unu", "Unu Atelier SRL", False),  # too short to name a firm
+    ],
+)
+def test_a_seller_is_the_invoices_supplier(seller, supplier, same):
+    assert purchases._same_seller(seller, supplier) is same
+
+
+def test_a_short_order_number_in_an_invoice_names_no_order(ledger, live, home):
+    mail = MAIL | {"subject": "Comanda #2026", "text": "Vândut de Atelier Unu 100,00 lei"}
+    key = _debit(ledger, amount="100.00")
+    _bill(ledger, "1", "100.00", supplier="Alta Firma SRL")
+    _names(ledger, home, "1", "Abonament 2026")
+    _settle(ledger, _answer(key, [("Atelier Unu", "100.00")], order="2026"), mails=[mail])
+    assert ledger.get_meta("order:" + key) and _status(ledger, "1") == [("open", None)]
+
+
+def test_a_part_one_invoice_or_two_could_be_is_nobodys(ledger, live, home):
+    key = _debit(ledger, amount="1200.50")
+    for mid, total in (("1", "1200.50"), ("2", "1000.50"), ("3", "200.00")):
+        _bill(ledger, mid, total, supplier="ATELIER UNU SRL")
+    assert _settle(ledger, _answer(key, CHARGES[:1]))["settled"] == 0
+    _names(ledger, home, "1")  # the invoice itself says whose it is
+    assert _settle(ledger, today=TODAY + timedelta(days=1))["settled"] == 1
+    assert _status(ledger, "1", "2", "3") == [("paid", key), ("open", None), ("open", None)]
 
 
 @pytest.mark.parametrize(
@@ -185,12 +291,14 @@ def test_an_invoice_that_is_not_surely_the_sellers_is_named_as_missing(ledger, l
     if case == "too old":
         ledger.db.execute("UPDATE efactura SET issue_date=? WHERE message_id='2'", ((DAY - timedelta(9)).isoformat(),))
     if case == "another order":  # an earlier order of the firm still waits for the same part
-        other = _debit(ledger, 5, "55.50", day=DAY - timedelta(days=20))
+        other = _debit(ledger, 5, "111.00", day=DAY - timedelta(days=20))
         order = {"tx": other, "company": "NORD", "shop": SHOP, "order": "711111111", "date": DAY.isoformat()}
-        order |= {"currency": "RON", "parts": [{"seller": "Casa Trei", "amount": "55.50"}]}
+        sellers = ("Casa Trei", "Atelier Patru")  # the other seller's equal part is settled, this one's is not
+        order |= {"currency": "RON", "parts": [{"seller": s, "amount": "55.50"} for s in sellers]}
         ledger.set_meta("order:" + other, json.dumps(order))
+        _bill(ledger, "4", "55.50", supplier="Atelier Patru SRL")
     before = _status(ledger, "2")
-    assert _settle(ledger, _answer(key))["settled"] == 1
+    assert _settle(ledger, _answer(key))["settled"] == (2 if case == "another order" else 1)
     assert _status(ledger, "1", "2") == [("paid", key), *before]
     assert "Casa Trei (55,50 lei)" in _rows(ledger)[key]["explanation"]["link"]["note"]
     if case == "another order":  # the invoice says which of the two it is
@@ -221,7 +329,7 @@ def test_two_connections_settle_one_order_once(ledger, live, monkeypatch):
     _bill(ledger, "1", "1200.50", supplier="ATELIER UNU SRL")
     assert _settle(ledger, _answer(key), mails=[]) == {"sent": 0, "settled": 0}
     rows = api.state(ledger, "NORD")["transactions"]["rows"]
-    order = purchases._checked(_answer(key), MAIL, SHOP, next(r for r in rows if r["id"] == key))
+    order = order_mail.order(_answer(key), MAIL, SHOP, next(r for r in rows if r["id"] == key))
     ledger.set_meta("order:" + key, json.dumps(order))
     gate, got, link_tx = threading.Barrier(2), [], Ledger.link_tx
 
@@ -252,11 +360,12 @@ def test_two_connections_settle_one_order_once(ledger, live, monkeypatch):
     [
         ("PayU*Piata-Exemplu.ro Bucuresti", "piata-exemplu.ro"),
         ("PayU*PIATA. ro/marketplace Banca", "piata.ro"),
-        ("help.curse.example.com", "example.com"),
+        ("shop-a.gazduire-exemplu.com", "shop-a.gazduire-exemplu.com"),  # a tenant's host, never its neighbours'
+        ("www.Piata.ro", "piata.ro"),
         ("S.C. FIRMA S.R.L. str. Lalelelor", ""),
         ("unu.ro doi.ro", ""),
         (None, ""),
     ],
 )
 def test_the_shops_site_is_read_from_the_banks_text(text, shop):
-    assert purchases.site(text) == shop
+    assert order_mail.site(text) == shop

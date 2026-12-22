@@ -112,6 +112,7 @@ def test_rows_newest_first_only_this_company_s_in_the_window_with_details_and_no
         "proposal": None,
         "bank_says": None,
         "awaiting": None,
+        "order": None,
         "partner": None,
         "can_link": True,
         "remember": {},

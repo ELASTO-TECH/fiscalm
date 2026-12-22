@@ -682,6 +682,8 @@ export type Transaction = {
   bank_says: "bank_fee" | "interest" | null;
   /** Aștept factura (`tx-await`): a debit still to explain whose invoice has not arrived. */
   awaiting: { note: string; by: string; at: string } | null;
+  /** The online order this debit paid, while none of its sellers' invoices arrived. */
+  order: string | null;
   /** The user's explanation's partner, else the one the bank's text points to: Plătitor's default, never an explanation. */
   partner: string | null;
   /** Can be explained, or its explanation changed, on its sheet now (the engine decides). */
