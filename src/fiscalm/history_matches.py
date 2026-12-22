@@ -28,12 +28,16 @@ from fiscalm.ledger import Ledger
 _SAYS = r"(?<![A-Z0-9])(?:FACT(?:UR[A-Z]*)?|FCT|FF|FV|F|INV|INVOICE)(?![A-Z]) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
 _NAMES_ONE = re.compile(_SAYS + r"(?:(?!(?:DIN|LUNA|DATA)\b)[A-Z]+ ){0,2}(?!(?:DIN|LUNA|DATA)\b)[A-Z]* ?\d")
 _SEVERAL = re.compile(r"\b(?:FACTURI|FACTURILE|FACTURILOR|INVOICES)\b")
-# What a bank writes of its own: a tax id, BT's reference, the bank's BIC, its reference and terminal numbers.
+# What a bank writes of its own: a tax id, BT's reference, the bank's BIC and its own reference ("/RFB/123").
 _BANK = re.compile(
-    r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+|\bBTGO\W{0,2}F\d+|\b[A-Z]{4}RO\d\d\b|\b(?:RFB|TID)\W{0,2}\d+"
+    r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+|\bBTGO\W{0,2}F\d+|\b[A-Z]{4}RO\d\d\b|/RFB/\W{0,2}\d+"
 )
 _CODE = re.compile(r"(?<![A-Z0-9])(?!(?:RO|NR|OP)\W?\d)[A-Z]{1,6}[-/]?\d+(?![A-Z0-9])")  # "ALT-100", maybe a number
-_WORD = r"(?!(?:PLATA|PLATI|OP|LA|DIN|DE|RON|LEI)\b)[A-Z]{1,6}"  # before a number: maybe its series
+_NO_SERIES = "PLATA|PLATI|OP|LA|DIN|DE|RON|LEI|LUNA|DATA|IAN|FEB|MAR|APR|MAI|IUN|IUL|AUG|SEPT?|OCT|N[OE]I|DEC"
+_WORD = rf"(?!(?:{_NO_SERIES})\b)[A-Z]{{1,6}}"  # before a number: maybe its series
+# Right before or after an invoice's number: another one ("FZ 100 SI 101", "FZ 100 / ALT 101").
+_BEFORE = re.compile(rf"(?<![A-Z0-9]){_WORD} \d+(?: (?:SI|PLUS))? $")
+_AFTER = re.compile(rf" (?:(?:SI|PLUS) (?:[A-Z]+ ?)?|{_WORD} )\d")
 
 # A line that may have paid or collected the same invoice as another is at most this many days before it.
 APART = max(efactura.EARLY_DAYS + efactura.LATE_DAYS, issued.COLLECT_DAYS_BEFORE + issued.COLLECT_DAYS_AFTER)
@@ -104,8 +108,16 @@ def _collected(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict
 @lru_cache(maxsize=4096)
 def _text(description: str) -> tuple[str, tuple[str, ...]]:
     """A line's text without the bank's own fields and the codes in it, as issued._norm writes them."""
-    raw = _BANK.sub(" ", efactura._BANK_FIELDS.sub(" ", description).upper())
+    raw = description.upper()
+    for own in (efactura._BANK_FIELDS, _BANK):
+        raw = own.sub(lambda m, said=raw: m[0] if _numbers_one(said[: m.start()], m[0]) else " ", raw)
     return issued._norm(raw), tuple(map(issued._norm, _CODE.findall(raw)))
+
+
+def _numbers_one(before: str, field: str) -> bool:
+    """What reads as a bank's own field is an invoice's number: after the word for one ("factura TID 101"), or written
+    as one ("REF-101")."""
+    return bool(re.match(r"[A-Z]+-\d", field) or re.search(_SAYS + "$", issued._norm(before) + " "))
 
 
 def _said(t: statements.Tx, number: str) -> str:
@@ -125,7 +137,7 @@ def _names(number: str, text: str, codes: tuple[str, ...]) -> str:
     if not found:  # its digits after another word may be another series ("ALT 100" is not FZ 100)
         other = digits and re.search(rf"(?<![A-Z0-9]){_WORD} {digits}(?![A-Z0-9])", text)
         return "another" if another or other else ""
-    several = _SEVERAL.search(text) or re.match(r" (?:SI|PLUS) (?:[A-Z]+ ?)?\d", text[found.end() :])
+    several = _SEVERAL.search(text) or _BEFORE.search(text[: found.start()]) or _AFTER.match(text[found.end() :])
     return "another" if another or several else "this"
 
 
