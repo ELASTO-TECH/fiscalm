@@ -136,6 +136,8 @@ export type CardInvoice = {
    * last check (a CLI missing or logged out), or it was read without a usable answer (unreadable: a person gives its
    * date and amount). Null when it is read or waits for its reading. */
   unread: "no_ai" | "ai_unavailable" | "unreadable" | null;
+  /** An uploaded file with no amount yet: the day it was uploaded and, once read, what the reading says it is. */
+  upload: { uploaded: string; read: { vendor: string; date: string | null; amount: string | null; currency: string | null; mixed: boolean } | null } | null;
   /** The received e-Factura invoice this upload is a copy of: it stays out of the pack. Null otherwise. */
   copy_of: string | null;
   /** The card's last 4 digits, when known. */

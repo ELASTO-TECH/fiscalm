@@ -156,11 +156,17 @@ def _number(value: str | None) -> tuple[str, ...]:
     return tuple(re.findall(r"[A-Z0-9]+", (value or "").upper()))
 
 
+def _same_number(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """One invoice number, its series aside: a paper prints "SER 2895" where the e-Factura says only "2895"."""
+    short, long = sorted((a, b), key=len)
+    return bool(short) and long[-len(short) :] == short
+
+
 def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
     """(upload sha, invoice message id) for each upload that is one of the firm's e-Factura invoices over again: read
     as an invoice (receipt_header.reliable) whose buyer is this firm or nobody at all and whose text doesn't say
     otherwise (as receipt_header.fields), with the same supplier tax id (whole: an invoice kept without it is never
-    matched), number, total and issue date as exactly one invoice of the firm that came from SPV, whatever its state;
+    matched), number (_same_number), total and issue date as exactly one invoice of the firm that came from SPV, whatever its state;
     a currency it prints must be the invoice's. The accountant has that invoice from SPV. Never a receipt (a bon, a
     payment confirmation), one a person corrected (their data rules), one another document joined or that joined
     another (same_invoice: its receipt would vanish with it), nor an invoice a history import brought (nobody knows
@@ -190,7 +196,7 @@ def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
         same = [
             i["message_id"]
             for i in invoices
-            if _number(i["number"]) == number
+            if _same_number(_number(i["number"]), number)
             and tax_token(i["supplier_tax_id"]) == supplier
             and (i["total"], i["issue_date"]) == (x["total"], x["issue_date"])
             and x["currency"] in ("", i["currency"])

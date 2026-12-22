@@ -533,7 +533,8 @@ def auto_mark_paid(ledger: Ledger, st: statements.Statement) -> list[str]:
 
 def _receipts(ledger: Ledger, company: str):
     """Receipts a matcher may still give to a debit: dated and priced, not an upload the user named for one, not one
-    read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits)."""
+    read as paid in cash, and not a bon that paid its invoice at the till (Ledger.receipts_off_debits). Each names its
+    card only when statements show such a card (Ledger.cards_shown)."""
     rows = ledger.documents(company=company, kind="receipt", joined=True)
     out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
     out = [d for d in out if not invoice_copy(d)]  # the invoice explains its debit, never its copy
@@ -547,7 +548,9 @@ def _receipts(ledger: Ledger, company: str):
         if r["doc_date"] and r["doc_date"] >= paid.get(r["same_as"], {}).get("doc_date", ""):
             paid[r["same_as"]] = {"doc_date": r["doc_date"], "card_last4": r["card_last4"]}
     skip = ledger.linked_receipts(company, out) | off
-    return [_paid(d, paid.get(d["sha"])) for d in out if d["sha"] not in skip]
+    found = [_paid(d, paid.get(d["sha"])) for d in out if d["sha"] not in skip]
+    cards = ledger.cards_shown() if any(d["card_last4"] for d in found) else set()
+    return [d | {"card_last4": d["card_last4"] if d["card_last4"] in cards else None} for d in found]
 
 
 def _reading(ledger: Ledger, sha: str) -> dict:

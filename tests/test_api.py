@@ -185,6 +185,7 @@ DOCUMENT = {
     "sent",
     "held",
     "unread",
+    "upload",
     "card",
     "card_amount",
     "voucher_amount",

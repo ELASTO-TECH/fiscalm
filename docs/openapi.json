@@ -11576,6 +11576,75 @@
             ],
             "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
           },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "uploaded": {
+                    "type": "string"
+                  },
+                  "read": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "vendor": {
+                            "type": "string"
+                          },
+                          "date": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "currency": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "amount": {
+                            "anyOf": [
+                              {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mixed": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "vendor",
+                          "date",
+                          "currency",
+                          "amount",
+                          "mixed"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "uploaded",
+                  "read"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, and whether it was paid in more than one way). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -11673,6 +11742,7 @@
           "held",
           "copy_of",
           "unread",
+          "upload",
           "files",
           "mail",
           "links"
@@ -14101,6 +14171,75 @@
                   ],
                   "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                 },
+                "upload": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "uploaded": {
+                          "type": "string"
+                        },
+                        "read": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "vendor": {
+                                  "type": "string"
+                                },
+                                "date": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "currency": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "amount": {
+                                  "anyOf": [
+                                    {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "mixed": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "vendor",
+                                "date",
+                                "currency",
+                                "amount",
+                                "mixed"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "uploaded",
+                        "read"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, and whether it was paid in more than one way). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+                },
                 "files": {
                   "type": "array",
                   "items": {
@@ -14179,6 +14318,7 @@
                 "held",
                 "copy_of",
                 "unread",
+                "upload",
                 "files",
                 "mail"
               ]
@@ -18239,6 +18379,75 @@
                               ],
                               "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                             },
+                            "upload": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "uploaded": {
+                                      "type": "string"
+                                    },
+                                    "read": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "vendor": {
+                                              "type": "string"
+                                            },
+                                            "date": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "currency": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "amount": {
+                                              "anyOf": [
+                                                {
+                                                  "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                  "type": "string",
+                                                  "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "mixed": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "vendor",
+                                            "date",
+                                            "currency",
+                                            "amount",
+                                            "mixed"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "uploaded",
+                                    "read"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, and whether it was paid in more than one way). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+                            },
                             "files": {
                               "type": "array",
                               "items": {
@@ -18317,6 +18526,7 @@
                             "held",
                             "copy_of",
                             "unread",
+                            "upload",
                             "files",
                             "mail"
                           ]
@@ -18769,6 +18979,75 @@
                                       ],
                                       "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                                     },
+                                    "upload": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "uploaded": {
+                                              "type": "string"
+                                            },
+                                            "read": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "vendor": {
+                                                      "type": "string"
+                                                    },
+                                                    "date": {
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "currency": {
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "amount": {
+                                                      "anyOf": [
+                                                        {
+                                                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                          "type": "string",
+                                                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "mixed": {
+                                                      "type": "boolean"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "vendor",
+                                                    "date",
+                                                    "currency",
+                                                    "amount",
+                                                    "mixed"
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "uploaded",
+                                            "read"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ],
+                                      "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, and whether it was paid in more than one way). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+                                    },
                                     "files": {
                                       "type": "array",
                                       "items": {
@@ -18847,6 +19126,7 @@
                                     "held",
                                     "copy_of",
                                     "unread",
+                                    "upload",
                                     "files",
                                     "mail"
                                   ]

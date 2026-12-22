@@ -1,8 +1,8 @@
 """An uploaded receipt's header, read by the install's AI (ai_extract) and checked before anything uses it.
 
 An upload (Bondrop, Cheltuieli, an install-wide link) arrives as bytes only. The tick reads each one with the AI and
-keeps the answer in `receipt_headers`, so a file is read once: a request that brought no answer (an outage, a refusal)
-is tried again on later ticks, at most TRIES times. A reading fills the document's date, amount, currency, shop and
+keeps the answer in `receipt_headers`, so a file is read once: a request that brought no answer (an outage, a refusal),
+or one with fields that failed their rule (`rejected`), is made again on later ticks, at most TRIES times. A reading fills the document's date, amount, currency, shop and
 card only when it is complete, plausible and contradicts nothing, is a receipt or an invoice, and names as buyer the
 upload's own firm or no buyer at all (a till receipt rarely names one). Anything else leaves the document as it was: unread, out of
 the accountant's pack (pack.held_upload), unmatched. A HEIC photo is never read: no provider takes it, and fiscalm has
@@ -24,13 +24,13 @@ from decimal import Decimal
 from fiscalm import ai, ai_extract, companies, integrations
 from fiscalm.api import receipts
 from fiscalm.identity import tax_token
-from fiscalm.ledger import Ledger
+from fiscalm.ledger import REREAD, Ledger
 from fiscalm.mail import invoices
 from fiscalm.pdftext import first_page_png
 from fiscalm.storage import read_file
 
 BATCH = 3  # readings per tick: each is one AI request
-TRIES = 3  # requests per upload that brought no answer before it stays unread
+TRIES = 3  # requests per upload that brought no answer its rules accept before it stays unread
 IMAGES = {"jpg": "image/jpeg", "png": "image/png"}
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
@@ -197,10 +197,10 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
 
 def _currency(header: dict) -> str:
     """The reading's currency. A receipt that prints none is RON (a Romanian bon fiscal is in lei by law and seldom
-    prints it) when its seller has a Romanian tax id. Any other document without one stays without: a foreign receipt
-    or an invoice may be in any currency, and a photo has no printed total to check a guess against; a person gives
-    it (docs.correct)."""
-    if header["currency"] or header["doc_type"] != "receipt":
+    prints it) when its seller has a Romanian tax id; so is an invoice between that seller and one of the firms, named
+    as its buyer: one in another currency has to say so. Any other document without one stays without, and a person
+    gives it (docs.correct)."""
+    if header["currency"] or not (header["doc_type"] == "receipt" or header["buyer"]):
         return header["currency"]
     romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
     return "RON" if romanian else ""
@@ -236,6 +236,27 @@ def buyer(L: Ledger, sha: str) -> str | None:
     return found if found and not contradicted(header, found) else None
 
 
+def unfilled(L: Ledger, company: str) -> dict[str, dict]:
+    """What is known of the firm's uploads that have no amount yet, by sha: the day each was uploaded and what its
+    stored reading says it is, for a person to recognise it by; None before it is read."""
+    out = {}
+    for row in L.db.execute(
+        "SELECT d.sha, u.uploaded_at, h.header FROM documents d JOIN receipt_uploads u USING(sha) "
+        "LEFT JOIN receipt_headers h USING(sha) WHERE d.company=? AND d.kind='receipt' AND d.amount IS NULL",
+        (company,),
+    ):
+        x = json.loads(row["header"]) if row["header"] else None
+        read = x and {
+            "vendor": " ".join(x["seller_name"].split())[:80],
+            "date": x["issue_date"] or None,
+            "amount": x["total"] or None,
+            "currency": _currency(x) or None,
+            "mixed": x.get("payment") == "mixed",
+        }
+        out[row["sha"]] = {"uploaded": row["uploaded_at"][:10], "read": read}
+    return out
+
+
 def unread_reason(L: Ledger) -> str | None:
     """Why uploads still to read wait because of the configuration: "no_ai" without an AI integration,
     "ai_unavailable" when the last tick found this same integration unable to answer (a CLI missing or logged out);
@@ -247,8 +268,8 @@ def unread_reason(L: Ledger) -> str | None:
 
 
 def done(L: Ledger) -> set[str]:
-    """Uploads the tick reads no more: an answer is stored, or every try was used."""
-    rows = L.db.execute("SELECT sha FROM receipt_headers WHERE header IS NOT NULL OR tries>=?", (TRIES,))
+    """Uploads the tick reads no more: a reading its rules accept is stored, or every try was used."""
+    rows = L.db.execute(f"SELECT sha FROM receipt_headers h WHERE NOT {REREAD} OR tries>=?", (TRIES,))
     return {r["sha"] for r in rows}
 
 
@@ -278,7 +299,7 @@ def extract_pending(L: Ledger) -> None:
         return
     rows = L.db.execute(
         "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "
-        "LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR h.header IS NULL AND h.tries<?) "
+        f"LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR {REREAD} AND h.tries<?) "
         "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR d.card_amount IS NULL AND "
         "EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) ORDER BY u.uploaded_at LIMIT ?",
         (TRIES, BATCH),

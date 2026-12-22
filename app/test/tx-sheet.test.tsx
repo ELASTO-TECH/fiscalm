@@ -448,12 +448,15 @@ describe("a transaction's sheet", () => {
 
   it("names a receipt already uploaded, with no data yet, as a card payment's bon", async () => {
     const full = fixture(), d = full.documents.find((x) => x.vendor === "Benzinaria Nord")!;
-    Object.assign(d, { vendor: "", date: null, amount: null, held: true, sent: false, invoice: null });
+    const t = full.transactions.rows.find((x) => x.id === NIMBUS)!;
+    const paid = t.orig ?? t, read = { vendor: "Magazin Exemplu", date: t.date, amount: paid.amount, currency: paid.currency, mixed: false };
+    Object.assign(d, { vendor: "", date: null, amount: null, held: true, sent: false, invoice: null, upload: { uploaded: t.date, read } });
     at(`?co=NORD&tab=tranzactii&tx=${NIMBUS}`);
     const fake = renderApp({ state: () => json(summaryResult(full)), detail: (url) => json(detailResult(full, query(url))),
       transactionChoices: (url) => json(choicesResult(full, query(url))) });
     const s = await sheet();
     const picker = s.getByRole("region", { name: "Bonuri încărcate fără date" });
+    expect(within(picker).getByRole("link", { name: /^Magazin Exemplu, / })).toBeVisible(); // by what was read of it
     const attach = within(picker).getByRole("button", { name: "Asociază bonul" });
     await userEvent.click(attach);
     expect(await answer(false)).toContain("Asociezi acest bon cu plata de ");

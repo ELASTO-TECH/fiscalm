@@ -4,9 +4,10 @@ invoice the bank's details name by number at exactly its remaining amount is pro
 from __future__ import annotations
 
 import re
+from datetime import date, timedelta
 from decimal import Decimal
 
-from fiscalm import links
+from fiscalm import links, recon
 from fiscalm.api import search, state as api
 from fiscalm.api.responses import bounded, fail, page
 
@@ -61,6 +62,26 @@ def unread_upload(d: dict) -> bool:
     return d["held"] and d["amount"] is None and not d["sent"] and not d["invoice"] and not d["copy_of"]
 
 
+def may_pay(d: dict, tx: dict) -> bool:
+    """An unread upload may be this debit's bon: uploaded once the purchase was made, and what was read of it, if
+    anything, is the debit's: a day the matchers allow (recon.MATCH_DAYS), its currency, and its amount, or a larger
+    total that vouchers paid in part, at a till and so not after the debit."""
+    upload, size = d["upload"], tx.get("orig") or tx
+    if not upload:
+        return False
+    read, day, near = upload["read"] or {}, date.fromisoformat(tx["date"]), timedelta(days=recon.MATCH_DAYS)
+    if date.fromisoformat(upload["uploaded"]) < day - near:
+        return False
+    if read.get("date") and abs(date.fromisoformat(read["date"]) - day) > near:
+        return False
+    if read.get("currency") not in (None, size["currency"]):
+        return False
+    paid, total = abs(Decimal(size["amount"])), read.get("amount")
+    if not total or Decimal(total) == paid:
+        return True
+    return read["mixed"] and Decimal(total) > paid and (read["date"] or "") <= tx["date"]
+
+
 def partner_name(row: dict) -> str:
     return row["name"] or f"CUI {row['cui'] if row['cui'] is not None else 'null'}"
 
@@ -79,7 +100,7 @@ def records(full: dict, tx: dict, collection: str, partner: str, searched: bool 
     if collection == "payments":
         return [] if credit else prepared(full, tx, searched)
     if collection == "receipts":  # uploads with no data of their own yet: a debit's bon to name (tx-receipt)
-        return [] if credit else [d for d in full["documents"] if unread_upload(d)]
+        return [] if credit else [d for d in full["documents"] if unread_upload(d) and may_pay(d, tx)]
     if collection == "history":
         return earlier(full, tx, partner)
     if collection == "selected":

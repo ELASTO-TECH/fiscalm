@@ -50,6 +50,8 @@ UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues
 UPLOAD_CORRECTED = (
     """issues=CASE WHEN issues='["to-check"]' OR issues LIKE '["efactura-copy:%' THEN '[]' ELSE issues END"""
 )
+# receipt_headers: no reading yet, or one with fields that failed their rule; both may be asked for again
+REREAD = "(header IS NULL OR COALESCE(json_array_length(header, '$.rejected'), 0)>0)"
 COPY = "efactura-copy:"  # issues: the upload is this e-Factura invoice over again (receipt_invoice.copies)
 INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
@@ -1052,6 +1054,15 @@ class Ledger:
             "SELECT card FROM card_owners WHERE company=? AND owner=? ORDER BY card", (company, company)
         )
         return [r[0] for r in rows]
+
+    def cards_shown(self) -> set[str]:
+        """The cards (last four digits) a statement of any firm shows, or a person gave an owner. A purchase paid with a
+        phone or a watch prints the wallet's own number instead, which no statement ever shows: a receipt's number
+        outside this set doesn't say which card paid, so it is no evidence of another one."""
+        rows = self.db.execute(
+            "SELECT card FROM card_owners UNION SELECT json_extract(tx, '$.card_last4') FROM statement_txs WHERE tx IS NOT NULL"
+        )
+        return {r[0] for r in rows if r[0]}
 
     def card_owner(self, company: str, card: str) -> str | None:
         row = self.db.execute("SELECT owner FROM card_owners WHERE company=? AND card=?", (company, card)).fetchone()
@@ -2073,7 +2084,7 @@ class Ledger:
             )
 
     def _bon_card_fits(self, message_id: str, tx: str) -> bool:
-        """The debit's card is the one the bon names, when both name one: another card is another purchase."""
+        """The debit's card is the one the bon names, when both name one (cards_shown): another card is another purchase."""
         row = self.db.execute("SELECT tx FROM statement_txs WHERE tx_key=?", (tx,)).fetchone()
         card = json.loads(row["tx"]).get("card_last4") if row and row["tx"] else None
         bon = self.db.execute(
@@ -2081,7 +2092,8 @@ class Ledger:
             "AND e.paid_tx='bon:'||d.sha WHERE e.message_id=?",
             (message_id,),
         ).fetchone()
-        return not (card and bon and bon["card_last4"] and bon["card_last4"] != card)
+        named = bon["card_last4"] if bon else None
+        return not (card and named and named != card and named in self.cards_shown())
 
     def mark_efactura_skipped(self, message_id: str, reason: str) -> bool:
         if not reason.strip():
@@ -2825,22 +2837,22 @@ class Ledger:
 
     def save_receipt_header(self, sha: str, header: str | None, tries: int) -> bool:
         """Keep an upload's AI reading (receipt_header), or count a request that brought none (`header` None). Only the
-        worker that saw `tries` requests so far writes, and a reading is never replaced. A reading of an install-wide
-        upload a person was asked about sends it back to assignment once (upload_assignment.waiting)."""
+        worker that saw `tries` requests so far writes, and only a reading with refused fields (REREAD) is replaced. A
+        reading of an install-wide upload a person was asked about sends it back to assignment (upload_assignment.waiting)."""
         with self.tx() as db:
             if header is not None:
                 db.execute(
                     "UPDATE documents SET issues='[\"to-check\"]' WHERE sha=? AND company='ALL' "
                     "AND issues='[\"buyer-unclear\"]' AND NOT EXISTS (SELECT 1 FROM receipt_headers WHERE sha=? "
-                    "AND header IS NOT NULL)",
+                    f"AND NOT {REREAD})",
                     (sha, sha),
                 )
             return (
                 db.execute(
                     "INSERT INTO receipt_headers(sha,header,tries,at) SELECT sha,?,1,? FROM documents "
                     "WHERE sha=? AND kind='receipt' AND source LIKE 'upload:%' ON CONFLICT(sha) DO UPDATE SET "
-                    "header=excluded.header, tries=receipt_headers.tries+1, at=excluded.at "
-                    "WHERE receipt_headers.header IS NULL AND receipt_headers.tries=?",
+                    "header=COALESCE(excluded.header, header), tries=tries+1, at=excluded.at "
+                    f"WHERE {REREAD} AND tries=?",
                     (header, now(), sha, tries),
                 ).rowcount
                 == 1
