@@ -122,7 +122,7 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             m.MIGRATIONS.index(m.receipt_headers) < version <= m.MIGRATIONS.index(m.receipt_reads_retried)
         ):  # refused TRIES times
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt',NULL,3,'2026-01-01')")
-        elif version > m.MIGRATIONS.index(m.receipt_reads_retried):  # kept as read without ever being shown to the AI
+        elif version == m.MIGRATIONS.index(m.uploads_read_again_and_checked):  # "read" without the AI ever seeing it
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt','{}',1,'2026-01-01')")
             db.execute(  # an upload read and filled, still flagged
                 "INSERT INTO documents(sha,company,month,kind,path,created_at,source,amount,doc_date,issues) VALUES"
@@ -142,6 +142,18 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             "INSERT INTO efactura(message_id,company,raw_path,status,paid_at,paid_note,created_at) "
             "VALUES('9001','EXAMPLE','/synthetic.zip','paid','2026-01-02','user: already paid (page)','2026-01-01')"
         )
+        if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # one mail still asked about, one answered "no"
+            for mail in ("imap:<a:b@x>", "imap:<no@x>"):
+                said = {
+                    "mail_key": mail,
+                    "message_ids": ["9001"],
+                    "from": "Plati",
+                    "subject": "Plata",
+                    "reason": "plata",
+                }
+                said |= {"date": "2026-01-02", "print": "p", "conflict": False}
+                db.execute("INSERT INTO meta VALUES(?,?)", ("ef-review:" + mail, json.dumps(said)))
+            db.execute("INSERT INTO meta VALUES('ef-review-no:EXAMPLE:imap:<no@x>','2026-01-03')")
         if version >= 2:  # a person's explanation from before rules explained lines: still the person's
             db.execute(
                 "INSERT INTO tx_links(tx_key,id,company,kind,difference,at) "
@@ -172,6 +184,13 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
     }
     assert ledger.pack("EXAMPLE", "2026-01")["status"] == "built"
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='client_reminders'").fetchone()
+    if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # the answer still holds: that mail proves nothing
+        kept = {k: json.loads(v) for k, v in ledger.db.execute("SELECT key,value FROM meta WHERE key LIKE 'ef-%'")}
+        assert {k: v["conflict"] for k, v in kept.items()} == {
+            "ef-mail:imap:<a:b@x>": False,
+            "ef-mail:imap:<no@x>": True,
+        }
+        assert not {"subject", "reason"} & set(kept["ef-mail:imap:<a:b@x>"])
     assert m.read_version(path) == m.SCHEMA_VERSION
     assert ledger.payment("synthetic")["amount"] == "12.34"
     assert ledger.payment("synthetic")["origin"] is None  # unknown: it waits for the statement like an automatic one

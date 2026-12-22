@@ -694,6 +694,21 @@ def uploads_read_again_and_checked(db: sqlite3.Connection) -> None:
     )
 
 
+def payment_mails_ask_nobody(db: sqlite3.Connection) -> None:
+    # A payment mail that proves nothing on its own is noted on its invoices and no longer waits for a person's answer
+    # (inbox.note_payment). One a person called no payment keeps proving nothing, like a key two mails share.
+    for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'ef-review-no:%'").fetchall():
+        db.execute(
+            "UPDATE meta SET value=json_set(value, '$.conflict', json('true')) WHERE key=?",
+            ("ef-review:" + key.split(":", 2)[2],),
+        )
+    db.execute("DELETE FROM meta WHERE key LIKE 'ef-review-no:%'")
+    db.execute(
+        "UPDATE meta SET key='ef-mail:'||substr(key,11), value=json_remove(value, '$.reason', '$.subject') "
+        "WHERE key LIKE 'ef-review:%'"
+    )
+
+
 def wise_accounts(db: sqlite3.Connection) -> None:
     # Wise joined the bank catalogue (Belgian IBANs, bank codes 905 and 967). An account saved before then has no
     # bank, which the catalogue would now contradict: it gets Wise.
@@ -769,6 +784,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     wise_accounts,
     document_same_as,
     uploads_read_again_and_checked,
+    payment_mails_ask_nobody,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -378,6 +378,7 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
       <SheetHead amount={r.total} cur={cur} sub={<PartnerLink id={r.partner} name={r.supplier} cui={r.supplier_cui} />} />
       <StateLine tone={c}>{state}</StateLine>
       {r.status === "marked" && r.paid_method ? <p className={noteLeftStyle}>{methodOf(r.paid_method).proof}</p> : null}
+      {r.payment_mail ? <p className={noteLeftStyle}>Un e-mail de la {r.payment_mail.from} din {dm(r.payment_mail.date, today)} pare să confirme plata. Factura se închide singură când plata apare în extras.</p> : null}
       {refused && r.status === "open" ? <RefusedAccount x={refused} /> : null}
       {r.previous_iban_last4?.length ? <p className={noteLeftStyle}>IBAN diferit de cel plătit anterior ({r.previous_iban_last4.map(maskedIban).join(", ")})</p> : null}
       {btns}
