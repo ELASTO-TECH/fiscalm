@@ -1438,8 +1438,8 @@ def test_cli_mail_proof_confirms_one_invoice_only(ledger, home, sec, monkeypatch
 # ------------------------------------------------------------------ ambiguous debits: recorded, the user picks one
 
 
-def _supplier_twins(ledger, amount="350.00", first=3384, account="CECE0000000000000001"):
-    """Two monthly supplier invoices of the same amount, paid by a transfer that names neither (the real case)."""
+def _supplier_twins(ledger, amount="345.70", first=7150, account="CECE0000000000000001"):
+    """Two monthly supplier invoices of the same amount, paid by a transfer that names neither."""
     from fiscalm.payments.orders import PaymentItem
 
     iban = synthetic_iban("RO00" + account)
@@ -1475,15 +1475,15 @@ def test_ambiguous_debit_is_recorded_refreshed_and_dropped(ledger, home, sec):
     for _ in range(2):  # every sync matches again: one record, refreshed
         assert _match(ledger, st) == []
         [a] = ledger.ambiguous("NORD")
-        assert a["tx_key"] == statements.tx_key(plain) and json.loads(a["tx"])["amount"] == "350.00"
+        assert a["tx_key"] == statements.tx_key(plain) and json.loads(a["tx"])["amount"] == "345.70"
         assert sorted(c[1] for c in json.loads(a["candidates"])) == sorted(ids)
     [shown] = api.ambiguous(ledger, "NORD")
     assert {(c["supplier"], c["iban_last4"]) for c in shown["candidates"]} == {("ACCOUNTANT SRL", "0001")}
-    assert [c["number"] for c in shown["candidates"]] == ["AA 3384", "AA 3385"] and shown[
+    assert [c["number"] for c in shown["candidates"]] == ["AA 7150", "AA 7151"] and shown[
         "counterparty"
     ] == "ACCOUNTANT SRL"
     st.accounts[0].txs.append(
-        _tx("350.00", date(2026, 10, 21), "ACCOUNTANT SRL", plain.counterparty_iban, desc="plata AA 3385")
+        _tx("345.70", date(2026, 10, 21), "ACCOUNTANT SRL", plain.counterparty_iban, desc="plata AA 7151")
     )
     assert sorted(_match(ledger, st)) == sorted(ids)  # the named one pays its invoice, the plain one the other
     assert ledger.ambiguous() == [] and api.ambiguous(ledger, "NORD") == []

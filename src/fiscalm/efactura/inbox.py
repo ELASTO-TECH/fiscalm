@@ -871,7 +871,7 @@ def _payment_rival(p, t: statements.Tx) -> bool:
 def payment_number(p) -> str:
     if p["kind"] == "efactura":
         return number_of(p["doc_ref"])
-    m = re.fullmatch(r"[A-Z]+ ?(\d{3,})", p["doc_ref"] or "")  # 'AA 3384' -> '3384'; OPs carry no invoice number
+    m = re.fullmatch(r"[A-Z]+ ?(\d{3,})", p["doc_ref"] or "")  # 'AA 7150' -> '7150'; OPs carry no invoice number
     return m.group(1) if m else ""
 
 

@@ -24,7 +24,7 @@ from fiscalm.invoicing import issued
 from fiscalm.ledger import Ledger
 
 # In a line's text as issued._norm writes it: the words before an invoice's number, then a number of any series, after
-# at most two other words ("FACTURA ENERGIE 3384") but no date's ("FACTURA DIN 14 09 2026").
+# at most two other words ("FACTURA ENERGIE 7150") but no date's ("FACTURA DIN 14 09 2026").
 _SAYS = r"(?<![A-Z0-9])(?:FACT(?:UR[A-Z]*)?|FCT|FF|FV|F|INV|INVOICE)(?![A-Z]) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
 _NAMES_ONE = re.compile(_SAYS + r"(?:(?!(?:DIN|LUNA|DATA)\b)[A-Z]+ ){0,2}(?!(?:DIN|LUNA|DATA)\b)[A-Z]* ?\d")
 _SEVERAL = re.compile(r"\b(?:FACTURI|FACTURILE|FACTURILOR|INVOICES)\b")

@@ -174,7 +174,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
     """An invoice's number stands in the bank's text, a receipt is only for money out; the invoice on file, tracked or
     old, isn't missing: the line is asked about once more, then left plain."""
     lines = {
-        "named": _tx(21, "debit", "40.00", description="Plata fact. AA3384 LUMEN"),
+        "named": _tx(21, "debit", "40.00", description="Plata fact. AA7150 LUMEN"),
         "bon": _tx(22, "debit", "50.00", description="EPOS BENZINARIE 22"),
         "invented": _tx(23, "debit", "60.00", description="Abonament; card 5555 4444 3333 1111"),
         "refund": _tx(24, "credit", "70.00", description="Retur EPOS"),
@@ -185,7 +185,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
     key = dict(zip(lines, _record(ledger, "NORD", *lines.values()), strict=True))
     _bill(ledger, "700", "160.00")
     answers = [
-        _answer(key["named"], "missing", document="invoice", number="AA 3384", note="energie"),
+        _answer(key["named"], "missing", document="invoice", number="AA 7150", note="energie"),
         _answer(key["bon"], "missing", document="receipt", number="22", note="combustibil"),
         _answer(key["invented"], "missing", document="invoice", number="1111"),
         _answer(key["refund"], "missing", document="receipt"),
@@ -201,7 +201,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         return {name: said[k] for name, k in key.items()}
 
     assert texts() == {
-        "named": "Lipsește factura AA 3384, energie",
+        "named": "Lipsește factura AA 7150, energie",
         "bon": "Lipsește bonul, combustibil",
         "invented": "Lipsește factura",
         "refund": None,
@@ -211,7 +211,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
     }
     assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 7
     ledger.await_invoice("NORD", key["long"], "", None)
-    _bill(ledger, "3384", "41.00", supplier="Lumen SRL")  # another series and sum, so no match, but it is that one
+    _bill(ledger, "7150", "41.00", supplier="Lumen SRL")  # another series and sum, so no match, but it is that one
     assert (texts()["named"], texts()["long"]) == (None, None)
     again = [_answer(key["named"], "missing", document="invoice", note="energie")]
     got, prompts = _run(ledger, again)

@@ -548,7 +548,7 @@ describe("a transaction's sheet", () => {
   });
 
   it.each([
-    [{ document: "invoice", number: "AA 3384", note: "servicii medicale" }, "Lipsește factura AA 3384, servicii medicale", "Factură"],
+    [{ document: "invoice", number: "AA 7150", note: "servicii medicale" }, "Lipsește factura AA 7150, servicii medicale", "Factură"],
     [{ document: "receipt", number: null, note: "combustibil" }, "Lipsește bonul, combustibil", "Bon / chitanță"],
     [{ document: "receipt", number: null, note: null }, "Lipsește bonul", "Bon / chitanță"],
   ] as const)("says which document is missing and starts from the way to bring it: %o", async (missing, said, starts) => {
