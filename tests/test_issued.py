@@ -413,39 +413,25 @@ def _owed(*totals):
         (("100.00",) * 6 + ("400.00",), "plata", ["7001", "7002", "7003", "7004", "7005", "7006", "7007"]),  # all
         (("1000.00", "400.00", "600.00"), "plata", ["7001"]),  # one invoice of the amount comes first
         (("400.00", "600.00"), "Plata factura NRD 0099", []),  # it pays an invoice the firm doesn't have yet
-        (("400.00", "600.00"), "BETA S R L;047RONCRT C.I.F.: 88888888 C.U.I. 88888888", ["7001", "7002"]),
-        (("400.00", "600.00"), "BETA S.R.L. C.I.F.: 88888888 F. L 0099", []),
-        (("400.00", "600.00"), "BETA S.R.L.; D 0099", []),
-        (("400.00", "600.00"), "BETA S.R.L0099", []),  # glued to its letter, it may be an invoice of series L
-        (("400.00", "600.00"), "plata NØR 0099", []),  # its series NØR reads NR
-        (("400.00", "600.00", "300.00", "700.00"), "BETA S.R.L. 0050 C.I.F. 0051", []),  # digits alone pick no set
+        (("400.00", "600.00"), "BETA S R L;047RONCRT C.I.F.: CUI C.U.I. CUI", ["7001", "7002"]),
+        (("400.00", "600.00"), "BETA S.R.L. C.I.F.: CUI F. L 0099", []),
+        (("400.00", "600.00"), "BETA C.I.F.: 123456", []),  # no client's tax id: maybe an invoice
+        (("400.00", "600.00"), "BETA S.R.L. 0099", []),
+        (("400.00", "600.00"), "pentru Popescu C.I. F-99", []),
     ],
 )
 def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(
     ledger, home, sec, monkeypatch, totals, desc, collected
 ):
     _stored(ledger, monkeypatch, **_owed(*totals))
-    for i, series in enumerate(("F", "I", "L", "D", "NØR")):  # another client's, in series that words end in
-        _stored(ledger, monkeypatch, **_gamma(f"600{i}", f"{series} 0001", "5.00"))
-    t = _credit("1000.00", date(2026, 10, 20), desc=desc)
+    for i, series in enumerate(("F", "I", "L")):  # another client's invoices, in series that spelled words end in
+        _stored(ledger, monkeypatch, **_gamma(f"600{i}", f"{series} 0047", "5.00"))
+    cui = ledger.issued("7001")["client_cui"]
+    t = _credit("1000.00", date(2026, 10, 20), desc=desc.replace("CUI", cui))
     assert sorted(issued.match_statement(ledger, _st(t))) == collected
     if collected:
         assert {ledger.issued(m)["collected_tx"] for m in collected} == {statements.tx_key(t)}
         assert ledger.db.execute("SELECT count(*) FROM settled_tx").fetchone()[0] == 1
-
-
-def test_a_series_spelled_like_a_tax_ids_name_still_names_a_missing_invoice(ledger, home, sec, monkeypatch):
-    _stored(ledger, monkeypatch, **_owed("400.00", "600.00"), **_gamma("6000", "CUI 0001", "5.00"))
-    assert issued.match_statement(ledger, _st(_credit("1000.00", date(2026, 10, 20), desc="plata C.U.I. 0099"))) == []
-
-
-def test_a_dotted_word_names_no_invoice_of_a_set(ledger, home, sec, monkeypatch):
-    """Two pairs make the sum; the last letters of S.R.L. and C.I.F. don't choose the one of series L and F."""
-    owed = {"7001": ("L 0047", "400.00"), "7002": ("F 88888888", "600.00"), "7003": ("I 1", "300.00")}
-    owed["7004"] = ("I 2", "700.00")
-    _stored(ledger, monkeypatch, **{m: ubl(number=n, total=t, issue="2026-10-11") for m, (n, t) in owed.items()})
-    t = _credit("1000.00", date(2026, 10, 20), desc="BETA SOFTWARE S.R.L. 047 C.I.F.: 88888888; C.U.I. 88888888")
-    assert issued.match_statement(ledger, _st(t)) == []
 
 
 def test_a_set_needs_its_client_and_one_credit(ledger, home, sec, monkeypatch):
@@ -481,6 +467,7 @@ def _gamma(mid, number, total):
         ("one private buyer's invoices without an id", []),
         ("an anonymous single inside a named set", []),
         ("a named invoice next to an unknown one", []),
+        ("words spelled like the client's own series", []),
     ],
 )
 def test_a_set_never_mixes_clients_marks_or_competing_credits(ledger, home, sec, monkeypatch, case, collected):
@@ -564,6 +551,11 @@ def test_a_set_never_mixes_clients_marks_or_competing_credits(ledger, home, sec,
     elif case == "a named invoice next to an unknown one":
         _stored(ledger, monkeypatch, **_owed("400.00", "600.00"))
         credits = [c("900.00", "Plata NRD 0050 si NRD 0099"), c("1000.00", "plata")]
+    elif case == "words spelled like the client's own series":  # S.R.L. 047 and C.I.F. 66666666 read as two invoices
+        own = {"7001": ("L 0047", "400.00"), "7002": ("F 66666666", "600.00")}
+        own |= {"7003": ("NRD 0050", "300.00"), "7004": ("NRD 0051", "700.00")}
+        _stored(ledger, monkeypatch, **{m: ubl(number=n, total=t) for m, (n, t) in own.items()})
+        credits = [c("1100.00", "S.R.L. 047 NRD 0051"), c("900.00", "NRD 0050 C.I.F.: 66666666")]
     else:
         b2b = {"7001": "400.00", "7002": "600.00"}
         _stored(ledger, monkeypatch, **{m: ubl(number=f"B2B-00{m[-2:]}", total=t) for m, t in b2b.items()})

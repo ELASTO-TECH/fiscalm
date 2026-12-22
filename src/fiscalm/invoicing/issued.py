@@ -521,18 +521,8 @@ def _kept(was: str | None, how: str) -> bool:
     return was == how or (was in (*CLIENT_PROOF, "ref") and how in CLIENT_PROOF)
 
 
-_SPELLED = re.compile(  # "S.R.L.", "S R L;", "C.I.F.:", "C.U.I."
-    r"(?<![A-Z0-9])(?:S[. ]{1,2}R[. ]{1,2}L|C[. ]{1,2}I[. ]{1,2}F|C[. ]{1,2}U[. ]{1,2}I)(?![A-Z0-9])", re.IGNORECASE
-)
-
-
-def _said(t: statements.Tx) -> str:
-    """A credit's text as its invoices are looked for (_norm): 'S.R.L. 047' and 'C.I.F. 123' hold the words SRL and
-    CIF, never invoice 47 of a series L or 123 of a series F."""
-    return _norm(_SPELLED.sub(lambda m: re.sub(r"[. ]", "", m[0]), t.description))
-
-
 _SERIES_NUMBER = re.compile(r"([A-Z][A-Z0-9 ]*?) ?0*(\d+)")  # 'B2B 0050' (normalized 'B2B-0050'): series, number
+_SPELLED = re.compile(r"(?<![A-Z0-9])(?:(C I F|C U I)|S R L)$")  # "C.I.F.", "S.R.L." as _norm leaves them
 BATCH_MAX = 5  # one transfer pays at most this many of a client's invoices, unless it pays all of them
 BATCH_SCAN = 20  # a client with more open invoices than this: only all of them, or the ones named, are tried
 
@@ -711,13 +701,26 @@ class _Pool:
         return mine if len({_client_key(r) for r, _ in mine}) == 1 else []
 
     def unknown_ref(self, t: statements.Tx) -> bool:
-        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet)."""
-        desc = _said(t)
+        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet), or
+        may name one (_doubtful)."""
+        desc = _norm(t.description)
         for series in self.series:
             written = r"(?<![A-Z0-9])" + " ?".join(map(re.escape, series)) + r" ?0*(\d+)(?!\d)"
-            if any((series, int(n)) not in self.series_refs for n in re.findall(written, desc)):
+            if any(self._doubtful(desc, series, m) for m in re.finditer(written, desc)):
                 return True
         return False
+
+    def _doubtful(self, desc: str, series: str, m: re.Match) -> bool:
+        """What reads as series and number is no invoice of the firm. The last letter of a word the bank spells is no
+        series when a client's tax id follows ("C.I.F.: 88888888") or the payer's account at BT ("S.R.L.;047RONCRT");
+        before any other number it stays in doubt, also when the firm has that invoice (`named` would take it)."""
+        known = (series, int(m[1])) in self.series_refs
+        word = _SPELLED.search(desc[: m.start() + 1])
+        if not word:
+            return not known
+        if word[1]:
+            return known or all(tax_id != m[1] for _, _, tax_id, _ in self.clients)
+        return not re.match(r"[A-Z]{3}CRT", desc[m.end() :])
 
     def mentioned(self, t: statements.Tx) -> set[str]:
         """The invoices a line names for sure (whole identifiers, or digits of one), whatever it can settle."""
@@ -726,7 +729,7 @@ class _Pool:
 
     def apart(self, t: statements.Tx, names: set[str]) -> bool:
         """Each named invoice is written in its own place: one reference never names two ('NRD 50/2026')."""
-        desc, rx = _said(t), {mid: r for mid, r, _ in self.known}
+        desc, rx = _norm(t.description), {mid: r for mid, r, _ in self.known}
         spans = [(mid, m.span()) for mid in names if rx.get(mid) for m in rx[mid].finditer(desc)]
         return not any(a != b and s[0] < e[1] and e[0] < s[1] for a, s in spans for b, e in spans)
 
@@ -735,7 +738,7 @@ class _Pool:
         when no whole identifier is written, so 'NRD 0042' never also names 'STD 0042') or "bare" (an invoice number
         without a series, '10', which may be a date or a quantity). Any status, so a credit for an already closed
         one settles nothing."""
-        desc = _said(t)
+        desc = _norm(t.description)
         whole = {mid for mid, rx, _ in self.known if rx and rx.search(desc)}
         series = {m for m in whole if re.search(r"[A-Z]", _norm(self.numbers[m]))}
         if series or whole:
