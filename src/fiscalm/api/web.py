@@ -456,7 +456,6 @@ class Handler(BaseHTTPRequestHandler):
             reservation = receipt_upload.reserve_bytes(L, token, n)
             with receipt_upload.multipart(ctype, received, n, link["company"], self.connection, deadline) as files:
                 result = receipt_upload.accept(L, token, files, reserved=True, deadline=deadline)
-            receipt_upload.ask_reading()
             status, response = 200, {"ok": True, "files": result}
         except receipt_upload.Refused as e:
             status, response = e.status, {"ok": False}
@@ -543,7 +542,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False})
         L, admitted, files = Ledger(), receipt_upload.ADMISSION.acquire(blocking=False), []
         received, reservation = receipt_upload.Received(self.rfile), None
-        sender = receipt_upload.member(co, self.app_user)
+        sender, refused = receipt_upload.member(co, self.app_user), []
+
+        def name(sha: str) -> None:
+            try:
+                links.receipt(L, co, tx, sha, self.app_user)
+            except links.LinkRefused as e:  # the file is kept, on its own
+                refused.append(e)
+
         try:
             if not admitted:
                 return self._json(503, {"ok": False}, {"Retry-After": "5"})
@@ -556,9 +562,9 @@ class Handler(BaseHTTPRequestHandler):
                 with receipt_upload.multipart(ctype, received, n, co, self.connection, deadline) as parts:
                     if tx and len(parts) != 1:
                         raise receipt_upload.Refused(400)
-                    files = receipt_upload.accept_member(L, sender, parts, deadline=deadline)
-                if tx:
-                    links.receipt(L, co, tx, files[0]["sha"], self.app_user)
+                    files = receipt_upload.accept_member(L, sender, parts, deadline=deadline, name=name if tx else None)
+            if refused:
+                raise refused[0]
             status, body = 200, {"ok": True, "files": files}
         except links.LinkRefused as e:
             status, body = 409, {"ok": False, "message": links.REFUSED.get(e.code, links.REFUSED["receipt"])}
@@ -576,8 +582,6 @@ class Handler(BaseHTTPRequestHandler):
                 if admitted:
                     receipt_upload.ADMISSION.release()
                 L.close()
-        if files:  # after the link, and also when it was refused: the file is stored
-            receipt_upload.ask_reading()
         log(f"document-upload {co}: {len(files)} stored" if files else f"document-upload {co}: refused {status}")
         self._json(status, body)
 

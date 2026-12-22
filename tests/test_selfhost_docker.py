@@ -143,7 +143,7 @@ def test_a_killed_tick_keeps_the_lock_while_its_step_runs(tmp_path):
         tick.kill()
         tick.wait(timeout=5)
         assert scheduler.tick(home, [str(other)]) == 0 and not calls.exists()
-        assert "already running, skip" in next((home / "logs").glob("*.log")).read_text()
+        assert (home / "state/tick.request").exists()  # asked for again
     finally:
         os.killpg(step, signal.SIGKILL)
     deadline = time.monotonic() + 5
@@ -197,15 +197,10 @@ def test_the_uploads_run_is_one_step_under_the_tick_lock(home, tmp_path):
     fiscalm = fake_tick(tmp_path, 'echo "$*" >> "$FISCALM_HOME/ran"')
     assert scheduler.tick(home, fiscalm, uploads=True) == 0
     assert (home / "ran").read_text() == "doc read\n"
-    with open(home / "state/tick.lock", "a") as lock:  # still reading uploads: nothing of a scheduled run is done
+    with open(home / "state/tick.lock", "a") as lock:  # whatever holds it, and from the moment it does
         fcntl.flock(lock, fcntl.LOCK_EX)
-        assert scheduler.tick(home, fiscalm) == 0 and asked[scheduler.TICK].exists()
-    asked[scheduler.TICK].unlink()
-    assert scheduler.tick(home, fake_tick(tmp_path, "exit 3")) == 0
-    with open(home / "state/tick.lock", "a") as lock:  # a scheduled run, maybe past reading uploads
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        assert scheduler.tick(home, fiscalm, uploads=True) == 0 and asked[scheduler.UPLOADS].exists()
-        assert scheduler.tick(home, fiscalm) == 0 and not asked[scheduler.TICK].exists()
+        for name, uploads in ((scheduler.TICK, False), (scheduler.UPLOADS, True)):
+            assert scheduler.tick(home, fiscalm, uploads=uploads) == 0 and asked[name].exists()
     assert (home / "ran").read_text() == "doc read\n"
 
 

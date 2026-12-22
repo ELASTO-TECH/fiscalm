@@ -382,10 +382,16 @@ def accept(
 
 
 def accept_member(
-    L: Ledger, sender: dict, files: list[tuple[str, BinaryIO]], *, deadline: float | None = None
+    L: Ledger,
+    sender: dict,
+    files: list[tuple[str, BinaryIO]],
+    *,
+    deadline: float | None = None,
+    name: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """A member's files (`member(...)`), whose bytes reserve_bytes already charged, stored exactly as a link's are.
-    The caller's write guard re-checks the session; the file budget is checked again in the transaction."""
+    The caller's write guard re-checks the session; the file budget is checked again in the transaction. `name` gives
+    the one file (its sha) to a debit in that same transaction: no reader sees it, and fills it, before."""
     with STORE_LOCK:
         prepared = _prepare(files)
         quota(L, sender, len(prepared), 0)
@@ -396,6 +402,8 @@ def accept_member(
                 "INSERT INTO upload_attempts(link_id,company,at,files,bytes) VALUES(?,?,?,?,0)",
                 (sender["id"], sender["company"], at, len(prepared)),
             )
+            if name:
+                name(stored[0][0])
 
         stored = _store(L, sender["company"], (None, sender["id"][5:]), prepared, deadline, record)
         return [{"sha": sha, "duplicate": not created} for sha, created in stored]
@@ -484,14 +492,10 @@ def _store(
                     record(db, at, stored)
     except OSError:
         raise Refused(409) from None
+    if any(created for _, created in stored):
+        with suppress(OSError):  # stored either way: the next tick reads it
+            scheduler.request(scheduler.UPLOADS)
     return stored
-
-
-def ask_reading() -> None:
-    """Have the stored uploads read now, not at the next tick. For the end of a request: a reading that comes first
-    would fill the receipt a person is giving to a debit, and links.receipt takes only one with no data of its own."""
-    with suppress(OSError):  # stored either way: the next tick reads it
-        scheduler.request(scheduler.UPLOADS)
 
 
 def inbox(L: Ledger, company: str) -> list[dict]:

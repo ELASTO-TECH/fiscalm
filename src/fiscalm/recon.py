@@ -9,7 +9,6 @@ import re
 import secrets
 import shutil
 import stat
-from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -627,26 +626,30 @@ def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, d
     return matches
 
 
-def _wallet_fits(t: statements.Tx, r: dict) -> bool:
-    """A card debit of exactly what the receipt says a card paid, close to its day."""
+def _fits(t: statements.Tx, r: dict) -> bool:
+    """A card debit of exactly what the receipt says a card paid, close to its day, on no other card of the firm."""
     size = (t.amount, t.currency) if t.orig_amount is None else (t.orig_amount, t.orig_currency or t.currency)
     near = abs((t.date - date.fromisoformat(r["doc_date"])).days) <= MATCH_DAYS
-    return bool(t.card_last4) and near and size == (Decimal(r.get("card_amount") or r["amount"]), r["currency"])
+    mine = bool(t.card_last4) and (r["wallet"] or not other_card(t, r))
+    return mine and near and size == (Decimal(r.get("card_amount") or r["amount"]), r["currency"])
 
 
 def wallet_matches(txs: dict[str, statements.Tx], receipts: list[dict]) -> dict[str, dict]:
     """The debits (by key) that the receipts of a phone or a watch paid: such a receipt prints a number of the
     wallet's own, so its card says nothing, and only a debit and a receipt that fit nobody else are a pair. `txs`: every
-    debit nothing explains yet, whatever is proposed for it."""
-    wallets = {r["sha"]: r for r in receipts if r["wallet"]}
-    pairs = [(key, sha) for key, t in txs.items() for sha, r in wallets.items() if _wallet_fits(t, r)]
-    debits, papers = Counter(key for key, _ in pairs), Counter(sha for _, sha in pairs)
-    return {key: wallets[sha] for key, sha in pairs if debits[key] == papers[sha] == 1}
+    debit no more than a receipt explains, and `receipts`: every one there is. match_receipts gives a receipt that fits
+    two debits to the first, so a debit or a receipt it already paired is a rival all the same."""
+    found = {}
+    for r in receipts:
+        debits = [key for key, t in txs.items() if _fits(t, r)] if r["wallet"] else []
+        if len(debits) == 1 and sum(_fits(txs[debits[0]], other) for other in receipts) == 1:
+            found[debits[0]] = r
+    return found
 
 
 def receipt_may_fit(t: statements.Tx, receipts: list[dict]) -> bool:
     """A receipt could explain the debit, surely (match_receipts) or as one of several."""
-    return bool(match_receipts([t], receipts)) or any(r["wallet"] and _wallet_fits(t, r) for r in receipts)
+    return bool(match_receipts([t], receipts)) or any(_fits(t, r) for r in receipts)
 
 
 def month_statement(docs, company: str, parse=None) -> statements.Statement:

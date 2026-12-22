@@ -209,9 +209,8 @@ def _seconds(name: str, default: float) -> float:
 def tick(
     home: Path | None = None, fiscalm: list[str] | None = None, today: date | None = None, uploads: bool = False
 ) -> int:
-    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. While a scheduled run is
-    on, a second one only logs and leaves. Anything else is asked for again: a run that reads uploads does nothing of a
-    scheduled one, which in turn may be past reading them."""
+    """One scheduled run, or only its reading of new `uploads`; returns the process exit code. While another run is on,
+    it does nothing and is asked for again: that one may be past what this one was for, or do nothing of it."""
     check = _seconds("FISCALM_COMPANY_CHECK_TIMEOUT", 15)
     home = home or finance_home()
     backup.refuse_unfinished_restore(home)
@@ -225,14 +224,8 @@ def tick(
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if uploads or (home / "state" / "tick.lock").read_text() == UPLOADS:
-                request(UPLOADS if uploads else TICK, home)
-            else:
-                _write(log, "already running, skip")
+            request(UPLOADS if uploads else TICK, home)
             return 0
-        lock.truncate(0)  # what holds the lock, for the run it refuses
-        lock.write(UPLOADS if uploads else TICK)
-        lock.flush()
         job = Run(list(fiscalm or FISCALM), log, lock.fileno())
         if uploads:
             return 0 if _steps(job, READ_UPLOADS) else 1
