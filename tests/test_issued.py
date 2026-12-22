@@ -422,6 +422,7 @@ def _owed(*totals):
         (("400.00", "600.00"), "pentru Popescu C.U.; I-CUI", []),
         (("400.00", "600.00"), "pentru Popescu C.I.; FACT-CUI", []),
         (("400.00", "600.00"), "BETA C.I.F.: 48123", []),  # another client's tax id
+        (("400.00", "600.00"), "Plata factura F-0047din 11.10.2026", []),  # names one the firm has, cut short
     ],
 )
 def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(

@@ -682,9 +682,10 @@ class _Pool:
         if _not_a_payment(t) or not (mine := self.of_client(t, done)):
             return None
         rivals = [tuple(r for r, _ in mine)] * 2, mine[0][1], _client_key(mine[0][0])  # competes for all, never settles
-        if self.misread(t):
-            return rivals
-        if self.unknown_ref(t, _full_tax_id(mine[0][0])):
+        refs = self.refs(t, _full_tax_id(mine[0][0]))
+        if self.misread(t) or any(stuck and ref in self.series_refs for ref, stuck in refs):
+            return rivals  # `named` misses an invoice whose number has a word stuck to it ('NRD 0042din')
+        if any(ref not in self.series_refs for ref, _ in refs):
             return None
         names, kind = self.named(t)
         if names and not self.apart(t, names):
@@ -710,18 +711,17 @@ class _Pool:
         ]
         return mine if len({_client_key(r) for r, _ in mine}) == 1 else []
 
-    def unknown_ref(self, t: statements.Tx, tax_id: str) -> bool:
-        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet).
-        The payer's own tax id and account, each right after its spelled word, name none."""
+    def refs(self, t: statements.Tx, tax_id: str) -> list[tuple[tuple, str]]:
+        """Every number the credit writes in one of the firm's series ('NRD 0099'), and the letter stuck to it, if any.
+        The payer's own tax id and account, each right after its spelled word, are none."""
         text = unicodedata.normalize("NFKD", t.description).encode("ascii", "ignore").decode().upper()  # as _norm
         for own in ([_OWN_TAX_ID.format(tax_id)] if tax_id.isdigit() else []) + [_BT_ACCOUNT]:
             text = re.sub(own, " ; ", text)
-        desc = _norm(text)
+        desc, out = _norm(text), []
         for series in self.series:
-            written = r"(?<![A-Z0-9])" + " ?".join(map(re.escape, series)) + r" ?0*(\d+)(?!\d)"
-            if any((series, int(n)) not in self.series_refs for n in re.findall(written, desc)):
-                return True
-        return False
+            written = r"(?<![A-Z0-9])" + " ?".join(map(re.escape, series)) + r" ?0*(\d+)(?!\d)([A-Z]?)"
+            out += [((series, int(n)), stuck) for n, stuck in re.findall(written, desc)]
+        return out
 
     def misread(self, t: statements.Tx) -> bool:
         """The last letter of a spelled word and the number after it read as an invoice the firm has ("S.R.L. 047" and
