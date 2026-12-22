@@ -608,7 +608,11 @@ def test_a_receipt_explains_the_debit_it_was_read_for_and_no_equal_one(ledger, l
     other, key = _ride(ledger, 1, said="ALTUL.COM"), _ride(ledger, 2)
     assert _settle(ledger, _receipt(key), mails=[RIDE])["filed"] == 1
     rows = _rows(ledger)
-    assert rows[key]["explanation"]["link"]["rule"] == "ai" and rows[other]["explanation"] is None
+    link = rows[key]["explanation"]["link"]
+    assert link["rule"] == "ai" and rows[other]["explanation"] is None
+    links.unlink(ledger, "NORD", key, link["id"])  # a person's undo: nor does the equal debit get it then
+    rows = _rows(ledger)
+    assert rows[key]["explanation"] is None and rows[other]["explanation"] is None
     # a debit explained while the AI answered gets no receipt, and none is left behind for another debit
     third = _ride(ledger, 3)
 

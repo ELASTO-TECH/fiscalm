@@ -3031,10 +3031,9 @@ class Ledger:
             )
 
     def linked_receipts(self, company: str, docs: list | None = None) -> set[str]:
-        """The receipts linked to a card debit, an upload by the user (links.receipt) or a merchant's mail
-        (links.mailed_receipt): each explains that debit and no other. Given the documents a caller is about to filter,
-        it reads nothing when none of them can be one."""
-        if docs is not None and not any((d["source"] or "").startswith(("upload:", "mail:receipt:")) for d in docs):
+        """The uploads the user named as a card debit's bon (links.receipt): each explains that debit and no other.
+        Given the documents a caller is about to filter, it reads nothing when none of them is an upload."""
+        if docs is not None and not any((d["source"] or "").startswith("upload:") for d in docs):
             return set()
         return {
             r[0]

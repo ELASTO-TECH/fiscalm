@@ -238,8 +238,8 @@ def _candidates(L: Ledger, company: str, r: dict, found: list[dict], *, few: boo
 
 def _prompt(asked: list[tuple[dict, list[dict]]]) -> str:
     mails = {
-        m["key"]: {k: str(m[k]) for k in ("key", "sender", "date")}
-        | {k: statements.masked(m[k]) for k in ("subject", "lines")}  # no account or card number leaves the install
+        m["key"]: {"key": m["key"], "date": str(m["date"])}
+        | {k: statements.masked(m[k]) for k in ("sender", "subject", "lines")}  # no account or card number in full
         for _, shown in asked
         for m in shown
     }
