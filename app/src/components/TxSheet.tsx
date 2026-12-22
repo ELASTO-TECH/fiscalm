@@ -140,7 +140,7 @@ function unlinkEffect({ kind, rule }: TxLink) {
   if (kind === "documents") return "Facturile și plățile asociate revin la starea anterioară.";
   if (kind === "transfer") return "Ambele tranzacții revin în lista „De explicat”.";
   const back = "Tranzacția revine în lista „De explicat”.";
-  if (rule === "mail") return `${back} Copia e-mailului se șterge din fiscalm.`;
+  if (rule === "mail") return `${back} Copia e-mailului se șterge din fiscalm, dacă nu e deja în dosarul pentru contabil.`;
   return kind === "receipt" ? `${back} Bonul rămâne în „Bonuri și chitanțe”.` : back;
 }
 

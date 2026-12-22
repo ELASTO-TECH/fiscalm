@@ -35,7 +35,7 @@ import re
 import sqlite3
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -64,6 +64,10 @@ class ReadError(RuntimeError):
     def __init__(self, message: str, code: str = "protocol_error"):
         super().__init__(message)
         self.code = code
+
+
+class Incomplete(ReadError):
+    """The account was searched, but not every message that matched was read (texts, `whole`)."""
 
 
 def _failure(exc: Exception, stage: str) -> str:
@@ -525,12 +529,14 @@ def _day(d: date) -> str:
 
 def _search(m: imaplib.IMAP4, *criteria: str) -> list[int]:
     typ, data = m.uid("SEARCH", *criteria)
-    return sorted({int(x) for x in data[0].split()}) if typ == "OK" and data and data[0] else []
+    if typ != "OK":
+        raise imaplib.IMAP4.error("search refused")
+    return sorted({int(x) for x in data[0].split()}) if data and data[0] else []
 
 
-def _text(msg, *, lines: bool = False) -> str:
+def _text(msg, *, lines: bool = False, every: bool = False) -> str:
     """The message's text: its plain parts, else its HTML with the tags removed (never rendered). `lines` keeps its
-    lines apart, every HTML tag ending one: what a cell or a link says stands alone."""
+    lines apart, every HTML tag ending one: what a cell or a link says stands alone. `every`: both, whatever they say."""
     plain, rich = [], []
     for part in msg.walk():
         if part.get_content_type() in ("text/plain", "text/html") and not part.get_filename():
@@ -540,7 +546,9 @@ def _text(msg, *, lines: bool = False) -> str:
                 continue
     tag = r"<(style|script)\b.*?</\1>|<[^>]+>"
     source = re.sub(r"\s+", " ", " ".join(rich))  # a line break in HTML's source is a space
-    raw = " ".join(plain) or html.unescape(re.sub(tag, "\n" if lines else " ", source, flags=re.S | re.I))
+    raw = " ".join(plain)
+    if every or not raw:
+        raw += " " + html.unescape(re.sub(tag, "\n" if lines else " ", source, flags=re.S | re.I))
     if lines:
         return "\n".join(said for line in raw.splitlines() if (said := " ".join(line.split())))
     return re.sub(r"\s+", " ", raw).strip()
@@ -645,6 +653,16 @@ def _digest(msg) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
+def _carries_file(msg) -> bool:
+    """A PDF or a named file, other than a picture shown inside the text (a logo)."""
+    return any(
+        p.get_content_type() == "application/pdf"
+        or p.get_filename()
+        and not (p.get_content_maintype() == "image" and (p["Content-ID"] or p.get_content_disposition() == "inline"))
+        for p in msg.walk()
+    )
+
+
 def _text_record(msg, mid: str, end: date, account: integrations.Instance, size: int) -> dict:
     """complete: the whole message was fetched, it has one text (_text reads only the plain parts of several, so they
     must agree), its
@@ -666,7 +684,9 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
         "domain": authenticated_domain(msg, authserv),
         "firms": account.firm_scope,
         "digest": _digest(msg),
-        "attached": any(p.get_content_type() == "application/pdf" or p.get_filename() for p in msg.walk()),
+        "attached": _carries_file(msg),
+        "cut": size >= TEXT_BYTES,
+        "every": _text(msg, every=True),
         "complete": size < TEXT_BYTES
         and _bodies(msg) == 1
         and _alternatives_agree(msg)
@@ -683,15 +703,19 @@ def texts(
     *,
     field: str = "TEXT",
     newest: int = SEARCH_MAX,
+    whole: str | None = None,
     connect=None,
 ) -> list[dict]:
     """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
-    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "attached"} (key: imap:<Message-ID>, the same in every
-    account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
-    firms: the firm scope of the account it was read in, of the first account when several hold it; attached: it
-    carries a file).
+    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "attached", "cut", "every"}
+    (key: imap:<Message-ID>, the same in every account, so a mail reserved as one invoice's proof can't prove another
+    through a copy; domain: authenticated_domain; firms: the firm scope of the account it was read in, of the first
+    account when several hold it; attached: it carries a file; cut: only its first TEXT_BYTES were read; every: the text
+    of its plain and HTML parts together).
     Read-only, bounded like read();
-    an account that can't be read is skipped. Untrusted content: callers look only for fixed phrases and amounts."""
+    an account that can't be read is skipped, unless it serves the firm `whole`, whose caller must know of every message:
+    ReadError when one could not be searched, Incomplete when one of its messages was left out.
+    Untrusted content: callers look only for fixed phrases and amounts."""
     words = [w for w in words if w.isascii() and w.strip()]
     if not words:
         return []
@@ -701,37 +725,56 @@ def texts(
         criteria.append("OR")
     for c in ors:
         criteria.extend(c)
-    out = []
+    out: list[dict] = []
     for account in accounts(L):
-        if account.config.get("method") == "microsoft":
-            continue
+        needed = whole is not None and account.covers(whole)
         try:
-            m, limit = _open(account, connect or _connect, time.monotonic() + BUDGET)
-        except ReadError:
-            continue
-        try:
-            typ, _ = m.select(_folder(account.config.get("read_folder") or "INBOX"), readonly=True)
-            for uid in (_search(m, *criteria) if typ == "OK" else [])[-newest:]:
-                limit[0] = TEXT_BYTES
-                typ, data = m.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{TEXT_BYTES}>)")
-                rec = _record_for(data, uid, b"BODY[]") if typ == "OK" else None
-                if not rec or not rec[1]:
-                    continue
+            for record in _matching(account, criteria, newest, end, needed, connect or _connect):
+                _keep(out, record)
+        except Incomplete:
+            raise
+        except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError) as exc:
+            if needed:
+                raise ReadError("Căutarea în contul de e-mail nu s-a încheiat.", _failure(exc, "search")) from None
+    return out
+
+
+def _matching(
+    account: integrations.Instance, criteria: list[str], newest: int, end: date, needed: bool, connect: Callable
+) -> Iterator[dict]:
+    """The `newest` messages of one account that match, as records (_text_record). `needed`: none may be left out."""
+    if account.config.get("method") == "microsoft":
+        raise ReadError("Conturile Microsoft nu pot fi căutate.", "invalid_settings")
+    m, limit = _open(account, connect, time.monotonic() + BUDGET)
+    try:
+        typ, _ = m.select(_folder(account.config.get("read_folder") or "INBOX"), readonly=True)
+        if typ != "OK":
+            raise ReadError("Dosarul citit nu s-a putut deschide.", "invalid_settings")
+        found = _search(m, *criteria)
+        if needed and len(found) > newest:
+            raise Incomplete("Sunt prea multe mesaje de citit.")
+        for uid in found[-newest:]:
+            limit[0] = TEXT_BYTES
+            typ, data = m.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{TEXT_BYTES}>)")
+            rec = _record_for(data, uid, b"BODY[]") if typ == "OK" else None
+            if rec and rec[1]:
                 msg = email.message_from_bytes(rec[1], policy=email.policy.default)
                 mid = _message_id(msg.get("Message-ID")) or "sha256:" + hashlib.sha256(rec[1]).hexdigest()
-                record = _text_record(msg, mid, end, account, len(rec[1]))
-                same = next((m for m in out if m["key"] == record["key"]), None)
-                if same is None:
-                    out.append(record)
-                elif any(same[k] != record[k] for k in ("sender", "subject", "date", "digest", "complete")):
-                    # two different mails under one id (or one copy saying more than the other): neither proves
-                    same |= {"collides": True, "complete": False}
-                # else the same mail in two accounts is one mail: one proof, ever
-        except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError):
-            continue
-        finally:
-            _logout(m)
-    return out
+                yield _text_record(msg, mid, end, account, len(rec[1]))
+            elif needed:
+                raise Incomplete("Un mesaj nu s-a putut citi.")
+    finally:
+        _logout(m)
+
+
+def _keep(out: list[dict], record: dict) -> None:
+    """Add a message to those found; the same mail in two accounts is one mail: one proof, ever."""
+    same = next((m for m in out if m["key"] == record["key"]), None)
+    if same is None:
+        out.append(record)
+    elif any(same[k] != record[k] for k in ("sender", "subject", "date", "digest", "complete")):
+        # two different mails under one id (or one copy saying more than the other): neither proves
+        same |= {"collides": True, "complete": False}
 
 
 def own_addresses(ledger: Ledger | None = None) -> tuple[str, ...]:

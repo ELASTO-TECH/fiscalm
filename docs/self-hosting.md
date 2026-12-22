@@ -530,6 +530,7 @@ totals say the same and are the debit to the cent.
 For the other unexplained card debits, the mails their merchant sent around that day whose total is the debit are sent
 whole to be told apart from orders, refunds and ads (`tx-receipts`, each tick, each mail once); a receipt's text is kept
 as a PDF document and linked to the debit. Only the mailbox's reading folder is searched: receipts archived elsewhere are not found.
+Nothing is linked for a firm while one of its mailboxes can't be searched; Microsoft accounts can't be yet.
 
 Existing payment files encountered in Sandbox are journalled and moved to
 `.shadow/*.blocked` under the payment folder, preserving their bytes

@@ -29,7 +29,7 @@ import secrets as pysecrets
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
@@ -750,12 +750,17 @@ def decide(L: Ledger, doc: Doc, address: str) -> Outcome:
 _EXT = {"pdf": "pdf", "xml": "xml"}
 
 
-def _store(segments: tuple[str, ...], sha: str, kind: str, data: bytes) -> Path:
-    """Write data as <FISCALM_HOME>/<segments>/<sha>.<ext>, every directory opened without following a link, and
-    return the path. The name is the content's digest and a fixed extension: nothing from the mail names a file."""
+def _file_name(sha: str, kind: str) -> str:
+    """The content's digest and a fixed extension: nothing from the mail names a file."""
     ext = "type" if kind == "type" else _EXT.get(kind)
     if not re.fullmatch(r"[0-9a-f]{64}", sha) or ext is None:
         raise ValueError("not a stored document")
+    return f"{sha}.{ext}"
+
+
+@contextlib.contextmanager
+def _folder(segments: tuple[str, ...]) -> Iterator[int]:
+    """<FISCALM_HOME>/<segments> as a descriptor, made when missing, every directory opened without following a link."""
     root = finance_home().resolve()
     root.mkdir(parents=True, exist_ok=True)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -768,16 +773,29 @@ def _store(segments: tuple[str, ...], sha: str, kind: str, data: bytes) -> Path:
             child = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
-        name, temp = f"{sha}.{ext}", f".mail-{pysecrets.token_hex(8)}"
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _store(segments: tuple[str, ...], sha: str, kind: str, data: bytes) -> Path:
+    """Write data as <FISCALM_HOME>/<segments>/<sha>.<ext> (_folder, _file_name) and return the path."""
+    name, temp = _file_name(sha, kind), f".mail-{pysecrets.token_hex(8)}"
+    with _folder(segments) as fd:
         out = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
         with os.fdopen(out, "wb") as fh:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
-    finally:
-        os.close(fd)
-    return root.joinpath(*segments, name)
+    return finance_home().resolve().joinpath(*segments, name)
+
+
+def discard(segments: tuple[str, ...], sha: str, kind: str) -> None:
+    """Remove a file _store wrote, if it is there, through the same directories."""
+    name = _file_name(sha, kind)
+    with _folder(segments) as fd, contextlib.suppress(FileNotFoundError):
+        os.unlink(name, dir_fd=fd)
 
 
 def cached_document_type(co: str, sha: str, path: str) -> str:

@@ -2667,8 +2667,10 @@ class Ledger:
                 db.execute("DELETE FROM settled_tx WHERE tx_key=? AND what='link'", (it["item"][3:],))
             else:
                 self._settle_item(db, link["company"], it["item"], need(it["item"]))
-            if it["item"].startswith("receipt "):  # a mail's copy exists only as this debit's receipt
-                copy = f"(SELECT sha FROM documents WHERE sha=? AND source LIKE '{MAIL_RECEIPT}%')"
+            if it["item"].startswith("receipt "):
+                # a mail's copy exists only as this debit's receipt, unless a prepared pack already holds it
+                mine = f"sha=? AND source LIKE '{MAIL_RECEIPT}%' AND NOT {DOCUMENT_COUNTED}"
+                copy = f"(SELECT sha FROM documents WHERE {mine})"
                 db.execute(f"DELETE FROM mail_documents WHERE sha IN {copy}", (it["item"][8:],))
                 db.execute(f"DELETE FROM documents WHERE sha IN {copy}", (it["item"][8:],))
         return [it["item"] for it in items]

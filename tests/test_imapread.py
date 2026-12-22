@@ -475,6 +475,64 @@ def test_texts_and_sent_are_read_only_searches(ledger, fake):
     assert fake.verbs() <= ALLOWED
 
 
+def test_a_search_for_a_firm_that_needs_every_mail_fails_when_one_is_missed(ledger, fake):
+    for n in (1, 2):
+        fake.add(mail(message_id=f"<{n}@lumen.example>", body="Lumen"), TODAY)
+    row = account(ledger, fake)
+
+    def search(whole="NORD", **kw):
+        return len(imapread.texts(ledger, TODAY, TODAY, ["lumen"], whole=whole, connect=plain_connect, **kw))
+
+    assert search() == 2
+    assert search(whole=None, newest=1) == 1
+    with pytest.raises(imapread.Incomplete):
+        search(newest=1)
+    fake.fetch_no = {2}
+    with pytest.raises(imapread.Incomplete):
+        search()
+    fake.fail_after = fake._fetches + 1
+    with pytest.raises(imapread.ReadError) as lost:
+        search()
+    assert not isinstance(lost.value, imapread.Incomplete)
+    fake.fail_after = None
+    integrations.update(ledger, row.id, {"read_folder": "Lipsă"})
+    with pytest.raises(imapread.ReadError):
+        search()
+    assert search(whole=None) == 0
+    integrations.update(ledger, row.id, {}, firm_scope=["STUDIO9"])  # not a mailbox of that firm
+    assert search() == 0
+
+
+def test_a_picture_inside_a_mails_text_is_no_file_it_carries(ledger, fake):
+    for n, how in enumerate(({"cid": "<logo>"}, {"disposition": "inline"}, {}), 1):
+        shown = EmailMessage()
+        shown["From"], shown["Date"], shown["Message-ID"] = (
+            "a@lumen.example",
+            "Mon, 02 Nov 2026 10:00:00 +0000",
+            f"<{n}@x>",
+        )
+        shown.set_content("<p>Total 9,00 lei</p>", subtype="html")
+        shown.add_attachment(b"GIF89a", maintype="image", subtype="gif", filename="a.gif", **how)
+        fake.add(shown.as_bytes(), TODAY)
+    account(ledger, fake)
+    got = imapread.texts(ledger, TODAY, TODAY, ["lumen"], connect=plain_connect)
+    assert [m["attached"] for m in got] == [False, False, True]
+
+
+def test_what_a_mail_says_in_either_form_and_whether_it_was_cut(ledger, fake, monkeypatch):
+    alt = EmailMessage()
+    alt["From"], alt["Date"], alt["Message-ID"] = "a@lumen.example", "Mon, 02 Nov 2026 10:00:00 +0000", "<alt@x>"
+    alt.set_content("Chitanta")
+    alt.add_alternative("<p>Total <b>9,00 lei</b></p>", subtype="html")
+    fake.add(alt.as_bytes(), TODAY)
+    account(ledger, fake)
+    (got,) = imapread.texts(ledger, TODAY, TODAY, ["lumen"], connect=plain_connect)
+    assert (got["text"], got["every"], got["cut"]) == ("Chitanta", "Chitanta Total 9,00 lei", False)
+    monkeypatch.setattr(imapread, "TEXT_BYTES", 300)
+    (got,) = imapread.texts(ledger, TODAY, TODAY, ["lumen"], connect=plain_connect)
+    assert got["cut"] and not got["complete"]
+
+
 @pytest.mark.parametrize(
     "sender, results, domain",
     [

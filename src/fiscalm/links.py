@@ -27,7 +27,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 
 from fiscalm import companies, recon
 from fiscalm.bank import statements
@@ -37,7 +36,7 @@ from fiscalm.efactura.inbox import firm_core
 from fiscalm.identity import firm_id, tax_token
 from fiscalm.invoicing import issued
 from fiscalm.ledger import BOUNDARY_DAYS, COPY, LINKABLE_RECEIPT, Ledger, LinkRefused, covered, user_note
-from fiscalm.paths import finance_home
+from fiscalm.mail import invoices
 from fiscalm.payments import engine as pay
 from fiscalm.settlements import engine as settlements
 
@@ -450,7 +449,7 @@ def receipt(
     debit's amount, day and card (Ledger._close_item), so nothing is read from the photo or guessed. One debit, one bon:
     a debit already explained, a credit, or a bon another debit explains or that already has its own data is refused,
     under the write lock. `rule` 'mail': nobody's answer, a merchant's mail whose copy `keep` files first, under that
-    lock (mailed_receipts)."""
+    lock (mailed_receipts), and only for a line a rule may explain (_untouched)."""
 
     def build() -> dict:
         if keep:
@@ -470,8 +469,9 @@ def receipt(
 
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise LinkRefused("receipt")
+    write = _untouched(L, company, key, None, build) if rule else build
     try:
-        L.link_tx(company, key, "", build, need(L, company), by, rule)
+        L.link_tx(company, key, "", write, need(L, company), by, rule)
     except LinkRefused as e:
         raise LinkRefused({"item_changed": "receipt", "changed": "used"}.get(e.code, e.code)) from None
     L.drop_ambiguous(key)
@@ -759,21 +759,25 @@ def await_invoice(L: Ledger, company: str, key: str, note: str, by: str | None =
     return L.await_invoice(company, key, note, by)
 
 
-def mail_copy(company: str, sha: str) -> Path:
-    """Where a merchant's mail kept as a receipt is stored: named only by the firm and its own digest."""
-    if not re.fullmatch(r"[0-9a-f]{64}", sha):
-        raise ValueError("not a stored document")
-    return finance_home() / companies.get(company).key / "documents" / "mail" / f"{sha}.pdf"
+def mail_copies(company: str) -> tuple[str, ...]:
+    """The folder a merchant's mails kept as receipts are stored in (mail.invoices._store)."""
+    return companies.get(company).key, "documents", "mail"
+
+
+def drop_copy(L: Ledger, company: str, sha: str) -> None:
+    """Remove the file of a mail's copy, unless a document on record is that file: asked under the lock a copy is
+    filed under (mailed_receipts)."""
+    with L.tx():
+        if not L.document(sha):
+            invoices.discard(mail_copies(company), sha, "pdf")
 
 
 def unlink(L: Ledger, company: str, key: str, was: str) -> list[str]:
     """Undo the explanation `was` (Ledger.unlink_tx); a payment row it paid goes back to the payment file, and a mail
-    kept as its receipt is gone, with its file."""
+    kept as its receipt is gone, with its file, unless a prepared pack holds it."""
     items = L.unlink_tx(company, key, was, need(L, company))
     for sha in (i.removeprefix("receipt ") for i in items if i.startswith("receipt ")):
-        with L.tx():  # under the lock a new copy of the same mail is filed under (mailed_receipts)
-            if not L.document(sha):
-                mail_copy(company, sha).unlink(missing_ok=True)
+        drop_copy(L, company, sha)
     if any(i.startswith("payment ") for i in items):
         pay.refresh_to_pay(L)
     return items

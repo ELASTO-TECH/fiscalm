@@ -13,17 +13,18 @@ import pytest
 from synthetic_world import _ef
 from test_links import TODAY, _record, _rows, _tx
 
-from fiscalm import links, mailed_receipts, order_mail, recon
+from fiscalm import links, mailed_receipts, order_mail, purchases, recon
 from fiscalm.ai import AIError, Unavailable
 from fiscalm.api import state as api
-from fiscalm.ledger import Ledger, LinkRefused
+from fiscalm.ledger import Ledger, LinkRefused, finance_home
+from fiscalm.mail import imap
 from fiscalm.pdftext import pdf_text
 
 DAY = TODAY - timedelta(days=4)  # the debits' day; their mails come two days before
 
 
 def _mail(n: int = 1, total: str = "24.50", day: date = DAY - timedelta(days=2), **kw) -> dict:
-    return {
+    mail = {
         "key": f"imap:<ride{n}@curse.example>",
         "sender": "Curse Bonuri <bonuri@curse.example>",
         "subject": "Cursa ta 🚕 de luni",
@@ -31,10 +32,11 @@ def _mail(n: int = 1, total: str = "24.50", day: date = DAY - timedelta(days=2),
         "lines": f"Mulțumim pentru cursă\nTotal\nRON {total}\nTarif\nRON {total}\nCard ••••4321\nCursa {n}",
         "domain": "curse.example",
         "firms": "all",
-        "digest": f"digest-{n}",
         "attached": False,
+        "cut": False,
         "complete": True,
     } | kw
+    return {"every": mail["lines"]} | mail
 
 
 def _debit(L, n: int = 1, amount: str = "24.50", *, co: str = "NORD", text: str = "CURSE *TRIP Amsterdam", **kw) -> str:
@@ -51,8 +53,9 @@ def _settle(L, *mails: dict, today: date = TODAY, said: dict | None = None, ask=
     def answer(system, prompt, schema):
         shown = json.loads(prompt)["mails"]
         _settle.asked.append([m["mail"] for m in shown])
-        totals = {m["key"]: str(order_mail._totals(order_mail.text(m), "RON")[0]) for m in mails}
-        plain = [{"mail": m["mail"], "kind": "receipt", "total": totals[m["mail"]]} for m in shown]
+        texts = {m["key"]: order_mail.text(m) for m in mails}
+        totals = {m["mail"]: str(order_mail._totals(texts[m["mail"]], "RON")[0]) for m in shown}
+        plain = [{"mail": m["mail"], "kind": "receipt", "total": totals[m["mail"]], "currency": "RON"} for m in shown]
         return {"mails": [a | (said or {}).get(a["mail"], {}) for a in plain]}
 
     def read(word, start, end):
@@ -121,6 +124,7 @@ def test_a_merchants_mailed_receipt_explains_its_debit_and_an_undo_removes_it(le
         {"lines": "Total: RON 24.51"},
         {"lines": "Ai economisit RON 24.50"},  # not a total
         {"lines": "Total RON 24.50\n" + "x" * mailed_receipts.TEXT_MAX},
+        {"lines": "Total RON 24.50\nTotal cu bacșiș RON 26.50"},  # which of them was charged
         {"date": DAY - timedelta(days=order_mail.BEFORE + 1)},
         {"date": DAY + timedelta(days=order_mail.AFTER + 1)},
         {"lines": "Total RON 24.50\nClient: Studio 9 SRL"},  # another of the firms
@@ -132,7 +136,9 @@ def test_a_mail_that_is_not_surely_the_debits_receipt_is_left(ledger, live, chan
     assert _linked(ledger, key) == [None] and not ledger.documents(kind="receipt")
 
 
-@pytest.mark.parametrize("said", [{"kind": "other"}, {"total": "49.00"}, {"total": "mult"}, {"mail": "x"}])
+@pytest.mark.parametrize(
+    "said", [{"kind": "other"}, {"total": "49.00"}, {"total": "mult"}, {"currency": "EUR"}, {"mail": "x"}]
+)
 def test_the_ai_must_call_it_a_receipt_of_the_same_total(ledger, live, said):
     key, mail = _debit(ledger), _mail()
     assert _settle(ledger, mail, said={mail["key"]: said}) == {"sent": 1, "linked": 0}
@@ -159,14 +165,132 @@ def test_equal_payments_take_their_receipts_only_when_the_counts_agree(ledger, l
     assert _linked(ledger, *keys) == linked
 
 
-def test_another_firms_equal_payment_counts_too(ledger, live):
+def test_equal_payments_wait_until_every_receipt_of_theirs_could_have_come(ledger, live):
+    old, new = _debit(ledger), _debit(ledger, 2, day=TODAY - timedelta(days=1))
+    mails = [_mail(), _mail(2, day=TODAY - timedelta(days=2))]  # the second may be of a ride not in the bank yet
+    assert _settle(ledger, *mails)["linked"] == 0
+    assert _settle(ledger, *mails, today=TODAY + timedelta(days=2))["linked"] == 2
+    assert _linked(ledger, old, new) == ["1", "2"]
+
+
+def test_another_firms_equal_payment_has_a_receipt_too_and_only_the_card_tells_them_apart(ledger, live):
     mine, theirs = _debit(ledger), _debit(ledger, 2, co="STUDIO9", card_last4="9876", iban="RO24BTRLRONCRT0000000009")
+    days = iter(TODAY + timedelta(days=n) for n in range(9))
+    assert _settle(ledger, _mail(), today=next(days))["linked"] == 0
+    assert _settle(ledger, _mail(), _mail(2), today=next(days))["linked"] == 0  # whose is which
+    named = [_mail(n, lines=f"Total RON 24.50\nVisa ••••{card}\nCursa {n}") for n, card in ((3, "9876"), (4, "1234"))]
+    assert _settle(ledger, *named, today=next(days))["linked"] == 1 and _linked(ledger, mine) == ["4"]
+    assert _settle(ledger, *named, today=next(days), co="STUDIO9") == {"sent": 0, "linked": 1}
+    (row,) = api.state(ledger, "STUDIO9")["transactions"]["rows"]
+    assert row["id"] == theirs and "Cursa 3" in pdf_text(ledger.document(row["explanation"]["document"])["path"])
+
+
+@pytest.mark.parametrize(
+    ("cards", "linked"),
+    [
+        (("1234", "1234"), ["1", "2"]),
+        (("4321", "4321"), ["1", "2"]),  # a phone's wallet: a number the bank never shows, the same on both
+        (("4321", "1234"), ["1", "2"]),
+        (("4321", "8765"), [None, None]),  # two numbers no card explains: somebody else's payment may be one
+        (("9876", "1234"), [None, None]),  # the first is of another of the firm's cards
+    ],
+)
+def test_the_card_a_receipt_names(ledger, live, cards, linked):
+    keys = [_debit(ledger, n, day=DAY - timedelta(days=3 - n)) for n in (1, 2)]
+    ledger.assign_card("NORD", _debit(ledger, 3, "99.00", card_last4="9876", text="ALT MAGAZIN"), "NORD")
+    mails = [
+        _mail(n, lines=f"Total RON 24.50\nVisa ••••{card}\nCursa {n}", day=DAY - timedelta(days=4 - n))
+        for n, card in enumerate(cards, 1)
+    ]
+    _settle(ledger, *mails)
+    assert _linked(ledger, *keys) == linked
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"attached": True},
+        {"complete": False},
+        {"complete": False, "cut": True, "lines": "Mulțumim", "every": "Mulțumim"},  # the rest was never read
+        {"complete": False, "lines": "Mulțumim", "every": "Mulțumim Tarif 24.50 lei"},  # only its HTML says it
+        {"firms": ("STUDIO9",)},
+        {"lines": "Total RON 24.50\nTotal cu bacșiș RON 26.50"},
+        {"domain": "curse.eu"},  # the same word, another merchant perhaps
+    ],
+)
+def test_a_mail_that_could_be_the_receipt_leaves_the_debit_alone(ledger, live, change):
+    key = _debit(ledger)
+    assert _settle(ledger, _mail(), _mail(2, **change))["linked"] == 0
+    assert _linked(ledger, key) == [None]
+
+
+def test_two_senders_of_one_name_are_two_merchants(ledger, live):
+    keys = [_debit(ledger, n) for n in (1, 2)]
+    _settle(ledger, _mail(), _mail(2, domain="curse.eu"))
+    assert _linked(ledger, *keys) == [None, None]
+
+
+def test_each_debit_wants_the_site_its_own_bank_text_names(ledger, live):
+    keys = [_debit(ledger, 1, text="CRS* PENDING.CURSE.COM Amsterdam"), _debit(ledger, 2, text="CURSE.EU/B Tallinn")]
+    mails = [_mail(n, domain=domain) for n, domain in ((1, "curse.eu"), (2, "mail.curse.com"))]
+    _settle(ledger, *mails)
+    assert _linked(ledger, *keys) == ["2", "1"]
+
+
+@pytest.mark.parametrize(("error", "looks"), [(imap.ReadError("off"), 0), (imap.Incomplete("cut"), 1)])
+def test_a_mailbox_not_read_to_the_end_links_nothing(ledger, live, error, looks):
+    key = _debit(ledger)
+
+    def read(*_):
+        raise error
+
+    rows = api.state(ledger, "NORD")["transactions"]["rows"]
+    assert mailed_receipts.settle(ledger, "NORD", rows, TODAY, lambda *_: 1 / 0, read) == {"sent": 0, "linked": 0}
+    assert purchases._looks(ledger, {"id": key}, mailed_receipts.LOOK)["times"] == looks
+
+
+def test_what_changed_since_the_mails_were_read_is_seen_under_the_lock(ledger, live, monkeypatch):
+    """Another equal debit, an invoice, a receipt, an order, the card's owner: whichever comes just before the link."""
+    stored, pdf = [], mailed_receipts._pdf
+    monkeypatch.setattr(mailed_receipts.invoices, "_store", lambda *a: stored.append(a))
+    arrivals = [
+        lambda n: _debit(ledger, 100 + n, f"{24 + n}.50", day=DAY - timedelta(days=1)),
+        lambda n: _ef(ledger, str(n), "NORD", "Flota SRL", "1001", f"F-{n}", DAY, None, f"{24 + n}.50", status="open"),
+        lambda n: ledger.add_document(
+            f"{n:064x}", "NORD", "2026-10", "receipt", "x", amount=f"{24 + n}.50", currency="RON", doc_date=DAY
+        ),
+        lambda n: ledger.set_meta("order:" + keys[n], json.dumps({"tx": keys[n]})),
+        lambda n: ledger.db.execute("UPDATE card_owners SET owner='STUDIO9'"),
+    ]
+    keys = [_debit(ledger, n, f"{24 + n}.50") for n in range(len(arrivals))]
+    for n, arrive in enumerate(arrivals):
+        mail = _mail(n, f"{24 + n}.50")
+        rows = [r for r in api.state(ledger, "NORD")["transactions"]["rows"] if r["id"] == keys[n]]
+
+        def late(m, n=n, arrive=arrive):
+            arrive(n)
+            return pdf(m)
+
+        monkeypatch.setattr(mailed_receipts, "_pdf", late)
+        answer = _receipt(mail, f"{24 + n}.50")
+        got = mailed_receipts.settle(ledger, "NORD", rows, TODAY, lambda *_, a=answer: a, lambda *_, m=mail: [m])
+        assert got == {"sent": 1, "linked": 0}, n
+    assert not stored and not ledger.db.execute("SELECT 1 FROM tx_links").fetchone()
+
+
+def test_a_refused_link_leaves_no_file(ledger, live, monkeypatch):
+    _debit(ledger)
+    monkeypatch.setattr(Ledger, "_close_item", lambda *_: (_ for _ in ()).throw(LinkRefused("changed")))
     assert _settle(ledger, _mail())["linked"] == 0
-    assert _settle(ledger, _mail(), _mail(2), today=TODAY + timedelta(days=1))["linked"] == 1
-    assert _linked(ledger, mine) == ["1"]
-    assert _settle(ledger, _mail(), _mail(2), today=TODAY + timedelta(days=1), co="STUDIO9") == {"sent": 0, "linked": 1}
-    assert ledger.document(api.state(ledger, "STUDIO9")["transactions"]["rows"][0]["explanation"]["document"])
-    assert {r["id"] for r in api.state(ledger, "STUDIO9")["transactions"]["rows"]} == {theirs}
+    assert not list((finance_home() / "NORD" / "documents" / "mail").iterdir()) and not ledger.documents(kind="receipt")
+
+
+def test_the_answer_about_a_mail_stands_for_no_other(ledger, live):
+    key, first = _debit(ledger), _mail()
+    assert _settle(ledger, first, said={first["key"]: {"kind": "other"}})["linked"] == 0
+    changed = _mail(subject="Chitanța cursei")
+    assert _settle(ledger, changed, today=TODAY + timedelta(days=1)) == {"sent": 1, "linked": 1}
+    assert _linked(ledger, key) == ["1"]
 
 
 def test_a_debit_an_invoice_could_be_is_left_to_it(ledger, live):
@@ -217,6 +341,18 @@ def test_what_does_not_fit_one_request_is_asked_in_the_next_run(ledger, live, mo
     assert _linked(ledger, *keys) == ["1", "2"] and [len(a) for a in _settle.asked] == [1, 1]
 
 
+def test_a_merchant_whose_mails_did_not_fit_loses_no_look(ledger, live, monkeypatch):
+    monkeypatch.setattr(mailed_receipts, "MAILS", 1)
+    keys = [_debit(ledger, 1), _debit(ledger, 2, "31.00", text="ZBOR EXEMPLU")]
+    mails = [_mail(), _mail(2, "31.00", domain="zbor.example")]
+
+    def failing(*_):
+        raise AIError("bad")
+
+    assert _settle(ledger, *mails, ask=failing) == {"sent": 1, "linked": 0}
+    assert sorted(purchases._looks(ledger, {"id": k}, mailed_receipts.LOOK)["times"] for k in keys) == [0, 1]
+
+
 @pytest.mark.parametrize(
     ("said", "word"),
     [
@@ -243,8 +379,12 @@ def test_a_bank_text_with_the_merchants_site_wants_that_very_site(ledger, live):
 
 def test_a_payment_in_another_currency_is_matched_on_what_the_merchant_charged(ledger, live):
     key = _debit(ledger, amount="110.00", orig_amount=Decimal("24.50"), orig_currency="USD")
-    mail = _mail(lines="Total $24.50\nCursa 1")
-    assert _settle(ledger, mail, ask=lambda *_: _receipt(mail, "24.50"))["linked"] == 1
+    canadian = _mail(2, lines="Total CA$24.50\nTotal $24.50\nCursa 2")
+    assert _settle(ledger, canadian, ask=lambda *_: _receipt(canadian, "24.50", "USD"))["linked"] == 0
+    mail, days = _mail(lines="Total $24.50\nCursa 1"), [TODAY + timedelta(days=n) for n in (1, 2)]
+    assert _settle(ledger, mail, today=days[0], ask=lambda *_: _receipt(mail, "24.50", "CAD"))["linked"] == 0
+    mail["subject"] = "Bon"
+    assert _settle(ledger, mail, today=days[1], ask=lambda *_: _receipt(mail, "24.50", "USD"))["linked"] == 1
     e = _rows(ledger)[key]["explanation"]
     assert (ledger.document(e["document"])["amount"], ledger.document(e["document"])["currency"]) == ("24.50", "USD")
 
@@ -255,14 +395,14 @@ def test_a_ride_that_cost_more_than_first_authorized_takes_the_receipt_of_what_w
     assert ledger.document(_rows(ledger)[key]["explanation"]["document"])["amount"] == "24.50"
 
 
-def _receipt(mail: dict, total: str) -> dict:
-    return {"mails": [{"mail": mail["key"], "kind": "receipt", "total": total}]}
+def _receipt(mail: dict, total: str, currency: str = "RON") -> dict:
+    return {"mails": [{"mail": mail["key"], "kind": "receipt", "total": total, "currency": currency}]}
 
 
 def test_two_connections_link_one_mail_once(ledger, live, monkeypatch):
     keys = [_debit(ledger, n, day=DAY - timedelta(days=n)) for n in (0, 1)]
     monkeypatch.setattr(
-        mailed_receipts, "pairs", lambda debits, mails: [(k, mails[0]) for k in PICK[threading.get_ident()]]
+        mailed_receipts, "pairs", lambda debits, mails, *_: [(k, mails[0]) for k in PICK[threading.get_ident()]]
     )
     PICK, barrier, done = {}, threading.Barrier(2), []
 
@@ -294,3 +434,26 @@ def test_a_copy_the_accountant_has_stays(ledger, live):
     with pytest.raises(LinkRefused):
         links.unlink(ledger, "NORD", key, e["link"]["id"])
     assert ledger.document(e["document"]) and Path(ledger.document(e["document"])["path"]).is_file()
+
+
+def test_a_copy_in_a_prepared_pack_outlives_the_undo(ledger, live):
+    key = _debit(ledger)
+    _settle(ledger, _mail())
+    e = _rows(ledger)[key]["explanation"]
+    ledger.set_meta("pack_shas:NORD:2026-10", json.dumps([e["document"]]))
+    ledger.set_pack("NORD", "2026-10", "prepared", "x.zip")
+    links.unlink(ledger, "NORD", key, e["link"]["id"])
+    doc = ledger.document(e["document"])
+    assert doc["amount"] is None and Path(doc["path"]).is_file() and _rows(ledger)[key]["explanation"] is None
+
+
+def test_the_copy_is_removed_only_through_the_firms_own_folder(ledger, live, tmp_path):
+    key = _debit(ledger)
+    _settle(ledger, _mail())
+    e = _rows(ledger)[key]["explanation"]
+    folder, outside = Path(ledger.document(e["document"])["path"]).parent, tmp_path / "outside"
+    folder.rename(outside)
+    folder.symlink_to(outside)
+    with pytest.raises(OSError):
+        links.unlink(ledger, "NORD", key, e["link"]["id"])
+    assert (outside / f"{e['document']}.pdf").is_file()
