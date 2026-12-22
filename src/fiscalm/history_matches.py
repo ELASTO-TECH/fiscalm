@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
@@ -28,8 +28,12 @@ from fiscalm.ledger import Ledger
 _SAYS = r"(?<![A-Z0-9])(?:FACT(?:UR[A-Z]*)?|FCT|FF|FV|F|INV|INVOICE)(?![A-Z]) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
 _NAMES_ONE = re.compile(_SAYS + r"(?:(?!(?:DIN|LUNA|DATA)\b)[A-Z]+ ){0,2}(?!(?:DIN|LUNA|DATA)\b)[A-Z]* ?\d")
 _SEVERAL = re.compile(r"\b(?:FACTURI|FACTURILE|FACTURILOR|INVOICES)\b")
-_BANK = re.compile(r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+|\bBTGO\W{0,2}F\d+")  # a tax id, BT's own reference
+# What a bank writes of its own: a tax id, BT's reference, the bank's BIC, its reference and terminal numbers.
+_BANK = re.compile(
+    r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+|\bBTGO\W{0,2}F\d+|\b[A-Z]{4}RO\d\d\b|\b(?:RFB|TID)\W{0,2}\d+"
+)
 _CODE = re.compile(r"(?<![A-Z0-9])(?!(?:RO|NR|OP)\W?\d)[A-Z]{1,6}[-/]?\d+(?![A-Z0-9])")  # "ALT-100", maybe a number
+_WORD = r"(?!(?:PLATA|PLATI|OP|LA|DIN|DE|RON|LEI)\b)[A-Z]{1,6}"  # before a number: maybe its series
 
 # A line that may have paid or collected the same invoice as another is at most this many days before it.
 APART = max(efactura.EARLY_DAYS + efactura.LATE_DAYS, issued.COLLECT_DAYS_BEFORE + issued.COLLECT_DAYS_AFTER)
@@ -70,14 +74,13 @@ def _paid(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict[str,
     debits = {key: t for key, t in lines.items() if t.direction == "debit"}
     if not debits:
         return {}
-    free, rivals = efactura.free_debit(L, company), efactura.rivals(L, company)
-    received, out = {r["message_id"]: r for r in history.rivals(L, company, "received")}, {}
-    for key, t in debits.items():
-        if free(t):
-            fits = {ident: efactura._fits(received[ident], t) if ident in received else "" for _, ident in rivals(t)}
-            late = lambda r, day, t=t: efactura._fits(r | {"issue_date": day}, t)  # noqa: E731
-            out[key] = fits or (_late(received, t, late) if L.card_allows(company, t.card_last4) else {})
-    return out
+    free, rivals = efactura.free_debit(L, company, unsettled=debits), efactura.rivals(L, company)
+    received = {r["message_id"]: r for r in history.rivals(L, company, "received")}
+    return {
+        key: {ident: efactura._fits(received[ident], t) if ident in received else "" for _, ident in rivals(t)}
+        for key, t in debits.items()
+        if free(t)
+    }
 
 
 def _collected(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict[str, dict[str, str]]:
@@ -94,25 +97,15 @@ def _collected(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict
         fits = {r["message_id"]: how for r in pool.rows if (how := pool.fits(r, t))}
         fits = {i: how for i, how in fits.items() if kind != "series" or i in names}
         named = {i for i in fits if i in old and _said(t, old[i]["number"]) == "this"}
-        fits = {i: how for i, how in fits.items() if how != "other" or i in named}  # "other": it shows another client
-        late = lambda r, day, t=t: pool.fits(r | {"issue_date": day}, t)  # noqa: E731
-        out[key] = fits or _late(old, t, late)
+        out[key] = {i: how for i, how in fits.items() if how != "other" or i in named}  # "other": shows another client
     return out
 
 
-def _late(old: dict[str, dict], t: statements.Tx, shows: Callable[[dict, str], str]) -> dict[str, str]:
-    """The old invoices a line that fits nothing in time names by number while it shows their supplier or client
-    (`shows`: how a line of that day fits one): paid or collected however late."""
-    day = t.date.isoformat()
-    late = {i: r for i, r in old.items() if r["issue_date"] < day and _said(t, r["number"]) == "this"}
-    return {i: how for i, r in late.items() if (how := shows(r, day)) not in ("", "amount", "other")}
-
-
 @lru_cache(maxsize=4096)
-def _text(description: str) -> tuple[str, bool]:
-    """A line's text without the bank's own fields, as issued._norm writes it; and whether it holds a code."""
+def _text(description: str) -> tuple[str, tuple[str, ...]]:
+    """A line's text without the bank's own fields and the codes in it, as issued._norm writes them."""
     raw = _BANK.sub(" ", efactura._BANK_FIELDS.sub(" ", description).upper())
-    return issued._norm(raw), bool(_CODE.search(raw))
+    return issued._norm(raw), tuple(map(issued._norm, _CODE.findall(raw)))
 
 
 def _said(t: statements.Tx, number: str) -> str:
@@ -121,15 +114,17 @@ def _said(t: statements.Tx, number: str) -> str:
     return _names(number, *_text(t.description or t.title or ""))
 
 
-def _names(number: str, text: str, code: bool) -> str:
+def _names(number: str, text: str, codes: tuple[str, ...]) -> str:
     series, digits = map(_spaced, re.fullmatch(r"([A-Z ]*)(.*)", issued._norm(number)).groups())
     own = rf"(?<![A-Z0-9]){series} ?" if series else _SAYS
     this = re.compile(rf"(?:{_SAYS}(?:{own})?|{own}){digits}(?![A-Z0-9])")
     found = this.search(text) if digits else None
     rest = this.sub(" ", text) if found else text
     another = _NAMES_ONE.search(rest) or (series and re.search(rf"{own}\d", rest))
-    if not found:
-        return "another" if another or code else ""
+    another = another or any(not this.fullmatch(code) for code in codes)
+    if not found:  # its digits after another word may be another series ("ALT 100" is not FZ 100)
+        other = digits and re.search(rf"(?<![A-Z0-9]){_WORD} {digits}(?![A-Z0-9])", text)
+        return "another" if another or other else ""
     several = _SEVERAL.search(text) or re.match(r" (?:SI|PLUS) (?:[A-Z]+ ?)?\d", text[found.end() :])
     return "another" if another or several else "this"
 

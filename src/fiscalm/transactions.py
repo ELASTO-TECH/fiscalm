@@ -93,7 +93,7 @@ def view(
             _explain_debit(row, i, what, received, paid, payments, choose, receipt_of)
         else:
             _explain_credit(row, settled, collected, waiting)
-        row["can_link"] = not row["explanation"] and key not in verified_waiting
+        row["can_link"] = not row["explanation"] and key not in verified_waiting and what != CONFLICT
     awaited = L.awaited(co)
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
@@ -108,6 +108,9 @@ def view(
     }
 
 
+CONFLICT = (
+    "bank reference conflict"  # settled_tx.what of a reference the bank sent with two sums: held, settles nothing
+)
 RRN = re.compile(r"\bRRN\b\s*:?\s*(\d{9,12})\b")  # the card network's reference of one purchase, as the bank writes it
 
 
@@ -312,7 +315,7 @@ def _explain_by_history(L: Ledger, co: str, rows: list[dict], txs: dict[str, sta
     before = {
         r["tx_key"]: statements.Tx.from_dict(json.loads(r["tx"]))
         for r in L.account_lines(co, since)
-        if r["day"] < first and r["tx"] and (not r["what"] or r["what"].startswith("twin "))
+        if r["day"] < first and r["tx"] and (r["what"] in (None, "", CONFLICT) or r["what"].startswith("twin "))
     }
     free = {
         key
