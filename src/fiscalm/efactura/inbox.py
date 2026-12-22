@@ -136,9 +136,8 @@ def mail_proved(L: Ledger, company: str) -> list:
 
 
 def bon_paid(L: Ledger, company: str) -> list:
-    """Invoices paid at the till (a bon linked through Ledger.link_bon) whose card debit, if there was one, hasn't been
-    seen yet, with the bon's day and card (`bon_card` only when statements show it, Ledger.cards_shown)."""
-    rows = L.db.execute(
+    """Invoices paid at the till (a bon linked through Ledger.link_bon) whose card debit, if there was one, hasn't been seen yet."""
+    return L.db.execute(
         f"SELECT *, (SELECT d.card_last4 FROM documents d WHERE d.efactura_id=efactura.message_id "
         "AND efactura.paid_tx='bon:'||d.sha) AS bon_card, (SELECT d.doc_date FROM documents d "
         "WHERE d.efactura_id=efactura.message_id AND efactura.paid_tx='bon:'||d.sha) AS bon_day FROM efactura WHERE "
@@ -148,8 +147,6 @@ def bon_paid(L: Ledger, company: str) -> list:
         "WHERE what='card of bon, efactura ' || message_id) ORDER BY message_id",
         (company,),
     ).fetchall()
-    cards = L.cards_shown() if rows else set()
-    return [dict(r) | {"bon_card": r["bon_card"] if r["bon_card"] in cards else None} for r in rows]
 
 
 class UblError(ValueError):

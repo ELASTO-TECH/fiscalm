@@ -7,7 +7,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
-from fiscalm import links, recon
+from fiscalm import links, receipt_header, recon
 from fiscalm.api import search, state as api
 from fiscalm.api.responses import bounded, fail, page
 
@@ -64,8 +64,8 @@ def unread_upload(d: dict) -> bool:
 
 def may_pay(d: dict, tx: dict) -> bool:
     """An unread upload may be this debit's bon: uploaded once the purchase was made, and what was read of it, if
-    anything, is the debit's: a day the matchers allow (recon.MATCH_DAYS), its currency, and its amount, or a larger
-    total that vouchers paid in part, at a till and so not after the debit."""
+    anything, is the debit's: a day the matchers allow (recon.MATCH_DAYS), its currency, and its amount, the part a card
+    paid of it, or a larger total paid in several ways, at a till and so not after the debit."""
     upload, size = d["upload"], tx.get("orig") or tx
     if not upload:
         return False
@@ -77,9 +77,11 @@ def may_pay(d: dict, tx: dict) -> bool:
     if read.get("currency") not in (None, size["currency"]):
         return False
     paid, total = abs(Decimal(size["amount"])), read.get("amount")
-    if not total or Decimal(total) == paid:
+    if read and receipt_header.paid_otherwise(read, paid):
+        return False
+    if not total or Decimal(total) == paid or read["card_amount"]:
         return True
-    return read["mixed"] and Decimal(total) > paid and (read["date"] or "") <= tx["date"]
+    return read["payment"] == "mixed" and Decimal(total) > paid and (read["date"] or "") <= tx["date"]
 
 
 def partner_name(row: dict) -> str:

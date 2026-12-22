@@ -156,17 +156,16 @@ def _number(value: str | None) -> tuple[str, ...]:
     return tuple(re.findall(r"[A-Z0-9]+", (value or "").upper()))
 
 
-def _same_number(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
-    """One invoice number, its series aside: a paper prints "SER 2895" where the e-Factura says only "2895"."""
-    short, long = sorted((a, b), key=len)
-    return bool(short) and long[-len(short) :] == short
+def _after_series(printed: tuple[str, ...], number: tuple[str, ...]) -> bool:
+    """The paper prints the e-Factura's number after a series of letters: "SER 2895" where the e-Factura says "2895"."""
+    return bool(number) and printed[1:] == number and printed[0].isalpha()
 
 
 def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
     """(upload sha, invoice message id) for each upload that is one of the firm's e-Factura invoices over again: read
     as an invoice (receipt_header.reliable) whose buyer is this firm or nobody at all and whose text doesn't say
     otherwise (as receipt_header.fields), with the same supplier tax id (whole: an invoice kept without it is never
-    matched), number (_same_number), total and issue date as exactly one invoice of the firm that came from SPV, whatever its state;
+    matched), number (or that number after a series: _after_series), total and issue date as exactly one invoice of the firm that came from SPV, whatever its state;
     a currency it prints must be the invoice's. The accountant has that invoice from SPV. Never a receipt (a bon, a
     payment confirmation), one a person corrected (their data rules), one another document joined or that joined
     another (same_invoice: its receipt would vanish with it), nor an invoice a history import brought (nobody knows
@@ -193,14 +192,14 @@ def copies(L: Ledger, company: str) -> list[tuple[str, str]]:
         mine = not others and x["seller"] != company and not receipt_header.contradicted(x, company)
         if not (receipt_header.reliable(x) and mine and supplier and number and x["total"]):
             continue
-        same = [
-            i["message_id"]
+        alike = [
+            (i["message_id"], _number(i["number"]))
             for i in invoices
-            if _same_number(_number(i["number"]), number)
-            and tax_token(i["supplier_tax_id"]) == supplier
+            if tax_token(i["supplier_tax_id"]) == supplier
             and (i["total"], i["issue_date"]) == (x["total"], x["issue_date"])
             and x["currency"] in ("", i["currency"])
         ]
+        same = [mid for mid, n in alike if n == number] or [mid for mid, n in alike if _after_series(number, n)]
         if len(same) == 1:
             out.append((row["sha"], same[0]))
     return out

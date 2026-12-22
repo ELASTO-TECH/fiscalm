@@ -258,7 +258,18 @@ def _receipt_matches(
         near = [d for d in receipts if lo <= d["doc_date"] <= hi]  # outside the window none can match: same answer
         for n, (how, doc) in recon.match_receipts([t for _, t in need], near).items():
             receipt_of[need[n][0]] = ("typed" if doc["sha"] in typed else how, doc["sha"])
-
+    # then those paid with a phone, among every card debit still to explain: a rival in the next month counts too
+    given = {sha for _, sha in receipt_of.values()}
+    left = {
+        row["id"]: i
+        for i, row in enumerate(rows)
+        if i not in receipt_of and row["direction"] == "debit" and not row["_what"] and row["id"] not in mine
+    }
+    wallets = recon.wallet_matches({key: txs[key] for key in left}, [r for r in receipts if r["sha"] not in given])
+    may = {i for need in by_month.values() for i, _ in need}
+    for key, doc in wallets.items():
+        if left[key] in may:
+            receipt_of[left[key]] = ("typed" if doc["sha"] in typed else "exact", doc["sha"])
     return receipt_of
 
 

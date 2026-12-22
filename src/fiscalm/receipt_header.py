@@ -32,6 +32,10 @@ from fiscalm.storage import read_file
 BATCH = 3  # readings per tick: each is one AI request
 TRIES = 3  # requests per upload that brought no answer its rules accept before it stays unread
 IMAGES = {"jpg": "image/jpeg", "png": "image/png"}
+# what a reading says of the purchase, and the names it writes, which two readings may spell differently (completed)
+FACTS = ("doc_type", "buyer", "seller", "buyer_tax_id", "seller_tax_id", "number", "issue_date", "total", "currency")
+FACTS += ("card_last4", "payment", "card_amount")
+NAMES = ("buyer_name", "seller_name")
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
 UNAVAILABLE = "receipt_reader_unavailable"  # meta: the last tick found the AI integration unable to answer
@@ -197,10 +201,10 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
 
 def _currency(header: dict) -> str:
     """The reading's currency. A receipt that prints none is RON (a Romanian bon fiscal is in lei by law and seldom
-    prints it) when its seller has a Romanian tax id; so is an invoice between that seller and one of the firms, named
-    as its buyer: one in another currency has to say so. Any other document without one stays without, and a person
-    gives it (docs.correct)."""
-    if header["currency"] or not (header["doc_type"] == "receipt" or header["buyer"]):
+    prints it) when its seller has a Romanian tax id. Any other document without one stays without: a foreign receipt
+    or an invoice may be in any currency, and a photo has no printed total to check a guess against; a person gives
+    it (docs.correct)."""
+    if header["currency"] or header["doc_type"] != "receipt":
         return header["currency"]
     romanian = re.fullmatch(r"(?:RO)?[0-9]{2,10}", re.sub(r"[\s.-]", "", header["seller_tax_id"].upper()))
     return "RON" if romanian else ""
@@ -251,10 +255,31 @@ def unfilled(L: Ledger, company: str) -> dict[str, dict]:
             "date": x["issue_date"] or None,
             "amount": x["total"] or None,
             "currency": _currency(x) or None,
-            "mixed": x.get("payment") == "mixed",
+            "payment": x.get("payment") or None,
+            "card_amount": x.get("card_amount") or None,
         }
         out[row["sha"]] = {"uploaded": row["uploaded_at"][:10], "read": read}
     return out
+
+
+def paid_otherwise(read: dict, paid: Decimal) -> bool:
+    """What was read of an upload (unfilled) rules a card debit of `paid` out: it was paid in cash or with vouchers, or
+    another part of it by card."""
+    card = read["card_amount"]
+    return read["payment"] in ("cash", "voucher") or bool(card) and Decimal(card) != paid
+
+
+def completed(old: dict, new: dict) -> dict | None:
+    """A second reading of an upload fills what the first left out or had refused, and takes nothing back: a fact the
+    first one accepted stays. None when they disagree on one: which is right is not for a third guess to say."""
+    said = {k: v for k, v in old.items() if k in FACTS + NAMES and v and k not in old["rejected"]}
+    tender = {"payment", "card_amount", "voucher_amount"} & set(old["rejected"])
+    if tender and said.get("payment") in ("card", "mixed"):  # how much was paid by card was in doubt, so this was too
+        said.pop("payment")
+    now = {k: "" if k in new["rejected"] else new.get(k) or "" for k in FACTS + NAMES}
+    if any(now[k] and now[k] != said[k] for k in FACTS if k in said):
+        return None
+    return new | now | said | {"rejected": [k for k in new["rejected"] if k not in said]}
 
 
 def unread_reason(L: Ledger) -> str | None:
@@ -298,20 +323,25 @@ def extract_pending(L: Ledger) -> None:
     if not ready:
         return
     rows = L.db.execute(
-        "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "
+        "SELECT d.sha, COALESCE(h.tries, 0) AS tries, h.header FROM documents d JOIN receipt_uploads u USING(sha) "
         f"LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR {REREAD} AND h.tries<?) "
         "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR d.card_amount IS NULL AND "
         "EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) ORDER BY u.uploaded_at LIMIT ?",
         (TRIES, BATCH),
     ).fetchall()
     for row in rows:
-        raw = stored_file(L, row["sha"])
+        sha, tries = row["sha"], row["tries"] + 1
+        if not L.claim_reading(sha, row["tries"]):
+            continue
+        raw = stored_file(L, sha)
         try:
             header = read(L, raw[1]) if raw else None
         except ai.Unavailable:  # it went unavailable mid-tick: no request was made, so no try is used
+            L.release_reading(sha, tries)
             _note_ready(L, inst.id, False)
             return
         # nothing to read (a file gone, a type no reader takes) is no answer either: tried again, then left to a person
-        answer = json.dumps(header, ensure_ascii=False) if header else None
-        if L.save_receipt_header(row["sha"], answer, row["tries"]) and answer:
-            apply(L, row["sha"])
+        if header and row["header"]:
+            header = completed(json.loads(row["header"]), header)
+        if header and L.save_receipt_header(sha, json.dumps(header, ensure_ascii=False), tries):
+            apply(L, sha)
