@@ -1002,7 +1002,7 @@ def test_a_bon_already_uploaded_is_named_for_its_card_payment(ledger):
         ("2026-10-07", None, True),  # not read yet: it may be any purchase made before it
         ("2026-09-20", None, False),  # uploaded before this purchase could have been made
         ("2026-10-07", {}, True),
-        ("2026-10-07", {"total": "466.00"}, False),  # another purchase
+        ("2026-10-07", {"total": "471.00"}, False),  # another purchase
         ("2026-10-07", {"total": "106.40", "payment": "mixed"}, True),  # vouchers may have paid the rest
         ("2026-10-07", {"total": "56.40", "payment": "mixed"}, False),
         ("2026-10-08", {"total": "106.40", "payment": "mixed", "issue_date": "2026-10-07"}, False),  # after the debit
