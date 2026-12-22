@@ -103,7 +103,7 @@ def test_state_names_every_company_with_its_palette(ledger, home, monkeypatch, t
 
 def test_a_mail_can_go_to_any_configured_company_and_no_other(ledger, home, monkeypatch, third):
     scenario.build(ledger, home, monkeypatch.setattr)
-    monkeypatch.setattr(actions, "_tick", lambda: None)
+    monkeypatch.setattr(actions.scheduler, "request", lambda name: None)
     monkeypatch.setattr(actions, "log", lambda line: None)
     assert not actions.act("mail-answer", "NORD", {"key": scenario.MAIL_KEY, "who": "NOPE"})["ok"]
     assert ledger.db.execute("SELECT 1 FROM documents WHERE sha=?", (scenario.MAIL_KEY,)).fetchone() is None

@@ -85,7 +85,8 @@ credentials in `secrets`; scheduled snapshots use `/data/backups` in the data vo
 (mode 700); volumes created by an image before this requirement fix with
 `docker compose run --rm --no-deps --entrypoint chmod web 700 /data /secrets`.
 The scheduler (`fiscalm scheduler`) shares the data and credentials and runs `fiscalm tick`
-every `FISCALM_TICK_INTERVAL` seconds (six hours by default), and within five seconds of a manual check. Its tick lock
+every `FISCALM_TICK_INTERVAL` seconds (six hours by default), and within five seconds of a manual check. An uploaded
+receipt or invoice is read the same way, on its own, without waiting for a tick. Its tick lock
 prevents overlapping runs. The next due time survives restarts; a fresh scheduler
 waits one interval before its first automatic tick. Failed ticks log and wait
 until due again. Container shutdown forwards SIGTERM to a running tick and

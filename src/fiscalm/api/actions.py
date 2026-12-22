@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
-import stat
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -31,6 +29,7 @@ from fiscalm import (
     links,
     pack,
     rules,
+    scheduler,
     secrets,
     telemetry,
     updates,
@@ -83,21 +82,6 @@ def n_of(n: int, one: str, few: str) -> str:
 
 def _res(ok: bool, message: str, tab: str | None = None, at: str | None = None, done: dict | None = None) -> dict:
     return {"ok": ok, "message": message, "next": {"tab": tab, "at": at} if tab else None, "done": done}
-
-
-def _tick() -> None:
-    """Ask for a tick now: `fiscalm scheduler` polls for this file. A link, FIFO, socket, device or directory at that
-    name is refused (OSError): the request never blocks and never touches a file outside the installation."""
-    state = finance_home().resolve() / "state"
-    state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Non-blocking, so a FIFO at that name cannot hang the request; only a regular file counts as one.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    fd = os.open(state / "tick.request", flags, 0o600)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("state/tick.request is not a regular file")
-    finally:
-        os.close(fd)
 
 
 def _linked(L: Ledger, done: dict) -> str:
@@ -446,7 +430,7 @@ def _settlement_format_senders(L: Ledger, co: str, args: dict, ctx: Context) -> 
 def check(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     # Same tick as the schedule (safe in shadow too: the tick itself respects the mode).
     try:
-        _tick()
+        scheduler.request(scheduler.TICK)
     except OSError:
         ctx.log("web: manual check refused: the tick request could not be written")
         return _res(False, "Cererea de sincronizare nu a putut fi salvată.")

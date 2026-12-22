@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import hashlib
 import io
 import json
@@ -86,6 +87,7 @@ def test_http_intake_and_isolation(ledger, server, home, world):
     assert code == 200 and json.loads(raw) == {"company": "NORD", "label": "Phone"}
     code, _, raw = post(server, path, [("../../escape.pdf", JPEG), ("photo.jpg", PNG)])
     assert code == 200 and json.loads(raw)["ok"]
+    assert (home / "state/uploads.request").exists()  # the scheduler reads them now, not at the next tick
     sha = hashlib.sha256(JPEG).hexdigest()
     row = ledger.document(sha)
     assert row["kind"] == "receipt" and json.loads(row["issues"]) == ["to-check"]
@@ -891,10 +893,18 @@ def explanation(ledger, key):
 
 
 def test_a_bon_uploaded_from_a_card_payment_explains_it_once(ledger, server, home, monkeypatch):
-    key = card_debit(ledger)
+    key, sha, seen = card_debit(ledger), hashlib.sha256(JPEG).hexdigest(), []
+    name = links.receipt
+
+    def receipt(*args):  # a reader another upload asked for, on a connection of its own: it would fill the bon itself
+        with contextlib.closing(Ledger(readonly=True)) as L:
+            seen.append(L.document(sha))
+        return name(*args)
+
+    monkeypatch.setattr(links, "receipt", receipt)
     code, body = member_post(server, "co=NORD&tx=" + key, [("photo.jpg", JPEG)])
-    sha = hashlib.sha256(JPEG).hexdigest()
     assert code == 200 and body == {"ok": True, "files": [{"sha": sha, "duplicate": False}]}
+    assert seen == [None] and (home / "state/uploads.request").exists()  # read only once it is linked
     doc = ledger.document(sha)
     assert (doc["month"], doc["doc_date"], doc["amount"], doc["currency"], doc["card_last4"]) == (
         "2026-10",
@@ -918,6 +928,9 @@ def test_a_bon_uploaded_from_a_card_payment_explains_it_once(ledger, server, hom
     # one debit, one bon: a second one is refused before anything is stored
     assert member_post(server, "co=NORD&tx=" + key, [("other.png", PNG)])[0] == 409
     assert not ledger.document(hashlib.sha256(PNG).hexdigest())
+    monkeypatch.setattr(links, "receipt_allowed", lambda *a: None)  # or explained while the file was on its way: kept
+    assert member_post(server, "co=NORD&tx=" + key, [("other.png", PNG)])[0] == 409
+    assert ledger.document(hashlib.sha256(PNG).hexdigest())["amount"] is None
     # an undo gives the bon back as it came: no data of its own, out of the pack again
     links.unlink(ledger, "NORD", key, said["link"]["id"])
     assert ledger.document(sha)["amount"] is None and pack.pending_docs(ledger, "NORD", "2026-10") == []
@@ -1519,7 +1532,8 @@ def test_a_second_reading_that_takes_back_a_fact_replaces_nothing(ledger, monkey
     assert tuple(after) == (kept, 2) and ledger.document(sha)["amount"] is None
 
 
-def test_only_one_process_reads_at_a_time(ledger, monkeypatch):
+@pytest.mark.parametrize("read", [receipt_header.extract_pending, lambda L: cli.cmd_doc_read(None, L)])
+def test_only_one_process_reads_at_a_time(ledger, monkeypatch, read):
     sent = reading(ledger, monkeypatch, buyer_name="Alt Client SRL", payment="cash", issue_date="06.10")
     sha = uploaded(ledger)
     ask = ai.ask_json
@@ -1533,7 +1547,7 @@ def test_only_one_process_reads_at_a_time(ledger, monkeypatch):
         return ask(*a, **kw)
 
     monkeypatch.setattr(ai, "ask_json", meanwhile)
-    receipt_header.extract_pending(ledger)
+    read(ledger)
     row = ledger.db.execute("SELECT header, tries FROM receipt_headers WHERE sha=?", (sha,)).fetchone()
     assert (len(sent), row["tries"], json.loads(row["header"])["payment"]) == (1, 1, "cash")
     for _ in range(receipt_header.TRIES + 1):
@@ -1606,6 +1620,24 @@ def test_a_stored_reading_fills_its_upload_after_a_stopped_tick_without_asking_a
     monkeypatch.setattr(ai, "ask_json", lambda *a, **kw: pytest.fail("asked again"))
     receipt_header.extract_pending(ledger)
     assert len(sent) == 1 and ledger.document(sha)["amount"] == "86.40"
+
+
+def test_a_new_upload_is_read_and_matched_at_once_and_retried_only_by_the_ticks(ledger, monkeypatch):
+    key, sent = card_debit(ledger), reading(ledger, monkeypatch, fail=True)
+    sha = uploaded(ledger)
+    for _ in range(2):  # an outage: other uploads meanwhile don't use up this one's tries
+        assert cli.cmd_doc_read(None, ledger) == 0
+    assert len(sent) == 1
+    reading(ledger, monkeypatch)
+    receipt_header.extract_pending(ledger)
+    assert explanation(ledger, key)["document"] == sha
+    photos = [uploaded(ledger, data=JPEG + bytes([n])) for n in range(receipt_header.BATCH + 1)]
+    cli.cmd_doc_read(None, ledger)
+    assert all(ledger.document(photo)["amount"] for photo in photos)  # every new one, not a tick's few
+    reading(ledger, monkeypatch, buyer_tax_id="RO11111111")
+    shared = [uploaded(ledger, "ALL", JPEG + b"all" + bytes([n])) for n in range(receipt_header.BATCH + 1)]
+    cli.cmd_doc_read(None, ledger)
+    assert {ledger.document(photo)["company"] for photo in shared} == {"NORD"}  # and assigned in the same run
 
 
 def test_a_scanned_pdf_is_read_from_its_first_page(ledger, monkeypatch):

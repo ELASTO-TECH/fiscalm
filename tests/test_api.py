@@ -267,7 +267,7 @@ def server(home, tmp_path, monkeypatch):
 def quiet(monkeypatch):
     """Records the ticks the actions ask the scheduler for."""
     calls = []
-    monkeypatch.setattr(actions, "_tick", lambda: calls.append("tick"))
+    monkeypatch.setattr(actions.scheduler, "request", calls.append)
     return calls
 
 
@@ -1091,7 +1091,7 @@ def test_http_issued_mark_and_unmark(ledger, world, server):
 
 def test_http_compose_check_and_mail_answer(ledger, world, server, quiet, monkeypatch):
     code, r = _api(server, "check", {"co": "STUDIO9"})
-    assert r["ok"] and quiet == ["tick"] and r["state"]["co"] == "STUDIO9"
+    assert r["ok"] and quiet == ["tick.request"] and r["state"]["co"] == "STUDIO9"
     for body in (
         {"who": "nobody"},
         {"who": "STUDIO9", "key": "0" * 64},

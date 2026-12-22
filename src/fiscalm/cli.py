@@ -79,6 +79,19 @@ def cmd_update_check(a, L: Ledger) -> int:
     return 0
 
 
+def _read_uploads(L: Ledger, new: bool = False) -> None:
+    receipt_header.extract_pending(L, new)
+    upload_assignment.process_pending(L)
+    for co in companies.all(L):  # a receipt that came after its invoice (or before it) joins it: one expense
+        same_invoice.join(L, co)
+    receipt_invoice.associate(L, date.today())
+
+
+def cmd_doc_read(a, L: Ledger) -> int:
+    _read_uploads(L, new=True)
+    return 0
+
+
 def cmd_sync(a, L: Ledger) -> int:
     """Deterministic pipeline: fetch the accountant's and the bank's attachments, ingest, auto-reconcile, build payment files."""
     recover(L)
@@ -103,11 +116,7 @@ def cmd_sync(a, L: Ledger) -> int:
                 actions.append(
                     f"PACK: {co} {mo} ready for the accountant (fiscalm pack build --company {co} --month {mo})"
                 )
-    receipt_header.extract_pending(L)
-    upload_assignment.process_pending(L)
-    for co in companies.all(L):  # a receipt that came after its invoice (or before it) joins it: one expense
-        same_invoice.join(L, co)
-    receipt_invoice.associate(L, date.today())
+    _read_uploads(L)
     _out(
         {
             "mode": "live" if is_live() else "shadow",
@@ -1037,6 +1046,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("file", help="the receipt's path in the ledger (or its sha)")
     s.add_argument("text")
     s.set_defaults(fn=cmd_doc_note)
+    d.add_parser("read", help="read the new uploads with the AI and match them").set_defaults(fn=cmd_doc_read)
     s = d.add_parser("inspect", help="what fiscalm reads from a receipt PDF, without saving anything")
     s.add_argument("file")
     s.set_defaults(fn=cmd_doc_inspect)
