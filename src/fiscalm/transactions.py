@@ -97,7 +97,7 @@ def view(
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
     kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
-    _explain_by_history(L, co, rows, txs)
+    _explain_by_history(L, co, rows, txs, cutoff(today))
     return {
         "rows": rows,
         "to_explain": sum(1 for r in rows if not r["explanation"]),
@@ -302,16 +302,23 @@ def _explain_credit(row: dict, settled: dict, collected: dict, waiting: dict) ->
         row["proposal"] = {"kind": "settlement", "settlement": waiting[key]}
 
 
-def _explain_by_history(L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx]) -> None:
+def _explain_by_history(L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], first: str) -> None:
     """The rows left whose old invoice is known; a person may still explain them otherwise (can_link). What a person
-    said (a saved rule, Aștept factura), the bank says or the engine proposes comes first; the AI's guess doesn't."""
+    said (a saved rule, Aștept factura), the bank says or the engine proposes comes first; the AI's guess doesn't. The
+    free lines before `first`, the first day listed, may be the ones that paid an invoice too."""
     left = {r["id"]: r for r in rows if not r["explanation"]}
+    since = (date.fromisoformat(first) - timedelta(days=history_matches.APART)).isoformat()
+    before = {
+        r["tx_key"]: statements.Tx.from_dict(json.loads(r["tx"]))
+        for r in L.account_lines(co, since)
+        if r["day"] < first and r["tx"] and (not r["what"] or r["what"].startswith("twin "))
+    }
     free = {
         key
         for key, r in left.items()
-        if not (r["awaiting"] or r["bank_says"]) and (r["proposal"] or {}).get("kind") in (None, "ai")
+        if r["can_link"] and not (r["awaiting"] or r["bank_says"]) and (r["proposal"] or {}).get("kind") in (None, "ai")
     }
-    for key, r in history_matches.explained(L, co, {k: txs[k] for k in left}, free).items():
+    for key, r in history_matches.explained(L, co, before | {k: txs[k] for k in left}, free).items():
         said = {"kind": "history", "invoice": f"history:{r['xml_sha']}", "number": r["number"]}
         left[key] |= {"explanation": said, "proposal": None}
 

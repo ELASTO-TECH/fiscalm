@@ -83,6 +83,7 @@ def awaiting(L: Ledger, company: str | None = None) -> list:
 
 
 EARLY_DAYS = 5  # a card payment can precede its invoice by a few days (_fits)
+LATE_DAYS = 180  # and this many days after it
 DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
 
 
@@ -813,7 +814,7 @@ def _fits(r, t: statements.Tx) -> str:
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
     issued = date.fromisoformat(r["issue_date"])
-    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=180)):
+    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=LATE_DAYS)):
         return ""  # card payments can precede the invoice by a few days
     if t.counterparty_iban:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):

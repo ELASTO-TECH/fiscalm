@@ -18,36 +18,43 @@ from decimal import Decimal
 from fiscalm import companies, history
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
+from fiscalm.efactura.credits import credit_number
 from fiscalm.invoicing import issued
 from fiscalm.ledger import Ledger
 
 # In a line's text as issued._norm writes it: the words before an invoice's number, then a number of any series, after
 # at most two other words ("FACTURA ENERGIE 3384") but no date's ("FACTURA DIN 14 09 2026").
-_SAYS = r"(?<![A-Z0-9])(?:FACT[A-Z]*|FCT|FF|FV|INV|INVOICE) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
+_SAYS = r"(?<![A-Z0-9])(?:FACT(?:UR[A-Z]*)?|FCT|FF|FV|INV|INVOICE)(?![A-Z]) ?(?:(?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*) ?)*"
 _NAMES_ONE = re.compile(_SAYS + r"(?:(?!(?:DIN|LUNA|DATA)\b)[A-Z]+ ){0,2}(?!(?:DIN|LUNA|DATA)\b)[A-Z]* ?\d")
-_TAX_IDS = re.compile(r"\b(?:C ?I ?F|C ?U ?I) (?:RO ?)?\d+")
+_SEVERAL = re.compile(r"\b(?:FACTURI|FACTURILE|FACTURILOR|INVOICES)\b")
+_TAX_IDS = re.compile(r"\b(?:C\W?I\W?F|C\W?U\W?I)\W{0,3}(?:RO\W?)?\d+")
+_CODE = re.compile(r"(?<![A-Z0-9])(?!(?:RO|NR|OP)\W?\d)[A-Z]{1,6}[-/]?\d+(?![A-Z0-9])")  # "ALT-100", maybe a number
+
+# A line that may have paid or collected the same invoice as another is at most this many days before it.
+APART = max(efactura.EARLY_DAYS + efactura.LATE_DAYS, issued.COLLECT_DAYS_BEFORE + issued.COLLECT_DAYS_AFTER)
 
 
 def explained(L: Ledger, company: str, lines: dict[str, statements.Tx], free: Collection[str]) -> dict[str, dict]:
     """The history invoice (a history.rows row) each of the `free` lines paid or collected, by the line's key. `lines`:
-    every line nothing explains yet, these among them: any of them may be the one an invoice was settled by."""
+    every line nothing explains yet, these among them, whatever its day: any may be the one an invoice was settled by."""
     known = history.rows(L, company)
     old = {f"history:{r['xml_sha']}": r for r in known if r["doc_type"] == "invoice"}
     sums = {(r["direction"], Decimal(r["total"]), r["currency"]) for r in old.values()}
     due = {key: t for key, t in lines.items() if _sizes(t) & sums}  # the rest needs no candidate read for it
-    fits = {}
-    for key, found in (_paid(L, company, due) | _collected(L, company, due)).items():
-        said = {ident: _names(old[ident]["number"], due[key]) for ident in found if ident in old}
-        if "another" in said.values() and "this" not in said.values():
-            continue  # it is for an invoice fiscalm doesn't have, whatever else it fits
-        fits[key] = {ident: said.get(ident) or how for ident, how in found.items() if said.get(ident) != "another"}
-    claims = Counter(ident for found in fits.values() for ident in found)
+    fits = _paid(L, company, due) | _collected(L, company, due)
+    said = {key: _said(due[key], {i: old[i]["number"] for i in found if i in old}) for key, found in fits.items()}
+    claims = Counter(ident for found in fits.values() for ident in found)  # by a line that names another one too
+    named = Counter(ident for names in said.values() for ident, how in names.items() if how == "this")
     notes = _credit_notes(L, company, known) if claims else []
     out = {}
-    for key, found in fits.items():
-        ident, how = next(iter(found.items())) if len(found) == 1 else ("", "")
-        r = old.get(ident)
-        if r and key in free and claims[ident] == 1 and _proved(r, due[key], how) and not _reversed(r, due[key], notes):
+    for key in fits.keys() & set(free):
+        this = [ident for ident, how in said[key].items() if how == "this"]
+        found = [i for i in fits[key] if i in this or i not in old] if this else list(fits[key])
+        if not this and "another" in said[key].values():
+            continue  # it is for an invoice fiscalm doesn't have, whatever else it fits
+        r = old.get(found[0]) if len(found) == 1 else None
+        alone = r and (named if this else claims)[found[0]] == 1
+        if alone and (this or _proved(r, due[key], fits[key][found[0]])) and not _reversed(r, due[key], notes):
             out[key] = r
     return out
 
@@ -81,20 +88,29 @@ def _collected(L: Ledger, company: str, lines: dict[str, statements.Tx]) -> dict
     return {key: {r["message_id"]: how for r, how in pool.candidates(t, ())} for key, t in credits.items()}
 
 
-def _names(number: str, t: statements.Tx) -> str:
-    """What the line's text says of the invoice: "this" is the one it names, it names "another", or nothing ("")."""
-    text = _TAX_IDS.sub(" ", issued._norm(efactura._BANK_FIELDS.sub(" ", t.description or t.title or "")))
+def _said(t: statements.Tx, numbers: dict[str, str]) -> dict[str, str]:
+    """What the line's text says of each invoice (its number by ident): "this" is the only one it names, it names
+    "another" (or several), or nothing ("")."""
+    raw = _TAX_IDS.sub(" ", efactura._BANK_FIELDS.sub(" ", t.description or t.title or "").upper())
+    text = issued._norm(raw)
+    return {ident: _names(number, text, bool(_CODE.search(raw))) for ident, number in numbers.items()}
+
+
+def _names(number: str, text: str, code: bool) -> str:
     series, digits = map(_spaced, re.fullmatch(r"([A-Z ]*)(.*)", issued._norm(number)).groups())
-    before = [_SAYS, *([rf"(?<![A-Z0-9]){series} ?"] if series else [])]
-    if digits and any(re.search(rf"{words}{digits}(?![A-Z0-9])", text) for words in before):
-        return "this"
-    return "another" if _NAMES_ONE.search(text) or any(re.search(rf"{words}\d", text) for words in before) else ""
+    own = rf"(?<![A-Z0-9]){series} ?" if series else _SAYS
+    this = re.compile(rf"(?:{_SAYS}(?:{own})?|{own}){digits}(?![A-Z0-9])")
+    found = this.search(text) if digits else None
+    rest = this.sub(" ", text) if found else text
+    another = _NAMES_ONE.search(rest) or (series and re.search(rf"{own}\d", rest))
+    if not found:
+        return "another" if another or code else ""
+    several = _SEVERAL.search(text) or re.match(r" (?:SI|PLUS) (?:[A-Z]+ ?)?\d", text[found.end() :])
+    return "another" if another or several else "this"
 
 
 def _proved(r: dict, t: statements.Tx, how: str) -> bool:
-    """The line names the invoice, or shows its supplier or client; a debit that shows nobody, on about its day."""
-    if how == "this":
-        return True
+    """The line shows the invoice's supplier or client; a debit that shows nobody, on about its day."""
     if t.direction == "credit":
         return how in issued.CLIENT_PROOF
     return how != "amount" or abs((t.date - date.fromisoformat(r["issue_date"])).days) <= efactura.EARLY_DAYS
@@ -102,20 +118,24 @@ def _proved(r: dict, t: statements.Tx, how: str) -> bool:
 
 def _spaced(part: str) -> str:
     """A pattern for part of an invoice's number: a bank breaks a long text anywhere, even inside it, and zeros before a
-    number may be left out."""
+    number may be left out, or typed as the letter O."""
     runs = re.findall(r"[A-Z]+|\d+", part)
-    return " ?".join(("0*" if n.isdigit() else "") + " ?".join(n.lstrip("0") or "0") for n in runs)
+    spaced = [("0*" if n.isdigit() else "") + " ?".join(n.lstrip("0") or "0") for n in runs]
+    return " ?".join(spaced).replace("0", "[0O]")
 
 
 def _credit_notes(L: Ledger, company: str, known: list[dict]) -> list[tuple]:
-    """(direction, currency, day, reference, party, sum) of every credit note, in history or tracked."""
+    """(direction, currency, day, reference, party, sum) of every credit note, in history or tracked. The reference is
+    the number of an invoice the firm has, else "": what a note writes otherwise names none for sure."""
     rows = [(r["direction"], r, r["party_tax_id"] or r["party_cui"]) for r in known]
     rows += [("issued", r, r["client_cui"]) for r in L.issued_rows(company=company)]
     rows += [("received", r, r["supplier_tax_id"] or r["supplier_cui"]) for r in L.efactura_rows(company=company)]
+    numbers = {credit_number(r["number"]) for _, r, _ in rows if r["doc_type"] == "invoice"} - {""}
     return [
-        (way, r["currency"], r["issue_date"], issued._ref(r["billing_ref"]), _digits(party), abs(Decimal(r["total"])))
+        (way, r["currency"], r["issue_date"] or "", ref if ref in numbers else "", _digits(party), total)
         for way, r, party in rows
         if r["doc_type"] == "credit_note" and r["total"]
+        for ref, total in [(credit_number(r["billing_ref"]), abs(Decimal(r["total"])))]
     ]
 
 
@@ -124,11 +144,12 @@ def _digits(tax_id: str | None) -> str:
 
 
 def _reversed(r: dict, t: statements.Tx, notes: list[tuple]) -> bool:
-    """A credit note dated by the line's day names the invoice, or names none and is its party's for the same sum."""
-    party, day = _digits(r["party_tax_id"] or r["party_cui"]), t.date.isoformat()
+    """A credit note of its party, dated from the invoice's day to the line's, names it, or names none and has its sum."""
+    party, number = _digits(r["party_tax_id"] or r["party_cui"]), credit_number(r["number"])
     return any(
         (way, currency) == (r["direction"], r["currency"])
-        and (issue_date or "") <= day
-        and (ref == issued._ref(r["number"]) if ref else (who, total) == (party, Decimal(r["total"])))
-        for way, currency, issue_date, ref, who, total in notes
+        and r["issue_date"] <= day <= t.date.isoformat()
+        and (who == party or not (who and party))
+        and (ref == number if ref else total == Decimal(r["total"]))
+        for way, currency, day, ref, who, total in notes
     )
