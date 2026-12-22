@@ -22,6 +22,7 @@ export function TxRow({ t, s, description }: { t: Transaction; s: State; descrip
   const credit = t.direction === "credit";
   const who = t.counterparty || t.details || (credit ? "Intrare în cont" : "Ieșire din cont");
   const tone: Tone = t.explanation ? "ok" : "";
+  // a missing document says by itself what is left to do
   const pending = (!description || description.proposal) && (t.awaiting ? "Aștept factura" : "De explicat");
   const sub = phrase(pending, description?.text, dm(t.date, s.today));
   const orig = t.orig ? `${lei(t.orig.amount)} ${curOf(t.orig.currency)}` : "";

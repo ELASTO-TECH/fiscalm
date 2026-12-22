@@ -100,6 +100,8 @@ def _proposed(p: dict, refs: dict) -> dict | None:
         return {"text": "Decontare de verificat", "to": {"set": p["settlement"]}, "proposal": True}
     if p["kind"] in ("remembered", "ai"):
         choice = p["as"]
+        if choice["kind"] == "missing":
+            return {"text": _missing(choice)}
         partner = refs["partners"].get(choice.get("partner"))
         text = remembered_text(choice, partner)
         return {
@@ -114,6 +116,11 @@ def _proposed(p: dict, refs: dict) -> dict | None:
             "proposal": True,
         }
     return None
+
+
+def _missing(choice: dict) -> str:
+    what = "factura" if choice["document"] == "invoice" else "bonul"
+    return "Lipsește " + ", ".join(filter(None, [" ".join(filter(None, [what, choice["number"]])), choice["note"]]))
 
 
 def remembered_text(choice: dict, partner: dict | None) -> str:

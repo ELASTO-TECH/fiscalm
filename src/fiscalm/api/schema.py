@@ -419,7 +419,22 @@ def schemas() -> dict:
             obj(
                 {
                     "kind": {"const": "ai", "description": "The AI integration's checked proposal; never applied."},
-                    "as": obj({"kind": {"enum": list(KINDS)}, **nullable("partner", "reason", "note")}),
+                    "as": {
+                        "oneOf": [
+                            obj({"kind": {"enum": list(KINDS)}, **nullable("partner", "reason", "note")}),
+                            obj(
+                                {
+                                    "kind": {
+                                        "const": "missing",
+                                        "description": "The transaction's document isn't here: an invoice, by its "
+                                        "number when the bank's text writes it, or a receipt; note: what it is for.",
+                                    },
+                                    "document": {"enum": ["invoice", "receipt"]},
+                                    **nullable("number", "note"),
+                                }
+                            ),
+                        ]
+                    },
                     "invoices": {**STRINGS, "description": "Open invoices whose remaining total is the amount."},
                 }
             ),

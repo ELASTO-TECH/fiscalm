@@ -17,9 +17,10 @@ import hashlib
 import json
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, timedelta
 
-from fiscalm import history_matches, links, recon
+from fiscalm import history, history_matches, links, recon
 from fiscalm.bank import statements
 from fiscalm.companies import Company
 from fiscalm.efactura import inbox as efactura
@@ -345,22 +346,47 @@ def _remembered_proposals(
     L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], partners: dict | None, own: frozenset[str]
 ) -> list[dict]:
     loose = [r for r in rows if not r["explanation"]]
-    kept = L.memories(co)
+    kept, kept_ai = L.memories(co), L.ai_proposals(co)
     for r in rows:
         r["remember"] = links.shown_keys(efactura.line_keys(txs[r["id"]], own)) if r["can_link"] else {}
     loose_txs = [txs[r["id"]] for r in loose]
-    guessed = L.ai_proposals(co)
+    guessed = {r["id"]: p for r in loose if r["can_link"] and (p := kept_ai.get(r["id"]))}
+    on_file = invoice_on_file(L, co) if any(p["number"] for p in guessed.values()) else None
     for r, partner, kept_as in zip(
         loose, links.suggest(L, co, loose_txs, partners or {}), links.proposals(co, loose_txs, kept, L), strict=True
     ):
-        r["proposal"] = r["proposal"] or kept_as or (_guessed(guessed.get(r["id"])) if r["can_link"] else None)
+        r["proposal"] = r["proposal"] or kept_as or _guessed(guessed.get(r["id"]), r, txs[r["id"]], on_file)
         said = r["proposal"]["as"] if r["proposal"] and r["proposal"]["kind"] in ("remembered", "ai") else {}
         r["partner"] = (said.get("partner") if said.get("kind") == "documents" else None) or partner
     return kept
 
 
-def _guessed(p: dict | None) -> dict | None:
-    """The AI integration's checked proposal (ai_explain), shaped like a remembered one, with the invoices it names."""
+def _guessed(p: dict | None, row: dict, t: statements.Tx, on_file: Callable[[str, str], bool] | None) -> dict | None:
+    """The AI integration's checked proposal (ai_explain), shaped like a remembered one, with the invoices it names; or
+    the document it says is missing, unless the person already waits for one (Aștept factura) or that invoice came."""
     if not p or p["kind"] == "none":
         return None
-    return {"kind": "ai", "as": {k: p[k] for k in ("kind", "partner", "reason", "note")}, "invoices": p["invoices"]}
+    said = {k: p[k] for k in ("kind", "partner", "reason", "note")}
+    if p["kind"] == "missing":
+        if row["awaiting"] or (p["number"] and on_file and on_file(p["number"], f"{t.counterparty} {t.description}")):
+            return None
+        said = {"kind": "missing", "document": p["reason"], "number": p["number"], "note": p["note"]}
+    return {"kind": "ai", "as": said, "invoices": p["invoices"]}
+
+
+def invoice_on_file(L: Ledger, co: str) -> Callable[[str, str], bool]:
+    """Whether the firm has the invoice whose `number` a bank `text` writes, tracked or in history: one of that whole
+    number, or one of the same digits whose supplier or client the text shows."""
+    known = [(r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co)]
+    known += [(r["number"], r["client_name"]) for r in L.issued_rows(company=co)]
+    known += [(r["number"], r["party_name"]) for r in history.rows(L, co)]
+    whole, parties = {issued._ref(n) for n, _ in known}, defaultdict(set)
+    for number, name in known:
+        if digits := efactura.number_of(number):
+            parties[digits].add(name or "")
+
+    def on_file(number: str, text: str) -> bool:
+        same = parties.get(efactura.number_of(number), ())
+        return issued._ref(number) in whole or any(efactura.name_on(name, text) for name in same)
+
+    return on_file

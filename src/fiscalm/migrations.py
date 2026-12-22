@@ -716,6 +716,13 @@ def document_same_as(db: sqlite3.Connection) -> None:
     )
 
 
+def ai_missing_documents(db: sqlite3.Connection) -> None:
+    # The AI integration can answer that a line's document is missing (ai_explain, kind 'missing'), an invoice by its
+    # number too. Its earlier answers could not say so: they are dropped, and the lines asked about again.
+    db.execute("ALTER TABLE tx_ai ADD COLUMN number TEXT")
+    db.execute("DELETE FROM tx_ai")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     baseline,
     transaction_links,
@@ -769,6 +776,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     wise_accounts,
     document_same_as,
     uploads_read_again_and_checked,
+    ai_missing_documents,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

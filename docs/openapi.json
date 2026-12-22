@@ -12643,40 +12643,77 @@
                               "description": "The AI integration's checked proposal; never applied."
                             },
                             "as": {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "enum": [
-                                    "documents",
-                                    "label",
-                                    "transfer",
-                                    "advance"
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "enum": [
+                                        "documents",
+                                        "label",
+                                        "transfer",
+                                        "advance"
+                                      ]
+                                    },
+                                    "partner": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "note": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "partner",
+                                    "reason",
+                                    "note"
                                   ]
                                 },
-                                "partner": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "reason": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "note": {
-                                  "type": [
-                                    "string",
-                                    "null"
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "const": "missing",
+                                      "description": "The transaction's document isn't here: an invoice, by its number when the bank's text writes it, or a receipt; note: what it is for."
+                                    },
+                                    "document": {
+                                      "enum": [
+                                        "invoice",
+                                        "receipt"
+                                      ]
+                                    },
+                                    "number": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "note": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "document",
+                                    "number",
+                                    "note"
                                   ]
                                 }
-                              },
-                              "required": [
-                                "kind",
-                                "partner",
-                                "reason",
-                                "note"
                               ]
                             },
                             "invoices": {
@@ -20011,40 +20048,77 @@
                                   "description": "The AI integration's checked proposal; never applied."
                                 },
                                 "as": {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "enum": [
-                                        "documents",
-                                        "label",
-                                        "transfer",
-                                        "advance"
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "enum": [
+                                            "documents",
+                                            "label",
+                                            "transfer",
+                                            "advance"
+                                          ]
+                                        },
+                                        "partner": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "reason": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "note": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "partner",
+                                        "reason",
+                                        "note"
                                       ]
                                     },
-                                    "partner": {
-                                      "type": [
-                                        "string",
-                                        "null"
-                                      ]
-                                    },
-                                    "reason": {
-                                      "type": [
-                                        "string",
-                                        "null"
-                                      ]
-                                    },
-                                    "note": {
-                                      "type": [
-                                        "string",
-                                        "null"
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "const": "missing",
+                                          "description": "The transaction's document isn't here: an invoice, by its number when the bank's text writes it, or a receipt; note: what it is for."
+                                        },
+                                        "document": {
+                                          "enum": [
+                                            "invoice",
+                                            "receipt"
+                                          ]
+                                        },
+                                        "number": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "note": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "document",
+                                        "number",
+                                        "note"
                                       ]
                                     }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "partner",
-                                    "reason",
-                                    "note"
                                   ]
                                 },
                                 "invoices": {

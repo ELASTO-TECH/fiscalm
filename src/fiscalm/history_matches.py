@@ -122,7 +122,7 @@ def _said(t: statements.Tx, number: str) -> str:
 
 
 def _names(number: str, text: str, code: bool) -> str:
-    series, digits = map(_spaced, re.fullmatch(r"([A-Z ]*)(.*)", issued._norm(number)).groups())
+    series, digits = map(spaced, re.fullmatch(r"([A-Z ]*)(.*)", issued._norm(number)).groups())
     own = rf"(?<![A-Z0-9]){series} ?" if series else _SAYS
     this = re.compile(rf"(?:{_SAYS}(?:{own})?|{own}){digits}(?![A-Z0-9])")
     found = this.search(text) if digits else None
@@ -141,12 +141,12 @@ def _proved(r: dict, t: statements.Tx, how: str) -> bool:
     return how != "amount" or abs((t.date - date.fromisoformat(r["issue_date"])).days) <= efactura.EARLY_DAYS
 
 
-def _spaced(part: str) -> str:
+def spaced(part: str) -> str:
     """A pattern for part of an invoice's number: a bank breaks a long text anywhere, even inside it, and zeros before a
     number may be left out, or typed as the letter O."""
     runs = re.findall(r"[A-Z]+|\d+", part)
-    spaced = [("0*" if n.isdigit() else "") + " ?".join(n.lstrip("0") or "0") for n in runs]
-    return " ?".join(spaced).replace("0", "[0O]")
+    digits = [("0*" if n.isdigit() else "") + " ?".join(n.lstrip("0") or "0") for n in runs]
+    return " ?".join(digits).replace("0", "[0O]")
 
 
 def _credit_notes(L: Ledger, company: str, known: list[dict]) -> list[tuple]:

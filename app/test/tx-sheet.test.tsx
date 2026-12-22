@@ -547,6 +547,23 @@ describe("a transaction's sheet", () => {
     expect(fake.posts()[0].body).toEqual({ co: "NORD", tx: NIMBUS, kind: "transfer", reason: "", note: "", who: "", was: "", remember: "" });
   });
 
+  it.each([
+    [{ document: "invoice", number: "AA 3384", note: "servicii medicale" }, "Lipsește factura AA 3384, servicii medicale", "Factură"],
+    [{ document: "receipt", number: null, note: "combustibil" }, "Lipsește bonul, combustibil", "Bon / chitanță"],
+    [{ document: "receipt", number: null, note: null }, "Lipsește bonul", "Bon / chitanță"],
+  ] as const)("says which document is missing and starts from the way to bring it: %o", async (missing, said, starts) => {
+    const s0 = fixture(), t = s0.transactions.rows.find((x) => x.id === NIMBUS)!;
+    Object.assign(t, { card: null, proposal: { kind: "ai", as: { kind: "missing", ...missing }, invoices: [] } });
+    at("?co=NORD&tab=tranzactii");
+    renderApp({ state: () => json(s0) });
+    const row = await screen.findByRole("link", { name: new RegExp(`NIMBUS HOSTING INC.*${said}`) });
+    expect(row).not.toHaveTextContent("De explicat");
+    await userEvent.click(row);
+    const s = await sheet();
+    expect(s.getByText("Document").nextSibling).toHaveTextContent(said);
+    expect(s.getByRole("radio", { name: starts })).toBeChecked();
+  });
+
   it("shows a transfer on both ends, and undoes it where it was made", async () => {
     const s0 = fixture();
     const link: TxLink = { id: "b1b2c3d4e5f60718", tx: NIMBUS, kind: "transfer", other: POPESCU, partner: null, parts: [],

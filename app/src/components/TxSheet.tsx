@@ -68,7 +68,7 @@ function TxBody({ id, onClose }: { id: string; onClose: () => void }) {
         {t.awaiting && !link ? <><dt>Aștept factura</dt>
           <dd>{phrase(t.awaiting.note, dm(t.awaiting.at.slice(0, 10), s.today))}</dd></> : null}
         {what && !link ? (
-          <><dt>{what.proposal ? "Propunere" : "Explicație"}</dt>
+          <><dt>{what.proposal ? "Propunere" : t.explanation ? "Explicație" : "Document"}</dt>
             <dd>{what.to ? <L to={what.to}>{what.text}</L> : what.text}</dd></>
         ) : null}
       </dl>
@@ -442,7 +442,7 @@ function ChoiceGrid<T extends string>({ name, labels, value, onChange, selectedR
  * (MarkForm). A line the bank marks as its fee or interest starts on Fără document with that label; a card payment no
  * partner or invoice points to starts on its bon (a merchant abroad has no invoice to cover). */
 function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink; onDone: () => void; onCancel?: () => void }) {
-  const kept = t.proposal?.kind === "remembered" || t.proposal?.kind === "ai" ? t.proposal.as : undefined;
+  const kept = keptOf(t), missing = t.proposal?.kind === "ai" && t.proposal.as.kind === "missing" ? t.proposal.as : undefined;
   const proposed = useDetail().transaction!.choices.proposed?.data ?? [];
   // one tap confirms one invoice; several (the AI's) start the form preselected, confirmed there
   const offer = link || proposed.length !== 1 ? undefined : proposed[0];
@@ -450,7 +450,8 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
   const debit = t.direction === "debit";
   const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : link ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
   const [kind, setKind] = useState<Kind>(link?.kind ?? (debit && t.awaiting ? "await" : kept?.kind
-    ?? (t.bank_says && !offer ? "label" : debit && t.card && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
+    ?? (t.bank_says && !offer ? "label" : debit && !offer && (missing?.document === "receipt" || (t.card && !t.partner && (missing || !t.proposal)))
+      ? "receipt" : "documents")));
   const first = useTakeFocus<HTMLInputElement>();
   const { busy } = useApp();
   return (
@@ -521,7 +522,7 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
   const s = useCompany();
   const { run, busy } = useApp();
   const [was] = useState(link?.id ?? "");
-  const kept = (t.proposal?.kind === "remembered" || t.proposal?.kind === "ai") && t.proposal.as.kind === kind ? t.proposal.as : undefined;
+  const said = keptOf(t), kept = said?.kind === kind ? said : undefined;
   const same = link?.kind === kind ? link : kept;
   const [label, setLabel] = useState<TransactionLabel | "">(kind === "label" ? (same?.reason as TransactionLabel | null) ?? t.bank_says ?? "" : "");
   const [text, setText] = useState(same?.note ?? "");
@@ -563,6 +564,12 @@ function MarkForm({ t, kind, link, onDone, onCancel }: {
       </Actions>
     </Form>
   );
+}
+
+/** The explanation a saved rule or the AI proposes: the form starts from it. */
+function keptOf(t: Transaction) {
+  const p = t.proposal;
+  return (p?.kind === "remembered" || p?.kind === "ai") && p.as.kind !== "missing" ? p.as : undefined;
 }
 
 /** What an explanation is remembered by (fiscalm.links.memory_keys): a personal card by its card, else the account,

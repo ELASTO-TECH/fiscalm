@@ -31,7 +31,7 @@ from fiscalm.ledger import Ledger
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2026-10-21"
-DEFAULT_MODEL = {"anthropic": "claude-opus-5-5", "claude-cli": "sonnet"}  # openai-compatible: the user names one
+DEFAULT_MODEL = {"anthropic": "claude-opus-5-5", "claude-cli": "opus"}  # openai-compatible: the user names one
 # Server-side refusal fallback (beta) for the models that support its "default" routing.
 FALLBACK_MODELS = ("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1")
 FALLBACK_BETA = "server-side-fallback-2026-07-01"

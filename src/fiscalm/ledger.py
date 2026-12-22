@@ -1103,9 +1103,10 @@ class Ledger:
 
     def ai_proposals(self, company: str) -> dict[str, dict]:
         """What the AI integration proposed for lines still to explain (ai_explain): {tx_key: {kind, partner,
-        invoices, reason, note}}; kind 'none' marks a line asked with nothing to propose."""
+        invoices, reason, note, number}}; kind 'none' marks a line asked with nothing to propose; kind 'missing': the
+        document it waits for (reason: invoice or receipt), its number and what it is for."""
         return {
-            r["tx_key"]: {k: r[k] for k in ("kind", "partner", "reason", "note")}
+            r["tx_key"]: {k: r[k] for k in ("kind", "partner", "reason", "note", "number")}
             | {"invoices": json.loads(r["invoices"])}
             for r in self.db.execute("SELECT * FROM tx_ai WHERE company=?", (company,))
         }
@@ -1115,8 +1116,8 @@ class Ledger:
         with self.tx() as db:
             for key, p in proposals.items():
                 db.execute(
-                    "INSERT OR REPLACE INTO tx_ai(tx_key,company,kind,partner,invoices,reason,note,at) "
-                    "VALUES(?,?,?,?,?,?,?,?)",
+                    "INSERT OR REPLACE INTO tx_ai(tx_key,company,kind,partner,invoices,reason,note,number,at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
                     (
                         key,
                         company,
@@ -1125,6 +1126,7 @@ class Ledger:
                         json.dumps(p.get("invoices") or []),
                         p.get("reason"),
                         p.get("note"),
+                        p.get("number"),
                         now(),
                     ),
                 )

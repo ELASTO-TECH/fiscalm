@@ -3,8 +3,9 @@ sure label on a line nothing fits by amount is applied, and no document is ever 
 
 from __future__ import annotations
 
+import json
 from contextlib import closing
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -12,13 +13,17 @@ from test_links import TODAY, _bill, _record, _sale, _tx
 
 from fiscalm import ai_explain, links
 from fiscalm.ai import AIError
-from fiscalm.api import state as api, transaction_choices
+from fiscalm.api import lists, state as api, transaction_choices
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
 from fiscalm.ledger import Ledger
 
+NOW = datetime(2026, 10, 27, 12, tzinfo=UTC)
 
-def _answer(tx: str, kind: str, *, label: str = "", note: str = "", partner: str = "", invoices=(), sure=True) -> dict:
+
+def _answer(
+    tx: str, kind: str, *, label="", note="", partner="", invoices=(), document="", number="", sure=True
+) -> dict:
     return {
         "tx": tx,
         "kind": kind,
@@ -26,6 +31,8 @@ def _answer(tx: str, kind: str, *, label: str = "", note: str = "", partner: str
         "note": note,
         "partner": partner,
         "invoices": list(invoices),
+        "document": document,
+        "number": number,
         "sure": sure,
     }
 
@@ -161,6 +168,78 @@ def test_a_sure_label_waits_when_an_amount_fits_by_the_write_or_answers_disagree
     kept = ledger.ai_proposals("NORD")
     assert kept[late]["note"] == "Plata catre ••••0000"
     assert kept[twice]["kind"] == "none" and ledger.db.execute("SELECT count(*) FROM settled_tx").fetchone()[0] == 0
+
+
+def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_when_it_comes(ledger, live):
+    """An invoice's number stands in the bank's text, a receipt is only for money out; the invoice on file, tracked or
+    old, isn't missing: the line is asked about once more, then left plain."""
+    lines = {
+        "named": _tx(21, "debit", "40.00", description="Plata fact. AA3384 LUMEN"),
+        "bon": _tx(22, "debit", "50.00", description="EPOS BENZINARIE 22"),
+        "invented": _tx(23, "debit", "60.00", description="Abonament; card 5555 4444 3333 1111"),
+        "refund": _tx(24, "credit", "70.00", description="Retur EPOS"),
+        "here": _tx(25, "debit", "80.00", description="Rata 2 factura FE-700"),
+        "long": _tx(26, "debit", "90.00", description="Plata servicii"),
+        "other": _tx(27, "debit", "95.00", description="Plata BB 700 TERRA"),  # FE-700 is another supplier's
+    }
+    key = dict(zip(lines, _record(ledger, "NORD", *lines.values()), strict=True))
+    _bill(ledger, "700", "160.00")
+    answers = [
+        _answer(key["named"], "missing", document="invoice", number="AA 3384", note="energie"),
+        _answer(key["bon"], "missing", document="receipt", number="22", note="combustibil"),
+        _answer(key["invented"], "missing", document="invoice", number="1111"),
+        _answer(key["refund"], "missing", document="receipt"),
+        _answer(key["here"], "missing", document="invoice", number="FE-700"),
+        _answer(key["long"], "missing", document="invoice", note="x" * 61),
+        _answer(key["other"], "missing", document="invoice", number="BB 700"),
+    ]
+    assert _run(ledger, answers)[0] == {"sent": 1, "asked": 7, "applied": 0}
+
+    def texts() -> dict:
+        rows = lists.browse(ledger, "NORD", {"screen": "tranzactii"}, NOW)["data"]
+        said = {r["id"]: r["said"] and r["said"]["text"] for r in rows}
+        return {name: said[k] for name, k in key.items()}
+
+    assert texts() == {
+        "named": "Lipsește factura AA 3384, energie",
+        "bon": "Lipsește bonul, combustibil",
+        "invented": "Lipsește factura",
+        "refund": None,
+        "here": None,
+        "long": "Lipsește factura",
+        "other": "Lipsește factura BB 700",
+    }
+    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 7
+    ledger.await_invoice("NORD", key["long"], "", None)
+    _bill(ledger, "3384", "41.00", supplier="Lumen SRL")  # another series and sum, so no match, but it is that one
+    assert (texts()["named"], texts()["long"]) == (None, None)
+    again = [_answer(key["named"], "missing", document="invoice", note="energie")]
+    got, prompts = _run(ledger, again)
+    assert got["asked"] == 1 and key["here"] not in prompts[0] and texts()["named"] is None
+    assert _run(ledger, again)[0]["sent"] == 0
+
+
+def test_a_run_asks_until_nothing_is_left_or_its_time_is_up(ledger, live, monkeypatch):
+    monkeypatch.setattr(ai_explain, "BATCH", 2)
+    monkeypatch.setattr(ai_explain, "enabled", lambda L: True)
+    keys = _record(ledger, "NORD", *(_tx(n, "debit", f"{n}.00") for n in range(31, 38)))
+    sent = []
+
+    def ask(L, system, prompt, schema):
+        ids = [r["id"] for r in json.loads(prompt)["lines"]]
+        sent.append(ids)
+        return {"answers": [_answer(i, "none") for i in ids if i != skipped]}
+
+    monkeypatch.setattr(ai_explain.ai, "ask_json", ask)
+
+    def run(clock=lambda: 0.0) -> dict:
+        return ai_explain.explain_all(ledger, ["NORD"], lambda co: api.state(ledger, co), clock)["NORD"]
+
+    skipped = ""
+    times = iter([0, 0, ai_explain.ASKING - 1, ai_explain.ASKING])
+    assert run(lambda: next(times)) == {"sent": 2, "asked": 4, "applied": 0}
+    skipped = next(k for k in keys if not any(k in ids for ids in sent))
+    assert run() == {"sent": 2, "asked": 2, "applied": 0} and sent[-1] == [skipped]  # answered nothing: not again
 
 
 def test_one_firm_a_run_asks_the_ai_in_turn(ledger):

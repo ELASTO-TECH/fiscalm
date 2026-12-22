@@ -646,14 +646,17 @@ export type TxLink = {
   by: string;
   at: string;
 };
+type Remembering = { kind: LinkKind; partner: string | null; reason: string | null; note: string | null };
+/** The transaction's document isn't here: an invoice (its number when the bank's text writes it) or a receipt, and what it is for. */
+export type MissingDocument = { kind: "missing"; document: "invoice" | "receipt"; number: string | null; note: string | null };
 /** What the engine would suggest for a transaction without an explanation; never applied on its own. */
 export type Proposal =
   | { kind: "invoices"; invoices: string[] }
   | { kind: "receipt"; document: string }
   | { kind: "settlement"; settlement: string }
-  | { kind: "remembered"; memory: string; as: { kind: LinkKind; partner: string | null; reason: string | null; note: string | null } }
+  | { kind: "remembered"; memory: string; as: Remembering }
   /** The AI integration's checked proposal (ai_explain): never applied by the app; `invoices` only when they add up. */
-  | { kind: "ai"; as: { kind: LinkKind; partner: string | null; reason: string | null; note: string | null }; invoices: string[] };
+  | { kind: "ai"; as: Remembering | MissingDocument; invoices: string[] };
 /** What the user asked to be remembered (Ține minte): kept for an account, a card or a merchant. */
 export type Remembered = {
   id: string; by: MemoryKey; shown: string; kind: LinkKind; partner: string | null; reason: string | null; note: string;

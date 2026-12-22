@@ -255,7 +255,8 @@ A transaction without one is **de explicat**. Acasă shows the count and opens t
 Under Toate firmele, the total has a separate link for each firm with transactions to explain. fiscalm proposes an explanation when it has one and never applies on its own a proposal that could be
 wrong (AGENTS.md non-negotiables 2 and 3); the user confirms it or picks something else. With an AI integration, the
 lines left to explain get its proposal (Propunere AI: a label, an advance, a partner and the invoices that add up to
-the amount), checked by the engine and confirmed on the sheet.
+the amount), checked by the engine and confirmed on the sheet, or say which document isn't here ("Lipsește factura
+AA 3384", "Lipsește bonul, combustibil"): an invoice's number only when the bank's text writes it and the firm doesn't have it.
 
 ### The user explains what fiscalm can't
 

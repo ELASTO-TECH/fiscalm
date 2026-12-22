@@ -180,7 +180,7 @@ function fixtureProposed(s: State, t: Transaction): TransactionInvoiceChoice[] {
   const cur = new Set(rows.map((x) => x.currency || "RON")), one = cur.size === 1 ? [...cur][0] : "";
   const due = t.currency === one ? t.amount : t.orig?.currency === one ? t.orig.amount : null;
   const sum = rows.reduce((n, x) => n + cents(x.left), 0n);
-  const theirs = rows.every((x) => x.partner === ai?.as.partner);
+  const theirs = rows.every((x) => ai && ai.as.kind !== "missing" && x.partner === ai.as.partner);
   return ids.length && rows.length === ids.length && theirs && due && sum === cents(due.replace("-", "")) ? rows.map(pick) : [];
 }
 
@@ -444,7 +444,12 @@ function transactionDescription(t: Transaction, s: State): TransactionSaid | nul
   }
   if (p?.kind === "settlement") return { text: "Decontare de verificat", to: { set: p.settlement }, proposal: true };
   if (p?.kind === "remembered" || p?.kind === "ai") {
-    const text = keptText(p.as, s.partners.find((x) => x.id === p.as.partner)).toLowerCase();
+    const as = p.as;
+    if (as.kind === "missing") {
+      const what = as.document === "invoice" ? "factura" : "bonul";
+      return { text: `Lipsește ${phrase(as.number ? `${what} ${as.number}` : what, as.note)}` };
+    }
+    const text = keptText(as, s.partners.find((x) => x.id === as.partner)).toLowerCase();
     return { text: `${p.kind === "ai" ? "Propunere AI" : "Regulă salvată"}: ${text}`, proposal: true };
   }
   if (p?.kind === "receipt") {
