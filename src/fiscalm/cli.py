@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from email.parser import BytesParser
@@ -1243,10 +1244,10 @@ def build_parser() -> argparse.ArgumentParser:
     def tx_rules(a, L: Ledger) -> int:
         # the rows as Tranzacții shows them: a rule explains only a row left with nothing else proposed; the AI
         # integration is asked about what the rules left (ai_explain)
-        firms = list(companies.all(L))
+        start, firms = time.monotonic(), list(companies.all(L))
         out = {co: {"rules": len(links.apply_rules(L, co, api.state(L, co)["transactions"]["rows"]))} for co in firms}
         if ai_explain.enabled(L):
-            for co, done in ai_explain.explain_all(L, firms, lambda co: api.state(L, co)).items():
+            for co, done in ai_explain.explain_all(L, firms, lambda co: api.state(L, co), start).items():
                 out[co] |= done
         print(json.dumps(out))
         return 0

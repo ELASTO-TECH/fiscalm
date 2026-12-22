@@ -18,7 +18,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 
-from fiscalm import ai, history_matches, integrations, links, transactions
+from fiscalm import ai, integrations, links, transactions
 from fiscalm.api import transaction_choices
 from fiscalm.bank import statements
 from fiscalm.invoicing import issued
@@ -31,8 +31,10 @@ CONTEXT = 200  # open invoices and partners shown, newest first
 KINDS = ("label", "advance", "documents", "missing", "none")
 DOCUMENTS = ("invoice", "receipt")
 BOUGHT_MAX = 60  # what a missing document is for: a few words
+NUMBER_MAX = 40  # an invoice's number
 NONE = {"kind": "none", "sure": False}
 _MASKED = re.compile(r"•+\s*\d+")  # an account or a card as shown (statements.masked): no invoice's number
+_REFUND = re.compile(r"\b(?:RETUR|RETURNARE|RAMBURSARE|RESTITUIRE|STORNO|STORNARE|REFUND|CHARGEBACK)\b")
 SCHEMA = {
     "type": "object",
     "required": ["answers"],
@@ -118,16 +120,19 @@ def explain(L: Ledger, company: str, full: dict, ask: Callable | None = None) ->
 
 
 def explain_all(
-    L: Ledger, firms: list[str], read: Callable[[str], dict], clock: Callable[[], float] = time.monotonic
+    L: Ledger, firms: list[str], read: Callable[[str], dict], start: float, clock: Callable[[], float] = time.monotonic
 ) -> dict[str, dict[str, int]]:
-    """Ask about every firm's lines (`read`: a firm's api.state), in turn, one request after another while the run is
-    younger than ASKING: what is left waits for the next run. A firm whose request answered nothing isn't asked again in
-    this one."""
-    out, start = {}, clock()
+    """Ask about every firm's lines (`read`: a firm's api.state), in turn, one request after another while the run that
+    began at `start` is younger than ASKING: what is left waits for the next run. A firm whose request answered nothing
+    isn't asked again in this one."""
+    out = {}
     for company in in_turn(L, firms):
         total = Counter(sent=0, asked=0, applied=0)
         while clock() - start < ASKING:
-            got = explain(L, company, read(company))
+            full = read(company)
+            if clock() - start >= ASKING:  # reading a large firm takes a while too
+                break
+            got = explain(L, company, full)
             total.update(got)
             if not got["asked"]:
                 break
@@ -173,7 +178,7 @@ def _prompt(full: dict, rows: list[dict], lines: list[dict]) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-def _checked(full: dict, tx: dict, a: dict, on_file: Callable[[str, str], bool]) -> dict:
+def _checked(full: dict, tx: dict, a: dict, on_file: Callable[[str, dict], bool]) -> dict:
     """The answer for one line as a proposal the ledger allows, or NONE. A label needs a known label (other: a note);
     an advance: who, briefly; documents: the partner's open invoices of this direction, all of them only when what is
     left of them is the line's amount to the cent (transaction_choices.exactly), else the partner alone; a missing
@@ -194,20 +199,30 @@ def _checked(full: dict, tx: dict, a: dict, on_file: Callable[[str, str], bool])
     return {"kind": "documents", "partner": a["partner"], "invoices": a["invoices"] if whole else [], "sure": False}
 
 
-def _missing(tx: dict, a: dict, note: str, on_file: Callable[[str, str], bool]) -> dict:
-    """The document a line waits for: a receipt only for money out, an invoice by its number only when the line's own
-    text writes it and the firm doesn't have it (transactions.invoice_on_file)."""
-    if a["document"] not in DOCUMENTS or (a["document"] == "receipt" and tx["direction"] == "credit"):
+def _missing(tx: dict, a: dict, note: str, on_file: Callable[[str, dict], bool]) -> dict:
+    """The document a line waits for: a receipt only for money out, nothing for a refund, an invoice by its number only
+    as the line's own text writes it and when the firm doesn't have it (transactions.invoice_on_file)."""
+    text = _MASKED.sub(" ", f"{tx['counterparty'] or ''} {tx['details'] or ''}")
+    credit = tx["direction"] == "credit"
+    if a["document"] not in DOCUMENTS or _REFUND.search(issued._norm(text)):
         return NONE
-    text = f"{tx['counterparty'] or ''} {tx['details'] or ''}"
-    said, number = issued._norm(_MASKED.sub(" ", text)), " ".join(a["number"].split())
-    written = history_matches.spaced(issued._norm(number)) if a["document"] == "invoice" else ""
-    if not re.search(r"\d", written) or not re.search(rf"(?<![A-Z0-9]){written}(?![A-Z0-9])", said):
-        number = ""
-    if number and on_file(number, text):
+    if credit and (a["document"] == "receipt" or tx["card"]):
+        return NONE
+    number = _written(a["number"], text) if a["document"] == "invoice" else None
+    if number and on_file(number, tx):
         return NONE
     note = note if len(note) <= BOUGHT_MAX else ""
-    return {"kind": "missing", "reason": a["document"], "number": number or None, "note": note or None, "sure": False}
+    return {"kind": "missing", "reason": a["document"], "number": number, "note": note or None, "sure": False}
+
+
+def _written(number: str, text: str) -> str | None:
+    """An invoice's number as the line's own `text` writes it, whatever stands between its letters and digits; None
+    when it doesn't."""
+    parts = re.findall(r"[A-Z]+|\d+", issued._norm(number))
+    if not any(p.isdigit() for p in parts) or len(number) > NUMBER_MAX:
+        return None
+    found = re.search(rf"(?<![A-Z0-9]){r'[^A-Z0-9]{0,3}'.join(parts)}(?![A-Z0-9])", text, re.IGNORECASE)
+    return " ".join(found[0].split()) if found else None
 
 
 def enabled(L: Ledger) -> bool:

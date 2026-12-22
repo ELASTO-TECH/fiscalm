@@ -355,38 +355,48 @@ def _remembered_proposals(
     for r, partner, kept_as in zip(
         loose, links.suggest(L, co, loose_txs, partners or {}), links.proposals(co, loose_txs, kept, L), strict=True
     ):
-        r["proposal"] = r["proposal"] or kept_as or _guessed(guessed.get(r["id"]), r, txs[r["id"]], on_file)
+        r["proposal"] = r["proposal"] or kept_as or _guessed(guessed.get(r["id"]), r, on_file)
         said = r["proposal"]["as"] if r["proposal"] and r["proposal"]["kind"] in ("remembered", "ai") else {}
         r["partner"] = (said.get("partner") if said.get("kind") == "documents" else None) or partner
     return kept
 
 
-def _guessed(p: dict | None, row: dict, t: statements.Tx, on_file: Callable[[str, str], bool] | None) -> dict | None:
+def _guessed(p: dict | None, row: dict, on_file: Callable[[str, dict], bool] | None) -> dict | None:
     """The AI integration's checked proposal (ai_explain), shaped like a remembered one, with the invoices it names; or
     the document it says is missing, unless the person already waits for one (Aștept factura) or that invoice came."""
     if not p or p["kind"] == "none":
         return None
     said = {k: p[k] for k in ("kind", "partner", "reason", "note")}
     if p["kind"] == "missing":
-        if row["awaiting"] or (p["number"] and on_file and on_file(p["number"], f"{t.counterparty} {t.description}")):
+        if row["awaiting"] or (p["number"] and on_file and on_file(p["number"], row)):
             return None
         said = {"kind": "missing", "document": p["reason"], "number": p["number"], "note": p["note"]}
     return {"kind": "ai", "as": said, "invoices": p["invoices"]}
 
 
-def invoice_on_file(L: Ledger, co: str) -> Callable[[str, str], bool]:
-    """Whether the firm has the invoice whose `number` a bank `text` writes, tracked or in history: one of that whole
-    number, or one of the same digits whose supplier or client the text shows."""
-    known = [(r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co)]
-    known += [(r["number"], r["client_name"]) for r in L.issued_rows(company=co)]
-    known += [(r["number"], r["party_name"]) for r in history.rows(L, co)]
-    whole, parties = {issued._ref(n) for n, _ in known}, defaultdict(set)
-    for number, name in known:
-        if digits := efactura.number_of(number):
-            parties[digits].add(name or "")
+def invoice_on_file(L: Ledger, co: str) -> Callable[[str, dict], bool]:
+    """Whether the firm has the invoice whose `number` a transaction's row writes: for a debit a received one (tracked,
+    in history or an upload read as an invoice), for a credit an issued one. It is that one by its whole number with a
+    series, or by its digits when the row shows its supplier or client."""
+    known = [("debit", r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co)]
+    known += [("credit", r["number"], r["client_name"]) for r in L.issued_rows(company=co)]
+    ways = {"received": "debit", "issued": "credit"}
+    known += [(ways[r["direction"]], r["number"], r["party_name"]) for r in history.rows(L, co)]
+    uploads = L.db.execute(
+        "SELECT 'debit', json_extract(h.header,'$.number'), json_extract(h.header,'$.seller_name') FROM documents d "
+        "JOIN receipt_headers h USING(sha) WHERE d.company=? AND json_extract(h.header,'$.doc_type')='invoice'",
+        (co,),
+    )
+    parties = defaultdict(set)
+    for way, number, name in [*known, *uploads]:
+        for written in {issued._ref(number), efactura.number_of(number)} - {""}:
+            parties[way, written].add(name or "")
 
-    def on_file(number: str, text: str) -> bool:
-        same = parties.get(efactura.number_of(number), ())
-        return issued._ref(number) in whole or any(efactura.name_on(name, text) for name in same)
+    def on_file(number: str, row: dict) -> bool:
+        way, whole, digits = row["direction"], issued._ref(number), efactura.number_of(number)
+        if not whole.isdigit() and (way, whole) in parties:
+            return True
+        same = parties.get((way, whole), set()) | parties.get((way, digits), set())
+        return any(efactura.name_on(name, f"{row['counterparty']} {row['details']}") for name in same)
 
     return on_file

@@ -553,7 +553,7 @@ describe("a transaction's sheet", () => {
     [{ document: "receipt", number: null, note: null }, "Lipsește bonul", "Bon / chitanță"],
   ] as const)("says which document is missing and starts from the way to bring it: %o", async (missing, said, starts) => {
     const s0 = fixture(), t = s0.transactions.rows.find((x) => x.id === NIMBUS)!;
-    Object.assign(t, { card: null, proposal: { kind: "ai", as: { kind: "missing", ...missing }, invoices: [] } });
+    Object.assign(t, { card: "4821", partner: null, proposal: { kind: "ai", as: { kind: "missing", ...missing }, invoices: [] } });
     at("?co=NORD&tab=tranzactii");
     renderApp({ state: () => json(s0) });
     const row = await screen.findByRole("link", { name: new RegExp(`NIMBUS HOSTING INC.*${said}`) });
@@ -562,6 +562,7 @@ describe("a transaction's sheet", () => {
     const s = await sheet();
     expect(s.getByText("Document").nextSibling).toHaveTextContent(said);
     expect(s.getByRole("radio", { name: starts })).toBeChecked();
+    expect(s.getByRole("button", { name: missing.document === "invoice" ? "Încarcă factura" : "Încarcă bonul" })).toBeEnabled();
   });
 
   it("shows a transfer on both ends, and undoes it where it was made", async () => {

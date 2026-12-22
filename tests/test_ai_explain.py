@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -177,23 +178,41 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "named": _tx(21, "debit", "40.00", description="Plata fact. AA7150 LUMEN"),
         "bon": _tx(22, "debit", "50.00", description="EPOS BENZINARIE 22"),
         "invented": _tx(23, "debit", "60.00", description="Abonament; card 5555 4444 3333 1111"),
-        "refund": _tx(24, "credit", "70.00", description="Retur EPOS"),
+        "credit": _tx(24, "credit", "70.00", description="Incasare EPOS"),
         "here": _tx(25, "debit", "80.00", description="Rata 2 factura FE-700"),
         "long": _tx(26, "debit", "90.00", description="Plata servicii"),
         "other": _tx(27, "debit", "95.00", description="Plata BB 700 TERRA"),  # FE-700 is another supplier's
+        "ours": _tx(28, "debit", "96.00", description="Plata NRD 0444 TERRA"),  # the firm's own NRD 0444 is no bill
+        "zeros": _tx(29, "debit", "97.00", description="Plata factura AB-1234"),
+        "upload": _tx(30, "debit", "98.00", description="Rata 1 AB12CD34-0007"),
+        "title": replace(_tx(31, "debit", "99.00", description=""), title="Plata factura 841 LUMEN"),
+        "returned": _tx(32, "credit", "71.00", description="Retur plata factura FE-818"),
+        "card back": _tx(33, "credit", "72.00", description="MAGAZIN EXEMPLU", card_last4="4321"),
     }
     key = dict(zip(lines, _record(ledger, "NORD", *lines.values()), strict=True))
+    assert ledger.assign_card("NORD", key["card back"], "NORD")
     _bill(ledger, "700", "160.00")
+    _sale(ledger, "0444", "444.00")
+    ledger.add_document("up", "NORD", "2026-10", "receipt", "/fake/up.pdf", source="upload:x")
+    read = json.dumps({"doc_type": "invoice", "number": "AB12CD34-0007", "seller_name": "Terra SRL"})
+    ledger.db.execute("INSERT INTO receipt_headers(sha,header,tries,at) VALUES('up',?,1,'2026-10-20')", (read,))
+    ledger.db.commit()
     answers = [
         _answer(key["named"], "missing", document="invoice", number="AA 7150", note="energie"),
         _answer(key["bon"], "missing", document="receipt", number="22", note="combustibil"),
         _answer(key["invented"], "missing", document="invoice", number="1111"),
-        _answer(key["refund"], "missing", document="receipt"),
+        _answer(key["credit"], "missing", document="receipt"),
         _answer(key["here"], "missing", document="invoice", number="FE-700"),
         _answer(key["long"], "missing", document="invoice", note="x" * 61),
         _answer(key["other"], "missing", document="invoice", number="BB 700"),
+        _answer(key["ours"], "missing", document="invoice", number="NRD 0444"),
+        _answer(key["zeros"], "missing", document="invoice", number="AB-0001234"),
+        _answer(key["upload"], "missing", document="invoice", number="AB12CD34-0007"),
+        _answer(key["title"], "missing", document="invoice", number="841"),
+        _answer(key["returned"], "missing", document="invoice", number="FE-818"),
+        _answer(key["card back"], "missing", document="invoice"),
     ]
-    assert _run(ledger, answers)[0] == {"sent": 1, "asked": 7, "applied": 0}
+    assert _run(ledger, answers)[0] == {"sent": 1, "asked": 13, "applied": 0}
 
     def texts() -> dict:
         rows = lists.browse(ledger, "NORD", {"screen": "tranzactii"}, NOW)["data"]
@@ -201,21 +220,28 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         return {name: said[k] for name, k in key.items()}
 
     assert texts() == {
-        "named": "Lipsește factura AA 7150, energie",
+        "named": "Lipsește factura AA7150, energie",
         "bon": "Lipsește bonul, combustibil",
         "invented": "Lipsește factura",
-        "refund": None,
+        "credit": None,
         "here": None,
         "long": "Lipsește factura",
         "other": "Lipsește factura BB 700",
+        "ours": "Lipsește factura NRD 0444",
+        "zeros": "Lipsește factura",
+        "upload": None,
+        "title": "Lipsește factura 841",
+        "returned": None,
+        "card back": None,
     }
-    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 7
+    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 13
     ledger.await_invoice("NORD", key["long"], "", None)
     _bill(ledger, "7150", "41.00", supplier="Lumen SRL")  # another series and sum, so no match, but it is that one
-    assert (texts()["named"], texts()["long"]) == (None, None)
-    again = [_answer(key["named"], "missing", document="invoice", note="energie")]
+    _bill(ledger, "841", "42.00", supplier="Lumen SRL")
+    assert (texts()["named"], texts()["long"], texts()["title"]) == (None, None, None)
+    again = [_answer(key[n], "missing", document="invoice", note="energie") for n in ("named", "title")]
     got, prompts = _run(ledger, again)
-    assert got["asked"] == 1 and key["here"] not in prompts[0] and texts()["named"] is None
+    assert got["asked"] == 2 and key["here"] not in prompts[0] and texts()["named"] is None
     assert _run(ledger, again)[0]["sent"] == 0
 
 
@@ -233,10 +259,11 @@ def test_a_run_asks_until_nothing_is_left_or_its_time_is_up(ledger, live, monkey
     monkeypatch.setattr(ai_explain.ai, "ask_json", ask)
 
     def run(clock=lambda: 0.0) -> dict:
-        return ai_explain.explain_all(ledger, ["NORD"], lambda co: api.state(ledger, co), clock)["NORD"]
+        return ai_explain.explain_all(ledger, ["NORD"], lambda co: api.state(ledger, co), 0.0, clock)["NORD"]
 
     skipped = ""
-    times = iter([0, 0, ai_explain.ASKING - 1, ai_explain.ASKING])
+    late = ai_explain.ASKING - 1
+    times = iter([0, 0, late, late, late, ai_explain.ASKING])  # up while the firm was read for a third request
     assert run(lambda: next(times)) == {"sent": 2, "asked": 4, "applied": 0}
     skipped = next(k for k in keys if not any(k in ids for ids in sent))
     assert run() == {"sent": 2, "asked": 2, "applied": 0} and sent[-1] == [skipped]  # answered nothing: not again

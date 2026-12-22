@@ -450,7 +450,7 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
   const debit = t.direction === "debit";
   const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : link ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
   const [kind, setKind] = useState<Kind>(link?.kind ?? (debit && t.awaiting ? "await" : kept?.kind
-    ?? (t.bank_says && !offer ? "label" : debit && !offer && (missing?.document === "receipt" || (t.card && !t.partner && (missing || !t.proposal)))
+    ?? (t.bank_says && !offer ? "label" : debit && !offer && (missing ? missing.document === "receipt" : t.card && !t.partner && !t.proposal)
       ? "receipt" : "documents")));
   const first = useTakeFocus<HTMLInputElement>();
   const { busy } = useApp();
@@ -460,7 +460,10 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
         <legend>Cum explici tranzacția?</legend>
         <ChoiceGrid name="tx-kind" labels={labels} value={kind} onChange={setKind} selectedRef={first} />
       </fieldset></div>
-      {kind === "documents" ? <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
+      {kind === "documents" ? <>
+        {debit && missing?.document === "invoice" ? <Upload t={t} label="Încarcă factura" /> : null}
+        <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
+      </>
         : kind === "receipt" ? <Receipt t={t} />
         : kind === "await" ? <Awaiting t={t} />
         : <MarkForm key={kind} t={t} kind={kind} link={link} onDone={onDone} onCancel={onCancel} />}
@@ -471,7 +474,6 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
 /** Bon / chitanță: one photo, uploaded as this debit's bon, or a file already uploaded with no data of its own yet
  * (`tx-receipt`); either takes the debit's amount, day and card. */
 function Receipt({ t }: { t: Transaction }) {
-  const up = useExpenseUpload(t.id);
   const { today } = useCompany();
   const amount = t.orig ?? t;
   const payment = `${lei(amount.amount.replace("-", ""))} ${curOf(amount.currency)} din ${dm(t.date, today)}`;
@@ -479,12 +481,7 @@ function Receipt({ t }: { t: Transaction }) {
   const unread = useChoicePage(t.id, "receipts", first, "", undefined, !first);
   return <>
     <p className={noteLeftStyle}>Bonul preia data și suma plății.</p>
-    {up ? <Actions>
-      {up.input}
-      <Button type="button" className="btn" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
-        <I n="camera" />{up.busy ? "Se încarcă…" : "Încarcă bonul"}
-      </Button>
-    </Actions> : null}
+    <Upload t={t} label="Încarcă bonul" />
     {unread.total ? <section aria-label="Bonuri încărcate fără date" className="grid gap-2">
       <h3 className={sectionHeadingStyle}>Sau alege un bon deja încărcat</h3>
       <PageNav page={unread} label="Bonuri încărcate" />
@@ -496,6 +493,17 @@ function Receipt({ t }: { t: Transaction }) {
       </Panel>)}
     </section> : null}
   </>;
+}
+
+/** The debit's own document, uploaded from its sheet. */
+function Upload({ t, label }: { t: Transaction; label: string }) {
+  const up = useExpenseUpload(t.id);
+  return up ? <Actions>
+    {up.input}
+    <Button type="button" className="btn" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
+      <I n="camera" />{up.busy ? "Se încarcă…" : label}
+    </Button>
+  </Actions> : null;
 }
 
 /** Aștept factura: the debit stays to explain, last in De explicat, with an optional note; it can stop waiting. */
