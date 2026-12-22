@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -14,6 +14,7 @@ from test_links import TODAY, _bill, _record, _sale, _tx
 
 from fiscalm import ai_explain, links
 from fiscalm.ai import AIError
+from fiscalm.ai_extract import Extraction
 from fiscalm.api import lists, state as api, transaction_choices
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
@@ -48,6 +49,15 @@ def _run(L, answers=None, fail: bool = False) -> tuple[dict, list[str]]:
         return {"answers": answers(prompt) if callable(answers) else answers}
 
     return ai_explain.explain(L, "NORD", api.state(L, "NORD"), ask), prompts
+
+
+def _read_upload(L, sha: str, **fields) -> None:
+    """An upload of NORD the AI read as an invoice of Terra SRL."""
+    read = Extraction("invoice", "", "", "", "", "Terra SRL", "", "", "2026-10-12", "120.00", "RON", "", True)
+    L.add_document(sha, "NORD", "2026-10", "receipt", f"/fake/{sha}.pdf", source="upload:x")
+    header = json.dumps(asdict(replace(read, **fields)))
+    L.db.execute("INSERT INTO receipt_headers(sha,header,tries,at) VALUES(?,?,1,'2026-10-20')", (sha, header))
+    L.db.commit()
 
 
 def _rows(L) -> dict:
@@ -175,29 +185,41 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
     """An invoice's number stands in the bank's text, a receipt is only for money out; the invoice on file, tracked or
     old, isn't missing: the line is asked about once more, then left plain."""
     lines = {
-        "named": _tx(21, "debit", "40.00", description="Plata fact. AA7150 LUMEN"),
+        "named": _tx(21, "debit", "40.00", description="Plata fact. AA7150 LUMEN din 12.10.2026"),
         "bon": _tx(22, "debit", "50.00", description="EPOS BENZINARIE 22"),
-        "invented": _tx(23, "debit", "60.00", description="Abonament; card 5555 4444 3333 1111"),
+        "invented": replace(_tx(23, "debit", "60.00", description="Abonament"), title="Card 5555 4444 3333 1111"),
         "credit": _tx(24, "credit", "70.00", description="Incasare EPOS"),
         "here": _tx(25, "debit", "80.00", description="Rata 2 factura FE-700"),
         "long": _tx(26, "debit", "90.00", description="Plata servicii 91234 12345"),
-        "other": _tx(27, "debit", "95.00", description="Plata BB 700 TERRA"),  # FE-700 is another supplier's
+        "other": _tx(27, "debit", "95.00", description="Plata 700 TERRA"),  # FE-700 is another supplier's
         "ours": _tx(28, "debit", "96.00", description="Plata NRD 0444 TERRA"),  # the firm's own NRD 0444 is no bill
         "zeros": _tx(29, "debit", "97.00", description="Plata factura AB-1234"),
-        "broken": _tx(34, "debit", "73.00", description="Plata factura A;B nr;. 12;34/12.10.2026"),  # as BT cuts it
+        "broken": _tx(34, "debit", "73.00", description="Contract factura A;B nr;. 12;34/12.10.2026"),  # as BT cuts it
         "upload": _tx(30, "debit", "98.00", description="Rata 1 AB12CD34-0007"),
         "title": replace(_tx(31, "debit", "99.00", description=""), title="Plata factura 841 LUMEN"),
         "returned": _tx(32, "credit", "71.00", description="Retur plata factura FE-818"),
         "card back": _tx(33, "credit", "72.00", description="MAGAZIN EXEMPLU", card_last4="4321"),
+        "paid back": replace(_tx(35, "credit", "74.00", description="Factura AA-716"), title="Restituire plata"),
+        "round trip": _tx(36, "debit", "75.00", description="Factura TR-605 TERRA bilet dus-retur"),
+        "day": _tx(37, "debit", "76.00", description="Factura AA-714 din 12.10.2026"),
+        "contract": _tx(38, "debit", "77.00", description="Contract servicii CT-88, factura AA-715"),
+        "other series": _tx(39, "debit", "78.00", description="Plata ZZ 700 FURNIZOR EXEMPLU"),
+        "other's": _tx(40, "debit", "79.00", description="Plata FE-700 TERRA"),  # Terra's own FE-700, not here
+        "billed elsewhere": _tx(41, "debit", "81.00", description="Plata PP-825 TERRA"),
+        "old": _tx(42, "debit", "82.00", description="Rata 3 factura QA-51"),
     }
     key = dict(zip(lines, _record(ledger, "NORD", *lines.values()), strict=True))
     assert ledger.assign_card("NORD", key["card back"], "NORD")
     _bill(ledger, "700", "160.00")
     _sale(ledger, "0444", "444.00")
-    ledger.add_document("up", "NORD", "2026-10", "receipt", "/fake/up.pdf", source="upload:x")
-    read = json.dumps({"doc_type": "invoice", "number": "AB12CD34-0007", "seller_name": "Terra SRL"})
-    ledger.db.execute("INSERT INTO receipt_headers(sha,header,tries,at) VALUES('up',?,1,'2026-10-20')", (read,))
-    ledger.db.commit()
+    ledger.db.execute(
+        "INSERT INTO history(company,xml_sha,direction,doc_type,number,issue_date,currency,total,party_name,party_cui,"
+        "raw_path,imported_at) VALUES('NORD','old','received','invoice','QA-51','2025-05-02','RON','246.00','Vechi SRL',"
+        "'1009','','')"
+    )
+    _read_upload(ledger, "up", number="AB12CD34-0007")
+    _read_upload(ledger, "up2", number="PP-825", buyer="STUDIO9")
+    _read_upload(ledger, "up3", number="605", doc_type="receipt")
     answers = [
         _answer(key["named"], "missing", document="invoice", number="AA 7150", note="energie"),
         _answer(key["bon"], "missing", document="receipt", number="22", note="combustibil"),
@@ -205,7 +227,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         _answer(key["credit"], "missing", document="receipt"),
         _answer(key["here"], "missing", document="invoice", number="FE-700"),
         _answer(key["long"], "missing", document="invoice", number="1234", note="x" * 61),
-        _answer(key["other"], "missing", document="invoice", number="BB 700"),
+        _answer(key["other"], "missing", document="invoice", number="700"),
         _answer(key["ours"], "missing", document="invoice", number="NRD 0444"),
         _answer(key["zeros"], "missing", document="invoice", number="AB-0001234"),
         _answer(key["broken"], "missing", document="invoice", number="AB nr. 1234"),
@@ -213,8 +235,17 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         _answer(key["title"], "missing", document="invoice", number="841"),
         _answer(key["returned"], "missing", document="invoice", number="FE-818"),
         _answer(key["card back"], "missing", document="invoice"),
+        _answer(key["paid back"], "missing", document="invoice", number="AA-716"),
+        _answer(key["round trip"], "missing", document="invoice", number="TR-605"),
+        _answer(key["day"], "missing", document="invoice", number="12.10.2026"),
+        _answer(key["contract"], "missing", document="invoice", number="CT-88"),
+        _answer(key["other series"], "missing", document="invoice", number="ZZ 700"),
+        _answer(key["other's"], "missing", document="invoice", number="FE-700"),
+        _answer(key["billed elsewhere"], "missing", document="invoice", number="PP-825"),
+        _answer(key["old"], "missing", document="invoice", number="QA-51"),
     ]
-    assert _run(ledger, answers)[0] == {"sent": 1, "asked": 14, "applied": 0}
+    got, prompts = _run(ledger, answers)
+    assert got == {"sent": 1, "asked": 22, "applied": 0} and "Restituire plata" in prompts[0]
 
     def texts() -> dict:
         rows = lists.browse(ledger, "NORD", {"screen": "tranzactii"}, NOW)["data"]
@@ -228,7 +259,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "credit": None,
         "here": None,
         "long": "Lipsește factura",
-        "other": "Lipsește factura BB 700",
+        "other": "Lipsește factura 700",
         "ours": "Lipsește factura NRD 0444",
         "zeros": "Lipsește factura",
         "broken": "Lipsește factura AB nr. 1234",
@@ -236,10 +267,19 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "title": "Lipsește factura 841",
         "returned": None,
         "card back": None,
+        "paid back": None,
+        "round trip": "Lipsește factura TR-605",
+        "day": "Lipsește factura",
+        "contract": "Lipsește factura",
+        "other series": "Lipsește factura ZZ 700",
+        "other's": "Lipsește factura FE-700",
+        "billed elsewhere": "Lipsește factura PP-825",
+        "old": None,
     }
-    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 14
+    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 22
     ledger.await_invoice("NORD", key["long"], "", None)
-    _bill(ledger, "7150", "41.00", supplier="Lumen SRL")  # another series and sum, so no match, but it is that one
+    _bill(ledger, "7150", "41.00", supplier="Lumen SRL")  # another sum, so no match, but it is that one
+    ledger.db.execute("UPDATE efactura SET number='FV SERIA AA NR 7150' WHERE message_id='7150'")
     _bill(ledger, "841", "42.00", supplier="Lumen SRL")
     assert (texts()["named"], texts()["long"], texts()["title"]) == (None, None, None)
     again = [_answer(key[n], "missing", document="invoice", note="energie") for n in ("named", "title")]

@@ -173,14 +173,17 @@ def disagrees(header: dict) -> bool:
     )
 
 
+def bought_by(header: dict, company: str) -> bool:
+    """A reliable reading of a purchase of `company`: not billed to another firm or to a buyer that is none of the firms,
+    not the firm's own sale, and its text doesn't say that another firm bought it."""
+    another = header["buyer"] != company and (header["buyer"] or header["buyer_tax_id"] or header["buyer_name"])
+    return reliable(header) and not another and header["seller"] != company and not contradicted(header, company)
+
+
 def fields(header: dict, company: str, uploaded: str) -> dict | None:
     """The document fields a reading may fill for `company`, or None when it must not fill any."""
-    if not reliable(header):
+    if not bought_by(header, company):
         return None
-    if header["buyer"] != company and (header["buyer"] or header["buyer_tax_id"] or header["buyer_name"]):
-        return None  # billed to another firm, or to a buyer that is none of the firms
-    if header["seller"] == company or contradicted(header, company):
-        return None  # the firm's own sale, or a document its text says another firm bought
     day, amount, currency = header["issue_date"], header["total"], _currency(header)
     upload_day = date.fromisoformat(uploaded[:10])
     if not (day and amount and currency) or not upload_day - OLDEST <= date.fromisoformat(day) <= upload_day:

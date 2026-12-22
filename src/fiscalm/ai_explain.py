@@ -34,7 +34,15 @@ BOUGHT_MAX = 60  # what a missing document is for: a few words
 NUMBER_MAX = 40  # an invoice's number
 NONE = {"kind": "none", "sure": False}
 _MASKED = re.compile(r"•+\s*\d+")  # an account or a card as shown (statements.masked): no invoice's number
-_REFUND = re.compile(r"\b(?:RETUR|RETURNARE|RAMBURSARE|RESTITUIRE|STORNO|STORNARE|REFUND|CHARGEBACK)\b")
+_REFUND = re.compile(  # "bilet dus-retur" is a purchase
+    r"(?<!\bDUS )(?<!\bTUR )\b(?:RETUR|RETURNARE|RAMBURSARE|RESTITUIRE|STORNO|STORNARE|REFUND|CHARGEBACK)\b"
+)
+_DAY = re.compile(r"\d{1,2}([ ./-])\d{1,2}\1(?:\d{2}|\d{4})|\d{4}([ ./-])\d{1,2}\2\d{1,2}")  # a date, whole
+_OTHER = re.compile(  # what the words before a number (issued._norm) say it is, when that is no invoice
+    r"\b(?:CONTRACT[A-Z]*|CONTR|CTR)(?: (?!FACT|FCT|FF|FV|INV)[A-Z]+){0,4}$|"
+    r"\b(?:COMAND[A-Z]*|COMENZI[A-Z]*|CMD|ORDER|AWB|OFERTA|PROFORM[A-Z]*|AVIZ|CHITANTA|POLITA|DOSAR|CLIENT|ABONAT|CUI|CIF|"
+    r"CNP)(?: (?:SERIA|SERIE|NR|NO|NUMAR[A-Z]*|COD))*$"
+)
 SCHEMA = {
     "type": "object",
     "required": ["answers"],
@@ -99,8 +107,10 @@ def explain(L: Ledger, company: str, full: dict, ask: Callable | None = None) ->
     if not lines:
         return {"sent": 0, "asked": 0, "applied": 0}
     L.set_meta(TURN, company)  # this firm's turn is taken even if what follows fails
+    titles = _titles(L, company, {r["id"] for r in rows})
     try:
-        got = (ask or (lambda s, p, sc: ai.ask_json(L, s, p, sc)))(SYSTEM, _prompt(full, rows, lines), SCHEMA)
+        prompt = _prompt(full, rows, lines, titles)
+        got = (ask or (lambda s, p, sc: ai.ask_json(L, s, p, sc)))(SYSTEM, prompt, SCHEMA)
         ai.check(got, SCHEMA)
     except Exception:  # no usable answer is no decision; the lines are asked again next time
         return {"sent": 1, "asked": 0, "applied": 0}
@@ -109,7 +119,8 @@ def explain(L: Ledger, company: str, full: dict, ask: Callable | None = None) ->
     answered = Counter(a["tx"] for a in got["answers"])
     for a in got["answers"]:
         if tx := by_id.get(a["tx"]):  # two answers for one line contradict or repeat: neither is trusted
-            p = _checked(full, tx, a, on_file) if answered[a["tx"]] == 1 else NONE
+            text = f"{titles.get(tx['id'], '')}; {tx['counterparty'] or ''}; {tx['details'] or ''}"
+            p = _checked(full, tx, a, text, on_file) if answered[a["tx"]] == 1 else NONE
             kept[tx["id"]] = dict(NONE if p["kind"] == "missing" and tx["id"] in asked else p)
     for tx in lines:  # a line the answer skipped is asked about again next time
         p = kept.get(tx["id"])
@@ -140,10 +151,17 @@ def explain_all(
     return out
 
 
-def _prompt(full: dict, rows: list[dict], lines: list[dict]) -> str:
+def _titles(L: Ledger, company: str, ids: set[str]) -> dict[str, str]:
+    """What the bank calls each line ("Plata la POS", "Restituire plata"): Tranzacții shows it only on a line without
+    details."""
+    found = L.db.execute("SELECT tx_key, json_extract(tx,'$.title') FROM statement_txs WHERE company=?", (company,))
+    return {key: statements.masked(title) for key, title in found if key in ids and title}
+
+
+def _prompt(full: dict, rows: list[dict], lines: list[dict], titles: dict[str, str]) -> str:
     def line(r: dict) -> dict:
         keep = ("id", "date", "direction", "amount", "currency", "orig", "counterparty", "details", "card")
-        return {k: r.get(k) for k in keep}
+        return {k: r.get(k) for k in keep} | {"title": titles.get(r["id"])}
 
     def invoice(r: dict, kind: str) -> dict:
         return {k: r.get(k) for k in ("id", "number", "partner", "left", "currency", "issue_date")} | {"kind": kind}
@@ -178,7 +196,7 @@ def _prompt(full: dict, rows: list[dict], lines: list[dict]) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-def _checked(full: dict, tx: dict, a: dict, on_file: Callable[[str, dict], bool]) -> dict:
+def _checked(full: dict, tx: dict, a: dict, text: str, on_file: Callable[[str, dict], bool]) -> dict:
     """The answer for one line as a proposal the ledger allows, or NONE. A label needs a known label (other: a note);
     an advance: who, briefly; documents: the partner's open invoices of this direction, all of them only when what is
     left of them is the line's amount to the cent (transaction_choices.exactly), else the partner alone; a missing
@@ -190,7 +208,7 @@ def _checked(full: dict, tx: dict, a: dict, on_file: Callable[[str, dict], bool]
     if a["kind"] == "advance":
         return {"kind": "advance", "note": note, "sure": False} if 0 < len(note) <= links.WHO_MAX else NONE
     if a["kind"] == "missing":
-        return _missing(tx, a, note, on_file)
+        return _missing(tx, a, note, _MASKED.sub(" ", text), on_file)
     payers = {p["id"] for p in transaction_choices.records(full, tx, "partners", "")}  # as the form offers them
     if a["kind"] != "documents" or a["partner"] not in payers:
         return NONE
@@ -199,10 +217,9 @@ def _checked(full: dict, tx: dict, a: dict, on_file: Callable[[str, dict], bool]
     return {"kind": "documents", "partner": a["partner"], "invoices": a["invoices"] if whole else [], "sure": False}
 
 
-def _missing(tx: dict, a: dict, note: str, on_file: Callable[[str, dict], bool]) -> dict:
+def _missing(tx: dict, a: dict, note: str, text: str, on_file: Callable[[str, dict], bool]) -> dict:
     """The document a line waits for: a receipt only for money out, nothing for a refund, an invoice by its number only
-    as the line's own text writes it and when the firm doesn't have it (transactions.invoice_on_file)."""
-    text = _MASKED.sub(" ", f"{tx['counterparty'] or ''} {tx['details'] or ''}")
+    as the line's own `text` writes it and when the firm doesn't have it (transactions.invoice_on_file)."""
     credit = tx["direction"] == "credit"
     if a["document"] not in DOCUMENTS or _REFUND.search(issued._norm(text)):
         return NONE
@@ -217,12 +234,15 @@ def _missing(tx: dict, a: dict, note: str, on_file: Callable[[str, dict], bool])
 
 def _written(number: str, text: str) -> str | None:
     """An invoice's number, when the line's own `text` writes all of it and nothing else in it: the same letters and
-    digits, whatever stands between them, and a word the bank broke ("A;A 7150", "AB12;34"). None when it doesn't."""
+    digits, whatever stands between them, and a word the bank broke ("A;A 7150", "AB12;34"). None when it doesn't, when
+    it is a date, or when every place that writes it says it is something else ("Contract CT-88")."""
     number = " ".join(number.split())
     if len(number) > NUMBER_MAX or not re.fullmatch(r"[A-Z0-9 ./_#-]*[0-9][A-Z0-9 ./_#-]*", number, re.IGNORECASE):
         return None
     parts = r"[^A-Z0-9]{0,3}".join("[; ]{0,2}".join(p) for p in re.findall(r"[A-Z]+|[0-9]+", number.upper()))
-    return number if re.search(rf"(?<![A-Z0-9]){parts}(?![A-Z0-9])", text, re.IGNORECASE) else None
+    places = re.finditer(rf"(?<![A-Z0-9]){parts}(?![A-Z0-9])", text, re.IGNORECASE)
+    invoice = any(not _OTHER.search(issued._norm(text[: m.start()])) for m in places)
+    return number if invoice and not _DAY.fullmatch(number) else None
 
 
 def enabled(L: Ledger) -> bool:

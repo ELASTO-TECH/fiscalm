@@ -461,7 +461,7 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
         <ChoiceGrid name="tx-kind" labels={labels} value={kind} onChange={setKind} selectedRef={first} />
       </fieldset></div>
       {kind === "documents" ? <>
-        {debit && missing?.document === "invoice" ? <Upload t={t} label="Încarcă factura" /> : null}
+        {debit && missing?.document === "invoice" ? <Upload label="Încarcă factura" /> : null}
         <LinkForm t={t} link={link} onDone={onDone} onCancel={onCancel} />
       </>
         : kind === "receipt" ? <Receipt t={t} />
@@ -481,7 +481,7 @@ function Receipt({ t }: { t: Transaction }) {
   const unread = useChoicePage(t.id, "receipts", first, "", undefined, !first);
   return <>
     <p className={noteLeftStyle}>Bonul preia data și suma plății.</p>
-    <Upload t={t} label="Încarcă bonul" />
+    <Upload tx={t.id} label="Încarcă bonul" />
     {unread.total ? <section aria-label="Bonuri încărcate fără date" className="grid gap-2">
       <h3 className={sectionHeadingStyle}>Sau alege un bon deja încărcat</h3>
       <PageNav page={unread} label="Bonuri încărcate" />
@@ -495,9 +495,10 @@ function Receipt({ t }: { t: Transaction }) {
   </>;
 }
 
-/** The debit's own document, uploaded from its sheet. */
-function Upload({ t, label }: { t: Transaction; label: string }) {
-  const up = useExpenseUpload(t.id);
+/** A document uploaded from a debit's sheet: as its bon, which takes the debit's sum and day (`tx`), or as an invoice that
+ * keeps its own, read like any upload and matched by them. */
+function Upload({ tx, label }: { tx?: string; label: string }) {
+  const up = useExpenseUpload(tx);
   return up ? <Actions>
     {up.input}
     <Button type="button" className="btn" disabled={up.busy} aria-busy={up.busy} onClick={up.pick}>
