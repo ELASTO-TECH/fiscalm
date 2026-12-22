@@ -683,6 +683,7 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
         "lines": _text(msg, lines=True),
         "domain": authenticated_domain(msg, authserv),
         "firms": account.firm_scope,
+        "account": account.id,
         "digest": _digest(msg),
         "attached": _carries_file(msg),
         "cut": size >= TEXT_BYTES,
@@ -707,19 +708,22 @@ def texts(
     connect=None,
 ) -> list[dict]:
     """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
-    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "attached", "cut", "every"}
+    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "account", "attached", "cut",
+    "every"}
     (key: imap:<Message-ID>, the same in every account, so a mail reserved as one invoice's proof can't prove another
-    through a copy; domain: authenticated_domain; firms: the firm scope of the account it was read in, of the first
-    account when several hold it; attached: it carries a file; cut: only its first TEXT_BYTES were read; every: the text
+    through a copy; domain: authenticated_domain; account, firms: the account it was read in and its firm scope, the first
+    when several hold it; attached: it carries a file; cut: only its first TEXT_BYTES were read; every: the text
     of its plain and HTML parts together).
     Read-only, bounded like read();
     an account that can't be read is skipped, unless it serves the firm `whole`, whose caller must know of every message:
-    ReadError when one could not be searched, Incomplete when one of its messages was left out.
+    ReadError when one could not be searched, Incomplete when one of its messages was left out or the time ran out. Its
+    days are those the messages were sent on, not the ones a mailbox received or copied them.
     Untrusted content: callers look only for fixed phrases and amounts."""
     words = [w for w in words if w.isascii() and w.strip()]
     if not words:
         return []
-    criteria = ["SINCE", _day(start), "BEFORE", _day(end + timedelta(days=1))]
+    sent = "SENT" if whole else ""
+    criteria = [sent + "SINCE", _day(start), sent + "BEFORE", _day(end + timedelta(days=1))]
     ors = [(field, _quote(w)) for w in words]
     for _i in range(len(ors) - 1):
         criteria.append("OR")
@@ -734,6 +738,8 @@ def texts(
         except Incomplete:
             raise
         except (OSError, imaplib.IMAP4.error, ValueError, _OutOfTime, _TooLarge, ReadError) as exc:
+            if needed and isinstance(exc, _OutOfTime):
+                raise Incomplete("Citirea mesajelor a durat prea mult.", "timeout") from None
             if needed:
                 raise ReadError("Căutarea în contul de e-mail nu s-a încheiat.", _failure(exc, "search")) from None
     return out
@@ -772,7 +778,7 @@ def _keep(out: list[dict], record: dict) -> None:
     same = next((m for m in out if m["key"] == record["key"]), None)
     if same is None:
         out.append(record)
-    elif any(same[k] != record[k] for k in ("sender", "subject", "date", "digest", "complete")):
+    elif any(same[k] != record[k] for k in ("sender", "subject", "date", "digest", "complete", "attached")):
         # two different mails under one id (or one copy saying more than the other): neither proves
         same |= {"collides": True, "complete": False}
 

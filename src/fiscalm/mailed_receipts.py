@@ -162,7 +162,7 @@ class Group(NamedTuple):
 def _search(company: str, word: str, lines: list[dict], today: date, read: Callable) -> Group:
     days = [date.fromisoformat(r["date"]) for r in lines]
     since, until = min(days) - NEAR, min(max(days) + NEAR, today)
-    hosts = {_host(_text_of(r)) for r in lines}
+    hosts = {order_mail.site(_text_of(r)) for r in lines}
     mails = [
         m
         for m in read(word, since, until)
@@ -171,15 +171,15 @@ def _search(company: str, word: str, lines: list[dict], today: date, read: Calla
     return Group(company, word, lines, since, until, mails)
 
 
-def _host(said: str | None) -> str:
-    """The registered domain a card line's text names, or ""."""
-    return ".".join(order_mail.site(said).split(".")[-2:])
-
-
 def _sent_by(m: dict, word: str, host: str) -> bool:
-    """The mail's authenticated domain is the merchant's: the one the bank text names, when it names one."""
-    own = m["domain"].split(".")[-2:]
-    return ".".join(own) == host if host else len(own) == 2 and own[0] == word
+    """The mail's authenticated domain is the merchant's: the site the bank text names, when it names one, or the domain
+    that site is under ("pending.curse.com" and "curse.com"), never another site beside it."""
+    own = m["domain"].split(".")
+    if not host:
+        return len(own) >= 2 and own[-2] == word
+    named = host.split(".")
+    shared = min(len(own), len(named))
+    return shared >= 2 and own[-shared:] == named[-shared:]
 
 
 def _usable(m: dict, company: str) -> bool:
@@ -189,10 +189,12 @@ def _usable(m: dict, company: str) -> bool:
 
 
 def _writes(m: dict, company: str, amount: Decimal, currency: str) -> bool:
-    """The mail could be a receipt of this amount: a usable one writes it as a total, any other anywhere it was read."""
-    if _usable(m, company):
-        return amount in order_mail._totals(order_mail.text(m), currency)
-    return m["cut"] or amount in {v for _, _, v in order_mail.amounts(f"{m['subject']} {m['every']}", currency)}
+    """The mail could be a receipt of this amount: one of the totals of a mail read whole that writes any, else an amount
+    written anywhere. One not read whole, or whose file alone may say what it is of, could be of any."""
+    if _usable(m, company) and (totals := order_mail._totals(order_mail.text(m), currency)):
+        return amount in totals
+    written = {v for _, _, v in order_mail.amounts(f"{m['subject']} {m['every']}", currency)}
+    return amount in written or m["cut"] or bool(m.get("collides")) or m["attached"] and not written
 
 
 def _only_total(m: dict, amount: Decimal, currency: str) -> bool:
@@ -246,7 +248,7 @@ class Debit(NamedTuple):
     key: str
     day: date
     card: tuple[str, str]  # (firm, last four digits)
-    host: str  # the merchant's domain as the bank text names it, or ""
+    host: str  # the merchant's site as the bank text names it, or ""
 
 
 def _proofs(L: Ledger, g: Group) -> Iterator[tuple[dict, dict]]:
@@ -287,7 +289,7 @@ def _debits(L: Ledger, word: str, paid: tuple[Decimal, str], since: date) -> lis
                 said = t.counterparty or t.description or t.title
                 if t.charged == paid and merchant(said) == word:
                     day = date.fromisoformat(row["day"])
-                    out.append(Debit(row["tx_key"], day, (company, t.card_last4), _host(said)))
+                    out.append(Debit(row["tx_key"], day, (company, t.card_last4), order_mail.site(said)))
     return out
 
 
@@ -299,7 +301,8 @@ def pairs(
     mails that are receipts of this sum; any other mail could be one. `cards`: the last digits of the firms' cards.
 
     A receipt naming one of those cards is of that card alone. Digits of no known card decide nothing: a phone's wallet
-    pays with a number of its own, which the receipt shows and the bank never does."""
+    pays with a number of its own, which the receipt shows and the bank never does. Within a run the order of the days
+    is only the likeliest: its charges are the same sum, on one card, at one merchant, and each has its receipt."""
     left, unread, out = (
         sorted(debits, key=lambda d: (d.day, d.key)),
         sorted(mails, key=lambda m: (m["date"], m["key"])),
@@ -308,7 +311,8 @@ def pairs(
     named = {m["key"]: _cards_in(m) & cards for m in mails}
 
     def near(d: Debit, m: dict) -> bool:
-        soon = -order_mail.BEFORE <= (m["date"] - d.day).days <= order_mail.AFTER
+        # one of two mails under one id may be of any day
+        soon = m.get("collides") or -order_mail.BEFORE <= (m["date"] - d.day).days <= order_mail.AFTER
         return soon and _sent_by(m, g.word, d.host) and (not named[m["key"]] or d.card[1] in named[m["key"]])
 
     while left:
@@ -332,17 +336,19 @@ def _cards_in(m: dict) -> set[str]:
 
 def _sure(ds: list[Debit], ms: list[dict], g: Group, cards: set[str]) -> bool:
     """As many receipts as debits, all of one card and one sender, with every day a receipt could have come on read."""
-    strange = {frozenset(other) for m in ms if (other := _cards_in(m) - cards)}  # one wallet at most
+    strange = set().union(*map(_cards_in, ms)) - cards  # one wallet at most
     read = g.since <= ds[0].day - timedelta(days=order_mail.BEFORE) and (
         ds[-1].day + timedelta(days=order_mail.AFTER) <= g.until
     )
-    senders = {tuple(m["domain"].split(".")[-2:]) for m in ms}
-    return read and len(ds) == len(ms) and len({d.card for d in ds}) == len(senders) == 1 and len(strange) <= 1
+    one = len({d.card for d in ds}) == len({m["domain"] for m in ms}) == 1
+    return read and one and len(ds) == len(ms) and len(strange) <= 1
 
 
 def _link(L: Ledger, g: Group, r: dict, m: dict, today: date) -> bool:
     """Keep the mail's text as the debit's receipt; False when it can't be, or not yet."""
     said, company, key = order_mail.text(m), g.company, r["id"]
+    if sum(map(str.isalpha, printable(said))) != sum(map(str.isalpha, said)):
+        return False  # the copy would lose words written in letters its font lacks
     if any(k != company and (co.named_in(said) or co.tax_id_match(said)) for k, co in companies.all(L).items()):
         return False
     if _LOCAL.search(said) and (today - date.fromisoformat(r["date"])).days < WAIT:
@@ -356,6 +362,8 @@ def _link(L: Ledger, g: Group, r: dict, m: dict, today: date) -> bool:
         t = links._transaction(L, company, key)[0]
         if not L.card_allows(company, t.card_last4) or purchases._order(L, key) or efactura.rivals(L, company)(t):
             raise LinkRefused("changed")
+        if company not in invoices.account_firms(L, m["account"]):  # the mailbox is another firm's by now
+            raise LinkRefused("changed")
         if (key, m["key"]) not in {(k, x["key"]) for k, x in _paired(L, g, t.charged)}:
             raise LinkRefused("changed")
         source = MAIL_RECEIPT + m["key"]
@@ -365,15 +373,17 @@ def _link(L: Ledger, g: Group, r: dict, m: dict, today: date) -> bool:
         L.add_document(sha, company, r["date"][:7], "receipt", str(path), vendor=g.word.capitalize(), source=source)
         L.db.execute(
             "INSERT INTO mail_documents(sha,account,message_id,address,sender,subject,received) VALUES(?,?,?,?,?,?,?)",
-            (sha, "", m["key"], parseaddr(m["sender"])[1], m["sender"], m["subject"], m["date"].isoformat()),
+            (sha, m["account"], m["key"], parseaddr(m["sender"])[1], m["sender"], m["subject"], m["date"].isoformat()),
         )
         L.set_meta("document-type:" + sha, "receipt")
 
     try:
         links.receipt(L, company, key, sha, rule=RULE, keep=keep)
-    except LinkRefused:  # somebody decided meanwhile, or the mail is another debit's
+    except Exception as exc:
         links.drop_copy(L, company, sha)
-        return False
+        if isinstance(exc, LinkRefused):  # somebody decided meanwhile, or the mail is another debit's
+            return False
+        raise
     return True
 
 

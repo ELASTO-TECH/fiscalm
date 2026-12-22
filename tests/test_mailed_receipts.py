@@ -3,7 +3,9 @@ only when the mail, the amounts and the days leave one answer. Synthetic data.""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 import threading
 from datetime import date, timedelta
 from decimal import Decimal
@@ -13,7 +15,7 @@ import pytest
 from synthetic_world import _ef
 from test_links import TODAY, _record, _rows, _tx
 
-from fiscalm import links, mailed_receipts, order_mail, purchases, recon
+from fiscalm import integrations, links, mailed_receipts, order_mail, purchases, recon
 from fiscalm.ai import AIError, Unavailable
 from fiscalm.api import state as api
 from fiscalm.ledger import Ledger, LinkRefused, finance_home
@@ -32,6 +34,7 @@ def _mail(n: int = 1, total: str = "24.50", day: date = DAY - timedelta(days=2),
         "lines": f"Mulțumim pentru cursă\nTotal\nRON {total}\nTarif\nRON {total}\nCard ••••4321\nCursa {n}",
         "domain": "curse.example",
         "firms": "all",
+        "account": _mail.account,
         "attached": False,
         "cut": False,
         "complete": True,
@@ -66,8 +69,15 @@ def _settle(L, *mails: dict, today: date = TODAY, said: dict | None = None, ask=
 
 
 @pytest.fixture(autouse=True)
-def _nothing_asked():
+def _mailbox(ledger):
     _settle.asked, _settle.searched = [], []
+    fields = {
+        "host": "imap.example.com",
+        "username": "cutie",
+        "password": "synthetic",
+        "from_address": "a@firma.example",
+    }
+    _mail.account = integrations.add(ledger, "mail", "Cutie", fields)["id"]
 
 
 def _linked(L, *keys: str) -> list[str | None]:
@@ -125,6 +135,8 @@ def test_a_merchants_mailed_receipt_explains_its_debit_and_an_undo_removes_it(le
         {"lines": "Ai economisit RON 24.50"},  # not a total
         {"lines": "Total RON 24.50\n" + "x" * mailed_receipts.TEXT_MAX},
         {"lines": "Total RON 24.50\nTotal cu bacșiș RON 26.50"},  # which of them was charged
+        {"lines": "Total RON 24.50\nVisa ••••4321 RON 20.00\nVisa ••••8765 RON 4.50"},  # paid by two cards
+        {"lines": "Total RON 24.50\n收据"},  # the copy could not print it
         {"date": DAY - timedelta(days=order_mail.BEFORE + 1)},
         {"date": DAY + timedelta(days=order_mail.AFTER + 1)},
         {"lines": "Total RON 24.50\nClient: Studio 9 SRL"},  # another of the firms
@@ -213,6 +225,10 @@ def test_the_card_a_receipt_names(ledger, live, cards, linked):
         {"complete": False},
         {"complete": False, "cut": True, "lines": "Mulțumim", "every": "Mulțumim"},  # the rest was never read
         {"complete": False, "lines": "Mulțumim", "every": "Mulțumim Tarif 24.50 lei"},  # only its HTML says it
+        {"lines": "Ai plătit RON 24.50"},  # not called a total
+        {"attached": True, "lines": "Bonul este atașat"},  # the file may say it
+        # one id for two mails, whatever the first one says
+        {"collides": True, "complete": False, "lines": "Total RON 9.00", "date": DAY - timedelta(days=11)},
         {"firms": ("STUDIO9",)},
         {"lines": "Total RON 24.50\nTotal cu bacșiș RON 26.50"},
         {"domain": "curse.eu"},  # the same word, another merchant perhaps
@@ -232,7 +248,7 @@ def test_two_senders_of_one_name_are_two_merchants(ledger, live):
 
 def test_each_debit_wants_the_site_its_own_bank_text_names(ledger, live):
     keys = [_debit(ledger, 1, text="CRS* PENDING.CURSE.COM Amsterdam"), _debit(ledger, 2, text="CURSE.EU/B Tallinn")]
-    mails = [_mail(n, domain=domain) for n, domain in ((1, "curse.eu"), (2, "mail.curse.com"))]
+    mails = [_mail(n, domain=domain) for n, domain in ((1, "curse.eu"), (2, "curse.com"))]
     _settle(ledger, *mails)
     assert _linked(ledger, *keys) == ["2", "1"]
 
@@ -250,7 +266,12 @@ def test_a_mailbox_not_read_to_the_end_links_nothing(ledger, live, error, looks)
 
 
 def test_what_changed_since_the_mails_were_read_is_seen_under_the_lock(ledger, live, monkeypatch):
-    """Another equal debit, an invoice, a receipt, an order, the card's owner: whichever comes just before the link."""
+    """Another equal debit, an invoice, a receipt, an order, the mailbox's firms, the card's owner: whichever comes
+    just before the link."""
+
+    def scope(firms):
+        integrations.update(ledger, _mail.account, {}, firm_scope=firms)
+
     stored, pdf = [], mailed_receipts._pdf
     monkeypatch.setattr(mailed_receipts.invoices, "_store", lambda *a: stored.append(a))
     arrivals = [
@@ -260,7 +281,8 @@ def test_what_changed_since_the_mails_were_read_is_seen_under_the_lock(ledger, l
             f"{n:064x}", "NORD", "2026-10", "receipt", "x", amount=f"{24 + n}.50", currency="RON", doc_date=DAY
         ),
         lambda n: ledger.set_meta("order:" + keys[n], json.dumps({"tx": keys[n]})),
-        lambda n: ledger.db.execute("UPDATE card_owners SET owner='STUDIO9'"),
+        lambda n: scope(["STUDIO9"]),
+        lambda n: (scope("all"), ledger.db.execute("UPDATE card_owners SET owner='STUDIO9'")),
     ]
     keys = [_debit(ledger, n, f"{24 + n}.50") for n in range(len(arrivals))]
     for n, arrive in enumerate(arrivals):
@@ -278,10 +300,12 @@ def test_what_changed_since_the_mails_were_read_is_seen_under_the_lock(ledger, l
     assert not stored and not ledger.db.execute("SELECT 1 FROM tx_links").fetchone()
 
 
-def test_a_refused_link_leaves_no_file(ledger, live, monkeypatch):
+@pytest.mark.parametrize("error", [LinkRefused("changed"), sqlite3.OperationalError("disk full")])
+def test_a_link_that_fails_leaves_no_file(ledger, live, monkeypatch, error):
     _debit(ledger)
-    monkeypatch.setattr(Ledger, "_close_item", lambda *_: (_ for _ in ()).throw(LinkRefused("changed")))
-    assert _settle(ledger, _mail())["linked"] == 0
+    monkeypatch.setattr(Ledger, "_close_item", lambda *_: (_ for _ in ()).throw(error))
+    with contextlib.suppress(sqlite3.OperationalError):
+        assert _settle(ledger, _mail())["linked"] == 0
     assert not list((finance_home() / "NORD" / "documents" / "mail").iterdir()) and not ledger.documents(kind="receipt")
 
 
@@ -373,7 +397,9 @@ def test_the_merchants_word_in_a_bank_text(said, word):
 def test_a_bank_text_with_the_merchants_site_wants_that_very_site(ledger, live):
     key = _debit(ledger, text="CRS* PENDING.CURSE.COM Amsterdam")
     assert _settle(ledger, _mail())["linked"] == 0
-    assert _settle(ledger, _mail(domain="mail.curse.com"), today=TODAY + timedelta(days=1))["linked"] == 1
+    beside = _mail(domain="other.curse.com")  # another site of the same host is another shop
+    assert _settle(ledger, beside, today=TODAY + timedelta(days=1))["linked"] == 0
+    assert _settle(ledger, _mail(domain="curse.com"), today=TODAY + timedelta(days=2))["linked"] == 1
     assert _linked(ledger, key) == ["1"]
 
 

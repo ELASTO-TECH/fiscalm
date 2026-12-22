@@ -212,7 +212,7 @@ def _tokens(spec: str) -> list[str]:
 
 
 def _matches(x: Msg, t: list[str]) -> bool:
-    """IMAP SEARCH keys used by fiscalm: SINCE, BEFORE, SUBJECT, TO, FROM, TEXT and OR (prefix), all ANDed."""
+    """IMAP SEARCH keys used by fiscalm: (SENT)SINCE, (SENT)BEFORE, SUBJECT, TO, FROM, TEXT and OR (prefix), all ANDed."""
 
     def one(i: int) -> tuple[bool, int]:
         key = t[i].upper()
@@ -221,13 +221,14 @@ def _matches(x: Msg, t: list[str]) -> bool:
             b, k = one(j)
             return a or b, k
         val = t[i + 1]
-        if key in ("SINCE", "BEFORE"):
-            d = datetime.strptime(val, "%d-%b-%Y").date()
-            return (x.day >= d if key == "SINCE" else x.day < d), i + 2
         import email
         import email.policy
 
         msg = email.message_from_bytes(x.raw, policy=email.policy.default)
+        if key.removeprefix("SENT") in ("SINCE", "BEFORE"):  # the day it was received, or the one its Date names
+            d = datetime.strptime(val, "%d-%b-%Y").date()
+            day = msg["Date"].datetime.date() if key.startswith("SENT") else x.day
+            return (day >= d if key.endswith("SINCE") else day < d), i + 2
         hay = {
             "SUBJECT": str(msg["Subject"]),
             "TO": str(msg["To"]),

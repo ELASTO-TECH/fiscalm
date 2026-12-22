@@ -469,22 +469,34 @@ def test_texts_and_sent_are_read_only_searches(ledger, fake):
         fake.add(both.as_bytes(), TODAY)
     got = imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)
     assert {m["key"]: m.get("collides") for m in got}["imap:both@lumen.example"]
+    for pdf in (b"%PDF-1.4", b""):  # the same text, one with a file
+        filed = EmailMessage()
+        filed["From"], filed["Subject"], filed["Date"] = two["From"], "Plata", two["Date"]
+        filed["Message-ID"] = "<filed@lumen.example>"
+        filed.set_content("Lumen plata confirmata")
+        if pdf:
+            filed.add_attachment(pdf, maintype="application", subtype="pdf", filename="bon.pdf")
+        fake.add(filed.as_bytes(), TODAY)
+    got = imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)
+    assert {m["key"]: m.get("collides") for m in got}["imap:filed@lumen.example"]
     account(ledger, fake, name="Copy")  # the same mails through a second account: one each, the same flags
     again = imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)
     assert [(m["key"], m["complete"]) for m in again] == [(m["key"], m["complete"]) for m in got]
     assert fake.verbs() <= ALLOWED
 
 
-def test_a_search_for_a_firm_that_needs_every_mail_fails_when_one_is_missed(ledger, fake):
-    for n in (1, 2):
-        fake.add(mail(message_id=f"<{n}@lumen.example>", body="Lumen"), TODAY)
+def test_a_search_for_a_firm_that_needs_every_mail_fails_when_one_is_missed(ledger, fake, monkeypatch):
+    sent = "Tue, 03 Nov 2026 10:00:00 +0000"
+    fake.add(mail(message_id="<1@lumen.example>", body="Lumen", day=sent), TODAY)
     row = account(ledger, fake)
 
     def search(whole="NORD", **kw):
         return len(imapread.texts(ledger, TODAY, TODAY, ["lumen"], whole=whole, connect=plain_connect, **kw))
 
+    assert search() == 1
+    fake.add(mail(message_id="<2@lumen.example>", body="Lumen", day=sent), TODAY + timedelta(days=9))  # copied in later
     assert search() == 2
-    assert search(whole=None, newest=1) == 1
+    assert search(whole=None) == 1 and search(whole=None, newest=1) == 1
     with pytest.raises(imapread.Incomplete):
         search(newest=1)
     fake.fetch_no = {2}
@@ -494,7 +506,11 @@ def test_a_search_for_a_firm_that_needs_every_mail_fails_when_one_is_missed(ledg
     with pytest.raises(imapread.ReadError) as lost:
         search()
     assert not isinstance(lost.value, imapread.Incomplete)
-    fake.fail_after = None
+    fake.fail_after, fake.delay = None, 0.4
+    monkeypatch.setattr(imapread, "BUDGET", 1.0)
+    with pytest.raises(imapread.Incomplete):  # its messages take longer than a run may
+        search()
+    fake.delay = 0.0
     integrations.update(ledger, row.id, {"read_folder": "Lipsă"})
     with pytest.raises(imapread.ReadError):
         search()
