@@ -6,7 +6,7 @@ provider). The AI integration reads them and answers which mail is about which d
 each amount. The engine takes the answer only when that mail writes the money: the debit's exact amount, or an order's
 charges adding up to it to the cent (order_mail). One mail, one debit.
 
-A receipt is filed as a document like any other (mailed_receipts) and the matchers pair it with its debit. An order is
+A receipt is filed as a document that explains its debit (mailed_receipts). An order is
 settled with no AI, on every run: each seller's total is matched to that firm's invoices still waiting for their debit
 (_match): exact amount, the seller's own invoice by its name or by the order it says it is for, one possible answer.
 Until then no other matcher or rule may use the debit (Ledger._reserve). The debit pays all of them in one guarded write
@@ -35,7 +35,6 @@ from fiscalm.mail import imap
 RULE = "order"  # tx_links.rule
 TURN = "orders-last"  # meta: the firm whose debits were asked about last
 CENT = Decimal("0.01")
-RECENT_DAYS = 150  # debits this old are still looked at
 BEFORE, AFTER = 10, 2  # days around a debit its mail is dated
 RETRY_DAYS, LOOKS = 14, 3  # a mail not found is looked for again, once a day, this long or this many times
 INVOICE_BEFORE, INVOICE_AFTER = 3, 60  # days around the order its sellers date their invoices
@@ -99,8 +98,7 @@ def settle(
     so only orders read before are matched again. `sent`: a request was made. `filed`: receipts kept as documents.
     `settled`: orders explained or extended. `read(word, start, end)`: the mails whose sender holds the word."""
     read = read or (lambda word, start, end: imap.texts(L, start, end, [word], field="FROM", newest=NEWEST))
-    since = (today - timedelta(days=RECENT_DAYS)).isoformat()
-    lines = [r for r in rows if r["direction"] == "debit" and r["date"] >= since and _open(L, r)]
+    lines = [r for r in rows if r["direction"] == "debit" and _open(L, r)]
     free = [r for r in lines if not r["explanation"] and not _order(L, r["id"])]
     sent, filed = _read_mails(L, company, free, today, ask, read) if ask else (0, 0)
     settled = sum(_apply(L, company, r, order) for r in lines if (order := _order(L, r["id"])))
@@ -238,8 +236,12 @@ def _candidates(L: Ledger, company: str, r: dict, found: list[dict], *, few: boo
 
 
 def _prompt(asked: list[tuple[dict, list[dict]]]) -> str:
-    keep = ("key", "sender", "date", "subject", "lines")
-    mails = {m["key"]: {k: str(m[k]) for k in keep} for _, shown in asked for m in shown}
+    mails = {
+        m["key"]: {k: str(m[k]) for k in ("key", "sender", "date")}
+        | {k: statements.masked(m[k]) for k in ("subject", "lines")}  # no account or card number leaves the install
+        for _, shown in asked
+        for m in shown
+    }
     payments = [
         {"tx": r["id"], "date": r["date"], "amount": str(_paid(r)[0]), "currency": _paid(r)[1]}
         | {"merchant": statements.masked(_said(r)), "card": r["card"]}
@@ -312,15 +314,14 @@ def _plan(L: Ledger, company: str, r: dict, order: dict, had: set[str]) -> Calla
             raise LinkRefused("changed")
         if (_order(L, r["id"]) or {}).get("order") != order["order"]:
             raise LinkRefused("changed")
-        if (t.direction, t.currency) != ("debit", order["currency"]) or t.amount != sum(
-            _total(p) for p in order["parts"]
-        ):
+        paid, currency = t.charged
+        if (t.direction, currency) != ("debit", order["currency"]) or paid != sum(_total(p) for p in order["parts"]):
             raise LinkRefused("changed")
         found = _match(L, company, order)
         items = {r["message_id"]: Decimal(r["total"]) for rows in found for r in rows}
         if not items or not had < set(items):  # an extension keeps what it had and adds to it
             raise LinkRefused("nothing")
-        diff = t.amount - sum(items.values())
+        diff = paid - sum(items.values())
         rest = [p for p, rows in zip(order["parts"], found, strict=True) if not rows]
         filed = _on_file(L, company, order, rest)
         return {

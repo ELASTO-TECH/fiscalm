@@ -118,6 +118,7 @@ def test_an_order_settles_every_sellers_invoice_and_one_arriving_later_joins_it(
     _bill(ledger, "3", "14.00", supplier="Piata Exemplu Retail SA")
     assert _settle(ledger, _answer(key)) == {"sent": 1, "settled": 1}
     assert [p["tx"] for p in _settle.prompts[0]["payments"]] == [key]
+    assert IBAN not in str(_settle.prompts) and IBAN[-4:] in str(_settle.prompts)  # masked before it leaves
     assert _status(ledger, "1", "2", "3") == [("paid", key)] * 3
     link = _rows(ledger)[key]["explanation"]["link"]
     assert (link["rule"], link["partner"], link["difference"], link["by"]) == ("order", None, "55.51", "")
@@ -601,6 +602,31 @@ def test_a_receipt_is_of_what_the_merchant_charged(ledger, live):
         _settle.prompts[0]["payments"][0] | {"amount": "20.00", "currency": "EUR"} == _settle.prompts[0]["payments"][0]
     )
     assert _rows(ledger)[key]["explanation"]["kind"] == "receipt"
+
+
+def test_a_receipt_explains_the_debit_it_was_read_for_and_no_equal_one(ledger, live):
+    other, key = _ride(ledger, 1, said="ALTUL.COM"), _ride(ledger, 2)
+    assert _settle(ledger, _receipt(key), mails=[RIDE])["filed"] == 1
+    rows = _rows(ledger)
+    assert rows[key]["explanation"]["link"]["rule"] == "ai" and rows[other]["explanation"] is None
+    # a debit explained while the AI answered gets no receipt, and none is left behind for another debit
+    third = _ride(ledger, 3)
+
+    def ask(*_):
+        links.link(ledger, "NORD", third, kind="label", reason="personal")
+        return {"answers": [_receipt(third, "imap:late")]}
+
+    assert _settle(ledger, mails=[RIDE | {"key": "imap:late"}], ask=ask) == {"sent": 1, "settled": 0}
+    assert mailed_receipts.taken(ledger) == {RIDE["key"]}
+
+
+def test_an_order_charged_in_another_currency_pays_its_invoices(ledger, live):
+    key = _debit(ledger, amount="99.80", orig_amount=Decimal("20.00"), orig_currency="EUR")
+    _bill(ledger, "1", "20.00", supplier="Atelier Unu SRL", currency="EUR")
+    mail = MAIL | {"lines": "Vândut de: Atelier Unu\n1 buc\n20,00 EUR\nTotal: 20,00 EUR"}
+    assert _settle(ledger, _answer(key, [("Atelier Unu", "20.00")]), mails=[mail]) == {"sent": 1, "settled": 1}
+    link = _rows(ledger)[key]["explanation"]["link"]
+    assert (_status(ledger, "1"), link["difference"], link["currency"]) == ([("paid", key)], "0.00", "EUR")
 
 
 @pytest.mark.parametrize(

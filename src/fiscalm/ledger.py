@@ -2722,6 +2722,12 @@ class Ledger:
                 f"AND company=? AND (status='open' OR ({USER_MARKED}) OR ({MAIL_PROVED})) AND parse_error IS NULL",
                 (now(), note, tx_key, ident, company),
             )
+        elif kind == "receipt" and rule:  # a merchant's mail (links.mailed_receipt) has its own day and amount
+            cur = db.execute(
+                "UPDATE documents SET card_last4=(SELECT json_extract(tx, '$.card_last4') FROM statement_txs WHERE tx_key=?) "
+                "WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'mail:receipt:%' AND sent_at IS NULL",
+                (tx_key, ident, company),
+            )
         elif kind == "receipt":
             t = json.loads(db.execute("SELECT tx FROM statement_txs WHERE tx_key=?", (tx_key,)).fetchone()["tx"])
             # only an upload nothing has dated, priced, sent or tied to an invoice yet: no other explanation is moved
@@ -3025,9 +3031,10 @@ class Ledger:
             )
 
     def linked_receipts(self, company: str, docs: list | None = None) -> set[str]:
-        """The uploads the user named as a card debit's bon (links.receipt): each explains that debit and no other.
-        Given the documents a caller is about to filter, it reads nothing when none of them is an upload."""
-        if docs is not None and not any((d["source"] or "").startswith("upload:") for d in docs):
+        """The receipts linked to a card debit, an upload by the user (links.receipt) or a merchant's mail
+        (links.mailed_receipt): each explains that debit and no other. Given the documents a caller is about to filter,
+        it reads nothing when none of them can be one."""
+        if docs is not None and not any((d["source"] or "").startswith(("upload:", "mail:receipt:")) for d in docs):
             return set()
         return {
             r[0]
