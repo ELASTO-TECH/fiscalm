@@ -595,6 +595,39 @@ def test_a_mail_that_is_no_copy_of_the_debits_receipt_is_not_filed(ledger, live,
     assert _rows(ledger)[key]["explanation"] is None and not mailed_receipts.taken(ledger)
 
 
+@pytest.mark.parametrize(
+    "domain, own",
+    [
+        ("curse.com", True),
+        ("bonuri.curseapp.co.uk", True),
+        ("curse.unrelated.example", False),  # a subdomain anybody can make
+        ("unrelated.example", False),  # the merchant is only the name shown
+        ("curse", False),
+    ],
+)
+def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(ledger, live, domain, own):
+    key = _ride(ledger, said="CURSE *TRIP Amsterdam")
+    _settle(ledger, _receipt(key), mails=[RIDE | {"sender": f"Curse <curse@{domain}>", "domain": domain}])
+    assert bool(_rows(ledger)[key]["explanation"]) is own and len(mailed_receipts.taken(ledger)) == own
+
+
+@pytest.mark.parametrize("first, then", [(_answer, _receipt), (_receipt, _answer)])
+def test_a_mail_proves_one_debit_as_an_order_or_as_a_receipt(ledger, live, first, then):
+    mail, one = _mail(("Atelier Unu", "100,00"), total="100,00"), [("Atelier Unu", "100.00")]
+    keys = [_debit(ledger, n, "100.00", day=DAY - timedelta(days=n)) for n in range(2)]
+    says = {_answer: lambda tx: _answer(tx, one), _receipt: lambda tx: _receipt(tx, mail["key"])}
+
+    def ask(*_):  # another connection uses the mail while the AI answers
+        _settle(ledger, says[first](keys[0]))
+        return {"answers": [says[then](keys[1])]}
+
+    _settle(ledger, mails=[mail], ask=ask)
+    _settle(ledger, says[then](keys[1]), today=TODAY + timedelta(days=1))
+    rows = _rows(ledger)
+    assert [bool(rows[key]["explanation"] or rows[key]["order"]) for key in keys] == [True, False]
+    assert mailed_receipts.taken(ledger) == {mail["key"]}
+
+
 def test_a_receipt_is_of_what_the_merchant_charged(ledger, live):
     key = _ride(ledger, 1, "99.80", orig_amount=Decimal("20.00"), orig_currency="EUR")
     assert _settle(ledger, _receipt(key), mails=[RIDE | {"lines": "Total 20,00 EUR"}])["filed"] == 1

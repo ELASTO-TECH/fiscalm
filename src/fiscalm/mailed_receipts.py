@@ -5,6 +5,7 @@ decides which mail is whose receipt. Mails are untrusted: nothing in one chooses
 from __future__ import annotations
 
 import hashlib
+import json
 from decimal import Decimal
 from email.utils import parseaddr
 
@@ -17,9 +18,10 @@ SOURCE = "mail:receipt:"  # documents.source, then the mail's key: one mail is o
 
 
 def taken(L: Ledger) -> set[str]:
-    """The mails already filed, by any of the firms."""
+    """The mails already used by any of the firms: filed as a receipt, or read as the order of a debit (purchases)."""
     rows = L.db.execute("SELECT source FROM documents WHERE source LIKE ?", (SOURCE + "%",))
-    return {r["source"].removeprefix(SOURCE) for r in rows}
+    filed = {r["source"].removeprefix(SOURCE) for r in rows}
+    return filed | {json.loads(v)["mail"] for v in L.meta_values("order:")}
 
 
 def file(L: Ledger, r: dict, m: dict, paid: tuple[Decimal, str]) -> bool:

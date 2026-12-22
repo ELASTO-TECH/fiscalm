@@ -44,11 +44,18 @@ def merchant(said: str | None) -> str:
 
 
 def sent_by(m: dict, said: str | None) -> bool:
-    """The mail's domain is authenticated, and is the site the bank's text names, when it names one, or the domain that
-    site is under ("pending.exemplu.com" and "exemplu.com"), never another site beside it."""
+    """The mail's domain is authenticated and the merchant's: the site the bank's text names or the domain that site is
+    under ("pending.exemplu.com" and "exemplu.com"), never another site beside it; without a site in the text, a domain
+    registered under the merchant's word ("exemplu.com", "exempluapp.com"), never a name only shown before the address
+    or a subdomain anybody can make. The AI is told to know the merchant's own domain."""
     own, named = m["domain"].split("."), site(said).split(".")
+    if len(own) < 2:
+        return False
+    if named == [""]:
+        registered = own[-3] if len(own) > 2 and own[-2] in ("co", "com") else own[-2]
+        return bool(word := merchant(said)) and registered.startswith(word)
     shared = min(len(own), len(named))
-    return bool(m["domain"]) and (named == [""] or shared >= 2 and own[-shared:] == named[-shared:])
+    return shared >= 2 and own[-shared:] == named[-shared:]
 
 
 def text(m: dict) -> str:
