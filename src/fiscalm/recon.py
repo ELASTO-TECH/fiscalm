@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import stat
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -635,20 +636,12 @@ def _wallet_fits(t: statements.Tx, r: dict) -> bool:
 
 def wallet_matches(txs: dict[str, statements.Tx], receipts: list[dict]) -> dict[str, dict]:
     """The debits (by key) that the receipts of a phone or a watch paid: such a receipt prints a number of the
-    wallet's own, so its card says nothing, and only a pair that fits nobody else counts. Where several fit, the ones
-    whose shop the bank text names come first; two left are nobody's."""
+    wallet's own, so its card says nothing, and only a debit and a receipt that fit nobody else are a pair. `txs`: every
+    debit nothing explains yet, whatever is proposed for it."""
     wallets = {r["sha"]: r for r in receipts if r["wallet"]}
     pairs = [(key, sha) for key, t in txs.items() for sha, r in wallets.items() if _wallet_fits(t, r)]
-
-    def named(pair: tuple[str, str]) -> bool:
-        word = re.split(r"[^a-z0-9]+", (wallets[pair[1]]["vendor"] or "").lower())[0]
-        return len(word) >= 4 and word in txs[pair[0]].counterparty.lower()
-
-    def only(pair: tuple[str, str], side: int) -> bool:
-        rivals = [p for p in pairs if p[side] == pair[side]]
-        return ([p for p in rivals if named(p)] or rivals) == [pair]
-
-    return {pair[0]: wallets[pair[1]] for pair in pairs if only(pair, 0) and only(pair, 1)}
+    debits, papers = Counter(key for key, _ in pairs), Counter(sha for _, sha in pairs)
+    return {key: wallets[sha] for key, sha in pairs if debits[key] == papers[sha] == 1}
 
 
 def receipt_may_fit(t: statements.Tx, receipts: list[dict]) -> bool:

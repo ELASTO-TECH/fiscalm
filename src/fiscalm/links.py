@@ -443,7 +443,10 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
 
     def build() -> dict:
         t, _ = _transaction(L, company, key)
-        item, amount = "receipt " + sha, t.amount if t.orig_amount is None else t.orig_amount
+        item = "receipt " + sha
+        amount, currency = (
+            (t.amount, t.currency) if t.orig_amount is None else (t.orig_amount, t.orig_currency or t.currency)
+        )
         # the file itself, read under the same lock as the write: this firm's upload, with no data of its own yet
         mine = L.db.execute(
             "SELECT 1 FROM documents WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
@@ -454,7 +457,7 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
         if t.direction != "debit" or amount <= 0 or not mine or taken:
             raise LinkRefused("receipt")
         read = receipt_header.unfilled(L, company).get(sha, {}).get("read")
-        if read and receipt_header.paid_otherwise(read, amount):
+        if read and receipt_header.paid_otherwise(read, amount, currency):
             raise LinkRefused("receipt_tender")
         return {"kind": "receipt", "difference": Decimal(0), "items": [(item, amount)]}
 

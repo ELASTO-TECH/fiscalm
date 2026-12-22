@@ -34,10 +34,9 @@ BATCH = 3  # readings per tick: each is one AI request
 NEW_BATCH = 40  # first readings when new uploads ask for theirs (scheduler.UPLOADS); the rest wait for the ticks
 TRIES = 3  # requests per upload that brought no answer its rules accept before it stays unread
 IMAGES = {"jpg": "image/jpeg", "png": "image/png"}
-# what a reading says of the purchase, and the names it writes, which two readings may spell differently (completed)
+# what a second reading must say again before it replaces the first (repeats); names may be spelled another way
 FACTS = ("doc_type", "buyer", "seller", "buyer_tax_id", "seller_tax_id", "number", "issue_date", "total", "currency")
 FACTS += ("card_last4", "payment", "card_amount")
-NAMES = ("buyer_name", "seller_name")
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
 UNAVAILABLE = "receipt_reader_unavailable"  # meta: the last tick found the AI integration unable to answer
@@ -264,24 +263,27 @@ def unfilled(L: Ledger, company: str) -> dict[str, dict]:
     return out
 
 
-def paid_otherwise(read: dict, paid: Decimal) -> bool:
-    """What was read of an upload (unfilled) rules a card debit of `paid` out: it was paid in cash or with vouchers, or
-    another part of it by card."""
-    card = read["card_amount"]
-    return read["payment"] in ("cash", "voucher") or bool(card) and Decimal(card) != paid
+def paid_otherwise(read: dict, paid: Decimal, currency: str) -> bool:
+    """What was read of an upload (unfilled) rules out a card debit of `paid`: another currency, cash or vouchers, another
+    part of it by card, or a total no larger than the debit when something else paid a part of it."""
+    if read["currency"] not in (None, currency) or read["payment"] in ("cash", "voucher"):
+        return True
+    if read["card_amount"]:
+        return Decimal(read["card_amount"]) != paid
+    return read["payment"] == "mixed" and bool(read["amount"]) and Decimal(read["amount"]) <= paid
 
 
-def completed(old: dict, new: dict) -> dict | None:
-    """A second reading of an upload fills what the first left out or had refused, and takes nothing back: a fact the
-    first one accepted stays. None when they disagree on one: which is right is not for a third guess to say."""
-    said = {k: v for k, v in old.items() if k in FACTS + NAMES and v and k not in old["rejected"]}
-    tender = {"payment", "card_amount", "voucher_amount"} & set(old["rejected"])
-    if tender and said.get("payment") in ("card", "mixed"):  # how much was paid by card was in doubt, so this was too
-        said.pop("payment")
-    now = {k: "" if k in new["rejected"] else new.get(k) or "" for k in FACTS + NAMES}
-    if any(now[k] and now[k] != said[k] for k in FACTS if k in said):
-        return None
-    return new | now | said | {"rejected": [k for k in new["rejected"] if k not in said]}
+def repeats(old: dict, new: dict) -> bool:
+    """A second reading replaces the first, whole, only when it says again every fact the first one accepted and fills
+    what was refused or missing: never a mix of the two. A buyer the first one named is the same firm of ours, or
+    again none of them. Where a tender amount was refused, how it was paid was in doubt too: the card's part, which
+    must add up (ai_extract), answers both."""
+    tender = {"card_amount", "voucher_amount"} & set(old["rejected"])
+    facts = [k for k in FACTS if old.get(k) and k not in old["rejected"] and not (tender and k == "payment")]
+    if tender and not new["card_amount"] or any(new[k] != old[k] for k in facts):
+        return False
+    named = [any(x[k] for k in ("buyer", "buyer_name", "buyer_tax_id")) for x in (old, new)]
+    return not named[0] or named[1] and new["buyer"] == old["buyer"]
 
 
 def unread_reason(L: Ledger) -> str | None:
@@ -326,7 +328,7 @@ def extract_pending(L: Ledger, new: bool = False) -> None:
     if not ready:
         return
     rows = L.db.execute(
-        "SELECT d.sha, COALESCE(h.tries, 0) AS tries, h.header FROM documents d JOIN receipt_uploads u USING(sha) "
+        "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "
         f"LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR {REREAD} AND h.tries<? AND NOT ?) "
         "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR d.card_amount IS NULL AND "
         "EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) ORDER BY u.uploaded_at LIMIT ?",
@@ -336,6 +338,8 @@ def extract_pending(L: Ledger, new: bool = False) -> None:
         sha, tries = row["sha"], row["tries"] + 1
         if not L.claim_reading(sha, row["tries"]):
             continue
+        # the reading there is once this request is counted: from here on no other request can store one (claim_reading)
+        old = L.db.execute("SELECT header FROM receipt_headers WHERE sha=?", (sha,)).fetchone()["header"]
         raw = stored_file(L, sha)
         try:
             header = read(L, raw[1]) if raw else None
@@ -344,7 +348,7 @@ def extract_pending(L: Ledger, new: bool = False) -> None:
             _note_ready(L, inst.id, False)
             return
         # nothing to read (a file gone, a type no reader takes) is no answer either: tried again, then left to a person
-        if header and row["header"]:
-            header = completed(json.loads(row["header"]), header)
+        if header and old and not repeats(json.loads(old), header):
+            continue
         if header and L.save_receipt_header(sha, json.dumps(header, ensure_ascii=False), tries):
             apply(L, sha)
