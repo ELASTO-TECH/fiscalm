@@ -635,6 +635,7 @@ def test_an_order_charged_in_another_currency_pays_its_invoices(ledger, live):
         ("CURSE *TRIP Amsterdam", "curse"),
         ("PENDING.CURSE.COM", "curse"),
         ("PayU*Piata-Exemplu.ro", "piata-exemplu"),
+        ("PayU*eMAG.ro Bucuresti", "emag"),  # a payment processor too, and here the shop
         ("NTP*lumen", "lumen"),
         ("PayU", ""),
         ("OMV 1234", ""),

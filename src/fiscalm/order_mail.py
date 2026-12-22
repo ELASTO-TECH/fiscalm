@@ -35,9 +35,11 @@ def site(text: str | None) -> str:
 
 def merchant(said: str | None) -> str:
     """The word a merchant's mails are searched by, from a card line's text: "uber" for 'UBER *TRIP Amsterdam' and
-    'PENDING.UBER.COM'. A payment processor before it is skipped; "" for a word too short to name one."""
-    host = site(said)
-    words = [host.split(".")[-2]] if host else re.findall(r"[a-z0-9]+", (said or "").lower())
+    'PENDING.UBER.COM', the site's name when the text names one. A payment processor before it is skipped; "" for a word
+    too short to name a merchant."""
+    if host := site(said):
+        return host.split(".")[-2]
+    words = re.findall(r"[a-z0-9]+", (said or "").lower())
     return next((w for w in words if len(w) >= 4 and not w.isdigit() and w not in _PAYERS), "")
 
 

@@ -75,7 +75,8 @@ SYSTEM = """\
 You match a Romanian company's card payments to the mails their merchants sent. For each payment in `payments` find \
 the one mail in `mails` that says what it paid, and answer its `tx`, the mail's `key` as `mail` and its `kind`:
 - 'receipt': the mail itself is the receipt of a purchase already charged, such as a ride, a meal or a subscription \
-renewal, and its final total is exactly the payment's amount. `order` is "" and `charges` [].
+renewal, and its final total is exactly the payment's amount; when a tip was charged on its own, the payment may be the \
+total without the tip, or the tip. `order` is "" and `charges` [].
 - 'order': the mail confirms an online order whose invoices come separately. `order` is its number as the mail writes \
 it. `charges` is every amount that makes up what the card paid, one entry per product line, delivery cost and fee, as \
 plain digits ("1234.50"; a line total, not a unit price; a discount is negative; a free delivery is left out). They must \
