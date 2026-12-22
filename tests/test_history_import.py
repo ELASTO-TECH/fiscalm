@@ -342,8 +342,8 @@ def test_an_old_invoice_explains_the_line_that_paid_or_collected_it(ledger, home
     recorded = "\n".join(ledger.db.iterdump())
     said = _explained(ledger)
     collected, paid = (statements.tx_key(t) for t in lines)
-    assert said[collected]["explanation"] == {"kind": "history", "invoice": old["NRD 0001"]}
-    assert said[paid]["explanation"] == {"kind": "history", "invoice": old["FZ 100"]}
+    assert said[collected]["explanation"] == {"kind": "history", "invoice": old["NRD 0001"], "number": "NRD 0001"}
+    assert said[paid]["explanation"] == {"kind": "history", "invoice": old["FZ 100"], "number": "FZ 100"}
     assert all(said[k]["can_link"] and not said[k]["proposal"] for k in (collected, paid))
     assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 1
     assert recorded == "\n".join(ledger.db.iterdump())
@@ -351,6 +351,8 @@ def test_an_old_invoice_explains_the_line_that_paid_or_collected_it(ledger, home
     texts = {r["id"]: r["said"] for r in rows}
     assert texts[paid] == {"text": "Plata facturii FZ 100 din istoric"}
     assert texts[collected] == {"text": "Încasarea facturii NRD 0001 din istoric"}
+    summary = api.summary_rows(api.state(ledger, "NORD"), "2026-09")
+    assert [r[-1] for r in summary[1:]] == ["Factura FZ 100 din istoric"]
     links.link(ledger, "NORD", paid, kind="label", reason="personal")
     assert _explained(ledger)[paid]["explanation"]["kind"] == "label"
 
@@ -361,21 +363,40 @@ def test_an_old_invoice_explains_the_line_that_paid_or_collected_it(ledger, home
         [debit("595.00", date(2026, 9, 14), "Plata factura FZ 101")],  # another of that supplier's
         [debit("595.00", date(2026, 9, 14), "Plata FZ-101")],
         [debit("595.00", date(2026, 9, 14), "Plata factura nr. 8841")],
+        [debit("595.00", date(2026, 9, 14), "Plata factura ALT-100")],  # its digits, another series
+        [debit("595.00", date(2026, 9, 14), "Plata factura nr. 42")],
+        [debit("595.00", date(2026, 9, 14), "Plata factura energie 42")],
+        [replace(debit("595.00", date(2026, 9, 14)), category=statements.BANK_FEE)],
+        [replace(debit("595.00", date(2026, 9, 14)), counterparty_iban="RO00TREZ0000999900007777")],
+        # the second fits FZ 9 and another supplier's invoice of that sum: either line may have paid FZ 9
+        [debit("640.00", date(2026, 9, 14)), debit("640.00", date(2026, 9, 15), "EPOS", iban="")],
         [debit("595.00", date(2026, 9, 14), "Plata"), debit("595.00", date(2026, 9, 15), "Plata")],  # which of them
+        # another FZ invoice than FZ 9, so not the other supplier's of that sum either
+        [debit("640.00", date(2026, 9, 14), "EPOS MAGAZIN FZ 789", iban="")],
         [debit("595.00", date(2026, 10, 10), "EPOS MAGAZIN", iban="")],  # weeks later, by the amount alone
         [debit("595.01", date(2026, 9, 14))],
+        [debit("20.00", date(2026, 9, 21), "Plata")],  # two old ones have that amount
         [debit("300.00", date(2026, 10, 6), "Plata")],  # a tracked invoice has that amount too
         [_credit("1190.00", date(2026, 8, 20), desc="Incasare;BETA SOFTWARE SRL;plata fact NRD 0009")],
+        [_credit("1190.00", date(2026, 8, 20), desc="Incasare;BETA SOFTWARE SRL;plata factura XYZ 789")],
         [_credit("1190.00", date(2026, 8, 20), "ALT CLIENT SRL", synthetic_iban("RO00INGB0000999900001234"))],
+        [_credit("1190.00", date(2026, 8, 20), "ATELIER NORD SRL", "RO24BTRLRONCRT0000000001", "Transfer NRD 0001")],
         [_credit("1190.00", date(2026, 8, 20)), _credit("1190.00", date(2026, 8, 21))],
     ],
 )
 def test_an_old_invoice_explains_no_line_it_may_not_be_of(ledger, home, lines):
-    same = [
-        ("o.xml", supplier_ubl("FZ 7", "2026-09-20", "300.00")),
-        ("n.xml", supplier_ubl("FZ 8", "2026-10-02", "300.00")),
+    other = supplier_ubl("AL 5", "2026-09-13", "640.00", "RO88888888", synthetic_iban("RO00INGB0000999900008888"))
+    ubls = [
+        ubl(number="NRD 0001", issue="2026-08-03", total="1190.00"),
+        *(
+            supplier_ubl(n, "2026-09-20", total)
+            for n, total in (("FZ 5", "20.00"), ("FZ 6", "20.00"), ("FZ 7", "300.00"))
+        ),
+        supplier_ubl("FZ 8", "2026-10-02", "300.00"),
+        supplier_ubl("FZ 9", "2026-09-12", "640.00"),
+        other.replace(b"Furnizor Test SRL", b"Alt Magazin SRL"),
     ]
-    run(ledger, zipped(*same, ("e.xml", ubl(number="NRD 0001", issue="2026-08-03", total="1190.00"))))
+    run(ledger, zipped(*((f"{n}.xml", xml) for n, xml in enumerate(ubls))))
     run(ledger, supplier_ubl())
     if not lines[0].counterparty_iban:
         lines[0].counterparty = "MAGAZIN"
@@ -383,11 +404,59 @@ def test_an_old_invoice_explains_no_line_it_may_not_be_of(ledger, home, lines):
     assert [r["explanation"] for r in _explained(ledger).values()] == [None] * len(lines)
 
 
+@pytest.mark.parametrize("ref", ["", "FZ 100", "NRD 0001"])
+def test_an_old_invoice_reversed_before_the_line_explains_nothing(ledger, home, ref):
+    """By a credit note that names it, or that names none and is the same party's for the same sum."""
+    run(ledger, export())
+    kw = {"root": "CreditNote", "ref": ref, "issue": "2026-09-10"}
+    run(
+        ledger,
+        zipped(("i.xml", ubl(number="NRD 0009", total="1190.00", **kw)), ("r.xml", supplier_ubl("FZ 109", **kw))),
+    )
+    paid = [_credit("1190.00", date(2026, 9, day)) for day in (9, 10)], [debit("595.00", date(2026, 9, 11))]
+    for lines in (paid[0][:1], paid[0][1:], paid[1]):
+        ledger.db.execute("DELETE FROM statement_txs")
+        ledger.db.commit()
+        ledger.record_statement(_st(*lines))
+        (row,) = _explained(ledger).values()
+        kept = lines[0].date.day == 9 or ref and ref != ("FZ 100" if lines is paid[1] else "NRD 0001")
+        assert bool(row["explanation"]) is bool(kept)
+
+
+def test_an_old_invoice_is_found_by_its_number_or_beside_a_tax_id(ledger, home):
+    """A credit that names it, from somebody who isn't its client; a tax id on the line is no invoice of series F."""
+    run(
+        ledger,
+        zipped(
+            ("i.xml", ubl(number="NRD 0001", issue="2026-08-03", total="1190.00")), ("r.xml", supplier_ubl("F 100"))
+        ),
+    )
+    payer = _credit(
+        "1190.00", date(2026, 8, 20), "ALT PLATITOR SRL", synthetic_iban("RO00INGB0000999900001234"), "NRD 1"
+    )
+    ledger.record_statement(_st(payer, debit("595.00", date(2026, 9, 14), "Plata OP;C.I.F.:77777777")))
+    assert {r["explanation"]["number"] for r in _explained(ledger).values()} == {"NRD 0001", "F 100"}
+
+
+def test_what_a_person_said_of_a_line_comes_before_an_old_invoice(ledger, home):
+    """Aștept factura, or a rule saved for its account, even before the rule is applied."""
+    run(ledger, export())
+    paid, collected = debit("595.00", date(2026, 9, 14)), _credit("1190.00", date(2026, 8, 20))
+    ledger.record_statement(_st(paid, collected))
+    keys = [statements.tx_key(t) for t in (paid, collected)]
+    assert links.await_invoice(ledger, "NORD", keys[0], "vine pe hârtie")
+    as_label = {"kind": "label", "partner": None, "reason": "other", "note": "Depozit"}
+    ledger.remember("NORD", "iban", collected.counterparty_iban, as_label, None)
+    rows = _explained(ledger)
+    assert [rows[k]["explanation"] for k in keys] == [None, None]
+    assert rows[keys[0]]["awaiting"]["note"] == "vine pe hârtie" and rows[keys[1]]["proposal"]["kind"] == "remembered"
+
+
 def test_an_old_invoice_waits_for_the_statement_and_is_known_by_its_number(ledger, home):
     """A bank read of part of a month has a copy to come, which will be the line (transactions: a twin). An unnamed
     supplier weeks later is no proof, unless the text names the invoice."""
     run(ledger, supplier_ubl())
-    named = debit("595.00", date(2026, 10, 20), "EPOS plata FZ 100", iban="")
+    named = debit("595.00", date(2026, 10, 20), "EPOS plata F;Z 0100/12.09.2026", iban="")  # as a bank breaks a text
     named.counterparty = "MAGAZIN"
     st = _st(replace(named, ref="eb:1"))
     st.period_start, st.source = date(2026, 10, 15), "ob"

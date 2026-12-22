@@ -93,14 +93,14 @@ def view(
         else:
             _explain_credit(row, settled, collected, waiting)
         row["can_link"] = not row["explanation"] and key not in verified_waiting
-    _explain_by_history(L, co, rows, txs)
     awaited = L.awaited(co)
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
-    loose, kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
+    kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
+    _explain_by_history(L, co, rows, txs)
     return {
         "rows": rows,
-        "to_explain": len(loose),
+        "to_explain": sum(1 for r in rows if not r["explanation"]),
         "reasons": REASONS,
         "remembered": links.remembered(kept),
         "double_debits": double_debits(rows, txs),
@@ -303,10 +303,17 @@ def _explain_credit(row: dict, settled: dict, collected: dict, waiting: dict) ->
 
 
 def _explain_by_history(L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx]) -> None:
-    """The rows left whose old invoice is known; a person may still explain them otherwise (can_link)."""
-    left = {r["id"]: r for r in rows if r["can_link"] and not r["explanation"]}
-    for key, ident in history_matches.explained(L, co, {k: txs[k] for k in left}).items():
-        left[key] |= {"explanation": {"kind": "history", "invoice": ident}, "proposal": None}
+    """The rows left whose old invoice is known; a person may still explain them otherwise (can_link). What a person
+    said (a saved rule, Aștept factura), the bank says or the engine proposes comes first; the AI's guess doesn't."""
+    left = {r["id"]: r for r in rows if not r["explanation"]}
+    free = {
+        key
+        for key, r in left.items()
+        if not (r["awaiting"] or r["bank_says"]) and (r["proposal"] or {}).get("kind") in (None, "ai")
+    }
+    for key, r in history_matches.explained(L, co, {k: txs[k] for k in left}, free).items():
+        said = {"kind": "history", "invoice": f"history:{r['xml_sha']}", "number": r["number"]}
+        left[key] |= {"explanation": said, "proposal": None}
 
 
 def _mine(m: dict, key: str, direction: str) -> dict:
@@ -329,7 +336,7 @@ def _mine(m: dict, key: str, direction: str) -> dict:
 
 def _remembered_proposals(
     L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], partners: dict | None, own: frozenset[str]
-) -> tuple[list[dict], list[dict]]:
+) -> list[dict]:
     loose = [r for r in rows if not r["explanation"]]
     kept = L.memories(co)
     for r in rows:
@@ -342,7 +349,7 @@ def _remembered_proposals(
         r["proposal"] = r["proposal"] or kept_as or (_guessed(guessed.get(r["id"])) if r["can_link"] else None)
         said = r["proposal"]["as"] if r["proposal"] and r["proposal"]["kind"] in ("remembered", "ai") else {}
         r["partner"] = (said.get("partner") if said.get("kind") == "documents" else None) or partner
-    return loose, kept
+    return kept
 
 
 def _guessed(p: dict | None) -> dict | None:

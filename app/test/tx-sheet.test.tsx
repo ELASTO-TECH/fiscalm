@@ -532,7 +532,7 @@ describe("a transaction's sheet", () => {
 
   it("says which old invoice a debit paid, on its row and its sheet, and still lets the user explain it otherwise", async () => {
     const s0 = fixture(), old = s0.history.find((r) => r.direction === "received")!;
-    s0.transactions.rows.find((x) => x.id === NIMBUS)!.explanation = { kind: "history", invoice: old.id };
+    s0.transactions.rows.find((x) => x.id === NIMBUS)!.explanation = { kind: "history", invoice: old.id, number: old.number };
     at("?co=NORD&tab=tranzactii&f=out");
     const fake = renderApp({ state: () => json(s0) });
     const said = `Plata facturii ${old.number} din istoric`;
@@ -541,6 +541,7 @@ describe("a transaction's sheet", () => {
     expect(s.getByText("Explicație").nextSibling).toHaveTextContent(said);
     expect(s.queryByRole("radio")).toBeNull(); // nothing to answer
     await userEvent.click(s.getByRole("button", { name: "Schimbă explicația" }));
+    for (const name of ["Aștept factura", "Bon / chitanță"]) expect(s.getByRole("radio", { name })).toBeInTheDocument(); // nothing is recorded yet
     await userEvent.click(s.getByRole("radio", { name: "Transfer între conturi" }));
     await userEvent.click(s.getByRole("button", { name: "Marchează ca transfer" }));
     expect(fake.posts()[0].body).toEqual({ co: "NORD", tx: NIMBUS, kind: "transfer", reason: "", note: "", who: "", was: "", remember: "" });

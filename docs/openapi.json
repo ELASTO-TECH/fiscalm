@@ -12516,11 +12516,15 @@
                             },
                             "invoice": {
                               "type": "string"
+                            },
+                            "number": {
+                              "type": "string"
                             }
                           },
                           "required": [
                             "kind",
-                            "invoice"
+                            "invoice",
+                            "number"
                           ]
                         },
                         {
@@ -19880,11 +19884,15 @@
                                 },
                                 "invoice": {
                                   "type": "string"
+                                },
+                                "number": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
                                 "kind",
-                                "invoice"
+                                "invoice",
+                                "number"
                               ]
                             },
                             {

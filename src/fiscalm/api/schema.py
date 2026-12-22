@@ -398,7 +398,7 @@ def schemas() -> dict:
                         "description": "An invoice from before the firm's start (`history`), which stays without a "
                         "payment state. Found by the engine; a person may explain the transaction otherwise (can_link).",
                     },
-                    "invoice": STRING,
+                    **strings("invoice", "number"),
                 }
             ),
             {"type": "null"},

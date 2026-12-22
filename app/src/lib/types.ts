@@ -614,7 +614,7 @@ export type Explanation =
   | { kind: "advance"; who: string; link: TxLink }
   | { kind: "transfer"; other: string | null; link: TxLink }
   /** An invoice from before the firm's start (`history[].id`), found by the engine; the user may explain it otherwise. */
-  | { kind: "history"; invoice: string };
+  | { kind: "history"; invoice: string; number: string };
 /** Fără document: what a transaction no document explains is (fiscalm.links.LABELS). */
 export type Label = "bank_fee" | "interest" | "personal" | "other";
 /** What the user says a transaction is (tx-link `kind`). */

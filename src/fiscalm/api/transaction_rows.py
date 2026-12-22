@@ -31,7 +31,8 @@ def _one(refs: dict, name: str, ids: list) -> dict | None:
     return refs[name].get(ids[0]) if len(ids) == 1 else None
 
 
-def _explained(e: dict, refs: dict) -> dict | None:
+def _explained(tx: dict, refs: dict) -> dict | None:
+    e = tx["explanation"]
     partial = any(not p["closed"] for p in (e.get("link") or {}).get("parts", []))
     if e["kind"] == "payment":
         row = _one(refs, "invoices", e["invoices"])
@@ -77,9 +78,8 @@ def _explained(e: dict, refs: dict) -> dict | None:
             return {"text": name, "to": {"doc": doc["id"]}}
         return {"text": f"Bon pentru factura {row['number']}", "to": {"inv": row["id"]}} if row else {"text": "Bon"}
     if e["kind"] == "history":
-        row = refs["history"][e["invoice"]]
-        what = "Încasarea" if row["direction"] == "issued" else "Plata"
-        return {"text": f"{what} facturii {row['number']} din istoric"}
+        what = "Încasarea" if tx["direction"] == "credit" else "Plata"
+        return {"text": f"{what} facturii {e['number']} din istoric"}
     return _simple(e)
 
 
@@ -138,15 +138,11 @@ def _typed(amount: str) -> list[str]:
 def items(part: dict) -> Iterator[tuple]:
     refs = {
         key: {r["id"]: r for r in part.get(key, [])}
-        for key in ("invoices", "issued", "documents", "partners", "settlements", "history")
+        for key in ("invoices", "issued", "documents", "partners", "settlements")
     }
     for tx in part["transactions"]["rows"]:
         said = (
-            _explained(tx["explanation"], refs)
-            if tx["explanation"]
-            else _proposed(tx["proposal"], refs)
-            if tx["proposal"]
-            else None
+            _explained(tx, refs) if tx["explanation"] else _proposed(tx["proposal"], refs) if tx["proposal"] else None
         )
         terms = [
             tx["counterparty"],

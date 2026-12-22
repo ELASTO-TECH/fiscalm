@@ -447,10 +447,10 @@ function Explain({ t, link, onDone, onCancel }: { t: Transaction; link?: TxLink;
   // one tap confirms one invoice; several (the AI's) start the form preselected, confirmed there
   const offer = link || proposed.length !== 1 ? undefined : proposed[0];
   // a bon only explains a debit nothing explains yet (its matcher skips the user's explanations), so not when changing one
-  const debit = t.direction === "debit", changing = !!t.explanation;
-  const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : changing ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
+  const debit = t.direction === "debit";
+  const labels: Partial<Record<Kind, string>> = !debit ? KIND_LABEL : link ? { ...KIND_LABEL, documents: DEBIT_LABEL.documents } : DEBIT_LABEL;
   const [kind, setKind] = useState<Kind>(link?.kind ?? (debit && t.awaiting ? "await" : kept?.kind
-    ?? (t.bank_says && !offer ? "label" : debit && t.card && !changing && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
+    ?? (t.bank_says && !offer ? "label" : debit && t.card && !t.partner && !offer && !t.proposal ? "receipt" : "documents")));
   const first = useTakeFocus<HTMLInputElement>();
   const { busy } = useApp();
   return (
