@@ -97,14 +97,15 @@ def settle(
     L: Ledger, company: str, rows: list[dict], today: date, ask: Callable | None = None, read: Callable | None = None
 ) -> dict[str, int]:
     """Explain the company's debits (transactions.view rows) by their merchants' mails. `ask` None: no AI integration,
-    so only orders read before are matched again. `sent`: a request was made. `filed`: receipts kept as documents.
+    so only orders read before are matched again. `sent`: a request was made; `asked`: the debits it answered, 0 when it
+    brought no usable answer. `filed`: receipts kept as documents.
     `settled`: orders explained or extended. `read(word, start, end)`: the mails whose sender holds the word."""
     read = read or (lambda word, start, end: imap.texts(L, start, end, [word], field="FROM", newest=NEWEST))
     lines = [r for r in rows if r["direction"] == "debit" and _open(L, r)]
     free = [r for r in lines if not r["explanation"] and not _order(L, r["id"])]
-    sent, filed = _read_mails(L, company, free, today, ask, read) if ask else (0, 0)
+    sent, asked, filed = _read_mails(L, company, free, today, ask, read) if ask else (0, 0, 0)
     settled = sum(_apply(L, company, r, order) for r in lines if (order := _order(L, r["id"])))
-    return {"sent": sent, "filed": filed, "settled": settled}
+    return {"sent": sent, "asked": asked, "filed": filed, "settled": settled}
 
 
 def _open(L: Ledger, r: dict) -> bool:
@@ -132,6 +133,10 @@ def _said(r: dict) -> str:
     return r["counterparty"] or r["details"] or ""
 
 
+def _bought(r: dict) -> date:
+    return statements.bought(r["details"] or "", date.fromisoformat(r["date"]))
+
+
 def _paid(r: dict) -> tuple[Decimal, str]:
     """What the merchant charged: a card debit's original amount, when it was in another currency."""
     paid = r["orig"] if r["orig"] and r["orig"]["currency"] != r["currency"] else r
@@ -140,18 +145,18 @@ def _paid(r: dict) -> tuple[Decimal, str]:
 
 def _read_mails(
     L: Ledger, company: str, lines: list[dict], today: date, ask: Callable, read: Callable
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Ask once which of its merchant's mails each debit is about, then keep the orders (meta `order:<tx>`) and file the
-    receipts: (requests made, receipts filed)."""
+    receipts: (requests made, debits answered, receipts filed)."""
     asked = _to_ask(L, company, lines, today, read)
     if not asked:
-        return 0, 0
+        return 0, 0, 0
     L.set_meta(TURN, company)  # this firm's turn is taken even if what follows fails
     try:
         got = ask(SYSTEM, _prompt(asked), SCHEMA)
         ai.check(got, SCHEMA)
     except ai.Unavailable:  # no request was made: it costs no look
-        return 0, 0
+        return 0, 0, 0
     except Exception:  # no usable answer is no decision; a look is spent, and the mails stay new for the next one
         got = None
     said = [
@@ -165,7 +170,7 @@ def _read_mails(
         _looked(L, r, today, shown if got else [])
     # a debit answered twice, or a mail given to two, is in doubt
     filed = sum(_keep(L, r, a, m) for r, a, m in said if debits[r["id"]] == mails[m["key"]] == 1)
-    return 1, filed
+    return 1, len(asked) if got else 0, filed
 
 
 def _keep(L: Ledger, r: dict, answer: dict, mail: dict) -> bool:
@@ -229,7 +234,8 @@ def _candidates(L: Ledger, company: str, r: dict, found: list[dict], *, few: boo
             and not any(co.named_in(said) or co.tax_id_match(said) for co in others)
         )
 
-    fit = sorted((m for m in found if fits(m)), key=lambda m: (abs((m["date"] - day).days), m["key"]))
+    bought = _bought(r)
+    fit = sorted((m for m in found if fits(m)), key=lambda m: (abs((m["date"] - bought).days), m["key"]))
     exact = [m for m in fit if order_mail.writes(m, amount, currency)]
     enough = [
         m for m in fit if sum(v for _, _, v in order_mail.amounts(order_mail.text(m), currency) if v > 0) >= amount
@@ -245,7 +251,7 @@ def _prompt(asked: list[tuple[dict, list[dict]]]) -> str:
         for m in shown
     }
     payments = [
-        {"tx": r["id"], "date": r["date"], "amount": str(_paid(r)[0]), "currency": _paid(r)[1]}
+        {"tx": r["id"], "date": str(_bought(r)), "amount": str(_paid(r)[0]), "currency": _paid(r)[1]}
         | {"merchant": statements.masked(_said(r)), "card": r["card"]}
         for r, _ in asked
     ]

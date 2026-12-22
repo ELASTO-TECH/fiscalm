@@ -136,7 +136,18 @@ def _total(value: str, text: str) -> str:
     if not re.fullmatch(r"\d{1,12}(?:\.\d{1,2})?", value):
         return ""
     v = Decimal(value)
-    return f"{v:.2f}" if v > 0 and (not text or v in amounts(text)) else ""
+    return f"{v:.2f}" if v > 0 and (not text or prints(v, text)) else ""
+
+
+def prints(value: Decimal, text: str) -> bool:
+    """The text writes this amount, with its cents or, when it has none, as a whole number ("7 431"), or with a third
+    decimal ("118,200")."""
+    whole, cents = f"{value:.2f}".split(".")
+    head = len(whole) % 3
+    groups = ([whole[:head]] if head else []) + [whole[i : i + 3] for i in range(head, len(whole), 3)]
+    rest = rf"[.,]{cents.rstrip('0')}0*" if int(cents) else r"(?:[.,]0+)?"
+    number = "[ .,'\u00a0]?".join(groups)
+    return re.search(rf"(?<![\d.,]){number}{rest}(?!\d|\s*%|[.,]\d)", text) is not None
 
 
 def _day(value: str, text: str) -> str:

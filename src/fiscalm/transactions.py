@@ -3,8 +3,9 @@
 
 Read only. It shows what the engine already decided and decides nothing itself: a debit is a payment when
 Ledger.paid_proofs proves it paid an invoice or a payment row, a credit is a collection when an issued invoice or a
-settlement report holds it, a card debit is a receipt when a bon settled its invoice or recon.match_receipts finds the
-receipt by its exact amount. The user's own explanation (fiscalm.links) comes before all of them. A transaction without
+settlement report holds it, a card debit is a receipt when a bon settled its invoice or receipt_match.match_receipts finds the
+receipt by its exact amount; what none of them explains, an invoice from before the firm's start may
+(fiscalm.history_matches). The user's own explanation (fiscalm.links) comes before all of them. A transaction without
 one is "de explicat"; what the engine would propose for it (the invoices an ambiguous debit fits, a settlement waiting
 for a person, a receipt found by the shop's name) is shown as a proposal and never counts as an explanation, and so is
 the partner its text points to (links.suggest).
@@ -16,9 +17,11 @@ import hashlib
 import json
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, timedelta
+from operator import eq
 
-from fiscalm import links, purchases, recon
+from fiscalm import history_matches, links, merchants, purchases, receipt_header, receipt_match, recon, refunds
 from fiscalm.bank import statements
 from fiscalm.companies import Company
 from fiscalm.efactura import inbox as efactura
@@ -75,7 +78,7 @@ def view(
 
     rows, txs = _transaction_rows(found, owners, co)
     _settlement_proposals(settlements, txs, waiting)
-    receipt_of = _receipt_matches(L, co, rows, txs, found, mine, owners, cutoff(today))
+    receipt_of = _receipt_matches(L, co, rows, txs, found, mine, choose, owners, cutoff(today))
 
     for i, row in enumerate(rows):
         key, what = row["id"], row.pop("_what")
@@ -92,21 +95,26 @@ def view(
             _explain_debit(row, i, what, received, paid, payments, choose, receipt_of)
         else:
             _explain_credit(row, settled, collected, waiting)
-        row["can_link"] = not row["explanation"] and key not in verified_waiting
+        row["can_link"] = not row["explanation"] and key not in verified_waiting and what != CONFLICT
     awaited, orders = L.awaited(co), purchases.notes(L)
     for row in rows:
         row["awaiting"] = None if row["explanation"] else awaited.get(row["id"])
         row["order"] = None if row["explanation"] else orders.get(row["id"])
-    loose, kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
+    kept = _remembered_proposals(L, co, rows, txs, partners, company.own_ibans)
+    _explain_by_history(L, co, rows, txs, cutoff(today))
+    _explain_refunds(rows, txs, company.own_ibans)
     return {
         "rows": rows,
-        "to_explain": len(loose),
+        "to_explain": sum(1 for r in rows if not r["explanation"]),
         "reasons": REASONS,
         "remembered": links.remembered(kept),
         "double_debits": double_debits(rows, txs),
     }
 
 
+CONFLICT = (
+    "bank reference conflict"  # settled_tx.what of a reference the bank sent with two sums: held, settles nothing
+)
 RRN = re.compile(r"\bRRN\b\s*:?\s*(\d{9,12})\b")  # the card network's reference of one purchase, as the bank writes it
 
 
@@ -233,12 +241,12 @@ def _settlement_proposals(settlements: list[dict], txs: dict[str, statements.Tx]
 def _wallet_receipts(
     left: dict[str, int], txs: dict[str, statements.Tx], receipts: list[dict], receipt_of: dict, since: str
 ) -> dict[int, str]:
-    """The receipts paid with a phone (recon.wallet_matches), by row. `left`: every debit listed that no more than a
+    """The receipts paid with a phone (receipt_match.wallet_matches), by row. `left`: every debit listed that no more than a
     receipt explains, by key, those with a proposal or somebody else's card too: each may be the receipt's. One whose
     days reach before the first day listed (`since`) may belong to a debit nobody sees here."""
     given = {sha for how, sha in receipt_of.values() if how != "vendor"}
-    seen = (date.fromisoformat(since) + timedelta(days=recon.MATCH_DAYS)).isoformat()
-    pairs = recon.wallet_matches({key: txs[key] for key in left}, receipts)
+    seen = (date.fromisoformat(since) + timedelta(days=receipt_match.MATCH_DAYS)).isoformat()
+    pairs = receipt_match.wallet_matches({key: txs[key] for key in left}, receipts)
     return {left[key]: r["sha"] for key, r in pairs.items() if r["sha"] not in given and r["doc_date"] >= seen}
 
 
@@ -249,19 +257,19 @@ def _receipt_matches(
     txs: dict[str, statements.Tx],
     found: list[dict],
     mine: dict,
+    choose: dict,
     owners: dict,
     since: str,
 ) -> dict[int, tuple[str, str]]:
-    # Card debits a receipt proves: the same matcher Rapoarte uses (recon.match_receipts), month by month, on the
-    # debits that need a receipt. An exact amount explains the debit; a match by the shop's name alone is a proposal,
-    # and so is any match of an upload whose date and amount a person typed: nothing read says how it was paid, and
-    # a match by the amount cannot be taken back.
+    # Debits a receipt or an invoice on file proves (receipt_match.match_receipts), among those that need one and the
+    # transfers to a Romanian account that fit no open e-Factura. What agrees surely explains the debit; what only a
+    # person can judge is a proposal, and so is any match of an upload whose date and amount a person typed: nothing
+    # read says how it was paid, and a match by the amount cannot be taken back.
     receipts, typed = recon._receipts(L, co), L.typed_uploads(co)
     recon.classify(L, co, [txs[r["id"]] for r in rows])
-    by_month: dict[str, list[tuple[int, statements.Tx]]] = defaultdict(list)
-    # in the order the lines were recorded, which is the statement's (account after account, each in its own order,
-    # as Rapoarte passes Statement.txs): the matcher gives each receipt to the first debit that fits. A twin still
-    # listed settles nothing and is matched with nothing.
+    need: list[tuple[int, statements.Tx]] = []
+    # in the order the lines were recorded, which is the statement's: of two debits as close to a receipt the first
+    # gets it. A twin still listed settles nothing and is matched with nothing.
     for i in sorted(range(len(rows)), key=lambda i: found[i]["n"]):
         row, t = rows[i], txs[rows[i]["id"]]
         if (
@@ -270,22 +278,18 @@ def _receipt_matches(
             or (t.card_last4 and owners.get((co, t.card_last4)) != co)
         ):
             continue
-        if row["direction"] == "debit" and t.category == statements.NEEDS_INVOICE:
-            by_month[row["date"][:7]].append((i, t))
-    receipt_of: dict[int, tuple[str, str]] = {}
-    for month, need in by_month.items():
-        first = date.fromisoformat(month + "-01")
-        lo = (first - timedelta(days=recon.MATCH_DAYS)).isoformat()
-        hi = ((first + timedelta(days=32)).replace(day=1) + timedelta(days=recon.MATCH_DAYS)).isoformat()
-        near = [d for d in receipts if lo <= d["doc_date"] <= hi]  # outside the window none can match: same answer
-        for n, (how, doc) in recon.match_receipts([t for _, t in need], near).items():
-            receipt_of[need[n][0]] = ("typed" if doc["sha"] in typed else how, doc["sha"])
+        by_bank = t.category == statements.DOMESTIC and not t.card_last4 and row["id"] not in choose
+        if row["direction"] == "debit" and (t.category == statements.NEEDS_INVOICE or by_bank):
+            need.append((i, t))
+    said, rate = merchants.known(L, co), receipt_match.rates(txs.values())
+    pairs = receipt_match.match_receipts([t for _, t in need], receipts, said, rate)
+    receipt_of = {need[n][0]: ("typed" if d["sha"] in typed else how, d["sha"]) for n, (how, d) in pairs.items()}
     left = {
         row["id"]: i
         for i, row in enumerate(rows)
         if row["direction"] == "debit" and not row["_what"] and row["id"] not in mine
     }
-    needed = {i for need in by_month.values() for i, _ in need}
+    needed = {i for i, _ in need}
     for i, sha in _wallet_receipts(left, txs, receipts, receipt_of, since).items():
         if i in needed:
             receipt_of = {n: m for n, m in receipt_of.items() if m[1] != sha}  # until now only proposed, by name
@@ -331,6 +335,37 @@ def _explain_credit(row: dict, settled: dict, collected: dict, waiting: dict) ->
         row["proposal"] = {"kind": "settlement", "settlement": waiting[key]}
 
 
+def _explain_by_history(L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], first: str) -> None:
+    """The rows left whose old invoice is known; a person may still explain them otherwise (can_link). What a person
+    said (a saved rule, Aștept factura), the bank says or the engine proposes comes first; the AI's guess doesn't. The
+    free lines before `first`, the first day listed, may be the ones that paid an invoice too."""
+    left = {r["id"]: r for r in rows if not r["explanation"]}
+    since = (date.fromisoformat(first) - timedelta(days=history_matches.APART)).isoformat()
+    before = {
+        r["tx_key"]: statements.Tx.from_dict(json.loads(r["tx"]))
+        for r in L.account_lines(co, since)
+        if r["day"] < first and r["tx"] and (r["what"] in (None, "", CONFLICT) or r["what"].startswith("twin "))
+    }
+    free = {key for key, r in left.items() if _undecided(r)}
+    for key, r in history_matches.explained(L, co, before | {k: txs[k] for k in left}, free).items():
+        said = {"kind": "history", "invoice": f"history:{r['xml_sha']}", "number": r["number"]}
+        left[key] |= {"explanation": said, "proposal": None}
+
+
+def _undecided(r: dict) -> bool:
+    """Nothing explains the row and nobody but the AI says what it may be."""
+    said = r["explanation"] or r["awaiting"] or r["bank_says"]
+    return r["can_link"] and not said and (r["proposal"] or {}).get("kind") in (None, "ai")
+
+
+def _explain_refunds(rows: list[dict], txs: dict[str, statements.Tx], own: frozenset[str]) -> None:
+    """The payments whose merchant gave the money back, and the credits that did (refunds.pairs)."""
+    free = {r["id"]: r for r in rows if _undecided(r)}
+    for debit, credits in refunds.pairs({key: txs[key] for key in free}, own):
+        for key, others in [(debit, credits), *((c, [debit]) for c in credits)]:
+            free[key] |= {"explanation": {"kind": "refund", "transactions": others}, "proposal": None}
+
+
 def _mine(m: dict, key: str, direction: str) -> dict:
     """The user's explanation (links.explanations) as Tranzacții names it, by its kind; `link` carries the decision."""
     if m["kind"] == "label":
@@ -351,24 +386,82 @@ def _mine(m: dict, key: str, direction: str) -> dict:
 
 def _remembered_proposals(
     L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], partners: dict | None, own: frozenset[str]
-) -> tuple[list[dict], list[dict]]:
+) -> list[dict]:
     loose = [r for r in rows if not r["explanation"]]
-    kept = L.memories(co)
+    kept, kept_ai = L.memories(co), L.ai_proposals(co)
     for r in rows:
         r["remember"] = links.shown_keys(efactura.line_keys(txs[r["id"]], own)) if r["can_link"] else {}
     loose_txs = [txs[r["id"]] for r in loose]
-    guessed = L.ai_proposals(co)
+    guessed = {r["id"]: p for r in loose if r["can_link"] and (p := kept_ai.get(r["id"]))}
+    on_file = invoice_on_file(L, co) if any(p["number"] for p in guessed.values()) else None
     for r, partner, kept_as in zip(
         loose, links.suggest(L, co, loose_txs, partners or {}), links.proposals(co, loose_txs, kept, L), strict=True
     ):
-        r["proposal"] = r["proposal"] or kept_as or (_guessed(guessed.get(r["id"])) if r["can_link"] else None)
+        r["proposal"] = r["proposal"] or kept_as or _guessed(guessed.get(r["id"]), r, on_file)
         said = r["proposal"]["as"] if r["proposal"] and r["proposal"]["kind"] in ("remembered", "ai") else {}
         r["partner"] = (said.get("partner") if said.get("kind") == "documents" else None) or partner
-    return loose, kept
+    return kept
 
 
-def _guessed(p: dict | None) -> dict | None:
-    """The AI integration's checked proposal (ai_explain), shaped like a remembered one, with the invoices it names."""
+def _guessed(p: dict | None, row: dict, on_file: Callable[[str, dict], bool] | None) -> dict | None:
+    """The AI integration's checked proposal (ai_explain), shaped like a remembered one, with the invoices it names; or
+    the document it says is missing, unless the person already waits for one (Aștept factura) or that invoice came."""
     if not p or p["kind"] == "none":
         return None
-    return {"kind": "ai", "as": {k: p[k] for k in ("kind", "partner", "reason", "note")}, "invoices": p["invoices"]}
+    said = {k: p[k] for k in ("kind", "partner", "reason", "note")}
+    if p["kind"] == "missing":
+        if row["awaiting"] or (p["number"] and on_file and on_file(p["number"], row)):
+            return None
+        said = {"kind": "missing", "document": p["reason"], "number": p["number"], "note": p["note"]}
+    return {"kind": "ai", "as": said, "invoices": p["invoices"]}
+
+
+def invoice_on_file(L: Ledger, co: str) -> Callable[[str, dict], bool]:
+    """Whether the firm has the invoice whose `number` a transaction's row writes: for a debit a received one (tracked,
+    in history or an upload read as its own), for a credit an issued one; never a credit note. It is that one by its
+    whole number with a series, unless the row shows another supplier or client the firm knows; or by its digits, in no
+    other series, when the row shows its own. A row shows the known name it has the most words of."""
+    invoice = lambda r: (r["doc_type"] or "invoice") == "invoice"  # noqa: E731
+    known = [("debit", r["number"], r["supplier_name"]) for r in L.efactura_rows(company=co) if invoice(r)]
+    known += [("credit", r["number"], r["client_name"]) for r in L.issued_rows(company=co) if invoice(r)]
+    old = "SELECT direction, doc_type, number, party_name FROM history WHERE company=?"
+    known += [
+        ("credit" if r["direction"] == "issued" else "debit", r["number"], r["party_name"])
+        for r in L.db.execute(old, (co,))
+        if invoice(r)
+    ]
+    read = (
+        "SELECT h.header FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company=? AND h.header IS NOT NULL"
+    )
+    uploads = [json.loads(r["header"]) for r in L.db.execute(read, (co,))]
+    known += [
+        ("debit", h["number"], h["seller_name"])
+        for h in uploads
+        if h["doc_type"] == "invoice" and receipt_header.bought_by(h, co)
+    ]
+    invoices, names = defaultdict(set), defaultdict(set)
+    for way, number, name in known:
+        names[way].add(name or "")
+        for written in {issued._ref(number), efactura.number_of(number)} - {""}:
+            invoices[way, written].add((_series(number), name or ""))
+
+    def on_file(number: str, row: dict) -> bool:
+        way, whole, series = row["direction"], issued._ref(number), _series(number)
+        said = set(issued._norm(f"{row['counterparty']} {row['details']}").split())
+        words = [said & set(efactura.name_words(name)) for name in names[way]]
+        shown = {n for n, mine in zip(names[way], words, strict=True) if mine and not any(mine < w for w in words)}
+        same = invoices.get((way, whole), set())
+        if any(name in shown for _, name in same):
+            return True
+        if same and series:
+            return not shown
+        alike = invoices.get((way, efactura.number_of(number)), set())
+        return any(name in shown and all(map(eq, reversed(s), reversed(series))) for s, name in alike)
+
+    return on_file
+
+
+def _series(number: str | None) -> tuple[str, ...]:
+    """The words of letters in an invoice's number, without those written around it ("Seria AA nr. 7150": "AA")."""
+    around = {"SERIA", "SERIE", "NR", "NO", "FACT", "FACTURA", "INV", "INVOICE"}
+    return tuple(w for w in re.findall("[A-Z]+", issued._norm(number or "")) if w not in around)

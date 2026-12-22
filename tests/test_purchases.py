@@ -15,7 +15,7 @@ import pytest
 from synthetic_world import _ef, _iban, store_lines
 from test_links import TODAY, _link, _record, _rows, _tx
 
-from fiscalm import links, mailed_receipts, order_mail, purchases
+from fiscalm import ai_explain, cli, links, mailed_receipts, order_mail, purchases
 from fiscalm.ai import AIError, Unavailable
 from fiscalm.api import state as api
 from fiscalm.bank import statements
@@ -90,7 +90,7 @@ def _settle(L, *answers, mails=None, today: date = TODAY, ask=None, firm: str = 
 
     rows = api.state(L, firm)["transactions"]["rows"]
     got = purchases.settle(L, firm, rows, today, ask or answer, read)
-    return {k: n for k, n in got.items() if n or k != "filed"}
+    return {k: n for k, n in got.items() if k != "asked" and (n or k != "filed")}
 
 
 @pytest.fixture(autouse=True)
@@ -681,3 +681,20 @@ def test_an_order_charged_in_another_currency_pays_its_invoices(ledger, live):
 )
 def test_the_merchants_word_in_a_bank_text(said, word):
     assert order_mail.merchant(said) == word
+
+
+def test_a_run_asks_about_one_merchant_after_another_and_stops_at_an_outage(ledger, live, monkeypatch, capsys):
+    left = [{"sent": 1, "asked": 2, "filed": 2}, {"sent": 1, "asked": 1, "settled": 1}, {"sent": 1, "asked": 0}]
+    asks = []
+
+    def settle(L, company, rows, today, ask):
+        asks.append((company, ask is not None))
+        return left.pop(0) if company == "NORD" and left else {"sent": 0, "asked": 0}
+
+    monkeypatch.setattr(purchases, "settle", settle)
+    monkeypatch.setattr(ai_explain, "enabled", lambda L: True)
+    assert cli.main(["tx-mails"]) == 0
+    assert json.loads(capsys.readouterr().out)["NORD"] == {"sent": 3, "asked": 3, "filed": 2, "settled": 1}
+    monkeypatch.setattr(ai_explain, "ASKING", 0)  # out of time: the orders already read are still matched
+    asks.clear()
+    assert cli.main(["tx-mails"]) == 0 and not any(asked for _, asked in asks) and len(asks) == 2

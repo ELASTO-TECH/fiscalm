@@ -10,9 +10,6 @@ import secrets
 import shutil
 import stat
 from dataclasses import dataclass
-from datetime import date
-from decimal import Decimal
-from functools import cache
 from pathlib import Path
 
 from fiscalm import companies
@@ -33,8 +30,6 @@ from fiscalm.ledger import INVOICE_READING, Ledger, finance_home, invoice_copy
 from fiscalm.payments.orders import parse_payment_pdf
 from fiscalm.pdftext import pdf_text, sha256
 from fiscalm.storage import read_file
-
-MATCH_DAYS = 12
 
 
 def month_dir(company: str, month: str, home: Path | None = None) -> Path:
@@ -534,8 +529,9 @@ def auto_mark_paid(ledger: Ledger, st: statements.Statement) -> list[str]:
 def _receipts(ledger: Ledger, company: str):
     """Receipts a matcher may still give to a debit: dated and priced, not an upload the user named for one, not one
     read as paid in cash, not a bon that paid its invoice at the till (Ledger.receipts_off_debits), and not a merchant's
-    mail, which is the receipt of the one debit it was read for (links.mailed_receipt). `wallet`: it names a card no
-    statement of the firm shows (Ledger.cards_shown), maybe a phone's own number (wallet_matches)."""
+    mail, which is the receipt of the one debit it was read for (links.mailed_receipt). `wallet`: it
+    names a card no statement of the firm shows (Ledger.cards_shown), maybe a phone's own number
+    (receipt_match.wallet_matches)."""
     rows = ledger.documents(company=company, kind="receipt", joined=True)
     out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
     out = [d for d in out if not invoice_copy(d)]  # the invoice explains its debit, never its copy
@@ -565,91 +561,6 @@ def _paid(d, receipt: dict | None) -> dict:
     if receipt is None:
         return dict(d)
     return dict(d) | {"doc_date": receipt["doc_date"], "card_last4": d["card_last4"] or receipt["card_last4"]}
-
-
-def other_card(t: statements.Tx, receipt) -> bool:
-    """The debit and the receipt each name a card, and not the same one: the receipt is another purchase."""
-    return bool(t.card_last4 and receipt["card_last4"] and t.card_last4 != receipt["card_last4"])
-
-
-def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, dict]]:
-    """Map tx index -> (confidence, receipt row). Exact amount+currency within MATCH_DAYS first (a receipt partly paid
-    with vouchers by its card part, documents.card_amount),
-    then vendor-name match within MATCH_DAYS (FX-converted charges, e.g. EUR fare billed in RON)."""
-    if not txs:
-        return {}
-    # Keep receipt order within each date window: it is the tie breaker in both passes.
-    by_day: dict[int, list[tuple[int, dict]]] = {}
-    for n, r in enumerate(receipts):
-        by_day.setdefault(date.fromisoformat(r["doc_date"]).toordinal(), []).append((n, r))
-    words: dict[str, str] = {}
-    amounts: dict[str, Decimal] = {}
-    matches: dict[int, tuple[str, dict]] = {}
-    used: set[str] = set()
-
-    @cache
-    def nearby(day: date):
-        ordinal = day.toordinal()
-        return sorted(
-            (
-                pair
-                for n in range(max(1, ordinal - MATCH_DAYS), min(date.max.toordinal(), ordinal + MATCH_DAYS) + 1)
-                for pair in by_day.get(n, ())
-            ),
-            key=lambda pair: pair[0],
-        )
-
-    for i, t in enumerate(txs):
-        amt, cur = t.charged
-        for _, r in nearby(t.date):
-            if r["sha"] in used or r["currency"] != cur or other_card(t, r):
-                continue
-            if r["sha"] not in amounts:
-                amounts[r["sha"]] = Decimal(r.get("card_amount") or r["amount"])
-            if amounts[r["sha"]] == amt:
-                matches[i] = ("exact", dict(r))
-                used.add(r["sha"])
-                break
-    for i, t in enumerate(txs):
-        if i in matches:
-            continue
-        cp = t.counterparty.lower()
-        for _, r in nearby(t.date):
-            if r["sha"] in used or other_card(t, r):
-                continue
-            if r["sha"] not in words:
-                words[r["sha"]] = re.split(r"[^a-z0-9]+", (r["vendor"] or "").lower())[0]
-            word = words[r["sha"]]
-            if len(word) >= 4 and word in cp:
-                matches[i] = ("vendor", dict(r))
-                used.add(r["sha"])
-                break
-    return matches
-
-
-def _fits(t: statements.Tx, r: dict) -> bool:
-    """A card debit of exactly what the receipt says a card paid, close to its day, on no other card of the firm."""
-    near = abs((t.date - date.fromisoformat(r["doc_date"])).days) <= MATCH_DAYS
-    mine = bool(t.card_last4) and (r["wallet"] or not other_card(t, r))
-    return mine and near and t.charged == (Decimal(r.get("card_amount") or r["amount"]), r["currency"])
-
-
-def wallet_matches(txs: dict[str, statements.Tx], receipts: list[dict]) -> dict[str, dict]:
-    """The debits (by key) that the receipts of a phone or a watch paid: such a receipt prints a number of the
-    wallet's own, so its card says nothing, and only a debit and a receipt that fit nobody else are a pair. `txs`: every
-    debit no more than a receipt explains, and `receipts`: every one there is. match_receipts gives a receipt that fits
-    two debits to the first, so a debit or a receipt it already paired is a rival all the same."""
-    found = {}
-    for r in receipts:
-        debits = [key for key, t in txs.items() if _fits(t, r)] if r["wallet"] else []
-        if len(debits) == 1 and sum(_fits(txs[debits[0]], other) for other in receipts) == 1:
-            found[debits[0]] = r
-    return found
-
-
-def receipt_may_fit(t: statements.Tx, receipts: list[dict]) -> bool:
-    """A receipt could explain the debit, surely (match_receipts) or as one of several."""
-    return bool(match_receipts([t], receipts)) or any(_fits(t, r) for r in receipts)
 
 
 def month_statement(docs, company: str, parse=None) -> statements.Statement:

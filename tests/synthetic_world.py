@@ -582,7 +582,7 @@ def build(L, home: Path, patch, now: datetime | None = None, *, integrations_con
     _issued(L, "6002", "STUDIO9", "STD 0008", "Clinica Omega SRL", "RO6001", ago(2), soon(28), "2100.00")
 
     # documents: last-but-one month sent for both companies, last month ready for NORD (STUDIO9 waits for its statement)
-    def doc(co, mo, kind, vendor="", day=3, note="", amount="10.00", sent=False):
+    def doc(co, mo, kind, vendor="", day=3, note="", amount="10.00", sent=False, currency="EUR"):
         sha = f"sha-doc-{co}-{mo}-{kind}-{vendor}".ljust(40, "0")
         L.add_document(
             sha,
@@ -593,7 +593,7 @@ def build(L, home: Path, patch, now: datetime | None = None, *, integrations_con
             vendor=vendor or None,
             doc_date=f"{mo}-{day:02d}",
             amount=amount,
-            currency="EUR",
+            currency=currency,
             # a statement holds every account of the firm's banks, so its month's pack is complete
             accounts=[a.iban for a in companies.get(co, L=L).current_accounts] if kind == "statement" else None,
         )
@@ -615,7 +615,7 @@ def build(L, home: Path, patch, now: datetime | None = None, *, integrations_con
     doc("NORD", m1, "statement")
     doc("NORD", m1, "receipt", "Hetzner", 2, amount="9.00")
     doc("NORD", m1, "receipt", "Google Workspace", 5, note="abonament anual", amount="72.00")
-    doc("NORD", months[0], "receipt", "Figma", 3, amount="15.00")
+    doc("NORD", months[0], "receipt", "Figma", 3, amount="15.00", currency="USD")
     # Hetzner's invoice came by mail as a PDF, in fiscalm's own folder, paid with the card ending 0001 (its debit's)
     pdf = home / "NORD" / m1 / "facturi" / f"{m1}-02_Hetzner_Invoice.pdf"
     pdf.parent.mkdir(parents=True, exist_ok=True)
@@ -752,7 +752,7 @@ def build(L, home: Path, patch, now: datetime | None = None, *, integrations_con
 
 def bank_lines(L, today: date, d1: date) -> None:
     """NORD's other statement lines, on record as after a sync: a card payment its receipt explains (Hetzner, the same
-    amount), one whose receipt is found only by the shop's name (Figma, a proposal), and three Tranzacții can't
+    amount), one whose receipt has the shop's name and a smaller sum (Figma, a proposal), and three Tranzacții can't
     explain yet: a foreign card payment without a receipt, the bank's fee and money in from a person."""
     from fiscalm.bank import statements
 

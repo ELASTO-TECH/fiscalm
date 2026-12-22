@@ -1055,6 +1055,19 @@ describe("Încarcă bon sau factură", () => {
     await waitFor(() => expect(toast()).toBe(used));
   });
 
+  it("sends a missing invoice from a payment's sheet as itself, not as that payment's bon", async () => {
+    const s0 = fixture(), id = s0.documents.find((d) => /^[0-9a-f]{64}$/.test(d.id))!.id;
+    const t = s0.transactions.rows.find((r) => r.counterparty === "NIMBUS HOSTING INC")!;
+    t.proposal = { kind: "ai", as: { kind: "missing", document: "invoice", number: null, note: null }, invoices: [] };
+    at(`?co=NORD&tab=tranzactii&tx=${t.id}`);
+    const api = renderApp({ ...engine([() => json({ ok: true, files: [{ sha: id, duplicate: false }] })]), state: () => json(s0) });
+    const s = within(await screen.findByRole("dialog", { busy: false }));
+    expect(s.getByRole("button", { name: "Încarcă factura" })).toBeEnabled();
+    await pick([photo("factura.jpg")], document.querySelector("[role=dialog]")!);
+    await waitFor(() => expect(sent(api)).toEqual([{ url: "/web/api/document-upload?co=NORD", files: ["factura.jpg"] }]));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("doc")).toBe(id));
+  });
+
   it("says why when the engine refuses, and stays", async () => {
     await cheltuieli([() => json({ ok: false }, 507)]);
     await pick([photo("a.jpg")]);

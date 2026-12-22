@@ -1,4 +1,5 @@
-"""An uploaded receipt's header, read by the install's AI (ai_extract) and checked before anything uses it.
+"""A document's header, read by the install's AI (ai_extract) and checked before anything uses it: an uploaded receipt's,
+or a document of a mail or of Drive whose amount its printed text didn't give.
 
 An upload (Bondrop, Cheltuieli, an install-wide link) arrives as bytes only. The scheduler reads it with the AI within
 seconds (scheduler.UPLOADS), or at the next tick, and keeps the answer in `receipt_headers`, so a file is read once: a
@@ -9,8 +10,11 @@ firm or no buyer at all (a till receipt rarely names one). Anything else leaves 
 the accountant's pack (pack.held_upload), unmatched. A HEIC photo is never read: no provider takes it, and fiscalm has
 no decoder; a person gives its date and amount (docs.correct) or names its card payment (links.receipt) instead.
 
+A document that wasn't uploaded is read only when the bank account shows debits it may be about, and takes only its
+amount and currency from the reading: the rules that stored it know its date and firm.
+
 The reading is a proposal (AGENTS.md rule 5). It never settles anything: a filled receipt only lets the existing
-matchers find its card debit (recon.match_receipts) and lets the pack carry it.
+matchers find its card debit (receipt_match.match_receipts) and lets the pack carry it.
 """
 
 from __future__ import annotations
@@ -23,10 +27,10 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 
-from fiscalm import ai, ai_extract, companies, integrations, recon
+from fiscalm import ai, ai_extract, companies, integrations, receipt_match
 from fiscalm.api import receipts
 from fiscalm.identity import tax_token
-from fiscalm.ledger import REREAD, Ledger
+from fiscalm.ledger import REREAD, Ledger, finance_home
 from fiscalm.mail import invoices
 from fiscalm.pdftext import first_page_png
 from fiscalm.storage import read_file
@@ -40,13 +44,22 @@ FACTS = ("doc_type", "buyer", "seller", "buyer_tax_id", "seller_tax_id", "number
 FACTS += ("card_last4", "payment", "card_amount", "card_said", "voucher_said")
 KINDS = ("receipt", "invoice")  # a pro forma, a credit note or anything else never stands for an expense
 OLDEST = timedelta(days=366)  # a receipt dated further back than this before its upload is a misreading
+# a stored document that isn't an upload, without an amount, dated near a debit of its firm in the last year
+UNPRICED = """d.source NOT LIKE 'upload:%' AND d.amount IS NULL AND d.efactura_id IS NULL AND EXISTS (SELECT 1 FROM
+statement_txs t WHERE t.company=d.company AND t.direction='debit'
+AND t.day >= date('now', '-1 year') AND t.day BETWEEN date(d.doc_date, '-10 days') AND date(d.doc_date, '+90 days'))"""
 UNAVAILABLE = "receipt_reader_unavailable"  # meta: the last tick found the AI integration unable to answer
 
 
 def stored_file(L: Ledger, sha: str) -> tuple[str, bytes] | None:
-    """The upload's bytes, read inside its own firm's (or the install-wide) storage root and checked against its id."""
-    row = L.db.execute("SELECT company, path FROM documents WHERE sha=? AND source LIKE 'upload:%'", (sha,)).fetchone()
-    raw = read_file(row["path"], [receipts.storage_root(row["company"])], receipts.FILE_MAX) if row else None
+    """The document's bytes, read inside its own firm's storage (an upload's: receipts.storage_root) and checked against
+    its id."""
+    row = L.db.execute("SELECT company, path, source FROM documents WHERE sha=?", (sha,)).fetchone()
+    if not row:
+        return None
+    uploaded = (row["source"] or "").startswith("upload:")
+    root = receipts.storage_root(row["company"]) if uploaded else finance_home().resolve() / row["company"]
+    raw = read_file(row["path"], [root], receipts.FILE_MAX)
     return raw if raw and hashlib.sha256(raw[1]).hexdigest() == sha else None
 
 
@@ -179,14 +192,17 @@ def disagrees(header: dict) -> bool:
     )
 
 
+def bought_by(header: dict, company: str) -> bool:
+    """A reliable reading of a purchase of `company`: not billed to another firm or to a buyer that is none of the firms,
+    not the firm's own sale, and its text doesn't say that another firm bought it."""
+    another = header["buyer"] != company and (header["buyer"] or header["buyer_tax_id"] or header["buyer_name"])
+    return reliable(header) and not another and header["seller"] != company and not contradicted(header, company)
+
+
 def fields(header: dict, company: str, uploaded: str) -> dict | None:
     """The document fields a reading may fill for `company`, or None when it must not fill any."""
-    if not reliable(header):
+    if not bought_by(header, company):
         return None
-    if header["buyer"] != company and (header["buyer"] or header["buyer_tax_id"] or header["buyer_name"]):
-        return None  # billed to another firm, or to a buyer that is none of the firms
-    if header["seller"] == company or contradicted(header, company):
-        return None  # the firm's own sale, or a document its text says another firm bought
     day, amount, currency = header["issue_date"], header["total"], _currency(header)
     upload_day = date.fromisoformat(uploaded[:10])
     if not (day and amount and currency) or not upload_day - OLDEST <= date.fromisoformat(day) <= upload_day:
@@ -199,6 +215,21 @@ def fields(header: dict, company: str, uploaded: str) -> dict | None:
         "card_last4": _card(header) or None,
         "card_amount": header.get("card_amount") or None,
     }
+
+
+def price(header: dict, company: str) -> tuple[str, str, str] | None:
+    """The amount, currency and day ("" when its text doesn't print the same one) of a document that came by mail or
+    from Drive, whose firm and supplier are known: an invoice's or a receipt's printed total that its text doesn't
+    dispute, not the firm's own sale nor bought by another of the installation's firms, nor paid in cash or with
+    vouchers: no bank debit is about that one. A doubt about any other field changes nothing here."""
+    mine = header["buyer"] in ("", company) and header["seller"] != company and not contradicted(header, company)
+    read = header["doc_type"] in KINDS and not {"total", "currency"} & set(header["rejected"]) and not disagrees(header)
+    # an invoice often lists every way it may be paid
+    off = ("cash", "voucher") if header["doc_type"] == "invoice" else ("cash", "voucher", "mixed")
+    read = read and not {header.get("payment"), header.get("payment_said")} & set(off)
+    currency = _currency(header)
+    day = header["issue_date"] if header["issue_date"] == (header.get("printed") or {}).get("date") else ""
+    return (header["total"], currency, day) if mine and read and header["total"] and currency else None
 
 
 def _card(header: dict) -> str:
@@ -219,12 +250,15 @@ def _currency(header: dict) -> str:
 def apply(L: Ledger, sha: str) -> bool:
     """Fill the document from its stored reading, for the firm that holds it now. Install-wide uploads wait."""
     row = L.db.execute(
-        "SELECT d.company, h.header, u.uploaded_at FROM documents d JOIN receipt_headers h USING(sha) "
-        "JOIN receipt_uploads u USING(sha) WHERE d.sha=? AND h.header IS NOT NULL",
+        "SELECT d.company, d.doc_date, h.header, u.uploaded_at FROM documents d JOIN receipt_headers h USING(sha) "
+        "LEFT JOIN receipt_uploads u USING(sha) WHERE d.sha=? AND h.header IS NOT NULL",
         (sha,),
     ).fetchone()
     if not row or row["company"] == "ALL":
         return False
+    if not row["uploaded_at"]:
+        paid = price(json.loads(row["header"]), row["company"])
+        return bool(paid) and L.fill_amount(sha, row["company"], *paid)
     found = fields(json.loads(row["header"]), row["company"], row["uploaded_at"])
     return bool(found) and (
         L.fill_upload(sha, row["company"], found) or L.split_linked_upload(sha, row["company"], found)
@@ -249,7 +283,7 @@ def buyer(L: Ledger, sha: str) -> str | None:
 def unfilled(L: Ledger, company: str) -> dict[str, dict]:
     """What is known of the firm's uploads that have no amount yet, by sha: the day each was uploaded and what its
     stored reading says it is, for a person to recognise it by; None before it is read. Its card only when it is one of
-    the firm's: a phone's own number says nothing (recon.wallet_matches)."""
+    the firm's: a phone's own number says nothing (receipt_match.wallet_matches)."""
     out, cards = {}, L.cards_shown(company)
     for row in L.db.execute(
         "SELECT d.sha, u.uploaded_at, h.header FROM documents d JOIN receipt_uploads u USING(sha) "
@@ -273,10 +307,10 @@ def unfilled(L: Ledger, company: str) -> dict[str, dict]:
 
 def may_pay(upload: dict | None, day: date, paid: Decimal, currency: str, card: str | None) -> bool:
     """An upload with no data of its own (unfilled) may be the bon of a debit of `paid` on `day`: it was uploaded once
-    the purchase was made, and nothing read of it says otherwise. That is another day (recon.MATCH_DAYS), currency or
+    the purchase was made, and nothing read of it says otherwise. That is another day (receipt_match.MATCH_DAYS), currency or
     card of the firm, cash or vouchers, and another amount than the part a card paid, or than the total; a larger total
     paid in several ways may be, at a till and so not after the debit, unless vouchers paid too much of it."""
-    near = timedelta(days=recon.MATCH_DAYS)
+    near = timedelta(days=receipt_match.MATCH_DAYS)
     if not upload or date.fromisoformat(upload["uploaded"]) < day - near:
         return False
     read = upload["read"]
@@ -356,13 +390,13 @@ def extract_pending(L: Ledger, new: bool = False) -> None:
 
 def _extract_pending(L: Ledger, new: bool) -> None:
     """First every stored reading a stopped tick left unapplied (no request), a linked bon's card part too; then, with
-    an AI integration, the oldest unread uploads, BATCH at a time; with `new`, only those never asked about: an outage
-    never uses up every try at once."""
+    an AI integration, the oldest unread uploads, then the newest other documents without an amount (UNPRICED), BATCH at
+    a time; with `new`, only uploads never asked about: an outage never uses up every try at once."""
     for row in L.db.execute(
         "SELECT sha FROM documents d JOIN receipt_headers h USING(sha) WHERE d.company!='ALL' AND (d.amount IS NULL "
         "OR d.card_amount IS NULL AND json_extract(h.header, '$.card_amount')!='' "
         "AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) "
-        "AND d.source LIKE 'upload:%' AND json_extract(h.header, '$.doc_type') IN ('receipt', 'invoice')"
+        "AND json_extract(h.header, '$.doc_type') IN ('receipt', 'invoice')"
     ).fetchall():
         apply(L, row["sha"])
     inst = integrations.default(L, "ai")
@@ -373,11 +407,13 @@ def _extract_pending(L: Ledger, new: bool) -> None:
     if not ready:
         return
     rows = L.db.execute(
-        "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d JOIN receipt_uploads u USING(sha) "
-        f"LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR {REREAD} AND h.tries<? AND NOT ?) "
-        "AND d.kind='receipt' AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR d.card_amount IS NULL AND "
-        "EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) ORDER BY u.uploaded_at LIMIT ?",
-        (TRIES, new, NEW_BATCH if new else BATCH),
+        "SELECT d.sha, COALESCE(h.tries, 0) AS tries FROM documents d LEFT JOIN receipt_uploads u USING(sha) "
+        "LEFT JOIN receipt_headers h USING(sha) WHERE (h.sha IS NULL OR h.tries<? AND NOT ? AND "
+        f"(h.header IS NULL OR u.sha IS NOT NULL AND {REREAD})) "
+        "AND d.kind='receipt' AND (u.sha IS NOT NULL AND d.source LIKE 'upload:%' AND (d.amount IS NULL OR "
+        "d.card_amount IS NULL AND EXISTS (SELECT 1 FROM tx_link_items WHERE item='receipt '||d.sha)) "
+        f"OR NOT ? AND {UNPRICED}) ORDER BY u.uploaded_at IS NULL, u.uploaded_at, d.doc_date DESC LIMIT ?",
+        (TRIES, new, new, NEW_BATCH if new else BATCH),
     ).fetchall()
     for row in rows:
         sha, tries = row["sha"], row["tries"] + 1

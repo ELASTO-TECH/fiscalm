@@ -45,7 +45,7 @@ def test_fresh_schema_matches_dev_before_migrations(ledger):
     )
     # Core product schema, including removal of legacy mappings and per-firm account permissions; upgrades are checked separately.
     assert hashlib.sha256(json.dumps(rows).encode()).hexdigest() == (
-        "0e2b9936927a6c471e9c01f6820dc653ba2c7ad90eec7eda2eead7fcee204d0d"
+        "2613532fdee403bde87737b082031445bda54a325723b2e01f767d8674523826"
     )
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='user_firms'").fetchone()
     assert m.read_version(ledger.path) == m.SCHEMA_VERSION
@@ -907,3 +907,16 @@ def test_statement_line_readings_start_empty_on_upgrade(tmp_path, monkeypatch):
     with closing(Ledger(path)) as ledger:
         assert [tuple(r) for r in ledger.db.execute("SELECT tx FROM statement_txs")] == [("{}",)]
         assert ledger.db.execute("SELECT * FROM statement_tx_readings").fetchall() == []
+
+
+def test_lines_are_asked_about_again_once_the_ai_can_name_a_missing_document(tmp_path, monkeypatch):
+    path = tmp_path / "previous.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(m, "SCHEMA_VERSION", m.MIGRATIONS.index(m.ai_missing_documents))
+        Ledger(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO tx_ai(tx_key,company,kind,at) VALUES('k','EXAMPLE','none','2026-10-01')")
+    with closing(Ledger(path)) as ledger:
+        assert ledger.ai_proposals("EXAMPLE") == {}
+        ledger.keep_ai_proposals("EXAMPLE", {"k": {"kind": "missing", "reason": "invoice", "number": "AA 1"}})
+        assert ledger.ai_proposals("EXAMPLE")["k"]["number"] == "AA 1"

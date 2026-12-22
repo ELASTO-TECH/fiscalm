@@ -1170,7 +1170,7 @@ def test_transaction_browser_keeps_order_full_money_filters_and_public_ids(
         (
             None,
             {"kind": "remembered", "as": {"kind": "documents", "partner": "p"}},
-            "Regulă salvată: de la cui 9000",
+            "Regulă salvată: de la CUI 9000",
             None,
         ),
         (None, {"kind": "receipt", "document": "absent"}, "Poate fi un bon", None),

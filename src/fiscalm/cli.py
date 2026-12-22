@@ -9,6 +9,8 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
+from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from email.parser import BytesParser
@@ -20,8 +22,10 @@ from fiscalm import (
     __version__,
     ai,
     ai_explain,
+    ai_merchants,
     archive,
     backup,
+    cards,
     companies,
     docs,
     history,
@@ -1253,11 +1257,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     def tx_mails(a, L: Ledger) -> int:
-        firms, today, out = list(companies.all(L)), date.today(), {}
+        start, firms, today, out = time.monotonic(), list(companies.all(L)), date.today(), {}
         ask = (lambda s, p, sc: ai.ask_json(L, s, p, sc)) if ai_explain.enabled(L) else None
-        for co in ai_explain.in_turn(L, firms, purchases.TURN):  # one request a run, as tx-rules
-            out[co] = purchases.settle(L, co, api.state(L, co)["transactions"]["rows"], today, ask)
-            ask = None if out[co]["sent"] else ask
+        for co in ai_explain.in_turn(L, firms, purchases.TURN):
+            total, more = Counter(), True
+            while (
+                more
+            ):  # one request after another in the run's first ASKING seconds, as tx-rules; none after an outage
+                may = ask if time.monotonic() - start < ai_explain.ASKING else None
+                got = purchases.settle(L, co, api.state(L, co)["transactions"]["rows"], today, may)
+                total.update(got)
+                more = got["asked"]
+            out[co] = dict(total)
         print(json.dumps(out))
         return 0
 
@@ -1269,14 +1280,21 @@ def build_parser() -> argparse.ArgumentParser:
     def tx_rules(a, L: Ledger) -> int:
         # the rows as Tranzacții shows them: a rule explains only a row left with nothing else proposed; the AI
         # integration is asked about what the rules left (ai_explain)
-        firms = list(companies.all(L))
-        out = {co: {"rules": len(links.apply_rules(L, co, api.state(L, co)["transactions"]["rows"]))} for co in firms}
-        for co in (
-            ai_explain.in_turn(L, firms) if ai_explain.enabled(L) else []
-        ):  # one request a run: a slow provider delays no rule and no firm's turn
-            out[co] |= ai_explain.explain(L, co, api.state(L, co))
-            if out[co]["sent"]:
-                break
+        start, firms = time.monotonic(), list(companies.all(L))
+        cards.assign(L)  # a card its own purchases give to a firm opens its lines to everything below
+
+        def rows(co: str) -> list[dict]:
+            return api.state(L, co)["transactions"]["rows"]
+
+        out = {co: {"rules": len(links.apply_rules(L, co, rows(co)))} for co in firms}
+        if ai_explain.enabled(L):
+            for co in firms:
+                if time.monotonic() - start < ai_explain.ASKING:
+                    out[co]["merchants"] = ai_merchants.learn(L, co, rows(co))["same"]
+            # a merchant now known to be a supplier: the matchers go first on the next run, the AI on what they leave
+            left = [co for co in firms if not out[co].get("merchants")]
+            for co, done in ai_explain.explain_all(L, left, lambda co: api.state(L, co), start).items():
+                out[co] |= done
         print(json.dumps(out))
         return 0
 

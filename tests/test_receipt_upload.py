@@ -7,7 +7,7 @@ import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -28,6 +28,7 @@ from fiscalm import (
     pack,
     receipt_header,
     receipt_invoice,
+    receipt_match,
     recon,
     transactions,
 )
@@ -1890,7 +1891,7 @@ def test_a_receipt_paid_partly_with_vouchers_is_matched_on_its_card_part(ledger,
     doc = ledger.document(sha)
     assert (doc["amount"], doc["card_amount"]) == ("86.40", card if split else None)
     debit = statements.Tx(date(2026, 10, 6), "POS", "", "debit", Decimal("36.40"), "RON", "", card_last4="1234")
-    assert bool(recon.match_receipts([debit], recon._receipts(ledger, "NORD"))) == split
+    assert bool(receipt_match.match_receipts([debit], recon._receipts(ledger, "NORD"))) == split
     shop_invoice(ledger)
     assert receipt_invoice.associate(ledger, date(2026, 10, 20)) == 1
     assert ledger.efactura("701")["status"] == "open"
@@ -2044,3 +2045,48 @@ def test_a_bon_s_card_debit_is_its_own_when_the_invoice_comes_a_week_later(ledge
     # the bon's purchase or 702's: it settles neither
     efactura.match_statement(ledger, statements.Statement("NORD", None, None, [statements.Account("x", "RON", [t])]))
     assert ledger.efactura("702")["status"] == "open"
+
+
+@pytest.mark.parametrize(
+    "fields, priced",
+    [
+        ({}, True),
+        ({"seller_name": "", "issue_date": "06.10"}, True),  # only the money matters: the rest is known
+        ({"buyer_name": "Studio 9", "buyer_tax_id": "RO33333333"}, False),
+        ({"currency": "", "doc_type": "invoice"}, False),
+        ({"total": "86,4x"}, False),
+        ({"payment": "cash"}, False),  # no debit is about it
+        ({"payment": "mixed"}, False),
+    ],
+)
+def test_a_mails_document_without_an_amount_is_read_once_and_takes_only_its_money(ledger, monkeypatch, fields, priced):
+    path = finance_home() / "NORD" / "2026-10" / "facturi" / "scan.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(JPEG)
+    sha, day = hashlib.sha256(JPEG).hexdigest(), (date.today() - timedelta(days=9)).isoformat()
+    ledger.add_document(sha, "NORD", day[:7], "receipt", str(path), vendor="Furnizor Mail", doc_date=day, source="mail")
+    sent = reading(ledger, monkeypatch, **fields)
+    receipt_header.extract_pending(ledger)
+    assert not sent  # no debit near its day: nothing needs it
+    paid = statements.Tx(date.today(), "POS", "", "debit", Decimal("86.40"), "RON", "x1", counterparty="FURNIZOR MAIL")
+    ledger.record_statement(statements.Statement("NORD", None, None, [statements.Account("1", "RON", [paid])]))
+    receipt_header.extract_pending(ledger)
+    receipt_header.extract_pending(ledger)
+    doc = ledger.document(sha)
+    assert (len(sent), doc["vendor"], doc["doc_date"]) == (1, "Furnizor Mail", day)
+    assert (doc["amount"], doc["currency"]) == (("86.40", "RON") if priced else (None, None))
+
+
+@pytest.mark.parametrize(
+    "value, text, found",
+    [
+        ("7431.00", "Total 7 431 lei", True),
+        ("7431.00", "Total 7431,00", True),
+        ("118.20", "Total 118,200 RON", True),
+        ("118.20", "Total 118,205 RON", False),
+        ("31.00", "Total 7 431 lei; TVA 31%", False),
+        ("652.00", "Total 1.652", False),
+    ],
+)
+def test_a_total_counts_only_as_the_text_writes_it(value, text, found):
+    assert ai_extract.prints(Decimal(value), text) == found

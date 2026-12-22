@@ -401,11 +401,12 @@ def schemas() -> dict:
             "difference": MONEY,
             "rule": {
                 "enum": [None, "saved", "bank", "transfer", "ai", "order"],
-                "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line (bank), or "
-                "both ends of a transfer between the firm's accounts, one naming the other's account (transfer), or a Fără "
-                "document label the AI integration was sure of on a line no open document fits by amount (ai), or an "
-                "online order this one debit paid, with the sellers' invoices found so far: `partner` is null and `note` "
-                "names the order and the sellers whose invoice is missing (order). "
+                "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line or a tax paid "
+                "to the budget (bank), both ends of a transfer between the firm's accounts, one naming the other's account "
+                "(transfer), what the AI integration was sure of and the engine checked: a Fără document label on a line "
+                "no open document fits by amount, the open invoices whose exact sum it is or the mail that is its receipt "
+                "(ai), or an online order this one debit paid, with the sellers' invoices found so far: `partner` is null "
+                "and `note` names the order and the sellers whose invoice is missing (order). "
                 "Undoing or changing it leaves the transaction to people.",
             },
         }
@@ -429,6 +430,27 @@ def schemas() -> dict:
             ),
             obj({"kind": {"const": "advance"}, "who": STRING, "link": ref("TxLink")}),
             obj({"kind": {"const": "transfer"}, "other": NULL_STRING, "link": ref("TxLink")}),
+            obj(
+                {
+                    "kind": {
+                        "const": "history",
+                        "description": "An invoice from before the firm's start (`history`), which stays without a "
+                        "payment state. Found by the engine; a person may explain the transaction otherwise (can_link).",
+                    },
+                    **strings("invoice", "number"),
+                }
+            ),
+            obj(
+                {
+                    "kind": {
+                        "const": "refund",
+                        "description": "A payment its merchant returned whole: on the debit `transactions` are the "
+                        "credits that did, on a credit the payment. Found by the engine; a person may explain it "
+                        "otherwise (can_link).",
+                    },
+                    "transactions": STRINGS,
+                }
+            ),
             {"type": "null"},
         ]
     }
@@ -447,7 +469,22 @@ def schemas() -> dict:
             obj(
                 {
                     "kind": {"const": "ai", "description": "The AI integration's checked proposal; never applied."},
-                    "as": obj({"kind": {"enum": list(KINDS)}, **nullable("partner", "reason", "note")}),
+                    "as": {
+                        "oneOf": [
+                            obj({"kind": {"enum": list(KINDS)}, **nullable("partner", "reason", "note")}),
+                            obj(
+                                {
+                                    "kind": {
+                                        "const": "missing",
+                                        "description": "The transaction's document isn't here: an invoice, by its "
+                                        "number when the bank's text writes it, or a receipt; note: what it is for.",
+                                    },
+                                    "document": {"enum": ["invoice", "receipt"]},
+                                    **nullable("number", "note"),
+                                }
+                            ),
+                        ]
+                    },
                     "invoices": {**STRINGS, "description": "Open invoices whose remaining total is the amount."},
                 }
             ),

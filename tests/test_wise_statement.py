@@ -13,7 +13,7 @@ import pytest
 from firms import iban, set_firm
 from pdf_fake import _pages, bt_statement, wise_page
 
-from fiscalm import companies, migrations, recon
+from fiscalm import companies, migrations, receipt_match, recon
 from fiscalm.bank import catalogue as banks, intake, statements, upload as su, wise
 from fiscalm.ledger import Ledger
 from fiscalm.pdftext import pdf_text
@@ -78,7 +78,7 @@ def test_a_balance_with_its_iban_reads_each_line_with_its_card_payee_and_referen
     assert (sent.counterparty, "Invoice EX-17" in sent.description) == ("EXAMPLE PARTNER LTD", True)
     assert (cashback.direction, cashback.amount) == ("credit", Decimal("2.15"))
     receipt = {"sha": "r", "currency": "EUR", "amount": "12.34", "doc_date": "2026-10-04", "vendor": "Example Cloud"}
-    assert recon.match_receipts(st.txs, [receipt | {"card_last4": "1234"}])  # the same matching as BT's lines
+    assert receipt_match.match_receipts(st.txs, [receipt | {"card_last4": "1234"}])  # the same matching as BT's lines
 
 
 def test_balances_without_account_details_are_kept_under_the_firms_wise_account(nord, tmp_path):

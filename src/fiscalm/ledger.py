@@ -1057,7 +1057,7 @@ class Ledger:
 
     def cards_shown(self, company: str) -> set[str]:
         """The cards (last four digits) the firm's statements show, or a person gave an owner. A purchase paid with a
-        phone or a watch prints the wallet's own number instead, which no statement ever shows (recon.wallet_matches)."""
+        phone or a watch prints the wallet's own number instead, which no statement ever shows (receipt_match.wallet_matches)."""
         rows = self.db.execute(
             "SELECT card FROM card_owners WHERE company=? UNION SELECT json_extract(tx, '$.card_last4') "
             "FROM statement_txs WHERE company=? AND tx IS NOT NULL",
@@ -1115,9 +1115,10 @@ class Ledger:
 
     def ai_proposals(self, company: str) -> dict[str, dict]:
         """What the AI integration proposed for lines still to explain (ai_explain): {tx_key: {kind, partner,
-        invoices, reason, note}}; kind 'none' marks a line asked with nothing to propose."""
+        invoices, reason, note, number}}; kind 'none' marks a line asked with nothing to propose; kind 'missing': the
+        document it waits for (reason: invoice or receipt), its number and what it is for."""
         return {
-            r["tx_key"]: {k: r[k] for k in ("kind", "partner", "reason", "note")}
+            r["tx_key"]: {k: r[k] for k in ("kind", "partner", "reason", "note", "number")}
             | {"invoices": json.loads(r["invoices"])}
             for r in self.db.execute("SELECT * FROM tx_ai WHERE company=?", (company,))
         }
@@ -1127,8 +1128,8 @@ class Ledger:
         with self.tx() as db:
             for key, p in proposals.items():
                 db.execute(
-                    "INSERT OR REPLACE INTO tx_ai(tx_key,company,kind,partner,invoices,reason,note,at) "
-                    "VALUES(?,?,?,?,?,?,?,?)",
+                    "INSERT OR REPLACE INTO tx_ai(tx_key,company,kind,partner,invoices,reason,note,number,at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
                     (
                         key,
                         company,
@@ -1137,6 +1138,7 @@ class Ledger:
                         json.dumps(p.get("invoices") or []),
                         p.get("reason"),
                         p.get("note"),
+                        p.get("number"),
                         now(),
                     ),
                 )
@@ -2855,13 +2857,13 @@ class Ledger:
             return db.execute("UPDATE documents SET note=? WHERE sha=?", (note, sha)).rowcount > 0
 
     def claim_reading(self, sha: str, tries: int) -> bool:
-        """Count the request about to be made for an upload, before it is made: two workers that both saw `tries` of
+        """Count the request about to be made for a document, before it is made: two workers that both saw `tries` of
         them never both ask. False: another one did, or there is nothing left to read."""
         with self.tx() as db:
             return (
                 db.execute(
                     "INSERT INTO receipt_headers(sha,header,tries,at) SELECT sha,NULL,1,? FROM documents "
-                    "WHERE sha=? AND kind='receipt' AND source LIKE 'upload:%' AND ?=0 ON CONFLICT(sha) DO NOTHING",
+                    "WHERE sha=? AND kind='receipt' AND ?=0 ON CONFLICT(sha) DO NOTHING",
                     (now(), sha, tries),
                 ).rowcount
                 == 1
@@ -2934,6 +2936,21 @@ class Ledger:
                         sha,
                         company,
                     ),
+                ).rowcount
+                == 1
+            )
+
+    def fill_amount(self, sha: str, company: str, amount: str, currency: str, day: str) -> bool:
+        """A stored document that isn't an upload takes the amount its reading found (receipt_header), and its printed
+        day within the month it is filed under, only while it has no amount: what the accountant was sent is the file,
+        which doesn't change."""
+        with self.tx() as db:
+            return (
+                db.execute(
+                    "UPDATE documents SET amount=?, currency=?, doc_date=CASE WHEN substr(?,1,7)=month THEN ? "
+                    "ELSE doc_date END WHERE sha=? AND company=? AND kind='receipt' "
+                    "AND source NOT LIKE 'upload:%' AND amount IS NULL AND efactura_id IS NULL",
+                    (amount, currency, day, day, sha, company),
                 ).rowcount
                 == 1
             )

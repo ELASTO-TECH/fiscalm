@@ -31,7 +31,8 @@ def _one(refs: dict, name: str, ids: list) -> dict | None:
     return refs[name].get(ids[0]) if len(ids) == 1 else None
 
 
-def _explained(e: dict, refs: dict) -> dict | None:
+def _explained(tx: dict, refs: dict) -> dict | None:
+    e = tx["explanation"]
     partial = any(not p["closed"] for p in (e.get("link") or {}).get("parts", []))
     if e["kind"] == "payment":
         row = _one(refs, "invoices", e["invoices"])
@@ -76,13 +77,18 @@ def _explained(e: dict, refs: dict) -> dict | None:
             )
             return {"text": name, "to": {"doc": doc["id"]}}
         return {"text": f"Bon pentru factura {row['number']}", "to": {"inv": row["id"]}} if row else {"text": "Bon"}
+    if e["kind"] == "history":
+        what = "Încasarea" if tx["direction"] == "credit" else "Plata"
+        return {"text": f"{what} facturii {e['number']} din istoric"}
+    if e["kind"] == "refund":
+        return {"text": "Bani returnați" if tx["direction"] == "debit" else "Returnarea unei plăți"}
     return _simple(e)
 
 
 def _simple(e: dict) -> dict:
     return {
         "text": {
-            "label": lambda: f"Fără document, {LABELS[e['label']].lower()}",
+            "label": lambda: _no_document(e["label"], e.get("note")),
             "advance": lambda: f"Avans, {e['who']}",
             "transfer": lambda: "Transfer între conturi",
         }[e["kind"]]()
@@ -96,10 +102,14 @@ def _proposed(p: dict, refs: dict) -> dict | None:
         return {"text": "Decontare de verificat", "to": {"set": p["settlement"]}, "proposal": True}
     if p["kind"] in ("remembered", "ai"):
         choice = p["as"]
+        if choice["kind"] == "missing":
+            return {"text": _missing(choice)}
         partner = refs["partners"].get(choice.get("partner"))
         text = remembered_text(choice, partner)
         return {
-            "text": ("Regulă salvată: " if p["kind"] == "remembered" else "Propunere AI: ") + text.lower(),
+            "text": ("Regulă salvată: " if p["kind"] == "remembered" else "Propunere AI: ")
+            + text[:1].lower()
+            + text[1:],
             "proposal": True,
         }
     if p["kind"] == "receipt":
@@ -112,10 +122,20 @@ def _proposed(p: dict, refs: dict) -> dict | None:
     return None
 
 
+def _no_document(label: str, note: str | None) -> str:
+    """The note, where the label alone ("Altceva") says nothing."""
+    return note if label == "other" and note else f"Fără document, {LABELS[label].lower()}"
+
+
+def _missing(choice: dict) -> str:
+    what = "factura" if choice["document"] == "invoice" else "bonul"
+    return "Lipsește " + ", ".join(filter(None, [" ".join(filter(None, [what, choice["number"]])), choice["note"]]))
+
+
 def remembered_text(choice: dict, partner: dict | None) -> str:
     """The existing remembered-choice label, shared with its bounded management list."""
     if choice["kind"] == "label":
-        return f"Fără document, {LABELS[choice['reason']].lower()}"
+        return _no_document(choice["reason"], choice.get("note"))
     if choice["kind"] == "advance":
         return f"Avans, {choice.get('note') or ''}"
     if partner:
@@ -138,11 +158,7 @@ def items(part: dict) -> Iterator[tuple]:
     }
     for tx in part["transactions"]["rows"]:
         said = (
-            _explained(tx["explanation"], refs)
-            if tx["explanation"]
-            else _proposed(tx["proposal"], refs)
-            if tx["proposal"]
-            else None
+            _explained(tx, refs) if tx["explanation"] else _proposed(tx["proposal"], refs) if tx["proposal"] else None
         )
         terms = [
             tx["counterparty"],

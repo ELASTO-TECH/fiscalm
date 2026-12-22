@@ -28,7 +28,7 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
-from fiscalm import companies, receipt_header, recon
+from fiscalm import companies, receipt_header, receipt_match, recon
 from fiscalm.bank import statements
 from fiscalm.commerce.webhooks import capture
 from fiscalm.efactura import inbox as efactura
@@ -52,6 +52,9 @@ FITS = {
 NOTE_MAX = 200
 # Fără document: a transaction no document explains, named for the accountant
 LABELS = ("bank_fee", "interest", "personal", "other")
+TAXES = "Taxe și contribuții la bugetul de stat"  # what a payment to the budget's account is, for the accountant
+SUMS = 10_000  # sums of a partner's open invoices looked at under the write lock (_ways)
+ROUNDED = "Sumă rotunjită la plată"  # what a payment in whole units leaves of its invoice
 WHO_MAX = 100  # an advance's administrator or associate, by name
 KINDS = ("documents", "label", "transfer", "advance")  # and "receipt" (receipt, mailed_receipt)
 # What a saved rule explains on its own (apply_rules): kinds that link and settle nothing. A rule naming a partner's
@@ -175,15 +178,22 @@ def _awaits_settlement(L: Ledger, company: str, key: str) -> bool:
     )
 
 
-def _left(L: Ledger, company: str, t: statements.Tx, iban: str | None, items: list[str]) -> dict[str, tuple]:
-    """(currency, issue date, what is left) of every item, each still open with something left to settle."""
+def _still_open(L: Ledger, company: str, t: statements.Tx, iban: str | None, items: list[str]) -> dict[str, tuple]:
+    """(currency, issue date, what is left) of the items still open with something left to settle."""
     have, asks, facts = covered(L, company), need(L, company), {}
     for item in items:
         fact = _open(L, company, item, t, iban)
         left = asks(item) - have.get(item, Decimal(0)) if fact else Decimal(0)
-        if fact is None or left <= 0:
-            raise LinkRefused("item_changed")
-        facts[item] = (*fact, left)
+        if left > 0:
+            facts[item] = (*fact, left)
+    return facts
+
+
+def _left(L: Ledger, company: str, t: statements.Tx, iban: str | None, items: list[str]) -> dict[str, tuple]:
+    """_still_open, when every item is."""
+    facts = _still_open(L, company, t, iban, items)
+    if len(facts) != len(items):
+        raise LinkRefused("item_changed")
     return facts
 
 
@@ -537,7 +547,7 @@ def apply_rules(L: Ledger, company: str, rows: list[dict]) -> list[str]:
     """Explain on their own, after the matchers ran, the Tranzacții rows (transactions.view) left De explicat with
     nothing else proposed for them: by a saved Fără document or Avans rule, on any line of its card, account or
     merchant still to explain, older ones too; else a line the bank's own codes or words call its fee or interest, as
-    Fără document; else a debit whose other end on another of the firm's accounts is free too (_own_transfer), as a
+    Fără document, as a tax paid to the budget's account (TAXES); else a debit whose other end on another of the firm's accounts is free too (_own_transfer), as a
     Transfer între conturi with both ends. A row with any other proposal (an exact or named receipt, a settlement,
     invoices it fits) or waiting for its invoice is left to people. Written by Ledger.link_tx under the write lock,
     which checks again what a person may have decided since the rows were read and leaves a line naming an open
@@ -559,6 +569,8 @@ def apply_rules(L: Ledger, company: str, rows: list[dict]) -> list[str]:
                 build = _advance(L, company, r["id"], words)
         elif not r["proposal"] and r["bank_says"]:
             memory, rule, build = None, "bank", _labelled(L, company, r["id"], r["bank_says"], "")
+        elif not r["proposal"] and r["direction"] == "debit" and _to_the_budget(L, r["id"]):
+            memory, rule, build = None, "bank", _labelled(L, company, r["id"], "other", TAXES)
         elif not r["proposal"] and r["direction"] == "debit" and _free_other_end(L, company, r["id"], free):
             memory, rule, build = None, "transfer", _own_transfer(L, company, r["id"], free)
         else:
@@ -571,6 +583,11 @@ def apply_rules(L: Ledger, company: str, rows: list[dict]) -> list[str]:
             continue
         done.append(r["id"])
     return done
+
+
+def _to_the_budget(L: Ledger, key: str) -> bool:
+    row = L.db.execute("SELECT tx FROM statement_txs WHERE tx_key=?", (key,)).fetchone()
+    return bool(row and row["tx"]) and statements.to_the_budget(statements.Tx.from_dict(json.loads(row["tx"])))
 
 
 def apply_ai_label(L: Ledger, company: str, key: str, label: str, note: str) -> bool:
@@ -591,7 +608,7 @@ def apply_ai_label(L: Ledger, company: str, key: str, label: str, note: str) -> 
             fits_open_amount(L, company, t)
             or companies.normalize_iban(t.counterparty_iban) in own  # money between the firm's accounts
             or ends(L, company, key, t) != []  # any possible other end, or one fiscalm can't read
-            or any(recon.receipt_may_fit(s, receipts) for s in sizes)
+            or any(receipt_match.receipt_may_fit(s, receipts) for s in sizes)
             or proposals(company, [t], L.memories(company), L)[0]
         ):
             raise LinkRefused("changed")
@@ -602,6 +619,66 @@ def apply_ai_label(L: Ledger, company: str, key: str, label: str, note: str) -> 
         L.link_tx(company, key, "", build, need(L, company), None, "ai")
     except LinkRefused:
         return False
+    return True
+
+
+def rounded(paid: Decimal, currency: str, due: Decimal, billed: str) -> bool:
+    """A payment in whole lei of an invoice in lei that isn't whole: "6120" for 6120.40."""
+    return currency == billed == "RON" and paid == paid.to_integral_value() and 0 < abs(paid - due) < 1
+
+
+def _ways(amounts: list[Decimal], total: Decimal) -> int:
+    """How many sets of the amounts add up to the total; 2 for more, or for too many to tell."""
+    ways = {Decimal(0): 1}
+    for a in amounts:
+        for s, n in list(ways.items()):
+            if s + a <= total:
+                ways[s + a] = min(2, ways.get(s + a, 0) + n)
+        if len(ways) > SUMS:
+            return 2
+    return ways.get(total, 0)
+
+
+def _only_reading(L: Ledger, company: str, key: str, found: dict, partners: dict) -> bool:
+    """The invoices of `found` (plan) are the only ones of their partner's open ones the line can be: one of exactly its
+    amount, else one set of them that adds up to it, else one paid in whole lei."""
+    t, iban = _transaction(L, company, key)
+    items = [item for item, _ in found["items"]]
+    kind = items[0].split()[0]
+    theirs = [i for i, who in partners.items() if who == found["partner"] and i.split()[0] == kind]
+    facts = _still_open(L, company, t, iban, theirs)
+    billed = facts[items[0]][0]
+    amounts = [left for currency, _, left in facts.values() if currency == billed]
+    paid = t.amount if t.currency == billed else abs(t.orig_amount)
+    exact = amounts.count(paid)
+    if not found["difference"]:
+        return exact == 1 if len(items) == 1 else not exact and _ways(amounts, paid) == 1
+    whole = sum(rounded(paid, t.currency, a, billed) for a in amounts)
+    return len(items) == whole == 1 and not _ways(amounts, paid)
+
+
+def apply_ai_documents(L: Ledger, company: str, key: str, invoices: list[str], partners: dict) -> bool:
+    """The open invoices the AI integration is sure a line pays or collects (ai_explain), settled with no person asked
+    (rule 'ai'): only of one partner, still open, what is left of them is the line's amount to the cent, or one invoice
+    paid in whole lei (ROUNDED), and no other open invoices of that partner would be too (_only_reading), while nobody
+    decided otherwise and no pending settlement report claims the credit, all under the write lock."""
+
+    def build() -> dict:
+        t, _ = _transaction(L, company, key)
+        if _decided(L, key) or (t.direction == "credit" and settlements.claimed_credit(L, company, t)):
+            raise LinkRefused("changed")
+        found = plan(L, company, key, invoices=invoices, payment="", reason="other", note=ROUNDED, partners=partners)()
+        if not _only_reading(L, company, key, found, partners):
+            raise LinkRefused("reason")
+        return found
+
+    try:
+        L.link_tx(company, key, "", build, need(L, company), None, "ai")
+    except LinkRefused:
+        return False
+    for ident in invoices:
+        if (r := L.issued(ident)) and r["status"] == "collected":
+            capture(L, message_id=ident)
     return True
 
 
@@ -732,7 +809,7 @@ def _decided(L: Ledger, key: str) -> bool:
 
 def _untouched(L: Ledger, company: str, key: str, memory: str | None, build: Callable[[], dict]) -> Callable[[], dict]:
     """A rule's explanation, under the write lock, only while nobody decided otherwise since the rows were read: the
-    line not decided by a person (_decided), not a card debit a receipt could explain (recon.receipt_may_fit, by
+    line not decided by a person (_decided), not a card debit a receipt could explain (receipt_match.receipt_may_fit, by
     amount or by name), not a line naming an open invoice (names_open_invoice), not a credit a pending settlement
     report claims, and the saved rule still the one that wins
     for the line (proposals: a replaced rule has a new id, a card's rule comes before an account's or a merchant's)."""
@@ -741,7 +818,9 @@ def _untouched(L: Ledger, company: str, key: str, memory: str | None, build: Cal
         t, _ = _transaction(L, company, key)
         now = proposals(company, [t], L.memories(company), L)[0] if memory else None
         gone = memory and (now or {}).get("memory") != memory
-        receipt = t.direction == "debit" and t.card_last4 and recon.receipt_may_fit(t, recon._receipts(L, company))
+        receipt = (
+            t.direction == "debit" and t.card_last4 and receipt_match.receipt_may_fit(t, recon._receipts(L, company))
+        )
         if (
             _decided(L, key)
             or names_open_invoice(L, company, t)

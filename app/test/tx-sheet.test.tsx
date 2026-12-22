@@ -533,6 +533,42 @@ describe("a transaction's sheet", () => {
     expect((await sheet()).queryByRole("radio", { name: "Bon / chitanță" })).toBeNull(); // a bon can't replace an explanation
   });
 
+  it.each(["history", "refund"] as const)("says what the engine found for a debit (%s), on its row and its sheet, and still lets the user explain it otherwise", async (kind) => {
+    const s0 = fixture(), old = s0.history.find((r) => r.direction === "received")!;
+    s0.transactions.rows.find((x) => x.id === NIMBUS)!.explanation = kind === "history" ? { kind, invoice: old.id, number: old.number }
+      : { kind, transactions: ["other"] };
+    at("?co=NORD&tab=tranzactii&f=out");
+    const fake = renderApp({ state: () => json(s0) });
+    const said = kind === "history" ? `Plata facturii ${old.number} din istoric` : "Bani returnați";
+    await userEvent.click(await screen.findByRole("link", { name: new RegExp(`NIMBUS HOSTING INC.*${said}`) }));
+    const s = await sheet();
+    expect(s.getByText("Explicație").nextSibling).toHaveTextContent(said);
+    expect(s.queryByRole("radio")).toBeNull(); // nothing to answer
+    await userEvent.click(s.getByRole("button", { name: "Schimbă explicația" }));
+    for (const name of ["Aștept factura", "Bon / chitanță"]) expect(s.getByRole("radio", { name })).toBeInTheDocument(); // nothing is recorded yet
+    await userEvent.click(s.getByRole("radio", { name: "Transfer între conturi" }));
+    await userEvent.click(s.getByRole("button", { name: "Marchează ca transfer" }));
+    expect(fake.posts()[0].body).toEqual({ co: "NORD", tx: NIMBUS, kind: "transfer", reason: "", note: "", who: "", was: "", remember: "" });
+  });
+
+  it.each([
+    [{ document: "invoice", number: "AA 7150", note: "servicii medicale" }, "Lipsește factura AA 7150, servicii medicale", "Factură"],
+    [{ document: "receipt", number: null, note: "combustibil" }, "Lipsește bonul, combustibil", "Bon / chitanță"],
+    [{ document: "receipt", number: null, note: null }, "Lipsește bonul", "Bon / chitanță"],
+  ] as const)("says which document is missing and starts from the way to bring it: %o", async (missing, said, starts) => {
+    const s0 = fixture(), t = s0.transactions.rows.find((x) => x.id === NIMBUS)!;
+    Object.assign(t, { card: "4821", partner: null, proposal: { kind: "ai", as: { kind: "missing", ...missing }, invoices: [] } });
+    at("?co=NORD&tab=tranzactii");
+    renderApp({ state: () => json(s0) });
+    const row = await screen.findByRole("link", { name: new RegExp(`NIMBUS HOSTING INC.*${said}`) });
+    expect(row).not.toHaveTextContent("De explicat");
+    await userEvent.click(row);
+    const s = await sheet();
+    expect(s.getByText("Document").nextSibling).toHaveTextContent(said);
+    expect(s.getByRole("radio", { name: starts })).toBeChecked();
+    expect(s.getByRole("button", { name: missing.document === "invoice" ? "Încarcă factura" : "Încarcă bonul" })).toBeEnabled();
+  });
+
   it("shows a transfer on both ends, and undoes it where it was made", async () => {
     const s0 = fixture();
     const link: TxLink = { id: "b1b2c3d4e5f60718", tx: NIMBUS, kind: "transfer", other: POPESCU, partner: null, parts: [],
