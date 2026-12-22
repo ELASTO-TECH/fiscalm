@@ -253,7 +253,10 @@ def schemas() -> dict:
                                     {
                                         "vendor": STRING,
                                         **nullable("date", "currency", "payment", "card"),
-                                        **{k: {"anyOf": [MONEY, {"type": "null"}]} for k in ("amount", "card_amount")},
+                                        **{
+                                            k: {"anyOf": [MONEY, {"type": "null"}]}
+                                            for k in ("amount", "card_amount", "voucher_amount")
+                                        },
                                     }
                                 ),
                                 {"type": "null"},
