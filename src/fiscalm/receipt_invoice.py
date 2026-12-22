@@ -161,7 +161,7 @@ SERIES = re.compile(r"[A-Z]+[ .:/-]+([A-Z0-9][A-Z0-9 ./-]*)")
 
 
 def _after_series(printed: str, number: tuple[str, ...]) -> bool:
-    """The paper prints the e-Factura's number after a series of letters: "SER 2895" where the e-Factura says "2895"."""
+    """The paper prints the e-Factura's number after a series of letters: "SER 4410" where the e-Factura says "4410"."""
     m = SERIES.fullmatch(printed.strip().upper())
     return bool(m and number) and _number(m.group(1)) == number
 
