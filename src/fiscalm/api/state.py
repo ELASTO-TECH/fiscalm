@@ -440,7 +440,7 @@ def _invoices(
                 (co,),
             )
         }
-    proofs, mails = L.paid_proofs(co), efactura.payment_mails(L)
+    proofs, mails = L.paid_proofs(co), efactura.payment_mails(L, co)
     have = covered(L, co, "efactura")
     credits, questions = received_credits.links(L, co)
     grouped = {c["message_id"] for group in credits.values() for c in group}

@@ -697,10 +697,10 @@ def uploads_read_again_and_checked(db: sqlite3.Connection) -> None:
 def payment_mails_ask_nobody(db: sqlite3.Connection) -> None:
     # A payment mail that proves nothing on its own is noted on its invoices and no longer waits for a person's answer
     # (inbox.note_payment). It keeps proving nothing for a firm that called it no payment, and for every firm when what
-    # was stored of it can't be read, as for a key two mails share.
+    # was stored of it can't be read, as for a key two mails share. An answer that names no mail is about none.
     refused: dict[str, list[str]] = {}
     for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'ef-review-no:%'"):
-        _, company, mail = key.split(":", 2)
+        company, _, mail = key.removeprefix("ef-review-no:").partition(":")
         refused.setdefault(mail, []).append(company)
     for key, value in db.execute("SELECT key,value FROM meta WHERE key LIKE 'ef-review:%'").fetchall():
         mail = key.split(":", 1)[1]
@@ -713,13 +713,14 @@ def _noted_mail(value: str) -> dict:
     try:
         said = json.loads(value)
         date.fromisoformat(said["date"])
-        ids, sender = said["message_ids"], said["from"]
-        if not isinstance(sender, str) or not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        ids, sender, seen = said["message_ids"], said["from"], said.get("print") or ""
+        if not isinstance(ids, list) or not all(isinstance(value, str) for value in (sender, seen, *ids)):
             raise TypeError
+        json.dumps(said, ensure_ascii=False).encode()  # text no database takes
     except (ValueError, KeyError, TypeError):
         return {"message_ids": [], "from": "", "date": "", "print": "", "others": False, "conflict": True}
     # the invoices the mail fit were stored beside the ones the AI read it for: with several, any may be the one
-    kept = {"message_ids": ids, "from": sender, "date": said["date"], "print": said.get("print")}
+    kept = {"message_ids": ids, "from": sender, "date": said["date"], "print": seen}
     return kept | {"others": len(ids) > 1, "conflict": said.get("conflict", False) is not False}
 
 

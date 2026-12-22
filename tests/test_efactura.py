@@ -1092,7 +1092,7 @@ def test_judge_settles_only_a_sure_unique_authenticated_mail(
     else:
         assert row["status"] == "open" and not ledger.used_txs()
         assert res["noted"] == ["3001"]
-        assert efactura.payment_mails(ledger) == {"3001": {"from": sender, "date": "2026-10-21", "others": False}}
+        assert efactura.payment_mails(ledger, "NORD") == {"3001": {"from": sender, "date": "2026-10-21", "others": False}}
     assert _judge(ledger, [mail], ("3001", 0, confidence))[1] == []  # the pair is never sent again
 
 
@@ -1152,7 +1152,7 @@ def test_judge_records_a_mail_that_proves_nothing(ledger, home, sec, monkeypatch
     efactura.judge(ledger, ask=lambda p: {"decisions": [low]}, read=lambda q: [order])  # no confidence it knows
     res, calls = _judge(ledger, [order], ("3001", 0, "none"))
     assert len(calls) == 1 and res == {"invoices": 1, "settled": [], "noted": []}
-    assert ledger.efactura("3001")["status"] == "open" and not efactura.payment_mails(ledger)
+    assert ledger.efactura("3001")["status"] == "open" and not efactura.payment_mails(ledger, "NORD")
     assert _judge(ledger, [order], ("3001", 0, "none"))[1] == []
 
 
@@ -1173,7 +1173,7 @@ def test_judge_settles_neither_of_twin_invoices_a_mail_fits(ledger, home, sec, m
             return {"decisions": [answer]}
 
         res = efactura.judge(ledger, ask=ask, read=lambda q: [mail])
-        assert (res["settled"], res["noted"]) == ([], ["3001"]) and set(efactura.payment_mails(ledger)) == {"3001"}
+        assert (res["settled"], res["noted"]) == ([], ["3001"]) and set(efactura.payment_mails(ledger, "NORD")) == {"3001"}
         assert {ledger.efactura(m)["status"] for m in twins} == {"linked"}
         return
     res, _ = _judge(ledger, [mail], ("3001", 0, "high"))
@@ -1181,12 +1181,12 @@ def test_judge_settles_neither_of_twin_invoices_a_mail_fits(ledger, home, sec, m
     assert {ledger.efactura(m)["status"] for m in twins} == {"open"}
     other = {"key": "imap:<other>", "from": NETOPIA, "subject": "Plata", "date": "2026-10-21"}
     assert efactura.note_payment(ledger, other, ["3001"]) and efactura.note_payment(ledger, other, ["3002"])
-    assert set(efactura.payment_mails(ledger)) == {"3001", "3002"}  # one mail, read again for the other
+    assert set(efactura.payment_mails(ledger, "NORD")) == {"3001", "3002"}  # one mail, read again for the other
     assert efactura.confirm_by_mail(ledger, "3002", other["key"], "mail: ales de utilizator")
     said = {"from": NETOPIA, "date": "2026-10-21", "others": True}  # the mail fits its twin as well
-    assert efactura.payment_mails(ledger) == {"3001": said}  # and the other mail proved one: it says nothing now
+    assert efactura.payment_mails(ledger, "NORD") == {"3001": said}  # and the other mail proved one: it says nothing now
     ledger.set_meta("ef-proof:" + mail["key"], "3002")  # as proofs were kept before settled_tx
-    assert efactura.payment_mails(ledger) == {}
+    assert efactura.payment_mails(ledger, "NORD") == {}
 
 
 def test_a_mail_a_firm_called_no_payment_settles_and_says_nothing_for_that_firm(ledger, home, sec, monkeypatch):
@@ -1197,7 +1197,7 @@ def test_a_mail_a_firm_called_no_payment_settles_and_says_nothing_for_that_firm(
         item |= {"print": "", "refused_by": refused}
         ledger.set_meta("ef-mail:" + mail["key"], json.dumps(item))
         res = _judge(ledger, [mail], ("3001", 0, "high"))[0]
-        assert (res["settled"], res["noted"]) == (settled, []) and efactura.payment_mails(ledger) == {}
+        assert (res["settled"], res["noted"]) == (settled, []) and efactura.payment_mails(ledger, "NORD") == {}
         ledger.db.execute("DELETE FROM meta WHERE key LIKE 'ef-judged%'")
 
 
@@ -1216,7 +1216,7 @@ def test_two_mails_under_one_message_id_prove_nothing(ledger, home, sec, monkeyp
         for m in ("3001", "3002")
     ]
     res = efactura.judge(ledger, ask=lambda p: {"decisions": answer}, read=read)
-    assert res["settled"] == res["noted"] == [] and efactura.payment_mails(ledger) == {}
+    assert res["settled"] == res["noted"] == [] and efactura.payment_mails(ledger, "NORD") == {}
     assert not efactura.confirm_by_mail(ledger, "3001", "imap:<same@x>", "mail: plata")  # the key proves nothing now
 
 
@@ -1231,7 +1231,7 @@ def test_a_later_different_mail_under_a_noted_message_id_proves_nothing(ledger, 
     res, _ = _judge(ledger, [second], ("3001", 0, said))  # read again, even judged no payment: the key is spoilt
     assert res["settled"] == res["noted"] == [] and ledger.efactura("3001")["status"] == "open"
     assert not efactura.confirm_by_mail(ledger, "3001", first["key"], "mail: plata")
-    assert efactura.payment_mails(ledger) == {}  # the first mail says nothing any more
+    assert efactura.payment_mails(ledger, "NORD") == {}  # the first mail says nothing any more
 
 
 def test_a_noted_mail_read_again_with_a_twin_under_its_id_is_spoilt(ledger, home, sec, monkeypatch):
@@ -1240,9 +1240,9 @@ def test_a_noted_mail_read_again_with_a_twin_under_its_id_is_spoilt(ledger, home
     efactura.note_payment(ledger, mail | {"from": NETOPIA}, ["3001"])
     efactura.judged(ledger, "3001", [mail["key"]])
     _judge(ledger, [mail])  # the same mail read again: its note stays
-    assert set(efactura.payment_mails(ledger)) == {"3001"}
+    assert set(efactura.payment_mails(ledger, "NORD")) == {"3001"}
     _judge(ledger, [mail | {"collides": True, "complete": False}])  # intake saw a different mail under its id
-    assert efactura.payment_mails(ledger) == {}
+    assert efactura.payment_mails(ledger, "NORD") == {}
     assert not efactura.confirm_by_mail(ledger, "3001", mail["key"], "mail: plata")
 
 

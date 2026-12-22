@@ -1578,11 +1578,13 @@ def note_payment(L: Ledger, mail: dict, message_ids: list[str], *, others: bool 
     return not conflict
 
 
-def payment_mails(L: Ledger) -> dict[str, dict]:
-    """The newest mail noted for each invoice, by invoice: who sent it, its day, and whether it may be about another
-    invoice instead (`others`). Never proof: only so that a person doesn't pay the invoice again while its bank debit is
-    on its way. A mail that proved one invoice says nothing of the others."""
+def payment_mails(L: Ledger, company: str) -> dict[str, dict]:
+    """What the invoices of `company` show of their mails: the newest one noted for each, by invoice: who sent it, its
+    day, and whether it may be about another invoice instead (`others`). Never proof: only so that a person doesn't pay
+    the invoice again while its bank debit is on its way. A mail that proved one invoice says nothing of the others, and
+    one this firm called no payment says nothing here."""
     noted = [item for v in L.meta_values("ef-mail:") if not (item := json.loads(v))["conflict"]]
+    noted = [item for item in noted if company not in item.get("refused_by", [])]
     used, found = L.used_txs() if noted else set(), {}
     for item in sorted(noted, key=lambda item: item["date"]):
         if not _mail_used(L, item["mail_key"], used):
