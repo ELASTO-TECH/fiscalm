@@ -216,13 +216,13 @@ def _missing(tx: dict, a: dict, note: str, on_file: Callable[[str, dict], bool])
 
 
 def _written(number: str, text: str) -> str | None:
-    """An invoice's number as the line's own `text` writes it, whatever stands between its letters and digits; None
-    when it doesn't."""
-    parts = re.findall(r"[A-Z]+|\d+", issued._norm(number))
-    if not any(p.isdigit() for p in parts) or len(number) > NUMBER_MAX:
+    """An invoice's number, when the line's own `text` writes all of it and nothing else in it: the same letters and
+    digits, whatever stands between them, and a word the bank broke ("A;A 7150", "AB12;34"). None when it doesn't."""
+    number = " ".join(number.split())
+    if len(number) > NUMBER_MAX or not re.fullmatch(r"[A-Z0-9 ./_#-]*[0-9][A-Z0-9 ./_#-]*", number, re.IGNORECASE):
         return None
-    found = re.search(rf"(?<![A-Z0-9]){r'[^A-Z0-9]{0,3}'.join(parts)}(?![A-Z0-9])", text, re.IGNORECASE)
-    return " ".join(found[0].split()) if found else None
+    parts = r"[^A-Z0-9]{0,3}".join("[; ]{0,2}".join(p) for p in re.findall(r"[A-Z]+|[0-9]+", number.upper()))
+    return number if re.search(rf"(?<![A-Z0-9]){parts}(?![A-Z0-9])", text, re.IGNORECASE) else None
 
 
 def enabled(L: Ledger) -> bool:

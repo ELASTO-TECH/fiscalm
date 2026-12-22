@@ -180,10 +180,11 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "invented": _tx(23, "debit", "60.00", description="Abonament; card 5555 4444 3333 1111"),
         "credit": _tx(24, "credit", "70.00", description="Incasare EPOS"),
         "here": _tx(25, "debit", "80.00", description="Rata 2 factura FE-700"),
-        "long": _tx(26, "debit", "90.00", description="Plata servicii"),
+        "long": _tx(26, "debit", "90.00", description="Plata servicii 91234 12345"),
         "other": _tx(27, "debit", "95.00", description="Plata BB 700 TERRA"),  # FE-700 is another supplier's
         "ours": _tx(28, "debit", "96.00", description="Plata NRD 0444 TERRA"),  # the firm's own NRD 0444 is no bill
         "zeros": _tx(29, "debit", "97.00", description="Plata factura AB-1234"),
+        "broken": _tx(34, "debit", "73.00", description="Plata factura A;B nr;. 12;34/12.10.2026"),  # as BT cuts it
         "upload": _tx(30, "debit", "98.00", description="Rata 1 AB12CD34-0007"),
         "title": replace(_tx(31, "debit", "99.00", description=""), title="Plata factura 841 LUMEN"),
         "returned": _tx(32, "credit", "71.00", description="Retur plata factura FE-818"),
@@ -203,16 +204,17 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         _answer(key["invented"], "missing", document="invoice", number="1111"),
         _answer(key["credit"], "missing", document="receipt"),
         _answer(key["here"], "missing", document="invoice", number="FE-700"),
-        _answer(key["long"], "missing", document="invoice", note="x" * 61),
+        _answer(key["long"], "missing", document="invoice", number="1234", note="x" * 61),
         _answer(key["other"], "missing", document="invoice", number="BB 700"),
         _answer(key["ours"], "missing", document="invoice", number="NRD 0444"),
         _answer(key["zeros"], "missing", document="invoice", number="AB-0001234"),
+        _answer(key["broken"], "missing", document="invoice", number="AB nr. 1234"),
         _answer(key["upload"], "missing", document="invoice", number="AB12CD34-0007"),
         _answer(key["title"], "missing", document="invoice", number="841"),
         _answer(key["returned"], "missing", document="invoice", number="FE-818"),
         _answer(key["card back"], "missing", document="invoice"),
     ]
-    assert _run(ledger, answers)[0] == {"sent": 1, "asked": 13, "applied": 0}
+    assert _run(ledger, answers)[0] == {"sent": 1, "asked": 14, "applied": 0}
 
     def texts() -> dict:
         rows = lists.browse(ledger, "NORD", {"screen": "tranzactii"}, NOW)["data"]
@@ -220,7 +222,7 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         return {name: said[k] for name, k in key.items()}
 
     assert texts() == {
-        "named": "Lipsește factura AA7150, energie",
+        "named": "Lipsește factura AA 7150, energie",
         "bon": "Lipsește bonul, combustibil",
         "invented": "Lipsește factura",
         "credit": None,
@@ -229,12 +231,13 @@ def test_a_missing_document_is_named_only_by_what_the_line_writes_and_leaves_whe
         "other": "Lipsește factura BB 700",
         "ours": "Lipsește factura NRD 0444",
         "zeros": "Lipsește factura",
+        "broken": "Lipsește factura AB nr. 1234",
         "upload": None,
         "title": "Lipsește factura 841",
         "returned": None,
         "card back": None,
     }
-    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 13
+    assert api.state(ledger, "NORD")["transactions"]["to_explain"] == 14
     ledger.await_invoice("NORD", key["long"], "", None)
     _bill(ledger, "7150", "41.00", supplier="Lumen SRL")  # another series and sum, so no match, but it is that one
     _bill(ledger, "841", "42.00", supplier="Lumen SRL")
