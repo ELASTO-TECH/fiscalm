@@ -83,7 +83,7 @@ def _settle(L, *answers, mails=None, today: date = TODAY, ask=None, firm: str = 
     def read(shop, start, end, whole):
         if isinstance(_settle.mails, Exception) and whole:
             raise _settle.mails
-        return [] if isinstance(_settle.mails, Exception) else list(_settle.mails)
+        return [] if isinstance(_settle.mails, Exception) else [m for m in _settle.mails if start <= m["date"] <= end]
 
     rows = api.state(L, firm)["transactions"]["rows"]
     return purchases.settle(L, firm, rows, today, ask or answer, read)
@@ -232,6 +232,11 @@ def test_a_debit_two_orders_could_have_is_left_alone(ledger, live, case):
             [("Atelier Unu", "100"), (OWNER, "20")],
             "120.00",
         ),
+        (
+            "Vândut de Atelier Unu\n100,00 lei\nCost livrare\nFacturat de Atelier Unu\n20,00 lei\nTotal: 120,00 lei",
+            [("Atelier Unu", "100"), (OWNER, "20")],
+            "120.00",
+        ),
     ],
 )
 def test_a_mail_whose_own_totals_say_otherwise_describes_no_order(ledger, live, lines, charges, amount):
@@ -248,7 +253,10 @@ def test_another_order_written_only_by_its_charges_is_a_rival(ledger, live):
     answer = _answer(key, [("Atelier Unu", "90.00"), ("Casa Trei", "30.00")])
     _settle(ledger, answer, mails=[mail, MAIL | other])
     assert not ledger.get_meta("order:" + key)
-    _settle(ledger, answer, mails=[mail | {"key": "imap:again"}, mail], today=TODAY + timedelta(days=1))
+    half = MAIL | other | {"complete": False, "lines": "Total"}  # what it charged could not be read
+    _settle(ledger, answer, mails=[mail | {"key": "imap:new"}, mail, half], today=TODAY + timedelta(days=1))
+    assert not ledger.get_meta("order:" + key)
+    _settle(ledger, answer, mails=[mail | {"key": "imap:again"}, mail], today=TODAY + timedelta(days=2))
     assert ledger.get_meta("order:" + key)
 
 
@@ -319,6 +327,8 @@ def test_a_shop_name_two_suppliers_have_needs_the_order_number(ledger, live, hom
         ([(False, "Comanda 799999999"), (False, f"Comanda {ORDER}")], "order"),
         ([(False, "Comanda 79999999")], "other"),  # another number, however long
         ([(True, "80017")], "other"),
+        ([(False, "Comanda AB-123")], "other"),
+        ([(True, "AB-12")], "other"),
         ([(False, "Comanda de 1200,50 lei"), (False, "RO12X799999999"), (False, "Comanda din 2026")], ""),
         ([], ""),
     ],
@@ -377,6 +387,12 @@ def test_a_cancelled_order_is_not_read(ledger, live):
     gone = {"key": "imap:gone", "subject": "Ți-am returnat banii", "lines": f"Comanda {ORDER} a fost anulată."}
     _settle(ledger, _answer(key), mails=[MAIL, MAIL | gone])
     assert not ledger.get_meta("order:" + key)
+    said = {"key": "imap:said", "lines": MAIL["lines"] + "\nComanda a fost anulată, cardul nu a fost debitat."}
+    _settle(ledger, _answer(key, mail="imap:said"), mails=[MAIL | said], today=TODAY + timedelta(days=1))
+    assert not ledger.get_meta("order:" + key)
+    how = {"key": "imap:how", "lines": MAIL["lines"] + "\nComanda poate fi anulată din cont."}
+    _settle(ledger, _answer(key, mail="imap:how"), mails=[MAIL | how], today=TODAY + timedelta(days=2))
+    assert ledger.get_meta("order:" + key)
 
 
 def test_no_rule_takes_an_orders_debit_but_a_person_may(ledger, live):
@@ -434,7 +450,10 @@ def test_one_receipt_stands_for_one_missing_invoice(ledger, live, monkeypatch):
     bon = {"vendor": SHOP, "doc_date": DAY.isoformat(), "amount": "50.00", "currency": "RON"}
     for papers, filed in (([bon], []), ([bon, bon], parts)):
         monkeypatch.setattr(purchases.recon, "_receipts", lambda *_, papers=papers: papers)
-        assert purchases._on_file(ledger, "NORD", order, parts) == filed
+        assert purchases._on_file(ledger, "NORD", order | {"tx": "k"}, parts) == filed
+    ledger.set_meta("order:other", json.dumps(order | {"tx": "other", "company": "NORD", "parts": parts[1:]}))
+    monkeypatch.setattr(purchases.recon, "_receipts", lambda *_: [bon])  # one for two orders: nobody's
+    assert purchases._on_file(ledger, "NORD", order | {"tx": "k"}, parts[:1]) == []
 
 
 def test_an_order_another_connection_read_meanwhile_is_kept(ledger, live):

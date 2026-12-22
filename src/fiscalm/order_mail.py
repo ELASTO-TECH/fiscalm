@@ -32,10 +32,12 @@ _BETWEEN = (
     r"[\s#:.,|()\[\]–-]|\b(?:nr|no|num[aă]r\w*|number|id|cu|de|la|pe|ta|dvs|dumneavoastr[aă]|your|is|este|online)\b"
 )
 _CANCELLED = re.compile(r"(?i)\b(?:anulat\w*|cancell?ed|rambursat\w*|refunded)\b")
+# in the same sentence before it: how an order would be cancelled, not that it was
+_HOW = re.compile(r"(?i)\b(?:dac[aă]|poate|po[tț]i|pute[tț]i|pot|cum|if|when|can|may|how|to be)\b[^.!?\n]*$")
 _DIGITS = r"(\d{1,3}(?:[ \u00a0.,]\d{3})+|\d+)\s?[.,](\d{2})"
 # who sells what follows, up to the end of the line: "Produse vândute și livrate de X", "Sold by: X"
 _SELLER = re.compile(
-    r"(?i)\b(?:v[aâă]ndut\w*(?:\s+\S{2}\s+livrat\w*)?\s+de|sold(?:\s+and\s+(?:shipped|delivered))?\s+by|v[aâă]nz[aă]tor|seller)"
+    r"(?i)\b(?:v[aâă]ndut\w*(?:\s+\S{2}\s+(?:livrat|facturat)\w*)?\s+de|sold(?:\s+and\s+(?:shipped|delivered))?\s+by|v[aâă]nz[aă]tor|seller)"
     r"\s*:?\s*([^\n]+)"
 )
 # what the words right before an amount call it; a charge with no such word is a product
@@ -44,6 +46,10 @@ _DELIVERY = r"livrare\w*|transport\w*|curier\w*|delivery|shipping"
 _FEE = re.compile(rf"(?i)\b(?:{_DELIVERY}|cost\w*|procesare\w*|servicii\w*|tax[aăe]\w*|fees?|handling)\b\D{{0,40}}$")
 # in what introduces a seller: it delivers what it sells
 _DELIVERS = re.compile(r"(?i)livrat|shipped|delivered")
+# who bills or carries one fee, in the mail's own words: "Facturat de X"
+_BILLED = re.compile(
+    r"(?i)(?<!\S)(?:facturat\w*|livrat\w*|billed|invoiced|shipped)\s+(?:de|by)(?:\s+c[aă]tre)?\s*:?\s*([^\n]+)"
+)
 _SPLITS = 5000  # ways of giving the discounts to the firms that are tried
 _UNITS = {"RON": "lei|ron", "EUR": "eur|euro|€", "USD": r"usd|\$", "GBP": "gbp|£"}
 
@@ -92,28 +98,33 @@ def amounts(said: str, currency: str) -> list[tuple[int, int, Decimal]]:
     return out
 
 
-def numbers(said: str, shop: str) -> set[str]:
+def numbers(said: str, shop: str, shape: str = r"\d{4}") -> set[str]:
     """Every order number the text writes as one: right after "comanda" or "order", or with only the shop's name and
-    words like "nr." between. A product's code, a postal code or an amount is none."""
+    words like "nr." between. A product's code, a postal code or an amount is none, nor what doesn't hold `shape`."""
     own = "|".join(map(re.escape, (shop, shop.rsplit(".", 1)[0])))
     rx = rf"(?i)\b(?:comand\w*|order)\b(?:{_BETWEEN}|\b(?:{own})\b){{1,12}}(?<![A-Za-z0-9])([A-Za-z0-9][A-Za-z0-9-]*)(?![\w-]|[.,]\d)"
     units = "|".join(_UNITS.values())
     found = (m for m in re.finditer(rx, said) if not re.match(rf"(?i)\s?(?:{units})(?!\w)", said[m.end() :]))
-    return {m[1] for m in found if re.search(r"\d{4}", m[1])}
+    return {m[1] for m in found if re.search(shape, m[1])}
 
 
 def cancelled(m: dict, number: str, shop: str, *, own: bool) -> bool:
     """The mail says the order, or something of it, was cancelled or paid back. The order's own mail (`own`) may explain
-    how that is done, so only its subject counts."""
-    return bool(_CANCELLED.search(m["subject"] if own else text(m))) and (own or number in numbers(text(m), shop))
+    how that is done (_HOW)."""
+    said = text(m)
+    if not own:
+        return bool(_CANCELLED.search(said)) and number in numbers(said, shop)
+    return any(not _HOW.search(said[: hit.start()]) for hit in _CANCELLED.finditer(said))
 
 
 def rival(m: dict, number: str, shop: str, r: dict) -> bool:
     """Another order of the shop could be the one the debit paid: a mail of any order but this one, whose totals, or
-    any charges written one after another, make its whole amount."""
+    any charges written one after another, make its whole amount, or that could not be read whole."""
     said, due = text(m), Decimal(r["amount"])
-    if numbers(said, shop) == {number}:
+    if not numbers(said, shop) - {number}:
         return False
+    if not m["complete"]:
+        return True
     values = [v for _, _, v in amounts(said, r["currency"])]
     runs = (sum(values[i:j]) for i in range(len(values)) for j in range(i + 1, len(values) + 1))
     return sum(_totals(said, r["currency"])) == due or any(run == due for run in runs)
@@ -195,7 +206,8 @@ def _described(parts: list[dict], said: str, shop: str, currency: str, due: Deci
     brand = _brand(shop)
     legal = {p["name"] for p in parts if p["own"] and _branded(p, shop)}
     want = {None if p["own"] else p["name"]: p["amount"] for p in parts}
-    return _borne_out(_groups(said, currency), want, {brand, efactura._norm(shop)} | legal)
+    shops = {brand, efactura._norm(shop)} | legal
+    return _borne_out(_groups(said, currency, shops), want, shops)
 
 
 def _is_number(number: str) -> bool:
@@ -237,11 +249,14 @@ def _totals(said: str, currency: str) -> list[Decimal]:
     return found
 
 
-def _groups(said: str, currency: str) -> list[tuple[dict[str | None, Decimal], list[Decimal]]] | None:
+def _groups(said: str, currency: str, shops: set[str]) -> list[tuple[dict[str | None, Decimal], list[Decimal]]] | None:
     """What a marketplace's mail charges: up to each total it prints, (what each named seller, and the shop: None, is
     owed, the discounts written with them). None unless every amount is accounted for: a product comes after its
     seller's name, a fee is one firm's by the mail's own words (_billed_by), and each total is what was written since
-    the one before it, or since the start."""
+    the one before it, or since the start. A mail that says who bills or carries something apart from its seller's
+    products ("Facturat de X") is read only when that is the shop."""
+    if any(efactura._norm(m[1]) not in shops for m in _BILLED.finditer(_SELLER.sub("", said))):
+        return None
     marks = [(m.start(), m.end(), None, m) for m in _SELLER.finditer(said)]
     marks += [(start, end, value, None) for start, end, value in amounts(said, currency)]
     groups, before, since = [], Decimal(0), 0

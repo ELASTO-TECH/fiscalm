@@ -164,7 +164,7 @@ def _sure(L: Ledger, r: dict, order: dict, found: list[dict]) -> bool:
     fit = _usable(L, r, shop, found)
     return not (
         any(m["key"] == order["mail"] and m not in fit for m in found)
-        or any(order_mail.rival(m, number, shop, r) for m in fit)
+        or any(order_mail.rival(m, number, shop, r) for m in found)  # also one that can prove no payment itself
         or any(order_mail.cancelled(m, number, shop, own=m["key"] == order["mail"]) for m in found)
     )
 
@@ -337,16 +337,17 @@ def _total(part: dict) -> Decimal:
 def _on_file(L: Ledger, company: str, order: dict, parts: list[dict]) -> list[dict]:
     """The parts whose invoice is on file, only not among those a debit settles: a receipt document of the shop or of
     the seller, or an invoice of the imported history, of exactly the part's amount and dated as its invoice would be.
-    Parts that fit the same papers are on file only when there is one for each."""
-    sent = date.fromisoformat(order["date"])
-    lo, hi = sent - timedelta(days=INVOICE_BEFORE), sent + timedelta(days=INVOICE_AFTER)
+    Parts that fit the same papers, other orders' too, are on file only when there is one for each."""
     papers = [(d["vendor"], d["doc_date"], d["amount"], d["currency"]) for d in recon._receipts(L, company)]
     papers += [
         (r["supplier_name"], r["issue_date"], r["total"], r["currency"] or "RON")
         for r in history.rivals(L, company, "received")
     ]
-    fits = [
-        {
+
+    def of(order: dict, part: dict) -> set[int]:
+        sent = date.fromisoformat(order["date"])
+        lo, hi = sent - timedelta(days=INVOICE_BEFORE), sent + timedelta(days=INVOICE_AFTER)
+        return {
             n
             for n, (who, day, total, currency) in enumerate(papers)
             if total
@@ -354,9 +355,10 @@ def _on_file(L: Ledger, company: str, order: dict, parts: list[dict]) -> list[di
             and lo.isoformat() <= (day or "") <= hi.isoformat()
             and (order_mail.site(who) == order["shop"] or _same_seller(part["seller"], who))
         }
-        for part in parts
-    ]
-    return [p for p, mine in zip(parts, fits, strict=True) if mine and len(mine) >= sum(bool(mine & o) for o in fits)]
+
+    fits = [of(order, part) for part in parts]
+    rivals = fits + [of(o, part) for o, part in _waiting(L, company, order)]
+    return [p for p, mine in zip(parts, fits, strict=True) if mine and len(mine) >= sum(bool(mine & o) for o in rivals)]
 
 
 def _note(order: dict, missing: list[dict], filed: list[dict]) -> str:
@@ -512,11 +514,13 @@ def _references(company: str, r) -> list[tuple[bool, str]]:
 def _names(references: list[tuple[bool, str]], number: str, shop: str) -> str:
     """How an invoice names the order: "order" when it says it is that order's (the field for it, or "comanda" and the
     number: order_mail.numbers), whoever issued it; "other" when it says so of another one, or has another number of that
-    shape; else "", also when only the digits stand somewhere: a postal code is no order. A short number may be anything,
-    a year or a quantity."""
+    shape; else "", also when only the digits stand somewhere: a postal code is no order. A short number never says it is
+    the order's: it may be anything, a year or a quantity."""
     told = set()
     for field, said in references:
-        told |= set(re.findall(r"[A-Za-z0-9-]*\d{4}[A-Za-z0-9-]*", said)) if field else order_mail.numbers(said, shop)
+        told |= (
+            set(re.findall(r"[A-Za-z0-9-]*\d[A-Za-z0-9-]*", said)) if field else order_mail.numbers(said, shop, r"\d")
+        )
     if number in told and len(re.sub(r"\D", "", number)) >= LONG:
         return "order"
     if told - {number}:
