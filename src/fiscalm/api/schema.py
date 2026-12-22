@@ -248,6 +248,36 @@ def schemas() -> dict:
             "read without a usable answer or tried in full (unreadable: a person gives its date and amount with "
             "document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task.",
         },
+        "upload": {
+            "anyOf": [
+                obj(
+                    {
+                        "uploaded": STRING,
+                        "read": {
+                            "anyOf": [
+                                obj(
+                                    {
+                                        "vendor": STRING,
+                                        **nullable("date", "currency", "payment", "card"),
+                                        **{
+                                            k: {"anyOf": [MONEY, {"type": "null"}]}
+                                            for k in ("amount", "card_amount", "voucher_amount")
+                                        },
+                                    }
+                                ),
+                                {"type": "null"},
+                            ]
+                        },
+                    }
+                ),
+                {"type": "null"},
+            ],
+            "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what "
+            "the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, "
+            "the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the "
+            "firm's statements show). Only for a "
+            "person to recognise it by: the document's own fields stay empty. Null for every other document.",
+        },
         "files": {
             **array(obj(strings("id", "type"))),
             "description": "The document's own file first, then the files of documents of the same supplier invoice "

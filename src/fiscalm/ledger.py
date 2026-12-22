@@ -50,6 +50,8 @@ UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues
 UPLOAD_CORRECTED = (
     """issues=CASE WHEN issues='["to-check"]' OR issues LIKE '["efactura-copy:%' THEN '[]' ELSE issues END"""
 )
+# receipt_headers: no reading yet, or one with fields that failed their rule; both may be asked for again
+REREAD = "(header IS NULL OR COALESCE(json_array_length(header, '$.rejected'), 0)>0)"
 COPY = "efactura-copy:"  # issues: the upload is this e-Factura invoice over again (receipt_invoice.copies)
 INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
@@ -1052,6 +1054,16 @@ class Ledger:
             "SELECT card FROM card_owners WHERE company=? AND owner=? ORDER BY card", (company, company)
         )
         return [r[0] for r in rows]
+
+    def cards_shown(self, company: str) -> set[str]:
+        """The cards (last four digits) the firm's statements show, or a person gave an owner. A purchase paid with a
+        phone or a watch prints the wallet's own number instead, which no statement ever shows (recon.wallet_matches)."""
+        rows = self.db.execute(
+            "SELECT card FROM card_owners WHERE company=? UNION SELECT json_extract(tx, '$.card_last4') "
+            "FROM statement_txs WHERE company=? AND tx IS NOT NULL",
+            (company, company),
+        )
+        return {r[0] for r in rows if r[0]}
 
     def card_owner(self, company: str, card: str) -> str | None:
         row = self.db.execute("SELECT owner FROM card_owners WHERE company=? AND card=?", (company, card)).fetchone()
@@ -2823,28 +2835,46 @@ class Ledger:
         with self.tx() as db:
             return db.execute("UPDATE documents SET note=? WHERE sha=?", (note, sha)).rowcount > 0
 
-    def save_receipt_header(self, sha: str, header: str | None, tries: int) -> bool:
-        """Keep an upload's AI reading (receipt_header), or count a request that brought none (`header` None). Only the
-        worker that saw `tries` requests so far writes, and a reading is never replaced. A reading of an install-wide
-        upload a person was asked about sends it back to assignment once (upload_assignment.waiting)."""
+    def claim_reading(self, sha: str, tries: int) -> bool:
+        """Count the request about to be made for an upload, before it is made: two workers that both saw `tries` of
+        them never both ask. False: another one did, or there is nothing left to read."""
         with self.tx() as db:
-            if header is not None:
-                db.execute(
-                    "UPDATE documents SET issues='[\"to-check\"]' WHERE sha=? AND company='ALL' "
-                    "AND issues='[\"buyer-unclear\"]' AND NOT EXISTS (SELECT 1 FROM receipt_headers WHERE sha=? "
-                    "AND header IS NOT NULL)",
-                    (sha, sha),
-                )
             return (
                 db.execute(
-                    "INSERT INTO receipt_headers(sha,header,tries,at) SELECT sha,?,1,? FROM documents "
-                    "WHERE sha=? AND kind='receipt' AND source LIKE 'upload:%' ON CONFLICT(sha) DO UPDATE SET "
-                    "header=excluded.header, tries=receipt_headers.tries+1, at=excluded.at "
-                    "WHERE receipt_headers.header IS NULL AND receipt_headers.tries=?",
-                    (header, now(), sha, tries),
+                    "INSERT INTO receipt_headers(sha,header,tries,at) SELECT sha,NULL,1,? FROM documents "
+                    "WHERE sha=? AND kind='receipt' AND source LIKE 'upload:%' AND ?=0 ON CONFLICT(sha) DO NOTHING",
+                    (now(), sha, tries),
+                ).rowcount
+                == 1
+                or db.execute(
+                    f"UPDATE receipt_headers SET tries=tries+1, at=? WHERE sha=? AND tries=? AND {REREAD}",
+                    (now(), sha, tries),
                 ).rowcount
                 == 1
             )
+
+    def release_reading(self, sha: str, tries: int) -> None:
+        """The request claim_reading counted as number `tries` was never made: it is not counted."""
+        with self.tx() as db:
+            db.execute("DELETE FROM receipt_headers WHERE sha=? AND tries=1 AND ?=1 AND header IS NULL", (sha, tries))
+            db.execute("UPDATE receipt_headers SET tries=tries-1 WHERE sha=? AND tries=? AND tries>0", (sha, tries))
+
+    def save_receipt_header(self, sha: str, header: str, tries: int) -> bool:
+        """Keep the AI reading (receipt_header) that request number `tries` brought (claim_reading), unless another was
+        made since. Only a reading with refused fields (REREAD) is replaced. A reading of an install-wide upload a
+        person was asked about sends it back to assignment (upload_assignment.waiting)."""
+        with self.tx() as db:
+            kept = db.execute(
+                f"UPDATE receipt_headers SET header=?, at=? WHERE sha=? AND tries=? AND {REREAD}",
+                (header, now(), sha, tries),
+            ).rowcount
+            if kept:
+                db.execute(
+                    "UPDATE documents SET issues='[\"to-check\"]' WHERE sha=? AND company='ALL' "
+                    "AND issues='[\"buyer-unclear\"]'",
+                    (sha,),
+                )
+            return kept == 1
 
     def receipts_off_debits(self, company: str) -> set[str]:
         """The firm's receipts no bank debit may be matched with by amount: an upload read as paid in cash or with vouchers,

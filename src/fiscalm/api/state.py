@@ -676,6 +676,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "sent": bool(d["sent_at"]),
                 "held": held,
                 "unread": None,  # set below, for uploads still to read
+                "upload": None,
                 "copy_of": invoice_copy(d),
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
@@ -687,8 +688,10 @@ def _documents(L: Ledger, co: str) -> list[dict]:
     waiting = [x for x in out if x["held"] and x["amount"] is None]
     if waiting:  # the configuration is read only when an upload waits on it
         reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
+        known = receipt_header.unfilled(L, co)
         for x in waiting:  # read and refused, or out of tries: only a person can give it its date and amount now
             x["unread"] = "unreadable" if x["id"] in done else reason
+            x["upload"] = known.get(x["id"])
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
 
 

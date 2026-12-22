@@ -74,7 +74,7 @@ def view(
 
     rows, txs = _transaction_rows(found, owners, co)
     _settlement_proposals(settlements, txs, waiting)
-    receipt_of = _receipt_matches(L, co, rows, txs, found, mine, owners)
+    receipt_of = _receipt_matches(L, co, rows, txs, found, mine, owners, cutoff(today))
 
     for i, row in enumerate(rows):
         key, what = row["id"], row.pop("_what")
@@ -227,8 +227,27 @@ def _settlement_proposals(settlements: list[dict], txs: dict[str, statements.Tx]
     waiting.update({key: ids[0] for key, ids in proposed.items() if len(ids) == 1 and key not in waiting})
 
 
+def _wallet_receipts(
+    left: dict[str, int], txs: dict[str, statements.Tx], receipts: list[dict], receipt_of: dict, since: str
+) -> dict[int, str]:
+    """The receipts paid with a phone (recon.wallet_matches), by row. `left`: every debit listed that no more than a
+    receipt explains, by key, those with a proposal or somebody else's card too: each may be the receipt's. One whose
+    days reach before the first day listed (`since`) may belong to a debit nobody sees here."""
+    given = {sha for how, sha in receipt_of.values() if how != "vendor"}
+    seen = (date.fromisoformat(since) + timedelta(days=recon.MATCH_DAYS)).isoformat()
+    pairs = recon.wallet_matches({key: txs[key] for key in left}, receipts)
+    return {left[key]: r["sha"] for key, r in pairs.items() if r["sha"] not in given and r["doc_date"] >= seen}
+
+
 def _receipt_matches(
-    L: Ledger, co: str, rows: list[dict], txs: dict[str, statements.Tx], found: list[dict], mine: dict, owners: dict
+    L: Ledger,
+    co: str,
+    rows: list[dict],
+    txs: dict[str, statements.Tx],
+    found: list[dict],
+    mine: dict,
+    owners: dict,
+    since: str,
 ) -> dict[int, tuple[str, str]]:
     # Card debits a receipt proves: the same matcher Rapoarte uses (recon.match_receipts), month by month, on the
     # debits that need a receipt. An exact amount explains the debit; a match by the shop's name alone is a proposal,
@@ -258,7 +277,16 @@ def _receipt_matches(
         near = [d for d in receipts if lo <= d["doc_date"] <= hi]  # outside the window none can match: same answer
         for n, (how, doc) in recon.match_receipts([t for _, t in need], near).items():
             receipt_of[need[n][0]] = ("typed" if doc["sha"] in typed else how, doc["sha"])
-
+    left = {
+        row["id"]: i
+        for i, row in enumerate(rows)
+        if row["direction"] == "debit" and not row["_what"] and row["id"] not in mine
+    }
+    needed = {i for need in by_month.values() for i, _ in need}
+    for i, sha in _wallet_receipts(left, txs, receipts, receipt_of, since).items():
+        if i in needed:
+            receipt_of = {n: m for n, m in receipt_of.items() if m[1] != sha}  # until now only proposed, by name
+            receipt_of[i] = ("typed" if sha in typed else "exact", sha)
     return receipt_of
 
 

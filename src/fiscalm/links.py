@@ -28,7 +28,7 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
-from fiscalm import companies, recon
+from fiscalm import companies, receipt_header, recon
 from fiscalm.bank import statements
 from fiscalm.commerce.webhooks import capture
 from fiscalm.efactura import inbox as efactura
@@ -79,6 +79,7 @@ REFUSED = {  # LinkRefused.code -> what the user reads
     "label_note": f"Nota are nevoie de cel mult {NOTE_MAX} de caractere.",
     "who": f"Lipsește numele administratorului sau al asociatului, de cel mult {WHO_MAX} de caractere.",
     "remember": "Tranzacția nu are un cont, un card sau un comerciant pentru care să se poată salva o regulă.",
+    "receipt_differs": "Pe bon e altă zi, altă sumă, alt card sau alt fel de plată. Nu a fost asociat cu tranzacția.",
     "receipt": "Bonul explică deja o plată sau are deja datele lui. Nu a fost asociat cu tranzacția.",
 }
 
@@ -442,7 +443,10 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
 
     def build() -> dict:
         t, _ = _transaction(L, company, key)
-        item, amount = "receipt " + sha, t.amount if t.orig_amount is None else t.orig_amount
+        item = "receipt " + sha
+        amount, currency = (
+            (t.amount, t.currency) if t.orig_amount is None else (t.orig_amount, t.orig_currency or t.currency)
+        )
         # the file itself, read under the same lock as the write: this firm's upload, with no data of its own yet
         mine = L.db.execute(
             "SELECT 1 FROM documents WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
@@ -452,6 +456,9 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
         taken = L.db.execute("SELECT 1 FROM tx_link_items WHERE item=?", (item,)).fetchone()
         if t.direction != "debit" or amount <= 0 or not mine or taken:
             raise LinkRefused("receipt")
+        upload = receipt_header.unfilled(L, company).get(sha)
+        if not receipt_header.may_pay(upload, t.date, amount, currency, t.card_last4):
+            raise LinkRefused("receipt_differs")
         return {"kind": "receipt", "difference": Decimal(0), "items": [(item, amount)]}
 
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
@@ -573,7 +580,7 @@ def apply_ai_label(L: Ledger, company: str, key: str, label: str, note: str) -> 
             fits_open_amount(L, company, t)
             or companies.normalize_iban(t.counterparty_iban) in own  # money between the firm's accounts
             or ends(L, company, key, t) != []  # any possible other end, or one fiscalm can't read
-            or any(recon.match_receipts([s], receipts) for s in sizes)
+            or any(recon.receipt_may_fit(s, receipts) for s in sizes)
             or proposals(company, [t], L.memories(company), L)[0]
         ):
             raise LinkRefused("changed")
@@ -714,7 +721,7 @@ def _decided(L: Ledger, key: str) -> bool:
 
 def _untouched(L: Ledger, company: str, key: str, memory: str | None, build: Callable[[], dict]) -> Callable[[], dict]:
     """A rule's explanation, under the write lock, only while nobody decided otherwise since the rows were read: the
-    line not decided by a person (_decided), not a card debit a receipt could explain (recon.match_receipts, by
+    line not decided by a person (_decided), not a card debit a receipt could explain (recon.receipt_may_fit, by
     amount or by name), not a line naming an open invoice (names_open_invoice), not a credit a pending settlement
     report claims, and the saved rule still the one that wins
     for the line (proposals: a replaced rule has a new id, a card's rule comes before an account's or a merchant's)."""
@@ -723,7 +730,7 @@ def _untouched(L: Ledger, company: str, key: str, memory: str | None, build: Cal
         t, _ = _transaction(L, company, key)
         now = proposals(company, [t], L.memories(company), L)[0] if memory else None
         gone = memory and (now or {}).get("memory") != memory
-        receipt = t.direction == "debit" and t.card_last4 and recon.match_receipts([t], recon._receipts(L, company))
+        receipt = t.direction == "debit" and t.card_last4 and recon.receipt_may_fit(t, recon._receipts(L, company))
         if (
             _decided(L, key)
             or names_open_invoice(L, company, t)
