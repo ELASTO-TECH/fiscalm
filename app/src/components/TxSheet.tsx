@@ -6,8 +6,8 @@ import { Button, Input, Select, Label, Form, Actions, Panel, useReason, detailLi
 // (`tx-link`); the app lists the partner's open invoices, shows the difference and posts the choice.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { post } from "@/lib/api";
-import { cents, fromCents, curOf, dm, lei, lunaName, phrase } from "@/lib/format";
-import { type Label as TransactionLabel, type LinkKind, type MemoryKey, type Partner, type Reason, type Transaction,
+import { cents, fromCents, curOf, dm, lei, phrase } from "@/lib/format";
+import { type CardInvoice, type Label as TransactionLabel, type LinkKind, type MemoryKey, type Partner, type Reason, type Transaction,
   type TxLink, type CoveredRow, type TransactionChoices, type TransactionInvoiceChoice, type TransactionChoiceRows } from "@/lib/types";
 import { useApp, useCan, useCompany } from "./context";
 import { AddSupplier } from "./NewPartner";
@@ -488,13 +488,20 @@ function Receipt({ t }: { t: Transaction }) {
       <h3 className={sectionHeadingStyle}>Sau alege un bon deja încărcat</h3>
       <PageNav page={unread} label="Bonuri încărcate" />
       {unread.data.map((d) => <Panel key={d.id}>
-        <L to={{ doc: d.id }}>{`Bon încărcat în ${lunaName(d.month)}`}</L>
+        <L to={{ doc: d.id }}>{uploadName(d, today)}</L>
         {d.files.length ? <DocFiles d={d} small /> : null}
         <Act action="tx-receipt" body={{ tx: t.id, id: d.id }} label="Asociază bonul" cls="btn g"
           confirm={{ text: `Asociezi acest bon cu plata de ${payment}?`, yes: "Asociază bonul" }} />
       </Panel>)}
     </section> : null}
   </>;
+}
+
+/** An upload with no data of its own yet, by what was read of it (its shop, amount and day), else by its upload day. */
+function uploadName(d: CardInvoice, today: string): string {
+  const { uploaded, read } = d.upload!;
+  const amount = read?.amount ? `${lei(read.amount)}${read.currency ? ` ${curOf(read.currency)}` : ""}` : "";
+  return phrase(read?.vendor, amount, read?.date && dm(read.date, today)) || `Bon încărcat pe ${dm(uploaded, today)}`;
 }
 
 /** Aștept factura: the debit stays to explain, last in De explicat, with an optional note; it can stop waiting. */

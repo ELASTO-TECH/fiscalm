@@ -4,9 +4,10 @@ invoice the bank's details name by number at exactly its remaining amount is pro
 from __future__ import annotations
 
 import re
+from datetime import date
 from decimal import Decimal
 
-from fiscalm import links
+from fiscalm import links, receipt_header
 from fiscalm.api import search, state as api
 from fiscalm.api.responses import bounded, fail, page
 
@@ -61,6 +62,11 @@ def unread_upload(d: dict) -> bool:
     return d["held"] and d["amount"] is None and not d["sent"] and not d["invoice"] and not d["copy_of"]
 
 
+def may_pay(d: dict, tx: dict) -> bool:
+    size, day = tx.get("orig") or tx, date.fromisoformat(tx["date"])
+    return receipt_header.may_pay(d["upload"], day, abs(Decimal(size["amount"])), size["currency"], tx["card"])
+
+
 def partner_name(row: dict) -> str:
     return row["name"] or f"CUI {row['cui'] if row['cui'] is not None else 'null'}"
 
@@ -79,7 +85,7 @@ def records(full: dict, tx: dict, collection: str, partner: str, searched: bool 
     if collection == "payments":
         return [] if credit else prepared(full, tx, searched)
     if collection == "receipts":  # uploads with no data of their own yet: a debit's bon to name (tx-receipt)
-        return [] if credit else [d for d in full["documents"] if unread_upload(d)]
+        return [] if credit else [d for d in full["documents"] if unread_upload(d) and may_pay(d, tx)]
     if collection == "history":
         return earlier(full, tx, partner)
     if collection == "selected":

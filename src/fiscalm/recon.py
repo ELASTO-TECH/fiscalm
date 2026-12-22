@@ -534,7 +534,8 @@ def auto_mark_paid(ledger: Ledger, st: statements.Statement) -> list[str]:
 def _receipts(ledger: Ledger, company: str):
     """Receipts a matcher may still give to a debit: dated and priced, not an upload the user named for one, not one
     read as paid in cash, not a bon that paid its invoice at the till (Ledger.receipts_off_debits), and not a merchant's
-    mail, which is the receipt of the one debit it was read for (links.mailed_receipt)."""
+    mail, which is the receipt of the one debit it was read for (links.mailed_receipt). `wallet`: it names a card no
+    statement of the firm shows (Ledger.cards_shown), maybe a phone's own number (wallet_matches)."""
     rows = ledger.documents(company=company, kind="receipt", joined=True)
     out = [d for d in rows if d["amount"] and d["currency"] and d["doc_date"] and not d["same_as"]]
     out = [d for d in out if not invoice_copy(d)]  # the invoice explains its debit, never its copy
@@ -549,7 +550,9 @@ def _receipts(ledger: Ledger, company: str):
         if r["doc_date"] and r["doc_date"] >= paid.get(r["same_as"], {}).get("doc_date", ""):
             paid[r["same_as"]] = {"doc_date": r["doc_date"], "card_last4": r["card_last4"]}
     skip = ledger.linked_receipts(company, out) | off
-    return [_paid(d, paid.get(d["sha"])) for d in out if d["sha"] not in skip]
+    found = [_paid(d, paid.get(d["sha"])) for d in out if d["sha"] not in skip]
+    cards = ledger.cards_shown(company) if any(d["card_last4"] for d in found) else set()
+    return [d | {"wallet": bool(d["card_last4"]) and d["card_last4"] not in cards} for d in found]
 
 
 def _reading(ledger: Ledger, sha: str) -> dict:
@@ -622,6 +625,31 @@ def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, d
                 used.add(r["sha"])
                 break
     return matches
+
+
+def _fits(t: statements.Tx, r: dict) -> bool:
+    """A card debit of exactly what the receipt says a card paid, close to its day, on no other card of the firm."""
+    near = abs((t.date - date.fromisoformat(r["doc_date"])).days) <= MATCH_DAYS
+    mine = bool(t.card_last4) and (r["wallet"] or not other_card(t, r))
+    return mine and near and t.charged == (Decimal(r.get("card_amount") or r["amount"]), r["currency"])
+
+
+def wallet_matches(txs: dict[str, statements.Tx], receipts: list[dict]) -> dict[str, dict]:
+    """The debits (by key) that the receipts of a phone or a watch paid: such a receipt prints a number of the
+    wallet's own, so its card says nothing, and only a debit and a receipt that fit nobody else are a pair. `txs`: every
+    debit no more than a receipt explains, and `receipts`: every one there is. match_receipts gives a receipt that fits
+    two debits to the first, so a debit or a receipt it already paired is a rival all the same."""
+    found = {}
+    for r in receipts:
+        debits = [key for key, t in txs.items() if _fits(t, r)] if r["wallet"] else []
+        if len(debits) == 1 and sum(_fits(txs[debits[0]], other) for other in receipts) == 1:
+            found[debits[0]] = r
+    return found
+
+
+def receipt_may_fit(t: statements.Tx, receipts: list[dict]) -> bool:
+    """A receipt could explain the debit, surely (match_receipts) or as one of several."""
+    return bool(match_receipts([t], receipts)) or any(_fits(t, r) for r in receipts)
 
 
 def month_statement(docs, company: str, parse=None) -> statements.Statement:
