@@ -418,14 +418,19 @@ def _owed(*totals):
         (("400.00", "600.00"), "BETA C.I.F.: 123456", []),  # no client's tax id: maybe an invoice
         (("400.00", "600.00"), "BETA S.R.L. 0099", []),
         (("400.00", "600.00"), "pentru Popescu C.I. F-99", []),
+        (("400.00", "600.00"), "pentru Popescu C.I.; F-0CUI", []),  # not the tax id: another word begins
+        (("400.00", "600.00"), "pentru Popescu C.U.; I-CUI", []),
+        (("400.00", "600.00"), "pentru Popescu C.I.; FACT-CUI", []),
+        (("400.00", "600.00"), "BETA C.I.F.: 48123", []),  # another client's tax id
     ],
 )
 def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(
     ledger, home, sec, monkeypatch, totals, desc, collected
 ):
     _stored(ledger, monkeypatch, **_owed(*totals))
-    for i, series in enumerate(("F", "I", "L")):  # another client's invoices, in series that spelled words end in
-        _stored(ledger, monkeypatch, **_gamma(f"600{i}", f"{series} 0047", "5.00"))
+    for i, series in enumerate(("F", "I", "L", "FACT")):  # another client's, in series that spelled words end in
+        gamma = ubl(number=f"{series} 0047", total="5.00", client="GAMMA LABS SRL", client_cui="RO48123")
+        _stored(ledger, monkeypatch, **{f"600{i}": gamma})
     cui = ledger.issued("7001")["client_cui"]
     t = _credit("1000.00", date(2026, 10, 20), desc=desc.replace("CUI", cui))
     assert sorted(issued.match_statement(ledger, _st(t))) == collected
@@ -444,6 +449,13 @@ def test_a_set_needs_its_client_and_one_credit(ledger, home, sec, monkeypatch):
 
 def _gamma(mid, number, total):
     return {mid: ubl(number=number, total=total, client="GAMMA LABS SRL", client_cui="RO77777777", issue="2026-10-11")}
+
+
+def test_a_credit_with_a_misread_word_still_competes_for_its_clients_invoices(ledger, home, sec, monkeypatch):
+    _stored(ledger, monkeypatch, **_owed("400.00", "600.00", "700.00") | _gamma("7004", "L 01000", "5.00"))
+    day = date(2026, 10, 20)  # both sums need the 400
+    credits = [_credit("1000.00", day, desc="BETA S.R.L.;1000RON"), _credit("1100.00", day, desc="Plata")]
+    assert issued.match_statement(ledger, _st(*credits)) == []
 
 
 @pytest.mark.parametrize(

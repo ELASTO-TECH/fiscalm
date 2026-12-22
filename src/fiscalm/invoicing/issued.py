@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -522,7 +523,11 @@ def _kept(was: str | None, how: str) -> bool:
 
 
 _SERIES_NUMBER = re.compile(r"([A-Z][A-Z0-9 ]*?) ?0*(\d+)")  # 'B2B 0050' (normalized 'B2B-0050'): series, number
-_SPELLED = re.compile(r"(?<![A-Z0-9])(?:(C I F|C U I)|S R L)$")  # "C.I.F.", "S.R.L." as _norm leaves them
+_SPELLED = re.compile(r"(?<![A-Z0-9])(?:C I F|C U I|S R L)$")  # "C.I.F.", "C.U.I.", "S.R.L." as _norm leaves them
+# The two things a bank writes after a spelled word that read as a series and a number: the payer's own tax id
+# ("C.I.F.: 88888888") and its account at BT ("S.R.L.;047RONCRT"). Read on the line as written: "C.I.; F-0099" is neither.
+_OWN_TAX_ID = r"(?<![A-Z0-9])C[. ]+(?:I[. ]+F|U[. ]+I)[. ]*:? *{}(?!\d)"
+_BT_ACCOUNT = r"(?<![A-Z0-9])S[. ]+R[. ]+L[. ]*;? *\d+(?=[A-Z]{3}CRT)"
 BATCH_MAX = 5  # one transfer pays at most this many of a client's invoices, unless it pays all of them
 BATCH_SCAN = 20  # a client with more open invoices than this: only all of them, or the ones named, are tried
 
@@ -674,13 +679,18 @@ class _Pool:
         with how the credit shows the client and who the client is. A set settles only when it is the only one and
         all of it is open (never marked, history, partly linked or collected by this statement). None when the
         credit shows no client or several, or names an invoice of a known series that the firm doesn't have."""
-        if _not_a_payment(t) or self.unknown_ref(t) or not (mine := self.of_client(t, done)):
+        if _not_a_payment(t) or not (mine := self.of_client(t, done)):
+            return None
+        rivals = [tuple(r for r, _ in mine)] * 2, mine[0][1], _client_key(mine[0][0])  # competes for all, never settles
+        if self.misread(t):
+            return rivals
+        if self.unknown_ref(t, _full_tax_id(mine[0][0])):
             return None
         names, kind = self.named(t)
         if names and not self.apart(t, names):
             return None  # its names still compete (mentioned)
-        if not names and len(mine) > BATCH_SCAN:  # not searched: it competes for every invoice, never settles
-            return [tuple(r for r, _ in mine)] * 2, mine[0][1], _client_key(mine[0][0])
+        if not names and len(mine) > BATCH_SCAN:  # not searched
+            return rivals
         exact = [c for c in _sets(mine, names, kind) if len(c) > 1 and sum(self.owed(r) for r, _ in c) == t.amount]
         sets = [tuple(r for r, _ in c) for c in exact]
         if len(sets) == 1 and not all(self.settles(r["message_id"]) and r["status"] == "open" for r in sets[0]):
@@ -700,27 +710,29 @@ class _Pool:
         ]
         return mine if len({_client_key(r) for r, _ in mine}) == 1 else []
 
-    def unknown_ref(self, t: statements.Tx) -> bool:
-        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet), or
-        may name one (_doubtful)."""
-        desc = _norm(t.description)
+    def unknown_ref(self, t: statements.Tx, tax_id: str) -> bool:
+        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet).
+        The payer's own tax id and account, each right after its spelled word, name none."""
+        text = unicodedata.normalize("NFKD", t.description).encode("ascii", "ignore").decode().upper()  # as _norm
+        for own in ([_OWN_TAX_ID.format(tax_id)] if tax_id.isdigit() else []) + [_BT_ACCOUNT]:
+            text = re.sub(own, " ; ", text)
+        desc = _norm(text)
         for series in self.series:
             written = r"(?<![A-Z0-9])" + " ?".join(map(re.escape, series)) + r" ?0*(\d+)(?!\d)"
-            if any(self._doubtful(desc, series, m) for m in re.finditer(written, desc)):
+            if any((series, int(n)) not in self.series_refs for n in re.findall(written, desc)):
                 return True
         return False
 
-    def _doubtful(self, desc: str, series: str, m: re.Match) -> bool:
-        """What reads as series and number is no invoice of the firm. The last letter of a word the bank spells is no
-        series when a client's tax id follows ("C.I.F.: 88888888") or the payer's account at BT ("S.R.L.;047RONCRT");
-        before any other number it stays in doubt, also when the firm has that invoice (`named` would take it)."""
-        known = (series, int(m[1])) in self.series_refs
-        word = _SPELLED.search(desc[: m.start() + 1])
-        if not word:
-            return not known
-        if word[1]:
-            return known or all(tax_id != m[1] for _, _, tax_id, _ in self.clients)
-        return not re.match(r"[A-Z]{3}CRT", desc[m.end() :])
+    def misread(self, t: statements.Tx) -> bool:
+        """The last letter of a spelled word and the number after it read as an invoice the firm has ("S.R.L. 047" and
+        L 0047): `named` takes it for the one paid."""
+        desc = _norm(t.description)
+        return any(
+            _SPELLED.search(desc[: m.start() + 1]) and not desc[m.start() + 1].isalpha()
+            for _, rx, _ in self.known
+            if rx
+            for m in rx.finditer(desc)
+        )
 
     def mentioned(self, t: statements.Tx) -> set[str]:
         """The invoices a line names for sure (whole identifiers, or digits of one), whatever it can settle."""
