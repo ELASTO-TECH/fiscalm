@@ -95,6 +95,12 @@ def schemas() -> dict:
         "credits": array(obj({"id": STRING, "number": STRING, "amount": MONEY, "date": NULL_STRING})),
         "credit_question": array(obj({"id": STRING, "number": STRING, "amount": MONEY, "date": NULL_STRING})),
         "credit_note": BOOL,
+        "payment_mail": {
+            "anyOf": [obj({**strings("from", "date"), "others": BOOL}), {"type": "null"}],
+            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day "
+            "and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the "
+            "bank. Null for every other invoice.",
+        },
         "covered": MONEY,
         "left": MONEY,
         "previous_iban_last4": STRINGS,
@@ -810,18 +816,6 @@ def schemas() -> dict:
         ),
         **{k: array(OBJECT) for k in ("to_check", "news", "bank_connections")},
         "ambiguous": array(ref("AmbiguousDebit")),
-        "mail_proofs": array(
-            obj(
-                {
-                    **strings("id", "from", "subject", "date"),
-                    "candidates": array(OBJECT),
-                    "candidate_count": INTEGER,
-                }
-            )
-        )
-        | {
-            "description": "Payment mails the AI read as proof that settled nothing on their own: pick the invoice each paid, or none (mail-proof)."
-        },
         "unreadable": array(obj({"id": STRING, "listed": NULL_STRING})),
         "refused": array(
             obj(

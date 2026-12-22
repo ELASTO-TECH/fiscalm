@@ -1091,7 +1091,9 @@ def test_judge_settles_only_a_sure_unique_authenticated_mail(
         assert ledger.paid_proofs("NORD")["efactura 3001"] == row["paid_tx"]
     else:
         assert row["status"] == "open" and not ledger.used_txs()
-        assert [r["message_ids"] for r in efactura.reviews(ledger, "NORD")] == [["3001"]]
+        assert res["noted"] == ["3001"]
+        said = {"from": sender, "date": "2026-10-21", "others": False}
+        assert efactura.payment_mails(ledger, "NORD") == {"3001": said}
     assert _judge(ledger, [mail], ("3001", 0, confidence))[1] == []  # the pair is never sent again
 
 
@@ -1128,16 +1130,14 @@ def test_judge_settles_nothing_another_firm_or_balance_may_explain(ledger, home,
         else:
             assert ledger.mark_efactura_paid("3002", "statement", "a" * 20)
         text = PAID
-    if case == "history twin":  # an invoice from before the firm's start: a rival, never anything to review
+    if case == "history twin":  # an invoice from before the firm's start: a rival
         twin = {"message_id": "history:ab", "number": "F-LUM 0", "issue_date": "2026-10-18", "currency": "RON"}
         twin |= {"total": "240.00", "supplier_name": supplier, "doc_type": "invoice", "status": "history"}
         monkeypatch.setattr(history, "rivals", lambda L, co, way: [twin] if co == "NORD" else [])
         text = PAID
     mail = _mail(NETOPIA, "Plata confirmata", text) | {"domain": "netopia-payments.com", "complete": True}
     res = _judge(ledger, [mail], ("3001", 0, "high"))[0]
-    assert res["settled"] == []
-    if case == "history twin":  # reviewed for the invoice still to pay alone
-        assert res["review"] == [{"mail_key": mail["key"], "message_ids": ["3001"]}]
+    assert (res["settled"], res["noted"]) == ([], ["3001"])
     assert ledger.efactura("3001")["status"] == "open"
 
 
@@ -1152,13 +1152,13 @@ def test_judge_records_a_mail_that_proves_nothing(ledger, home, sec, monkeypatch
     low = unsure | {"confidence": "low"}
     efactura.judge(ledger, ask=lambda p: {"decisions": [low]}, read=lambda q: [order])  # no confidence it knows
     res, calls = _judge(ledger, [order], ("3001", 0, "none"))
-    assert len(calls) == 1 and res == {"invoices": 1, "settled": [], "review": []}
-    assert ledger.efactura("3001")["status"] == "open" and not efactura.reviews(ledger, "NORD")
+    assert len(calls) == 1 and res == {"invoices": 1, "settled": [], "noted": []}
+    assert ledger.efactura("3001")["status"] == "open" and not efactura.payment_mails(ledger, "NORD")
     assert _judge(ledger, [order], ("3001", 0, "none"))[1] == []
 
 
 @pytest.mark.parametrize("approved", [False, True])
-def test_judge_leaves_a_mail_fitting_twin_invoices_to_a_person(ledger, home, sec, monkeypatch, approved):
+def test_judge_settles_neither_of_twin_invoices_a_mail_fits(ledger, home, sec, monkeypatch, approved):
     twins = {m: ubl(supplier="LUMEN AMBIENT SRL", total="240.00", number=f"F-LUM {m}") for m in ("3001", "3002")}
     _stored(ledger, monkeypatch, **twins)
     mail = _mail(NETOPIA, "Plata confirmata", "Lumen Ambient 240,00 RON") | {
@@ -1166,60 +1166,41 @@ def test_judge_leaves_a_mail_fitting_twin_invoices_to_a_person(ledger, home, sec
         "complete": True,
     }
     if approved:  # in the payment file, still to pay: a rival, though never settled by a mail
-        efactura.approve(ledger, "3002", origin="person")
-        assert _judge(ledger, [mail], ("3001", 0, "high"))[0]["settled"] == []
-        assert ledger.efactura("3001")["status"] == "open"
+
+        def ask(prompt):  # and the other one put there while the AI reads: what its mail says is kept, read only once
+            for m in twins:
+                efactura.approve(ledger, m, origin="person")
+            answer = {"message_id": "3001", "paid": True, "confidence": "high", "mail_key": mail["key"], "reason": "da"}
+            return {"decisions": [answer]}
+
+        res = efactura.judge(ledger, ask=ask, read=lambda q: [mail])
+        assert (res["settled"], res["noted"]) == ([], ["3001"])
+        assert set(efactura.payment_mails(ledger, "NORD")) == {"3001"}
+        assert {ledger.efactura(m)["status"] for m in twins} == {"linked"}
         return
     res, _ = _judge(ledger, [mail], ("3001", 0, "high"))
-    assert res == {"invoices": 2, "settled": [], "review": [{"mail_key": mail["key"], "message_ids": ["3001", "3002"]}]}
+    assert res == {"invoices": 2, "settled": [], "noted": ["3001"]}  # the one the AI read it for
     assert {ledger.efactura(m)["status"] for m in twins} == {"open"}
     other = {"key": "imap:<other>", "from": NETOPIA, "subject": "Plata", "date": "2026-10-21"}
-    efactura.set_review(ledger, other, ["3001"], "plata")
-    efactura.set_review(ledger, other, ["3002"], "plata")  # the same mail on a later tick: 3001 still waits
-    assert {r["mail_key"]: r["message_ids"] for r in efactura.reviews(ledger, "NORD")}[other["key"]] == ["3001", "3002"]
-    assert efactura.confirm_by_mail(ledger, "3002", mail["key"], "mail: ales de utilizator")
-    assert [r["mail_key"] for r in efactura.reviews(ledger, "NORD")] == [other["key"]]  # that mail proved one
+    assert efactura.note_payment(ledger, other, ["3001"]) and efactura.note_payment(ledger, other, ["3002"])
+    assert set(efactura.payment_mails(ledger, "NORD")) == {"3001", "3002"}  # one mail, read again for the other
+    assert efactura.confirm_by_mail(ledger, "3002", other["key"], "mail: ales de utilizator")
+    said = {"from": NETOPIA, "date": "2026-10-21", "others": True}  # the mail fits its twin as well
+    assert efactura.payment_mails(ledger, "NORD") == {"3001": said}  # the mail that proved one says nothing now
+    ledger.set_meta("ef-proof:" + mail["key"], "3002")  # as proofs were kept before settled_tx
+    assert efactura.payment_mails(ledger, "NORD") == {}
 
 
-@pytest.mark.parametrize("answers", [("3001", "3002"), ("3001", "")])
-def test_two_people_answering_one_mail_at_once_settle_at_most_one_invoice(ledger, home, sec, monkeypatch, answers):
-    import threading
-
-    from fiscalm.ledger import Ledger
-
-    twins = {m: ubl(supplier="LUMEN AMBIENT SRL", total="240.00", number=f"F-LUM {m}") for m in ("3001", "3002")}
-    _stored(ledger, monkeypatch, **twins)
-    mail = {"key": "imap:<pay@x>", "from": NETOPIA, "subject": "Plata", "date": "2026-10-21"}
-    efactura.set_review(ledger, mail, ["3001", "3002"], "plata")
-    gate, done = threading.Barrier(2), []
-
-    def answer(target):
-        L = Ledger()
-        gate.wait()
-        done.append(efactura.resolve_review(L, "NORD", efactura.review_id(mail["key"]), target))
-        L.close()
-
-    threads = [threading.Thread(target=answer, args=(t,)) for t in answers]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert len(done) == 2
-    [won] = [d for d in done if d is not None]  # the first answer wins, the second finds nothing waiting
-    paid = [m for m in twins if ledger.efactura(m)["status"] == "paid"]
-    assert paid == ([won] if won else [])
-    assert not paid or ledger.paid_proofs("NORD")[f"efactura {won}"] == "ef-proof:" + mail["key"]
-    assert efactura.reviews(ledger, "NORD") == []
-
-
-def test_a_mail_a_person_said_is_no_payment_never_settles_nor_returns(ledger, home, sec, monkeypatch):
+def test_a_mail_a_firm_called_no_payment_settles_and_says_nothing_for_that_firm(ledger, home, sec, monkeypatch):
     _stored(ledger, monkeypatch, **{"3001": ubl(supplier="LUMEN AMBIENT SRL", total="240.00", number="F-LUM 1")})
     mail = _mail(NETOPIA, "Plata confirmata", PAID) | {"domain": "netopia-payments.com", "complete": True}
-    efactura.set_review(ledger, mail | {"from": NETOPIA, "date": "2026-10-21"}, ["3001"], "plata")
-    assert efactura.resolve_review(ledger, "NORD", efactura.review_id(mail["key"]), "") == ""
-    res, calls = _judge(ledger, [mail], ("3001", 0, "high"))  # a judge that read it before the answer, or again
-    assert len(calls) == 1 and res["settled"] == [] and res["review"] == []
-    assert ledger.efactura("3001")["status"] == "open" and efactura.reviews(ledger, "NORD") == []
+    for refused, settled in (["NORD"], []), (["STUDIO9"], ["3001"]):  # as payment_mails_ask_nobody keeps the answer
+        item = {"mail_key": mail["key"], "message_ids": [], "from": "", "date": "", "others": False, "conflict": False}
+        item |= {"print": "", "refused_by": refused}
+        ledger.set_meta("ef-mail:" + mail["key"], json.dumps(item))
+        res = _judge(ledger, [mail], ("3001", 0, "high"))[0]
+        assert (res["settled"], res["noted"]) == (settled, []) and efactura.payment_mails(ledger, "NORD") == {}
+        ledger.db.execute("DELETE FROM meta WHERE key LIKE 'ef-judged%'")
 
 
 def test_two_mails_under_one_message_id_prove_nothing(ledger, home, sec, monkeypatch):
@@ -1237,40 +1218,34 @@ def test_two_mails_under_one_message_id_prove_nothing(ledger, home, sec, monkeyp
         for m in ("3001", "3002")
     ]
     res = efactura.judge(ledger, ask=lambda p: {"decisions": answer}, read=read)
-    assert res["settled"] == [] and efactura.reviews(ledger, "NORD") == []
+    assert res["settled"] == res["noted"] == [] and efactura.payment_mails(ledger, "NORD") == {}
     assert not efactura.confirm_by_mail(ledger, "3001", "imap:<same@x>", "mail: plata")  # the key proves nothing now
 
 
-@pytest.mark.parametrize("dismissed, said", [(False, "high"), (True, "high"), (False, "none")])
-def test_a_later_different_mail_under_a_reviewed_message_id_proves_nothing(
-    ledger, home, sec, monkeypatch, dismissed, said
-):
+@pytest.mark.parametrize("said", ["high", "none"])
+def test_a_later_different_mail_under_a_noted_message_id_proves_nothing(ledger, home, sec, monkeypatch, said):
     _stored(ledger, monkeypatch, **{"3001": ubl(supplier="LUMEN AMBIENT SRL", total="240.00", number="F-LUM 1")})
     first = {"key": "imap:<same@x>", "from": NETOPIA, "subject": "Plata", "date": "2026-10-21", "text": "alta plata"}
-    efactura.set_review(ledger, first, ["3001"], "plata")
-    efactura.judged(ledger, "3001", [first["key"]])  # as judge records it: the review's mail is never read again
-    if dismissed:  # the record and its fingerprint stay after the last firm says no
-        assert efactura.resolve_review(ledger, "NORD", efactura.review_id(first["key"]), "") == ""
-        _stored(ledger, monkeypatch, **{"3002": ubl(supplier="LUMEN AMBIENT SRL", total="240.00", number="F-LUM 2")})
+    efactura.note_payment(ledger, first, ["3001"])
+    efactura.judged(ledger, "3001", [first["key"]])  # as judge records it: that mail is never read again
     second = _mail(NETOPIA, "Plata confirmata", PAID) | {"domain": "netopia-payments.com", "complete": True}
-    second["key"] = first["key"]  # a sure, unique, authenticated mail, but not the one reviewed under this id
-    target = "3002" if dismissed else "3001"
-    res, _ = _judge(ledger, [second], (target, 0, said))  # read again, even judged no payment: the key is spoilt
-    assert res["settled"] == [] and res["review"] == [] and ledger.efactura(target)["status"] == "open"
-    assert not efactura.confirm_by_mail(ledger, target, first["key"], "mail: plata")
-    assert efactura.reviews(ledger, "NORD") == []  # the first mail's review can't be answered any more
+    second["key"] = first["key"]  # a sure, unique, authenticated mail, but not the one noted under this id
+    res, _ = _judge(ledger, [second], ("3001", 0, said))  # read again, even judged no payment: the key is spoilt
+    assert res["settled"] == res["noted"] == [] and ledger.efactura("3001")["status"] == "open"
+    assert not efactura.confirm_by_mail(ledger, "3001", first["key"], "mail: plata")
+    assert efactura.payment_mails(ledger, "NORD") == {}  # the first mail says nothing any more
 
 
-def test_a_reviewed_mail_read_again_with_a_twin_under_its_id_is_spoilt(ledger, home, sec, monkeypatch):
+def test_a_noted_mail_read_again_with_a_twin_under_its_id_is_spoilt(ledger, home, sec, monkeypatch):
     _stored(ledger, monkeypatch, **{"3001": ubl(supplier="LUMEN AMBIENT SRL", total="240.00", number="F-LUM 1")})
     mail = _mail(NETOPIA, "Plata confirmata", PAID) | {"domain": "netopia-payments.com", "complete": True}
-    efactura.set_review(ledger, mail | {"from": NETOPIA}, ["3001"], "plata")
+    efactura.note_payment(ledger, mail | {"from": NETOPIA}, ["3001"])
     efactura.judged(ledger, "3001", [mail["key"]])
-    _judge(ledger, [mail])  # the same mail read again: its review stays
-    assert [r["message_ids"] for r in efactura.reviews(ledger, "NORD")] == [["3001"]]
+    _judge(ledger, [mail])  # the same mail read again: its note stays
+    assert set(efactura.payment_mails(ledger, "NORD")) == {"3001"}
     _judge(ledger, [mail | {"collides": True, "complete": False}])  # intake saw a different mail under its id
-    assert efactura.reviews(ledger, "NORD") == []
-    assert efactura.resolve_review(ledger, "NORD", efactura.review_id(mail["key"]), "3001") is None
+    assert efactura.payment_mails(ledger, "NORD") == {}
+    assert not efactura.confirm_by_mail(ledger, "3001", mail["key"], "mail: plata")
 
 
 def test_two_judges_racing_settle_a_mail_once(ledger, home, sec, monkeypatch):
