@@ -4,8 +4,9 @@ A pair needs money that agrees and a merchant that doesn't disagree. Money: exac
 in the currency the shop charged; or, when the bank states no original amount, that sum converted at the rate the
 firm's own statements show for those days. Merchant: a word of the document's vendor on the bank's line, or what the
 installation learned of the two names (merchants.known). The surest pairs are taken first, each document and each
-debit once; an exact amount whose names say nothing explains only when it fits no other debit and no other document
-(AGENTS.md rule 2). What is left may be proposed to a person, never explained.
+debit once; a converted sum explains only when no document of another sum fits the debit too, and an exact amount whose
+names say nothing only when it fits no other debit and no other document (AGENTS.md rule 2). What is left may be
+proposed to a person, never explained.
 """
 
 from __future__ import annotations
@@ -152,19 +153,32 @@ def match_receipts(
         out[i] = (how, dict(receipts[n]))
         used.add(n)
 
-    def alone(found: list[tuple[int, int, int]], how: str) -> None:
+    def rivals(found: list[tuple[int, int, int]]) -> tuple[dict[int, set[int]], dict[int, set[int]]]:
         debits, documents = defaultdict(set), defaultdict(set)
         for _, i, n in found:
             debits[n].add(i)
             documents[i].add(n)
+        return debits, documents
+
+    def alone(found: list[tuple[int, int, int]], how: str) -> None:
+        debits, documents = rivals(found)
         for _, i, n in found:
             if len(debits[n]) == len(documents[i]) == 1:
                 take(i, n, how)
 
-    for how in ("exact", "rate"):  # the same shop, the same sum: the closest day first
-        for _, i, n in left(how):
+    def nearest(found: list[tuple[int, int, int]], how: str) -> None:
+        for _, i, n in found:
             if i not in out and n not in used:
-                take(i, n, "exact")
+                take(i, n, how)
+
+    nearest(left("exact"), "exact")  # the same shop, the same sum: the closest day first
+    # a converted sum is only about the document's: equal ones, enough for every debit they fit, are as good as exact;
+    # of different ones, or for more debits than there are, a person says
+    debits, documents = rivals(left("rate"))
+    sums = {i: {(paid(receipts[n]), receipts[n]["currency"]) for n in fit} for i, fit in documents.items()}
+    enough = {i for i, fit in documents.items() if len(set().union(*(debits[n] for n in fit))) <= len(fit)}
+    nearest([p for p in left("rate") if len(sums[p[1]]) == 1 and p[1] in enough], "exact")
+    nearest(left("rate"), "vendor")
     alone(left("late"), "exact")
     alone(left("amount"), "exact")
     alone(left("near"), "vendor")

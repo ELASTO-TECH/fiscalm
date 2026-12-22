@@ -64,6 +64,22 @@ def test_a_document_explains_the_debit_its_money_and_name_fit(debits, doc, how):
     assert {i: h for i, (h, _) in found.items()} == ({0: how} if how else {})
 
 
+@pytest.mark.parametrize(
+    "debits, docs, found",
+    [
+        (["100.50"], ["20.00", "20.50"], {0: "vendor"}),  # within the rate's margin of both
+        (["100.50", "100.90"], ["20.00"], {0: "vendor"}),  # one document for two debits
+        (["100.50", "100.90"], ["20.00", "20.00"], {0: "exact", 1: "exact"}),  # the same price twice
+        (["100.50", "120.00"], ["20.00", "24.00"], {0: "exact", 1: "exact"}),
+    ],
+)
+def test_a_sum_at_the_rate_explains_only_when_no_other_document_could_be_it(debits, docs, found):
+    paid = [_debit(amount, "NORIEXEMPLU", days=n) for n, amount in enumerate(debits)]
+    kept = [_doc(amount, "Noriexemplu", currency="EUR", sha=str(n)) for n, amount in enumerate(docs)]
+    got = receipt_match.match_receipts([*paid, RATE], kept)
+    assert {i: how for i, (how, _) in got.items()} == found
+
+
 def test_what_the_installation_learned_of_two_names_counts_as_the_bank_writing_them():
     debits, doc = [_debit("30.00", "SHOPX"), _debit("30.00", "SHOPY")], _doc("30.00", "Firma Mare SRL")
     same = receipt_match.match_receipts(debits, [doc], lambda t, vendor: t.counterparty == "SHOPY" or None)
