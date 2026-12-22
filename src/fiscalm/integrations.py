@@ -279,10 +279,12 @@ def _sweep(iid: str, keep: dict[str, str]) -> None:
 
 def _drop(iid: str, old: dict[str, str], new: dict[str, str]) -> None:
     """Delete the files of `old` that `new` doesn't name, and no other: after the commit that replaced or cleared them,
-    or those a refused save wrote."""
-    for k, v in old.items():
-        if new.get(k) != v:
-            (secrets.secrets_dir() / _secret_name(iid, k, v)).unlink(missing_ok=True)
+    or those a refused save wrote. It compares the names of files that exist and builds no path from a version: a
+    restored row may hold one that is no file name."""
+    gone = {_secret_name(iid, k, v) for k, v in old.items() if new.get(k) != v}
+    for f in secrets.secrets_dir().glob(f"int-{iid}-*"):
+        if f.name in gone:
+            f.unlink(missing_ok=True)
 
 
 def _check_url(v: str, f: Field) -> str:

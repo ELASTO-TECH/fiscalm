@@ -252,6 +252,20 @@ def test_a_refused_new_integration_deletes_only_its_own_files(ledger, sec, monke
     assert [f.read_text() for f in sec.iterdir()] == ["kept"]
 
 
+@pytest.mark.parametrize("version", ["x" * 300, "x/../../kept"])
+def test_a_version_that_is_no_file_name_does_not_stop_a_removal(ledger, sec, version):
+    """A restored backup may hold one: the other secrets still go, and nothing outside the instance's files does."""
+    i = ig.add(ledger, "ai", "AI", {"provider": "anthropic", "api_key": "synthetic"})
+    row = ledger.db.execute("SELECT config FROM integrations WHERE id=?", (i["id"],)).fetchone()
+    cfg = json.loads(row["config"])
+    cfg["_v"] = {ig.OAUTH: version} | cfg["_v"]
+    with ledger.tx() as db:
+        db.execute("UPDATE integrations SET config=? WHERE id=?", (json.dumps(cfg), i["id"]))
+    (sec.parent / "kept").write_text("another file")
+    ig.remove(ledger, i["id"])
+    assert not list(sec.glob("int-*")) and (sec.parent / "kept").exists()
+
+
 def test_secret_files_must_be_private(sec):
     with pytest.raises(secrets.SecretError, match="not found"):
         secrets.read_secret("synthetic-secret")
