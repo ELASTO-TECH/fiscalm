@@ -413,12 +413,17 @@ def _owed(*totals):
         (("100.00",) * 6 + ("400.00",), "plata", ["7001", "7002", "7003", "7004", "7005", "7006", "7007"]),  # all
         (("1000.00", "400.00", "600.00"), "plata", ["7001"]),  # one invoice of the amount comes first
         (("400.00", "600.00"), "Plata factura NRD 0099", []),  # it pays an invoice the firm doesn't have yet
+        (("400.00", "600.00"), "S.C. BETA S.R.L. 047RONCRT C.I.F.: 88888888 C.U.I. 88888888", ["7001", "7002"]),
+        (("400.00", "600.00"), "BETA S.R.L. C.I.F.: 88888888 F. L 0099", []),
+        (("400.00", "600.00"), "plata S.A. 12", []),  # the firm's own series SA, written with dots
     ],
 )
 def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(
     ledger, home, sec, monkeypatch, totals, desc, collected
 ):
     _stored(ledger, monkeypatch, **_owed(*totals))
+    for i, series in enumerate(("F", "I", "L", "SA")):  # another client's invoices, in series that short words end in
+        _stored(ledger, monkeypatch, **_gamma(f"600{i}", f"{series} 0001", "5.00"))
     t = _credit("1000.00", date(2026, 10, 20), desc=desc)
     assert sorted(issued.match_statement(ledger, _st(t))) == collected
     if collected:

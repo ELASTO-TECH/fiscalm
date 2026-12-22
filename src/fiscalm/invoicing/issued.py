@@ -700,8 +700,9 @@ class _Pool:
         return mine if len({_client_key(r) for r, _ in mine}) == 1 else []
 
     def unknown_ref(self, t: statements.Tx) -> bool:
-        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet)."""
-        desc = _norm(t.description)
+        """The credit names an invoice of one of the firm's series ('NRD 0099') that the firm doesn't have (yet). The
+        last letter of 'S.R.L. 047' or 'C.I.F. 123' is no series."""
+        desc = re.sub(r"\bC (?:I F|U I)\b", "CIF", " ".join(companies.name_words(t.description)))
         for series in self.series:
             written = r"(?<![A-Z0-9])" + " ?".join(map(re.escape, series)) + r" ?0*(\d+)(?!\d)"
             if any((series, int(n)) not in self.series_refs for n in re.findall(written, desc)):
