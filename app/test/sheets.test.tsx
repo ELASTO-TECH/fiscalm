@@ -297,7 +297,7 @@ describe("Document corrections", () => {
     expect(within(dialog).getByRole("link", { name: "Vezi factura" })).toHaveAttribute("href", expect.stringContaining(`inv=${encodeURIComponent(s.invoices[0].id)}`));
     expect(within(dialog).queryByRole("button", { name: "Am trimis documentul separat" })).toBeNull();
   });
-  it.each([[false, "pare să confirme plata."], [true, "arată o plată care se potrivește și cu alte facturi."]])("says on an owed invoice what a payment mail tells of it (others: %s)", async (others, says) => {
+  it.each([[false, "pare să confirme plata."], [true, "arată o plată, dar poate fi a altei facturi."]])("says on an owed invoice what a payment mail tells of it (others: %s)", async (others, says) => {
     const s = fixture();
     const r = s.invoices.find((x) => x.status === "open")!;
     r.payment_mail = { from: "Plăți <no@processor.example>", date: "2026-10-21", others };

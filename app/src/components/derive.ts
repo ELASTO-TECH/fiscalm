@@ -180,7 +180,7 @@ export const PAID_HOW: Record<PaidMethod, string> = {
 
 /** What a payment mail noted on an invoice says of it, after "Un e-mail din 17 dec". */
 export const mailSays = (m: { others: boolean }) => m.others
-  ? "arată o plată care se potrivește și cu alte facturi." : "pare să confirme plata.";
+  ? "arată o plată, dar poate fi a altei facturi." : "pare să confirme plata.";
 
 export function receivedState(r: Invoice, today: string, hold?: Hold): [Tone, string, string] {
   if (r.credit_note) return ["", "Factură de stornare, neasociată", ""];

@@ -1567,7 +1567,7 @@ def _conflicted(L: Ledger, mail_key: str) -> bool:
 
 def note_payment(L: Ledger, mail: dict, message_ids: list[str], *, others: bool = False) -> bool:
     """A mail the AI read as these invoices' payment, without proving it: kept to be shown on them (payment_mails) and
-    to know the same mail again. `others`: it fits more invoices than one. False when its key belongs to two different
+    to know the same mail again. `others`: it fits more invoices than one, or may. False when its key belongs to two different
     mails. Its text and subject stay out."""
     before, said = _noted(L, mail["key"]), {k: str(mail[k])[:200] for k in ("from", "date")} | {"print": _print(mail)}
     conflict = before.get("conflict", False) or bool(before) and before.get("print") != said["print"]

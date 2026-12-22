@@ -155,9 +155,12 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
                 said |= {"date": "2026-01-02", "print": "p"}  # no `conflict`: from before it was kept
                 db.execute("INSERT INTO meta VALUES(?,?)", ("ef-review:" + mail, json.dumps(said)))
             db.execute("INSERT INTO meta VALUES('ef-review-no:EXAMPLE:imap:<no@x>','2026-01-03')")
+            db.execute(
+                "INSERT INTO meta VALUES('ef-review-no:EXAMPLE:imap:<alone@x>','2026-01-03')"
+            )  # its mail is gone
             db.execute("INSERT INTO meta VALUES('ef-review-no:EXAMPLE','2026-01-03')")  # names no mail
-            listed = json.dumps(said | {"print": ["p"]})
-            for n, damaged in enumerate(("{", "[]", "null", '{"message_ids": 7}', listed)):
+            listed, empty = (json.dumps(said | {"print": value}) for value in (["p"], []))
+            for n, damaged in enumerate(("{", "[]", "null", '{"message_ids": 7}', listed, empty)):
                 db.execute("INSERT INTO meta VALUES(?,?)", (f"ef-review:imap:<bad{n}@x>", damaged))
         if version >= 2:  # a person's explanation from before rules explained lines: still the person's
             db.execute(
@@ -191,17 +194,20 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='client_reminders'").fetchone()
     if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # the answer holds for the firm that gave it alone
         kept = {k: json.loads(v) for k, v in ledger.db.execute("SELECT key,value FROM meta WHERE key LIKE 'ef-%'")}
-        damaged = {f"ef-mail:imap:<bad{n}@x>": (True, False, []) for n in range(5)}
+        damaged = {f"ef-mail:imap:<bad{n}@x>": (True, True, []) for n in range(6)}
         assert {k: (v["conflict"], v["others"], v["refused_by"]) for k, v in kept.items()} == damaged | {
-            "ef-mail:imap:<a:b@x>": (False, False, []),
+            "ef-mail:imap:<a:b@x>": (False, True, []),  # whether it fit another invoice was never stored
             "ef-mail:imap:<two@x>": (False, True, []),
-            "ef-mail:imap:<no@x>": (False, False, ["EXAMPLE"]),
+            "ef-mail:imap:<no@x>": (False, True, ["EXAMPLE"]),
+            "ef-mail:imap:<alone@x>": (True, True, ["EXAMPLE"]),
         }
         assert not {"subject", "reason"} & set(kept["ef-mail:imap:<a:b@x>"])
         assert set(efactura.payment_mails(ledger, "EXAMPLE")) == {"9001", "9002"}
         assert set(efactura.payment_mails(ledger, "OTHER")) == {"9001", "9002", "9003"}
-        again = {"key": "imap:<bad4@x>", "from": "Plati", "date": "2026-01-02"}
-        assert efactura._collides(ledger, again["key"], [again]) and not efactura.note_payment(ledger, again, ["9001"])
+        for damaged in "bad4", "bad5":
+            again = {"key": f"imap:<{damaged}@x>", "from": "Plati", "date": "2026-01-02"}
+            assert efactura._collides(ledger, again["key"], [again])
+            assert not efactura.note_payment(ledger, again, ["9001"])
     assert m.read_version(path) == m.SCHEMA_VERSION
     assert ledger.payment("synthetic")["amount"] == "12.34"
     assert ledger.payment("synthetic")["origin"] is None  # unknown: it waits for the statement like an automatic one
