@@ -263,14 +263,20 @@ def _versions(cfg: dict) -> dict[str, str]:
     return dict(cfg.get("_v") or {})
 
 
-def _sweep(iid: str, keep: dict[str, str], *, oauth: bool = False) -> None:
-    """Delete this instance's secret files the row doesn't name (replaced, cleared, or left by a crash). The OAuth
-    tokens are left alone unless `oauth`: a refresh may have replaced them since `keep` was read, and `put_oauth`
-    deletes the file it replaces itself."""
+def _sweep(iid: str, keep: dict[str, str]) -> None:
+    """Delete this instance's secret files other than `keep`, left by a crash. Only under the write lock with the
+    versions the row names, or when there is no row: another save may otherwise have written its file since."""
     wanted = {_secret_name(iid, k, v) for k, v in keep.items()}
     for f in secrets.secrets_dir().glob(f"int-{iid}-*"):
-        if f.name not in wanted and (oauth or not f.name.startswith(f"int-{iid}-{OAUTH}-")):
+        if f.name not in wanted:
             f.unlink(missing_ok=True)
+
+
+def _drop(iid: str, old: dict[str, str], new: dict[str, str]) -> None:
+    """After the commit that replaced `old` with `new`: delete the files it replaced or cleared, and no other."""
+    for k, v in old.items():
+        if new.get(k) != v:
+            (secrets.secrets_dir() / _secret_name(iid, k, v)).unlink(missing_ok=True)
 
 
 def _check_url(v: str, f: Field) -> str:
@@ -541,7 +547,6 @@ def update(L: Ledger, iid: str, values: dict, name: str | None = None, *, firm_s
         raise IntegrationError("integrarea nu există")
     new_name = _name(name) if name is not None else None
     fresh: dict[str, str] = {}
-    dropped = None
     try:
         with _write(L) as db:
             r = db.execute("SELECT * FROM integrations WHERE id=?", (iid,)).fetchone()
@@ -559,6 +564,7 @@ def update(L: Ledger, iid: str, values: dict, name: str | None = None, *, firm_s
                 cfg["emag_since"] = now().replace("T", " ")[:19]
             _validate(k, cfg, _secrets_set(iid, k, cfg) | {f: True for f, v in secret.items() if v})
             fresh = {f: pysecrets.token_hex(4) for f, v in secret.items() if v}
+            _sweep(iid, _versions(before))
             for f, ver in fresh.items():
                 secrets.write_secret(_secret_name(iid, f, ver), secret[f])
             cfg["_v"] = _versions(cfg) | fresh
@@ -566,7 +572,7 @@ def update(L: Ledger, iid: str, values: dict, name: str | None = None, *, firm_s
             if (k.key in ("anaf", "mail") and cfg.get("client_id") != before.get("client_id")) or (
                 k.key == "mail" and any(cfg.get(f) != before.get(f) for f in ("method", "from_address"))
             ):
-                dropped = cfg["_v"].pop(OAUTH, None)
+                cfg["_v"].pop(OAUTH, None)
             db.execute(
                 "UPDATE integrations SET config=?, name=?, updated_at=? WHERE id=?",
                 (json.dumps(cfg), new_name or r["name"], now(), iid),
@@ -575,9 +581,7 @@ def update(L: Ledger, iid: str, values: dict, name: str | None = None, *, firm_s
         for f, ver in fresh.items():  # the row still names the old files: the new ones go
             (secrets.secrets_dir() / _secret_name(iid, f, ver)).unlink(missing_ok=True)
         raise
-    _sweep(iid, cfg["_v"])
-    if dropped:
-        (secrets.secrets_dir() / _secret_name(iid, OAUTH, dropped)).unlink(missing_ok=True)
+    _drop(iid, _versions(before), cfg["_v"])
     return public(_row(L, iid))
 
 
@@ -592,9 +596,11 @@ def clear(L: Ledger, iid: str, key: str) -> dict:
             raise IntegrationError("câmp necunoscut")
         cfg = json.loads(r["config"])
         _validate(k, cfg, _secrets_set(iid, k, cfg) | {key: False})
-        cfg["_v"] = {f: v for f, v in _versions(cfg).items() if f != key}
+        old = _versions(cfg)
+        _sweep(iid, old)
+        cfg["_v"] = {f: v for f, v in old.items() if f != key}
         db.execute("UPDATE integrations SET config=?, updated_at=? WHERE id=?", (json.dumps(cfg), now(), iid))
-    _sweep(iid, cfg["_v"])
+    _drop(iid, old, cfg["_v"])
     return public(_row(L, iid))
 
 
@@ -630,7 +636,7 @@ def remove(L: Ledger, iid: str) -> None:
                 "ORDER BY created_at LIMIT 1)",
                 (r["kind"],),
             )
-    _sweep(iid, {}, oauth=True)
+    _sweep(iid, {})
 
 
 def put_oauth(
@@ -654,10 +660,7 @@ def put_oauth(
             old = _versions(cfg).get(OAUTH)
             if cfg.get("client_id") != client_id or (not replace and old != expect) or (guard and not guard(db)):
                 return False
-            # Under the lock no other save is writing: any token file the row doesn't name was left by a crash.
-            for f in secrets.secrets_dir().glob(f"int-{iid}-{OAUTH}-*"):
-                if f.name != _secret_name(iid, OAUTH, old or ""):
-                    f.unlink(missing_ok=True)
+            _sweep(iid, _versions(cfg))
             secrets.write_secret(name, value)
             cfg["_v"] = _versions(cfg) | {OAUTH: ver}
             db.execute("UPDATE integrations SET config=? WHERE id=?", (json.dumps(cfg), iid))
@@ -693,7 +696,7 @@ def set_statement_password(L: Ledger, company: str, bank: str, password: str) ->
     """Replace (or set) the password of a firm's statements at a catalogue bank that sends encrypted PDF statements.
     Write-only: nothing returns or logs the value. Choosing the setting and writing it happen under one write lock, so
     two saves racing leave one setting, holding the password saved last, and that is the one statements are opened with.
-    The new secret is a new file; files the row no longer names are deleted after the commit (see `update`)."""
+    The new secret is a new file; the one it replaces is deleted after the commit (see `update`)."""
     b = banks.BY_ID.get(bank)
     if not b or not b.statement_password:
         raise IntegrationError("Banca: una dintre băncile cu extrase PDF protejate prin parolă")
@@ -701,15 +704,18 @@ def set_statement_password(L: Ledger, company: str, bank: str, password: str) ->
     value = _clean(KINDS["bank"], field_, password)
     if not value:
         raise IntegrationError("Parola extraselor: obligatoriu")
-    ver, iid = pysecrets.token_hex(4), ""
+    ver, iid, old = pysecrets.token_hex(4), "", {}
     try:
         with _write(L) as db:
             current = statement_instance(L, company, bank)
             iid = current.id if current else _new_id("bank")
-            secrets.write_secret(_secret_name(iid, field_.key, ver), value)
             if current:
                 cfg = json.loads(_row(L, iid)["config"])
-                cfg["_v"] = _versions(cfg) | {field_.key: ver}
+                old = _versions(cfg)
+                _sweep(iid, old)
+            secrets.write_secret(_secret_name(iid, field_.key, ver), value)
+            if current:
+                cfg["_v"] = old | {field_.key: ver}
                 db.execute("UPDATE integrations SET config=?, updated_at=? WHERE id=?", (json.dumps(cfg), now(), iid))
             else:
                 first = not db.execute("SELECT 1 FROM integrations WHERE kind='bank' AND is_default=1").fetchone()
@@ -723,7 +729,7 @@ def set_statement_password(L: Ledger, company: str, bank: str, password: str) ->
         if iid:
             (secrets.secrets_dir() / _secret_name(iid, field_.key, ver)).unlink(missing_ok=True)
         raise
-    _sweep(iid, cfg["_v"])  # the replaced file, and any a crash left behind
+    _drop(iid, old, cfg["_v"])
 
 
 def check_sources(kind: str, plain_keys, secret_keys) -> None:

@@ -1,5 +1,6 @@
 """The bank catalogue: a bank is found from an IBAN, and a company's accounts carry it, whatever the bank."""
 
+import contextlib
 import dataclasses
 import json
 import threading
@@ -127,6 +128,31 @@ def test_two_connections_saving_a_first_password_at_once_keep_one_setting(ledger
     assert sorted(done) == ["pass-a", "pass-b"]  # both saves succeeded
     assert len(ig.enabled(ledger, "bank")) == 1 and len(list(sec.iterdir())) == 1  # no second row, no stray file
     assert secrets.bt_statement_password("NORD") in ("pass-a", "pass-b")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda L, iid: ig.set_statement_password(L, "NORD", "bt", "pass-a"),
+        lambda L, iid: ig.update(L, iid, {"statement_password": "pass-a"}),
+        lambda L, iid: ig.update(L, iid, {}, "Extrase BT"),
+    ],
+)
+def test_a_save_that_lands_before_another_ones_cleanup_keeps_its_password(ledger, sec, monkeypatch, change):
+    iid = ig.add(ledger, "bank", "BT NORD", {"bank": "bt", "company": "NORD", "statement_password": "old"})["id"]
+    write = ig._write
+
+    @contextlib.contextmanager
+    def then_another_save(L):
+        with write(L) as db:
+            yield db
+        monkeypatch.setattr(ig, "_write", write)
+        with contextlib.closing(Ledger()) as other:
+            ig.set_statement_password(other, "NORD", "bt", "pass-b")
+
+    monkeypatch.setattr(ig, "_write", then_another_save)
+    change(ledger, iid)
+    assert secrets.bt_statement_password("NORD") == "pass-b" and len(list(sec.iterdir())) == 1
 
 
 def test_another_banks_password_is_never_tried_on_a_bt_statement(ledger, sec):
