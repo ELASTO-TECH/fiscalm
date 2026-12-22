@@ -430,7 +430,7 @@ def test_one_credit_collects_the_one_exact_set_of_its_clients_invoices(
 ):
     _stored(ledger, monkeypatch, **_owed(*totals))
     for i, series in enumerate(("F", "I", "L", "FACT")):  # another client's, in series that spelled words end in
-        gamma = ubl(number=f"{series} 0047", total="5.00", client="GAMMA LABS SRL", client_cui="RO48123")
+        gamma = ubl(number=f"{series}-47", total="5.00", client="GAMMA LABS SRL", client_cui="RO48123")
         _stored(ledger, monkeypatch, **{f"600{i}": gamma})
     cui = ledger.issued("7001")["client_cui"]
     t = _credit("1000.00", date(2026, 10, 20), desc=desc.replace("CUI", cui))
@@ -942,7 +942,7 @@ echo "$*" >> {calls}
 case "$*" in
   "efactura sync-issued") exit {2 if fails else 0} ;;
   sync) echo '{{"mode":"shadow","actions_needed":[],"fetched":[],"ingested":[],"missing_attachments":[],"drive_archive":[]}}' ;;
-  "efactura judge") echo '{{"invoices":0,"settled":[],"review":[]}}' ;;
+  "efactura judge") echo '{{"invoices":0,"settled":[],"noted":[]}}' ;;
 esac
 exit 0
 """)
@@ -956,7 +956,7 @@ exit 0
     assert not {"check", "dispatch", "notify"} & set(ran)  # no agent thread
     log = next((fh / "logs").glob("finance-*.log")).read_text()
     assert ("efactura sync-issued failed (rc=2)" in log) is fails and ("saved rules skipped" in log) is fails
-    assert "efactura judge: 0 invoice(s) read, 0 paid by mail, 0 for review" in log
+    assert "efactura judge: 0 invoice(s) read, 0 paid by mail, 0 said paid by mail, waiting for the bank" in log
 
 
 def test_full_identifier_wins_over_bare_digits(ledger, home, sec, monkeypatch):

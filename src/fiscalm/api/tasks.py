@@ -58,8 +58,6 @@ def _invoice_references(s: dict) -> Iterator[tuple[str, bool, dict]]:
         yield co + "amb" + r["tx"], False, {"ambiguous": [r | {"candidate_count": len(r["candidates"])}]}
     for r in s["transactions"]["double_debits"]:  # the same purchase debited twice: a person checks with the bank
         yield co + "dbl" + r["id"], False, {"transactions": s["transactions"] | {"rows": [], "double_debits": [r]}}
-    for r in s.get("mail_proofs", []):
-        yield co + "mp" + r["id"], False, {"mail_proofs": [r]}
     for r in s["invoices"]:
         if r.get("credit_question"):  # a credit note naming no invoice fits several: a person says which it cancels
             fits = [invoices[c["id"]] for c in r["credit_question"] if c["id"] in invoices]

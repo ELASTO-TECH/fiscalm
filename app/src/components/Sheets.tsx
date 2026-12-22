@@ -11,7 +11,7 @@ import type { Ask } from "./Confirm";
 import { useFirmLabel } from "./FirmScope";
 import { DocumentDetail, DetailPages } from "./DocumentDetail";
 import { useApp, useCan, useCompany } from "./context";
-import { PAID_AWAITING, expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
+import { PAID_AWAITING, expenseSource, maskedIban, bonOf, supplierInactive, findIssued, invoiceOf, issuedState, mailSays, receiptState, receivedState, refusalOf, refusalReason, refusedNow } from "./derive";
 import { InvoiceLines } from "./InvoiceLines";
 import { cardName, COLLECTED_METHODS, collectedOf, MarkPaid, MethodList, methodOf } from "./MarkPaid";
 import { DocumentFields } from "./DocumentFields";
@@ -378,6 +378,7 @@ function ReceivedSheet({ id, onClose }: { id: string; onClose: () => void }) {
       <SheetHead amount={r.total} cur={cur} sub={<PartnerLink id={r.partner} name={r.supplier} cui={r.supplier_cui} />} />
       <StateLine tone={c}>{state}</StateLine>
       {r.status === "marked" && r.paid_method ? <p className={noteLeftStyle}>{methodOf(r.paid_method).proof}</p> : null}
+      {r.payment_mail ? <p className={noteLeftStyle}>Un e-mail de la {r.payment_mail.from} din {dm(r.payment_mail.date, today)} {mailSays(r.payment_mail)} Factura rămâne deschisă până apare plata în extras.</p> : null}
       {refused && r.status === "open" ? <RefusedAccount x={refused} /> : null}
       {r.previous_iban_last4?.length ? <p className={noteLeftStyle}>IBAN diferit de cel plătit anterior ({r.previous_iban_last4.map(maskedIban).join(", ")})</p> : null}
       {btns}

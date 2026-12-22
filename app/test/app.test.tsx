@@ -96,6 +96,7 @@ describe("POST actions", () => {
     at("?co=NORD&tab=sarcini");
     const s = taskState({ live: false, unreadable: [{ id: "8000000001", listed: "2026-10-14" }], invoices: fixture().invoices });
     s.files = [paymentFile({ question: "missing" })];
+    s.invoices = s.invoices.map((r) => ({ ...r, payment_mail: { from: "Plăți <no@processor.example>", date: "2026-10-21", others: false } }));
     s.system = { ...s.system, anaf: { ...s.system.anaf, status: "expired" }, mail: { ...s.system.mail, stale: true, last_ok: "2026-10-20T08:00:00" } };
     renderApp({ state: () => json(s) });
     await screen.findByText("Conexiunea ANAF a expirat");
@@ -107,6 +108,7 @@ describe("POST actions", () => {
     expect(taskWith("Factura din e-Factura nu a putut fi citită")).not.toHaveTextContent("8000000001");
     // No dead end: the overdue invoice opens, and the file question says where it is answered.
     expect(link("Plată restantă către Energie Furnizare SA", "Vezi factura")).toHaveAttribute("href", expect.stringContaining("inv="));
+    expect(taskWith("Plată restantă către Energie Furnizare SA")).toHaveTextContent("Un e-mail de la Plăți <no@processor.example> din 21 oct pare să confirme plata.");
     expect(link("Lipsește fișierul „NORD plăți 27 oct 2026”", "Vezi fișierul")).toHaveAttribute("href", "?co=NORD&tab=plati&pf=7");
     expect(taskWith("Lipsește fișierul „NORD plăți 27 oct 2026”")).toHaveTextContent("Confirmi importul sau refaci fișierul doar în Live.");
   });
