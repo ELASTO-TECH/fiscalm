@@ -638,9 +638,10 @@ export type TxLink = {
   /** What the parts and the difference are counted in: the documents' currency (for a card, maybe its original one). */
   currency: string;
   note: string;
-  /** Made by no person: a saved rule, the bank's own fee or interest line, or both ends of a transfer between the
-   * firm's accounts. Undoing it leaves the line to people. */
-  rule: "saved" | "bank" | "transfer" | "ai" | null;
+  /** Made by no person: a saved rule, the bank's own fee or interest line, both ends of a transfer between the firm's
+   * accounts, or an online order the debit paid (`note` names it and the invoices missing). Undoing it leaves the line
+   * to people. */
+  rule: "saved" | "bank" | "transfer" | "ai" | "order" | null;
   by: string;
   at: string;
 };

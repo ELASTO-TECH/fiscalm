@@ -45,10 +45,15 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    replaces the mail as proof (maintainer decision, 2026-11-25). An uploaded till receipt proves an e-Factura invoice
    paid at the till (`Ledger.link_bon`) on its own, without a confirmation, when its AI reading passed the engine's
    checks, shows card or cash, and the two fit only each other: same supplier, exact total and currency, invoice dated
-   within a week after the receipt (maintainer decision, #44, 2026-11-25). A wrong "paid" hides a debt, so any rule
+   within a week after the receipt (maintainer decision, #44, 2026-11-25). Automation is the default: a person is not
+   asked what the evidence already answers (maintainer decision, 2026-12-22). A wrong "paid" hides a debt, so any rule
    that could settle the wrong item must refuse instead.
-3. **One statement transaction settles one item, or exactly the items of one verified settlement report.**
-   A debit pays one invoice or payment; a credit collects one issued invoice, or one complete batch.
+3. **One statement transaction settles one item, or exactly the items of one verified settlement report or online order.**
+   A debit pays one invoice or payment, or the sellers' invoices of one online order (`purchases.py`): the order comes
+   from a mail whose authenticated domain is the shop the bank text names, every charge is written in that mail and
+   they add up to the debit to the cent; each seller's invoice is matched by exact amount and by its name or the order
+   number (one cent of rounding only with the order number), an ambiguous one settles nothing, the explanation names
+   the missing ones, and one order takes one debit (maintainer decision, 2026-12-22); a credit collects one issued invoice, or one complete batch.
    A credit collects the one open issued invoice it fits by exact amount: from its client, or, from a bank account
    that shows no other client, naming it or alone of its amount with no other credit of the statement fitting it
    too. A credit from an identified client that fits no single invoice collects the one exact set of that client's

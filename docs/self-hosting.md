@@ -524,6 +524,9 @@ its configuration by the administrator consents to document text being sent to t
 where rules cannot decide; checked answers never choose the firm or settle a payment. Statement lines the rules
 left to explain are sent with the firm's open invoices and partners (`tx-rules`, each tick); the answer is a proposal
 on the transaction's sheet, applied alone only as a Fără document label on a line no open document fits by amount.
+For a debit to an online shop the bank text names by its site, the shop's own mails around that day are sent whole
+(`tx-orders`, each tick, once per debit); the engine settles the sellers' invoices only when the charges read are
+written in the mail and add up to the debit to the cent.
 
 Existing payment files encountered in Sandbox are journalled and moved to
 `.shadow/*.blocked` under the payment folder, preserving their bytes

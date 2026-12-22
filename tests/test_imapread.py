@@ -410,6 +410,8 @@ def test_texts_and_sent_are_read_only_searches(ledger, fake):
         ("imap:inv-1@cloud.example", "Plata primita", "Lumen 486,00 lei")
     ]
     assert got[0]["complete"] and got[0]["firms"] == "all"  # fetched whole, dated: it may prove a payment
+    by = {"field": "FROM", "connect": plain_connect}  # the sender alone, for a shop's own mails
+    assert [len(imapread.texts(ledger, TODAY, TODAY, [w], **by)) for w in ("lumen.example", "486,00")] == [1, 0]
     account(ledger, fake, name="Second")  # the same mail seen through a second account is still one proof
     assert len(imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)) == 1
     two = EmailMessage()  # a confirmation, and a second text that _text never reads: never complete

@@ -670,9 +670,18 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
     }
 
 
-def texts(L: Ledger, start: date, end: date, words: list[str], *, connect=None) -> list[dict]:
-    """Messages of the reading folders dated start..end whose text holds one of `words`, newest SEARCH_MAX per account,
-    as {"key", "sender", "subject", "date", "text", "domain", "firms"} (key: imap:<Message-ID>, the same in every
+def texts(
+    L: Ledger,
+    start: date,
+    end: date,
+    words: list[str],
+    *,
+    field: str = "TEXT",
+    newest: int = SEARCH_MAX,
+    connect=None,
+) -> list[dict]:
+    """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
+    per account, as {"key", "sender", "subject", "date", "text", "domain", "firms"} (key: imap:<Message-ID>, the same in every
     account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
     firms: the firm scope of the account it was read in, of the first account when several hold it).
     Read-only, bounded like read();
@@ -681,7 +690,7 @@ def texts(L: Ledger, start: date, end: date, words: list[str], *, connect=None) 
     if not words:
         return []
     criteria = ["SINCE", _day(start), "BEFORE", _day(end + timedelta(days=1))]
-    ors = [("TEXT", _quote(w)) for w in words]
+    ors = [(field, _quote(w)) for w in words]
     for _i in range(len(ors) - 1):
         criteria.append("OR")
     for c in ors:
@@ -696,7 +705,7 @@ def texts(L: Ledger, start: date, end: date, words: list[str], *, connect=None) 
             continue
         try:
             typ, _ = m.select(_folder(account.config.get("read_folder") or "INBOX"), readonly=True)
-            for uid in (_search(m, *criteria) if typ == "OK" else [])[-SEARCH_MAX:]:
+            for uid in (_search(m, *criteria) if typ == "OK" else [])[-newest:]:
                 limit[0] = TEXT_BYTES
                 typ, data = m.uid("FETCH", str(uid), f"(BODY.PEEK[]<0.{TEXT_BYTES}>)")
                 rec = _record_for(data, uid, b"BODY[]") if typ == "OK" else None
