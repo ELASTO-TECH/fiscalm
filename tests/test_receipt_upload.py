@@ -998,34 +998,37 @@ def test_a_bon_already_uploaded_is_named_for_its_card_payment(ledger):
         ("2026-10-07", {"total": "106.40", "payment": "mixed"}, True),  # vouchers may have paid the rest
         ("2026-10-07", {"total": "56.40", "payment": "mixed"}, False),
         ("2026-10-08", {"total": "106.40", "payment": "mixed", "issue_date": "2026-10-07"}, False),  # after the debit
-        ("2026-10-07", {"payment": "cash", "card_last4": ""}, "refused"),  # the same amount, but no card paid it
-        ("2026-10-07", {"payment": "voucher", "card_last4": ""}, "refused"),
-        ("2026-10-07", {"payment": "mixed"}, "refused"),  # nor all of it
-        ("2026-10-07", {"total": "90.00", "card_amount": "40.00", "voucher_amount": "50.00"}, "refused"),
+        ("2026-10-07", {"payment": "cash", "card_last4": ""}, False),  # the same amount, but no card paid it
+        ("2026-10-07", {"payment": "voucher", "card_last4": ""}, False),
+        ("2026-10-07", {"payment": "mixed"}, False),  # nor all of it
+        ("2026-10-07", {"total": "90.00", "card_amount": "40.00", "voucher_amount": "50.00"}, False),
         ("2026-10-07", {"total": "106.40", "card_amount": "86.40", "voucher_amount": "20.00"}, True),
         (
             "2026-10-07",
             {"total": "106.40", "card_amount": "86.40", "voucher_amount": "20.00", "currency": "EUR"},
-            "refused",
+            False,
         ),
-        ("2026-10-07", {"currency": "EUR"}, "refused"),
+        ("2026-10-07", {"currency": "EUR"}, False),
         ("2026-12-07", {"issue_date": "2026-12-06"}, False),
+        ("2026-10-07", {"card_last4": "4321"}, False),  # paid with another card of the firm
+        ("2026-10-07", {"card_last4": "9876"}, True),  # a card nobody knows: a phone's own number
     ],
 )
 def test_only_an_upload_that_can_be_a_debits_bon_is_offered_for_it(ledger, monkeypatch, day, fields, offered):
     key = card_debit(ledger)
+    other_card(ledger, "4321", "NORD")
     if fields is not None:  # read, but billed to a firm that is none of ours: it fills nothing on its own
         reading(ledger, monkeypatch, **({"buyer_name": "Alt Client SRL"} | fields))
     sha = uploaded(ledger, day=day)
     receipt_header.extract_pending(ledger)
     pages = transaction_choices.project(api.state(ledger, "NORD"), {"id": key, "collection": "receipts"})["pages"]
-    assert [d["id"] for d in pages["receipts"]["data"]] == ([sha] if offered is True else [])
-    if offered == "refused":  # nor linked by hand from a page opened before it was read
-        assert "plătit altfel" in actions.act("tx-receipt", "NORD", {"tx": key, "id": sha})["message"]
-    if offered and fields == {}:  # named by what was read, its own fields still empty
+    assert [d["id"] for d in pages["receipts"]["data"]] == ([sha] if offered else [])
+    if not offered:  # nor linked by hand from a page opened before it was read
+        assert "alt fel de plată" in actions.act("tx-receipt", "NORD", {"tx": key, "id": sha})["message"]
+    if fields == {}:  # named by what was read, its own fields still empty
         d = pages["receipts"]["data"][0]
         read = {"vendor": "Benzinaria Exemplu", "date": "2026-10-06", "amount": "86.40", "currency": "RON"}
-        read |= {"payment": "card", "card_amount": None}
+        read |= {"payment": "card", "card_amount": None, "card": "1234"}
         assert d["upload"] == {"uploaded": day, "read": read} and d["amount"] is None
 
 
@@ -1398,6 +1401,7 @@ def test_a_read_upload_tied_to_its_card_part_or_an_invoice_is_not_retyped(ledger
         ({"number": "SER AT 1311"}, True),  # the paper prints the series the e-Factura leaves out
         ({"number": "2026-AT-1311"}, False),  # a year or a branch before it is another number, not a series
         ({"number": "SER\uff12 AT 1311"}, False),  # a series with a digit in it, whatever sign writes it
+        ({"number": "SER AT 1311", "invoice": "AT-1311\uff12"}, False),  # nor is a digit of the e-Factura's dropped
         ({"number": "AT-1312"}, False),  # another number
         ({"number": "A-T1311"}, False),  # the same signs grouped otherwise: another number
         ({"tax_id": ""}, False),  # the invoice was kept without its whole tax id: never guessed from digits
@@ -1412,7 +1416,8 @@ def test_a_read_upload_tied_to_its_card_part_or_an_invoice_is_not_retyped(ledger
 def test_an_uploaded_copy_of_an_efactura_invoice_is_never_packed_nor_explains_a_debit(
     ledger, monkeypatch, fields, copy
 ):
-    _ef(ledger, "901", "NORD", "Benzinaria Exemplu SRL", "RO22222222", "AT-1311", date(2026, 10, 6), None, "86.40")
+    number = fields.pop("invoice", "AT-1311")
+    _ef(ledger, "901", "NORD", "Benzinaria Exemplu SRL", "RO22222222", number, date(2026, 10, 6), None, "86.40")
     assert ledger.mark_efactura_paid("901", "statement: synthetic", "synthetic-debit")  # paid: no receipt may take it
     whole = fields.pop("tax_id", "RO22222222")
     ledger.db.execute("UPDATE efactura SET supplier_tax_id=? WHERE message_id='901'", (whole,))
@@ -1491,7 +1496,9 @@ SPLIT = {"total": "90.00", "card_amount": "40,00", "voucher_amount": "50.00"}  #
         ({}, {"card_last4": "4321"}),
         ({"buyer_name": "Alt Client SRL"}, {"buyer_name": ""}),
         ({"buyer_name": "Alt Client SRL"}, {"buyer_name": "", "buyer_tax_id": "RO11111111"}),  # never half of each
+        ({"seller_tax_id": ""}, {"seller_name": "Alt Magazin SRL", "seller_tax_id": "RO7001"}),  # another shop
         (SPLIT, {"card_amount": "", "voucher_amount": ""}),  # vouchers paid a part: not all of it by card
+        (SPLIT, {"card_amount": "70.00", "voucher_amount": "20.00"}),  # adds up, but it isn't what was read
     ],
 )
 def test_a_second_reading_that_takes_back_a_fact_replaces_nothing(ledger, monkeypatch, first, again):
@@ -1506,41 +1513,23 @@ def test_a_second_reading_that_takes_back_a_fact_replaces_nothing(ledger, monkey
     assert tuple(after) == (kept, 2) and ledger.document(sha)["amount"] is None
 
 
-def test_a_reading_another_worker_stored_meanwhile_counts_as_the_first(ledger, monkeypatch):
-    reading(ledger, monkeypatch, payment="cash", issue_date="06.10")
+def test_only_one_process_reads_at_a_time(ledger, monkeypatch):
+    sent = reading(ledger, monkeypatch, buyer_name="Alt Client SRL", payment="cash", issue_date="06.10")
     sha = uploaded(ledger)
-    save, claim = ledger.save_receipt_header, ledger.claim_reading
-    said = []
-    monkeypatch.setattr(ledger, "save_receipt_header", lambda *a: said.append(a))
-    receipt_header.extract_pending(ledger)  # one worker has its answer (cash), not stored yet
-
-    def late(*a):  # the other one saw no reading; the first is stored just before it counts its own request
-        assert save(*said[0])
-        return claim(*a)
-
-    monkeypatch.setattr(ledger, "save_receipt_header", save)
-    monkeypatch.setattr(ledger, "claim_reading", late)
-    reading(ledger, monkeypatch, payment="card")
-    receipt_header.extract_pending(ledger)
-    assert ledger.document(sha)["amount"] is None
-
-
-def test_two_workers_never_ask_more_than_the_tries_between_them(ledger, monkeypatch):
-    sent = reading(ledger, monkeypatch, issue_date="06.10")  # refused every time
-    uploaded(ledger)
     ask = ai.ask_json
 
-    def meanwhile(*a, **kw):  # the other worker's tick runs while this request waits
-        monkeypatch.setattr(ai, "ask_json", ask)
+    def meanwhile(*a, **kw):  # another tick runs while this request waits: its answer would hide this one's facts
         other = Ledger(ledger.path)
         try:
             receipt_header.extract_pending(other)
         finally:
             other.close()
-            monkeypatch.setattr(ai, "ask_json", meanwhile)
         return ask(*a, **kw)
 
     monkeypatch.setattr(ai, "ask_json", meanwhile)
+    receipt_header.extract_pending(ledger)
+    row = ledger.db.execute("SELECT header, tries FROM receipt_headers WHERE sha=?", (sha,)).fetchone()
+    assert (len(sent), row["tries"], json.loads(row["header"])["payment"]) == (1, 1, "cash")
     for _ in range(receipt_header.TRIES + 1):
         receipt_header.extract_pending(ledger)
     assert len(sent) == receipt_header.TRIES
@@ -1719,6 +1708,7 @@ def filled(ledger, n, day, vendor="Magazin Unu", amount="86.40", card="9876"):
         (["2026-10-29"], ["2026-11-20"], False),  # too late
         (["2025-10-14"], ["2025-10-15"], True),
         (["2025-10-03"], ["2025-09-29", "2025-10-04"], False),  # one of them is from before the first day listed
+        (["2025-10-14", "2025-10-09"], ["2025-10-12"], False),  # the second may be of a debit from before that day
     ],
 )
 def test_a_phone_s_receipt_explains_only_the_one_debit_that_fits_it_alone(ledger, receipts, debits, explained):
@@ -1732,6 +1722,13 @@ def test_a_debit_with_only_a_proposal_is_a_rival_for_a_phone_s_receipt(ledger):
     filled(ledger, 1, "2026-10-06", "Farmacia Doi", "9.00", "1234")  # proposed for the first by its shop alone
     filled(ledger, 2, "2026-10-06")  # fits both: the shop's name in the bank's text decides nothing
     assert explanation(ledger, named) is None and explanation(ledger, other) is None
+
+
+def test_a_receipt_that_fits_two_debits_leaves_neither_to_a_phone_s_receipt(ledger):
+    first, second = pos_debit(ledger, "2026-10-06"), pos_debit(ledger, "2026-10-07")
+    filled(ledger, 1, "2026-10-06", card=None)  # names no card: it fits both, the matcher gives it to the first
+    phone = filled(ledger, 2, "2026-10-06")
+    assert phone not in [(explanation(ledger, key) or {}).get("document") for key in (first, second)]
 
 
 @pytest.mark.parametrize("confidence", ["high", "low"])

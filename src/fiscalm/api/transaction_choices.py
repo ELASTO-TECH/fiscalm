@@ -4,10 +4,10 @@ invoice the bank's details name by number at exactly its remaining amount is pro
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
-from fiscalm import links, receipt_header, recon
+from fiscalm import links, receipt_header
 from fiscalm.api import search, state as api
 from fiscalm.api.responses import bounded, fail, page
 
@@ -63,23 +63,8 @@ def unread_upload(d: dict) -> bool:
 
 
 def may_pay(d: dict, tx: dict) -> bool:
-    """An unread upload may be this debit's bon: uploaded once the purchase was made, and what was read of it, if
-    anything, is the debit's: a day the matchers allow (recon.MATCH_DAYS), its currency, and its amount, the part a card
-    paid of it, or a larger total paid in several ways, at a till and so not after the debit."""
-    upload, size = d["upload"], tx.get("orig") or tx
-    if not upload:
-        return False
-    read, day, near = upload["read"] or {}, date.fromisoformat(tx["date"]), timedelta(days=recon.MATCH_DAYS)
-    if date.fromisoformat(upload["uploaded"]) < day - near:
-        return False
-    if read.get("date") and abs(date.fromisoformat(read["date"]) - day) > near:
-        return False
-    paid, total = abs(Decimal(size["amount"])), read.get("amount")
-    if read and receipt_header.paid_otherwise(read, paid, size["currency"]):
-        return False
-    if not total or Decimal(total) == paid or read["card_amount"]:
-        return True
-    return read["payment"] == "mixed" and Decimal(total) > paid and (read["date"] or "") <= tx["date"]
+    size, day = tx.get("orig") or tx, date.fromisoformat(tx["date"])
+    return receipt_header.may_pay(d["upload"], day, abs(Decimal(size["amount"])), size["currency"], tx["card"])
 
 
 def partner_name(row: dict) -> str:

@@ -79,7 +79,7 @@ REFUSED = {  # LinkRefused.code -> what the user reads
     "label_note": f"Nota are nevoie de cel mult {NOTE_MAX} de caractere.",
     "who": f"Lipsește numele administratorului sau al asociatului, de cel mult {WHO_MAX} de caractere.",
     "remember": "Tranzacția nu are un cont, un card sau un comerciant pentru care să se poată salva o regulă.",
-    "receipt_tender": "Bonul arată că a fost plătit altfel sau că pe card s-a plătit altă sumă. Nu a fost asociat cu tranzacția.",
+    "receipt_differs": "Pe bon e altă zi, altă sumă, alt card sau alt fel de plată. Nu a fost asociat cu tranzacția.",
     "receipt": "Bonul explică deja o plată sau are deja datele lui. Nu a fost asociat cu tranzacția.",
 }
 
@@ -456,9 +456,9 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
         taken = L.db.execute("SELECT 1 FROM tx_link_items WHERE item=?", (item,)).fetchone()
         if t.direction != "debit" or amount <= 0 or not mine or taken:
             raise LinkRefused("receipt")
-        read = receipt_header.unfilled(L, company).get(sha, {}).get("read")
-        if read and receipt_header.paid_otherwise(read, amount, currency):
-            raise LinkRefused("receipt_tender")
+        upload = receipt_header.unfilled(L, company).get(sha)
+        if not receipt_header.may_pay(upload, t.date, amount, currency, t.card_last4):
+            raise LinkRefused("receipt_differs")
         return {"kind": "receipt", "difference": Decimal(0), "items": [(item, amount)]}
 
     if not re.fullmatch(r"[0-9a-f]{64}", sha):

@@ -230,13 +230,13 @@ def _settlement_proposals(settlements: list[dict], txs: dict[str, statements.Tx]
 def _wallet_receipts(
     left: dict[str, int], txs: dict[str, statements.Tx], receipts: list[dict], receipt_of: dict, since: str
 ) -> dict[int, str]:
-    """The receipts paid with a phone (recon.wallet_matches), by row. `left`: every debit listed that nothing explains
-    yet, by key, those with a proposal or somebody else's card too: each may be the receipt's. One whose days reach
-    before the first day listed (`since`) may belong to a debit nobody sees here."""
+    """The receipts paid with a phone (recon.wallet_matches), by row. `left`: every debit listed that no more than a
+    receipt explains, by key, those with a proposal or somebody else's card too: each may be the receipt's. One whose
+    days reach before the first day listed (`since`) may belong to a debit nobody sees here."""
     given = {sha for how, sha in receipt_of.values() if how != "vendor"}
     seen = (date.fromisoformat(since) + timedelta(days=recon.MATCH_DAYS)).isoformat()
-    free = [r for r in receipts if r["sha"] not in given and r["doc_date"] >= seen]
-    return {left[key]: r["sha"] for key, r in recon.wallet_matches({key: txs[key] for key in left}, free).items()}
+    pairs = recon.wallet_matches({key: txs[key] for key in left}, receipts)
+    return {left[key]: r["sha"] for key, r in pairs.items() if r["sha"] not in given and r["doc_date"] >= seen}
 
 
 def _receipt_matches(
@@ -277,11 +277,10 @@ def _receipt_matches(
         near = [d for d in receipts if lo <= d["doc_date"] <= hi]  # outside the window none can match: same answer
         for n, (how, doc) in recon.match_receipts([t for _, t in need], near).items():
             receipt_of[need[n][0]] = ("typed" if doc["sha"] in typed else how, doc["sha"])
-    sure = {i for i, (how, _) in receipt_of.items() if how == "exact"}
     left = {
         row["id"]: i
         for i, row in enumerate(rows)
-        if i not in sure and row["direction"] == "debit" and not row["_what"] and row["id"] not in mine
+        if row["direction"] == "debit" and not row["_what"] and row["id"] not in mine
     }
     needed = {i for need in by_month.values() for i, _ in need}
     for i, sha in _wallet_receipts(left, txs, receipts, receipt_of, since).items():

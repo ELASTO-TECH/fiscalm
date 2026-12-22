@@ -252,7 +252,7 @@ def schemas() -> dict:
                                 obj(
                                     {
                                         "vendor": STRING,
-                                        **nullable("date", "currency", "payment"),
+                                        **nullable("date", "currency", "payment", "card"),
                                         **{k: {"anyOf": [MONEY, {"type": "null"}]} for k in ("amount", "card_amount")},
                                     }
                                 ),
@@ -265,7 +265,8 @@ def schemas() -> dict:
             ],
             "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what "
             "the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, "
-            "and the part a card paid when vouchers paid the rest). Only for a "
+            "the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the "
+            "firm's statements show). Only for a "
             "person to recognise it by: the document's own fields stay empty. Null for every other document.",
         },
         "files": {

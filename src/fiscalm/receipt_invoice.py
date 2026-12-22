@@ -152,8 +152,9 @@ def pairs(L: Ledger, company: str, today: date) -> list[tuple[str, str, bool]]:
 
 
 def _number(value: str | None) -> tuple[str, ...]:
-    """An invoice number as its groups of letters and digits: "AT-1311" is "AT 1311", but "A1-23" is never "A12-3"."""
-    return tuple(re.findall(r"[A-Z0-9]+", (value or "").upper()))
+    """An invoice number as its groups of letters and digits of any script, none dropped: "AT-1311" is "AT 1311", but
+    "A1-23" is never "A12-3"."""
+    return tuple(re.findall(r"[^\W_]+", (value or "").upper()))
 
 
 # letters, a separator, then a number of plain signs only: nothing the paper prints is dropped unseen (_number)
