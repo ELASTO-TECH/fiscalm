@@ -155,6 +155,26 @@ def test_a_save_that_lands_before_another_ones_cleanup_keeps_its_password(ledger
     assert secrets.bt_statement_password("NORD") == "pass-b" and len(list(sec.iterdir())) == 1
 
 
+def test_removing_a_setting_deletes_its_files_and_a_crashs_but_none_written_after_it(ledger, sec, monkeypatch):
+    values = {"bank": "bt", "company": "NORD", "statement_password": "old"}
+    iid = ig.add(ledger, "bank", "BT NORD", values)["id"]
+    (sec / f"int-{iid}-statement_password-deadbeef").write_text("left by a crash")
+    write = ig._write
+
+    @contextlib.contextmanager
+    def then_the_same_id_again(L):
+        with write(L) as db:
+            yield db
+        monkeypatch.setattr(ig, "_write", write)
+        monkeypatch.setattr(ig, "_new_id", lambda kind: iid)
+        with contextlib.closing(Ledger()) as other:
+            ig.add(other, "bank", "BT NORD", values | {"statement_password": "new"})
+
+    monkeypatch.setattr(ig, "_write", then_the_same_id_again)
+    ig.remove(ledger, iid)
+    assert secrets.bt_statement_password("NORD") == "new" and len(list(sec.iterdir())) == 1
+
+
 def test_another_banks_password_is_never_tried_on_a_bt_statement(ledger, sec):
     ig.add(ledger, "bank", "ING NORD", {"bank": "ing", "company": "NORD", "statement_password": "ing-pass"})
     with pytest.raises(secrets.SecretError, match="at bt: add it in Setări › Bănci și conturi"):

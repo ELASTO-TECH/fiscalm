@@ -269,8 +269,8 @@ def _versions(cfg: dict) -> dict[str, str]:
 
 
 def _sweep(iid: str, keep: dict[str, str]) -> None:
-    """Delete this instance's secret files other than `keep`, left by a crash. Only under the write lock with the
-    versions the row names, or when there is no row: another save may otherwise have written its file since."""
+    """Delete this instance's secret files other than `keep`, left by a crash. Only under the write lock, with the
+    versions the row names: another save may otherwise have written its file since."""
     wanted = {_secret_name(iid, k, v) for k, v in keep.items()}
     for f in secrets.secrets_dir().glob(f"int-{iid}-*"):
         if f.name not in wanted:
@@ -635,6 +635,8 @@ def remove(L: Ledger, iid: str) -> None:
         r = _row(L, iid)
         if not r:
             raise IntegrationError("integrarea nu există")
+        old = _versions(json.loads(r["config"]))
+        _sweep(iid, old)
         db.execute("DELETE FROM integrations WHERE id=?", (iid,))
         if r["is_default"]:
             db.execute(
@@ -642,7 +644,7 @@ def remove(L: Ledger, iid: str) -> None:
                 "ORDER BY created_at LIMIT 1)",
                 (r["kind"],),
             )
-    _sweep(iid, {})
+    _drop(iid, old, {})
 
 
 def put_oauth(
