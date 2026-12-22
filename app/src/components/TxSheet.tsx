@@ -127,7 +127,7 @@ function Linked({ t, link, onChange }: { t: Transaction; link: TxLink; onChange:
           {/* a transfer is changed where it is recorded (its documents would be the other direction's) */}
           {link.tx === t.id && link.kind !== "receipt" ? <Button type="button" className="btn g" onClick={onChange}>Schimbă explicația</Button> : null}
           <Act action="tx-unlink" body={{ tx: link.tx, was: link.id }} label="Anulează asocierea" cls="btn g" confirm={{
-            text: `Anulezi asocierea tranzacției de ${lei(t.amount)} ${curOf(t.currency)} din ${dm(t.date, s.today)}? ${unlinkEffect(link.kind)}`,
+            text: `Anulezi asocierea tranzacției de ${lei(t.amount)} ${curOf(t.currency)} din ${dm(t.date, s.today)}? ${unlinkEffect(link)}`,
             yes: "Anulează asocierea", danger: true,
           }} />
         </Actions>
@@ -136,16 +136,17 @@ function Linked({ t, link, onChange }: { t: Transaction; link: TxLink; onChange:
   );
 }
 
-function unlinkEffect(kind: TxLink["kind"]) {
+function unlinkEffect({ kind, rule }: TxLink) {
   if (kind === "documents") return "Facturile și plățile asociate revin la starea anterioară.";
   if (kind === "transfer") return "Ambele tranzacții revin în lista „De explicat”.";
   const back = "Tranzacția revine în lista „De explicat”.";
+  if (rule === "mail") return `${back} Copia e-mailului se șterge din fiscalm.`;
   return kind === "receipt" ? `${back} Bonul rămâne în „Bonuri și chitanțe”.` : back;
 }
 
 /** Who made an explanation no person made (links.apply_rules). */
 const BY_RULE = { saved: "prin regula salvată", bank: "conform extrasului", transfer: "transfer identificat în ambele conturi",
-  ai: "prin serviciul AI", order: "după e-mailul comenzii" };
+  ai: "prin serviciul AI", order: "după e-mailul comenzii", mail: "după bonul primit pe e-mail" };
 
 /** What a label, an advance, a transfer or a bon says; a transfer's other end and a bon open their own sheets. */
 function Marked({ t }: { t: Transaction }) {

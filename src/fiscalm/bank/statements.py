@@ -251,6 +251,14 @@ class Tx:
     category: str = ""  # filled by classify_tx
     bank_reference: str = ""  # account servicer reference, never an end-to-end/customer reference
 
+    @property
+    def charged(self) -> tuple[Decimal, str]:
+        """What the merchant's receipt says: the original amount of a payment in another currency. In the account's own
+        currency the bank's original is only what was first authorized; the receipt has the final sum, the booked one."""
+        if self.orig_amount is not None and self.orig_currency not in ("", self.currency):
+            return self.orig_amount, self.orig_currency
+        return self.amount, self.currency
+
     def to_dict(self) -> dict:
         d = asdict(self)
         d["date"] = self.date.isoformat()

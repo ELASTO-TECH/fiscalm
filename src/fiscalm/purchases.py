@@ -174,22 +174,22 @@ def _prompt(asked: list[tuple[dict, str]], shown: dict[str, list[dict]]) -> str:
     return json.dumps({"payments": payments, "mails": list(mails.values())}, ensure_ascii=False)
 
 
-def _looks(L: Ledger, r: dict) -> dict:
-    """How the debit's order was looked for so far: how many times, the last day and the mails shown."""
-    return json.loads(L.get_meta("order-looked:" + r["id"]) or '{"times": 0, "on": "", "mails": []}')
+def _looks(L: Ledger, r: dict, what: str = "order") -> dict:
+    """How the debit's order (or `what`) was looked for so far: how many times, the last day and the mails shown."""
+    return json.loads(L.get_meta(f"{what}-looked:" + r["id"]) or '{"times": 0, "on": "", "mails": []}')
 
 
-def _looked(L: Ledger, r: dict, today: date, shown: list[dict]) -> None:
-    before = _looks(L, r)
+def _looked(L: Ledger, r: dict, today: date, shown: list[dict], what: str = "order") -> None:
+    before = _looks(L, r, what)
     mails = sorted({m["key"] for m in shown} | set(before["mails"]))
     said = {"times": before["times"] + 1, "on": today.isoformat(), "mails": mails}
-    L.set_meta("order-looked:" + r["id"], json.dumps(said))
+    L.set_meta(f"{what}-looked:" + r["id"], json.dumps(said))
 
 
-def _due(L: Ledger, r: dict, today: date) -> bool:
+def _due(L: Ledger, r: dict, today: date, what: str = "order") -> bool:
     """Once a day, from when every mail that could be the order's is there (one to come could be another order of the
     same amount), and LOOKS times for an older debit (a mailbox that could not be read looks like an empty one)."""
-    before, age = _looks(L, r), (today - date.fromisoformat(r["date"])).days
+    before, age = _looks(L, r, what), (today - date.fromisoformat(r["date"])).days
     return (
         before["on"] != today.isoformat() and age > order_mail.AFTER and (age <= RETRY_DAYS or before["times"] < LOOKS)
     )

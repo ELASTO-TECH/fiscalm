@@ -641,7 +641,7 @@ export type TxLink = {
   /** Made by no person: a saved rule, the bank's own fee or interest line, both ends of a transfer between the firm's
    * accounts, or an online order the debit paid (`note` names it and the invoices missing). Undoing it leaves the line
    * to people. */
-  rule: "saved" | "bank" | "transfer" | "ai" | "order" | null;
+  rule: "saved" | "bank" | "transfer" | "ai" | "order" | "mail" | null;
   by: string;
   at: string;
 };

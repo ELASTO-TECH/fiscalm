@@ -53,7 +53,9 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    from a mail whose authenticated domain is the shop the bank text names, and that mail's own totals say who sells what
    and are the debit to the cent; each seller's invoice is matched by exact amount and by its name or the order it says
    it is for (one cent of rounding only with the order number), an ambiguous one settles nothing, the explanation names
-   the missing ones, one order takes one debit, and no other matcher uses that debit (maintainer decision, 2026-12-22); a credit collects one issued invoice, or one complete batch.
+   the missing ones, one order takes one debit, and no other matcher uses that debit (maintainer decision, 2026-12-22).
+   A card debit no invoice explains takes its merchant's own mailed receipt (`mailed_receipts.py`) under the same proof:
+   authenticated domain, the mail's total is the debit to the cent, one mail for one debit. A credit collects one issued invoice, or one complete batch.
    A credit collects the one open issued invoice it fits by exact amount: from its client, or, from a bank account
    that shows no other client, naming it or alone of its amount with no other credit of the statement fitting it
    too. A credit from an identified client that fits no single invoice collects the one exact set of that client's

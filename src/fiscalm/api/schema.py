@@ -364,12 +364,13 @@ def schemas() -> dict:
             "reason": {"enum": [None, *REASONS, *LABELS]},
             "difference": MONEY,
             "rule": {
-                "enum": [None, "saved", "bank", "transfer", "ai", "order"],
+                "enum": [None, "saved", "bank", "transfer", "ai", "order", "mail"],
                 "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line (bank), or "
                 "both ends of a transfer between the firm's accounts, one naming the other's account (transfer), or a Fără "
                 "document label the AI integration was sure of on a line no open document fits by amount (ai), or an "
                 "online order this one debit paid, with the sellers' invoices found so far: `partner` is null and `note` "
-                "names the order and the sellers whose invoice is missing (order). "
+                "names the order and the sellers whose invoice is missing (order), or the receipt its merchant sent as "
+                "a mail, kept as a document that an undo removes (mail). "
                 "Undoing or changing it leaves the transaction to people.",
             },
         }

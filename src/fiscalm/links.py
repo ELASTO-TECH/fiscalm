@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from fiscalm import companies, recon
 from fiscalm.bank import statements
@@ -35,7 +36,8 @@ from fiscalm.efactura import inbox as efactura
 from fiscalm.efactura.inbox import firm_core
 from fiscalm.identity import firm_id, tax_token
 from fiscalm.invoicing import issued
-from fiscalm.ledger import BOUNDARY_DAYS, COPY, Ledger, LinkRefused, covered, user_note
+from fiscalm.ledger import BOUNDARY_DAYS, COPY, LINKABLE_RECEIPT, Ledger, LinkRefused, covered, user_note
+from fiscalm.paths import finance_home
 from fiscalm.payments import engine as pay
 from fiscalm.settlements import engine as settlements
 
@@ -434,18 +436,30 @@ def receipt_allowed(L: Ledger, company: str, key: str) -> None:
         raise LinkRefused("used")
 
 
-def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) -> dict:
+def receipt(
+    L: Ledger,
+    company: str,
+    key: str,
+    sha: str,
+    by: str | None = None,
+    *,
+    rule: str | None = None,
+    keep: Callable[[], None] | None = None,
+) -> dict:
     """The user's answer "this bon is this card payment", given by uploading it from the debit's sheet: the bon takes the
     debit's amount, day and card (Ledger._close_item), so nothing is read from the photo or guessed. One debit, one bon:
     a debit already explained, a credit, or a bon another debit explains or that already has its own data is refused,
-    under the write lock."""
+    under the write lock. `rule` 'mail': nobody's answer, a merchant's mail whose copy `keep` files first, under that
+    lock (mailed_receipts)."""
 
     def build() -> dict:
+        if keep:
+            keep()
         t, _ = _transaction(L, company, key)
-        item, amount = "receipt " + sha, t.amount if t.orig_amount is None else t.orig_amount
+        item, amount = "receipt " + sha, t.charged[0]
         # the file itself, read under the same lock as the write: this firm's upload, with no data of its own yet
         mine = L.db.execute(
-            "SELECT 1 FROM documents WHERE sha=? AND company=? AND kind='receipt' AND source LIKE 'upload:%' "
+            f"SELECT 1 FROM documents WHERE sha=? AND company=? AND kind='receipt' AND {LINKABLE_RECEIPT} "
             "AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL AND issues NOT LIKE ?",
             (sha, company, f'%"{COPY}%'),  # an invoice's own copy is nobody's bon
         ).fetchone()
@@ -457,7 +471,7 @@ def receipt(L: Ledger, company: str, key: str, sha: str, by: str | None = None) 
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise LinkRefused("receipt")
     try:
-        L.link_tx(company, key, "", build, need(L, company), by)
+        L.link_tx(company, key, "", build, need(L, company), by, rule)
     except LinkRefused as e:
         raise LinkRefused({"item_changed": "receipt", "changed": "used"}.get(e.code, e.code)) from None
     L.drop_ambiguous(key)
@@ -745,9 +759,21 @@ def await_invoice(L: Ledger, company: str, key: str, note: str, by: str | None =
     return L.await_invoice(company, key, note, by)
 
 
+def mail_copy(company: str, sha: str) -> Path:
+    """Where a merchant's mail kept as a receipt is stored: named only by the firm and its own digest."""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise ValueError("not a stored document")
+    return finance_home() / companies.get(company).key / "documents" / "mail" / f"{sha}.pdf"
+
+
 def unlink(L: Ledger, company: str, key: str, was: str) -> list[str]:
-    """Undo the explanation `was` (Ledger.unlink_tx); a payment row it paid goes back to the payment file."""
+    """Undo the explanation `was` (Ledger.unlink_tx); a payment row it paid goes back to the payment file, and a mail
+    kept as its receipt is gone, with its file."""
     items = L.unlink_tx(company, key, was, need(L, company))
+    for sha in (i.removeprefix("receipt ") for i in items if i.startswith("receipt ")):
+        with L.tx():  # under the lock a new copy of the same mail is filed under (mailed_receipts)
+            if not L.document(sha):
+                mail_copy(company, sha).unlink(missing_ok=True)
     if any(i.startswith("payment ") for i in items):
         pay.refresh_to_pay(L)
     return items

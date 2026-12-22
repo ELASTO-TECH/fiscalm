@@ -28,6 +28,7 @@ from fiscalm import (
     history_pdf,
     integrations as ig,
     links,
+    mailed_receipts,
     pack,
     purchases,
     receipt_header,
@@ -1252,6 +1253,18 @@ def build_parser() -> argparse.ArgumentParser:
         return 0
 
     od.set_defaults(fn=tx_orders)
+    mr = sub.add_parser("tx-receipts", help="link card debits to the receipts their merchants sent by mail")
+
+    def tx_receipts(a, L: Ledger) -> int:
+        firms, today, out = list(companies.all(L)), date.today(), {}
+        ask = (lambda s, p, sc: ai.ask_json(L, s, p, sc)) if ai_explain.enabled(L) else None
+        for co in ai_explain.in_turn(L, firms, mailed_receipts.TURN):  # one request a run, as tx-rules
+            out[co] = mailed_receipts.settle(L, co, api.state(L, co)["transactions"]["rows"], today, ask)
+            ask = None if out[co]["sent"] else ask
+        print(json.dumps(out))
+        return 0
+
+    mr.set_defaults(fn=tx_receipts)
     tr = sub.add_parser(
         "tx-rules", help="explain free statement lines by saved rules, the bank's own fee lines, transfers and the AI"
     )

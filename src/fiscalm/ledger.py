@@ -50,6 +50,9 @@ UPLOAD_CHECKED = """issues=CASE WHEN issues='["to-check"]' THEN '[]' ELSE issues
 UPLOAD_CORRECTED = (
     """issues=CASE WHEN issues='["to-check"]' OR issues LIKE '["efactura-copy:%' THEN '[]' ELSE issues END"""
 )
+MAIL_RECEIPT = "mail:receipt:"  # documents.source, then the mail's key: a merchant's mail kept as a debit's receipt
+# A receipt only a card debit gives its day, amount and card (links.receipt): an upload, or a merchant's mail.
+LINKABLE_RECEIPT = f"(source LIKE 'upload:%' OR source LIKE '{MAIL_RECEIPT}%')"
 COPY = "efactura-copy:"  # issues: the upload is this e-Factura invoice over again (receipt_invoice.copies)
 INVOICE_READING = "invoice-number:"  # meta: a document's invoice number and type as its PDF prints them (same_invoice)
 CORRECTIONS = "(SELECT value FROM meta WHERE key='document-corrections:'||{}.sha)"  # a person's answers, as stored
@@ -2664,6 +2667,10 @@ class Ledger:
                 db.execute("DELETE FROM settled_tx WHERE tx_key=? AND what='link'", (it["item"][3:],))
             else:
                 self._settle_item(db, link["company"], it["item"], need(it["item"]))
+            if it["item"].startswith("receipt "):  # a mail's copy exists only as this debit's receipt
+                copy = f"(SELECT sha FROM documents WHERE sha=? AND source LIKE '{MAIL_RECEIPT}%')"
+                db.execute(f"DELETE FROM mail_documents WHERE sha IN {copy}", (it["item"][8:],))
+                db.execute(f"DELETE FROM documents WHERE sha IN {copy}", (it["item"][8:],))
         return [it["item"] for it in items]
 
     def _settle_item(self, db, company: str, item: str, need) -> None:
@@ -2723,16 +2730,17 @@ class Ledger:
             )
         elif kind == "receipt":
             t = json.loads(db.execute("SELECT tx FROM statement_txs WHERE tx_key=?", (tx_key,)).fetchone()["tx"])
-            # only an upload nothing has dated, priced, sent or tied to an invoice yet: no other explanation is moved
+            foreign = t.get("orig_amount") and t.get("orig_currency") not in (None, "", t["currency"])  # as Tx.charged
+            # only a file nothing has dated, priced, sent or tied to an invoice yet: no other explanation is moved
             cur = db.execute(
                 "UPDATE documents SET month=?, doc_date=?, amount=?, currency=?, card_last4=? WHERE sha=? AND company=? "
-                "AND kind='receipt' AND source LIKE 'upload:%' AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL "
+                f"AND kind='receipt' AND {LINKABLE_RECEIPT} AND amount IS NULL AND efactura_id IS NULL AND sent_at IS NULL "
                 f"AND issues NOT LIKE '%\"{COPY}%'",  # an invoice's own copy is nobody's bon
                 (
                     t["date"][:7],
                     t["date"],
-                    t.get("orig_amount") or t["amount"],
-                    t.get("orig_currency") or t["currency"],
+                    t["orig_amount"] if foreign else t["amount"],
+                    t["orig_currency"] if foreign else t["currency"],
                     t.get("card_last4") or None,
                     ident,
                     company,
@@ -3024,9 +3032,9 @@ class Ledger:
             )
 
     def linked_receipts(self, company: str, docs: list | None = None) -> set[str]:
-        """The uploads the user named as a card debit's bon (links.receipt): each explains that debit and no other.
-        Given the documents a caller is about to filter, it reads nothing when none of them is an upload."""
-        if docs is not None and not any((d["source"] or "").startswith("upload:") for d in docs):
+        """The files linked to a card debit as its bon (links.receipt): each explains that debit and no other.
+        Given the documents a caller is about to filter, it reads nothing when none of them can be one."""
+        if docs is not None and not any((d["source"] or "").startswith(("upload:", MAIL_RECEIPT)) for d in docs):
             return set()
         return {
             r[0]

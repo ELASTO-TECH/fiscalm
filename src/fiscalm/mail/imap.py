@@ -666,6 +666,7 @@ def _text_record(msg, mid: str, end: date, account: integrations.Instance, size:
         "domain": authenticated_domain(msg, authserv),
         "firms": account.firm_scope,
         "digest": _digest(msg),
+        "attached": any(p.get_content_type() == "application/pdf" or p.get_filename() for p in msg.walk()),
         "complete": size < TEXT_BYTES
         and _bodies(msg) == 1
         and _alternatives_agree(msg)
@@ -685,9 +686,10 @@ def texts(
     connect=None,
 ) -> list[dict]:
     """Messages of the reading folders dated start..end whose text (or `field`: FROM) holds one of `words`, the `newest`
-    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms"} (key: imap:<Message-ID>, the same in every
+    per account, as {"key", "sender", "subject", "date", "text", "lines", "domain", "firms", "attached"} (key: imap:<Message-ID>, the same in every
     account, so a mail reserved as one invoice's proof can't prove another through a copy; domain: authenticated_domain;
-    firms: the firm scope of the account it was read in, of the first account when several hold it).
+    firms: the firm scope of the account it was read in, of the first account when several hold it; attached: it
+    carries a file).
     Read-only, bounded like read();
     an account that can't be read is skipped. Untrusted content: callers look only for fixed phrases and amounts."""
     words = [w for w in words if w.isascii() and w.strip()]

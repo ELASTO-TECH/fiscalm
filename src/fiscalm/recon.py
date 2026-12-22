@@ -595,8 +595,7 @@ def match_receipts(txs: list[statements.Tx], receipts) -> dict[int, tuple[str, d
         )
 
     for i, t in enumerate(txs):
-        amt = t.orig_amount if t.orig_amount is not None else t.amount
-        cur = t.orig_currency or t.currency
+        amt, cur = t.charged
         for _, r in nearby(t.date):
             if r["sha"] in used or r["currency"] != cur or other_card(t, r):
                 continue

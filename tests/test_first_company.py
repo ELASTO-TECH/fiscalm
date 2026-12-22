@@ -275,6 +275,7 @@ def test_tick_check_failure_stops_pipeline(tmp_path, monkeypatch, check_rc, has_
         "efactura sync",
         "efactura sync-issued",
         "tx-orders",
+        "tx-receipts",
         "tx-rules",
         "efactura judge",
         f"invoicing recur run --today {date.today().isoformat()}",
