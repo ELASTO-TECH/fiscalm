@@ -627,6 +627,7 @@ def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(
         ("PENDING.CURSE.CO.UK", "CURSE *TRIP London", "vecin.curse.co.uk", False),  # sibling under .co.uk
         ("ALICE.GITHUB.IO", "GITHUB *ORDER", "bob.github.io", False),  # shared-host peer tenant
         ("ALICE.GITHUB.IO", "GITHUB *ORDER", "github.io", False),  # shared hosting suffix
+        ("DOCS.EXEMPLU.IO", "DOCS.EXEMPLU.IO", "tenant.docs.exemplu.io", False),  # subdomain of explicit host
     ],
 )
 def test_two_part_tlds_and_shared_hosts_follow_exact_domain_ownership(
@@ -637,6 +638,18 @@ def test_two_part_tlds_and_shared_hosts_follow_exact_domain_ownership(
     word = order_mail.merchant(debit_said)
     _settle(ledger, _receipt(key), mails=[RIDE | {"sender": f"{word} <m@{domain}>", "domain": domain}])
     assert bool(_rows(ledger)[key]["explanation"]) is own and len(mailed_receipts.taken(ledger)) == own
+
+
+def test_shop_charge_does_not_adopt_a_casual_third_party_name_from_the_mail():
+    mail = MAIL | {"domain": "magazin.ro", "lines": f"Comanda #{ORDER}\nContact Casa Trei for help\nProdus: 10,00 lei"}
+    got = order_mail.order(
+        {"order": ORDER, "charges": [{"seller": "Casa Trei", "amount": "10.00", "shop": True}]},
+        mail,
+        {"id": "k", "company": "NORD"},
+        Decimal("10.00"),
+        "RON",
+    )
+    assert got is not None and got["parts"] == [{"seller": "magazin.ro", "amount": "10.00"}]
 
 
 @pytest.mark.parametrize(

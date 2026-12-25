@@ -9,6 +9,7 @@ import re
 from collections.abc import Collection
 from decimal import Decimal
 
+from fiscalm import companies
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
 
@@ -60,6 +61,10 @@ _FEE = re.compile(
     r"(?i)\b(?:livrare\w*|transport\w*|curier\w*|delivery|shipping|cost\w*|procesare\w*|servicii\w*"
     r"|tax[aăe]\w*|fees?|handling|reducere\w*|voucher\w*|discount\w*)\b[^0-9\n]{0,40}\n?\s*$"
 )
+_OPERATOR_CTX = re.compile(
+    r"(?i)\b(?:c\.?u\.?i\.?|c\.?i\.?f\.?|j\d{2}/\d+|ro\s*\d{2}[a-z]{4}|ro\s*\d{6,10}"
+    r"|cod\s+fiscal|reg\w*\s+com|vat|str\.?|bd\.?|bulevard\w*|sos\.?|șos\.?|bucure[sș]ti|ilfov)\b|©|copyright"
+)
 
 
 def site(text: str | None) -> str:
@@ -90,19 +95,22 @@ def _root(domain: str) -> list[str]:
 
 
 def _same_site(own: list[str], host: str) -> bool:
-    """`own` is `host`, a subdomain of `host`, or `host`'s own parent domain (never a sibling or shared host)."""
+    """`own` is `host` or `host`'s own parent domain (never a subdomain/tenant, sibling, or shared host)."""
     host_root = _root(host)
-    if not host_root or ".".join(own[-2:]) in _SHARED_HOSTS and own != host.split("."):
+    if not host_root:
         return False
     named = host.split(".")
-    shared = min(len(own), len(named))
-    return shared >= len(host_root) and own[-shared:] == named[-shared:]
+    if len(own) > len(named) or len(own) < len(host_root):
+        return False
+    if ".".join(own[-2:]) in _SHARED_HOSTS and own != named:
+        return False
+    return named[-len(own) :] == own
 
 
 def sent_by(m: dict, said: str | None, known: Collection[str] = ()) -> bool:
     """The mail's domain is authenticated and established for the merchant: the site the bank's text names or the
-    domain that site is under ("pending.exemplu.com" and "exemplu.com"), never a sibling subdomain, shared-host peer,
-    or lookalike; without a site in the debit's own text, only a domain the firm's card debits already establish."""
+    domain that site is under ("pending.exemplu.com" and "exemplu.com"), never a subdomain/tenant, sibling, or
+    lookalike; without a site in the debit's own text, only a domain the firm's card debits already establish."""
     own = m["domain"].lower().strip(".").split(".")
     own_root = _root(m["domain"])
     if not own_root:
@@ -114,7 +122,7 @@ def sent_by(m: dict, said: str | None, known: Collection[str] = ()) -> bool:
     word = merchant(said)
     if not word or own_root[0] != word:
         return False
-    return any(_same_site(own, host) and len(own) <= len(host.split(".")) for host in known)
+    return any(_same_site(own, host) for host in known)
 
 
 def text(m: dict) -> str:
@@ -152,6 +160,18 @@ def writes(m: dict, amount: Decimal, currency: str) -> bool:
     return any(value == amount for _, _, value in amounts(text(m), currency))
 
 
+def _is_shop_identity(seller: str, hits: list[tuple[int, int]], said: str, domain: str) -> bool:
+    """A `shop=True` seller name may replace the shop's domain only when it names the shop's own domain brand or is a
+    legal company name written in the mail's operator/legal details (never a casual third-party mention)."""
+    if not hits:
+        return False
+    if _shop_matches(seller, domain, domain):
+        return True
+    if not (set(companies.name_words(seller)) & companies.LEGAL_SUFFIXES):
+        return False
+    return any(_OPERATOR_CTX.search(said[max(0, s - 150) : min(len(said), e + 150)]) for s, e in hits)
+
+
 def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict | None:
     """The answer as an order the mail describes, or None: the mail writes its number, every seller and every signed
     charge amount (excluding totals/subtotals, each written amount used at most once, and attributed to its seller's
@@ -167,10 +187,11 @@ def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict |
             return None
         value, norm = Decimal(c["amount"]), efactura._norm(seller)
         hits = _spans(seller, said) if len(seller) <= 80 and norm else []
-        if not hits:
-            if not c["shop"]:
-                return None
-            seller, norm = m["domain"], efactura._norm(m["domain"])
+        if c["shop"]:
+            if not _is_shop_identity(seller, hits, said, m["domain"]):
+                seller, norm = m["domain"], efactura._norm(m["domain"])
+        elif not hits:
+            return None
         checked.append((seller, norm, value, bool(c["shop"])))
         part = parts.setdefault(norm, {"seller": seller, "amount": Decimal(0)})
         part["amount"] += value
