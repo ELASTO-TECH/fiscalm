@@ -21,6 +21,7 @@ from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
 
 MATCH_DAYS = 12  # a document is dated this close to its purchase
+PARTLY_DAYS = 3  # a tip or partial charge is dated this close to its receipt
 LATE_DAYS = 95  # a foreign subscription may be charged this long after its invoice (usage billing)
 RATE_DAYS = 45  # a rate the statements show counts for purchases this close to it
 RATE_OFF = Decimal("0.04")  # what a bank's own rate may differ by from one day, or card, to another
@@ -62,9 +63,11 @@ class _Pairs:
     def __init__(self, txs: list[statements.Tx], receipts: list[dict], said: Said | None, rate: Callable):
         self.txs, self.receipts, self.said, self.rate = txs, receipts, said, rate
         self.named_one = cache(self._named)
-        self.first = min(
-            map(statements.bought_on, txs)
-        ).isoformat()  # an earlier document may be paid by a debit nobody sees
+        self.tx_days = [statements.bought_on(t).toordinal() for t in txs]
+        self.doc_days = [date.fromisoformat(r["doc_date"]).toordinal() for r in receipts]
+        self.doc_paid = [paid(r) for r in receipts]
+        # an earlier document may be paid by a debit nobody sees
+        self.first = date.fromordinal(min(self.tx_days)).isoformat()
 
     def _named(self, i: int, vendor: str) -> bool | None:
         """The debit's merchant is this vendor (True), is another one (False), or the names don't say."""
@@ -74,14 +77,26 @@ class _Pairs:
             return known
         return True if vendor and efactura.name_on(vendor, f"{t.counterparty} {t.description or t.title}") else None
 
-    def of(self, i: int, r: dict) -> tuple[str, int] | None:
+    def _non_exact_kind(self, t: statements.Tx, size: Decimal, doc_currency: str, days: int) -> str | None:
+        amount, currency = t.charged
+        if currency == doc_currency:
+            if abs(days) <= PARTLY_DAYS and (size < amount <= size * TIP or amount < size):
+                return "near"
+            return None
+        if self._converted(t, size, doc_currency):
+            return "rate"
+        if currency == t.currency and not self.rate(doc_currency, currency, t.date):
+            return "near"
+        return None
+
+    def of(self, i: int, n: int) -> tuple[str, int] | None:
         """(how, days apart): "exact" money with the name, "late" too but long after, "rate" converted with the name,
         "amount" exact without a name, "near" the name and an amount that only a person can judge; else None."""
-        t = self.txs[i]
+        t, r = self.txs[i], self.receipts[n]
         if other_card(t, r):
             return None
-        days = (statements.bought_on(t) - date.fromisoformat(r["doc_date"])).days
-        (amount, currency), size = t.charged, paid(r)
+        days = self.tx_days[i] - self.doc_days[n]
+        (amount, currency), size = t.charged, self.doc_paid[n]
         exact = (amount, currency) == (size, r["currency"])
         if t.category == statements.DOMESTIC and not (exact and self.named_one(i, r["vendor"] or "")):
             return None  # a transfer to a Romanian account: its invoice comes by e-Factura, unless this is surely it
@@ -89,18 +104,13 @@ class _Pairs:
         late = exact and currency != t.currency and MATCH_DAYS < days <= LATE_DAYS and r["doc_date"] >= self.first
         if not (near or late):
             return None
+        if not exact:
+            kind = self._non_exact_kind(t, size, r["currency"], days)
+            return (kind, abs(days)) if kind and self.named_one(i, r["vendor"] or "") else None
         named = self.named_one(i, r["vendor"] or "")
         if named is False or late and not named:
             return None
-        if exact:
-            return ("late" if late else "exact" if named else "amount"), abs(days)
-        if named and self._converted(t, size, r["currency"]):
-            return "rate", abs(days)
-        partly = currency == r["currency"] and (size < amount <= size * TIP or amount < size) and abs(days) <= 3
-        unknown = (
-            currency != r["currency"] and currency == t.currency and not self.rate(r["currency"], currency, t.date)
-        )
-        return ("near", abs(days)) if named and (partly or unknown) else None
+        return ("late" if late else "exact" if named else "amount"), abs(days)
 
     def _converted(self, t: statements.Tx, size: Decimal, currency: str) -> bool:
         if t.charged != (t.amount, t.currency) or currency == t.currency:
@@ -109,18 +119,28 @@ class _Pairs:
         return rate is not None and abs(t.amount - size * rate) <= t.amount * RATE_OFF
 
     def all(self) -> dict[str, list[tuple[int, int, int]]]:
-        """how -> (days apart, debit, document). Only pairs whose money can agree are looked at: a document in the
-        debit's currency by its amount, any other by its day."""
-        by_sum, by_day = defaultdict(list), defaultdict(list)
+        """how -> (days apart, debit, document). Only pairs whose money can agree are looked at: an exact sum by its
+        amount, a same-currency partial or tip within PARTLY_DAYS, and a foreign document within MATCH_DAYS."""
+        by_sum: dict[tuple[Decimal, str], list[int]] = defaultdict(list)
+        by_day_cur: dict[tuple[int, str], list[int]] = defaultdict(list)
+        by_day: dict[int, list[int]] = defaultdict(list)
         for n, r in enumerate(self.receipts):
-            by_sum[(paid(r), r["currency"])].append(n)
-            by_day[date.fromisoformat(r["doc_date"]).toordinal()].append(n)
+            day, cur = self.doc_days[n], r["currency"]
+            by_sum[(self.doc_paid[n], cur)].append(n)
+            by_day_cur[(day, cur)].append(n)
+            by_day[day].append(n)
+        currencies = {r["currency"] for r in self.receipts}
         out = defaultdict(list)
         for i, t in enumerate(self.txs):
-            day = statements.bought_on(t).toordinal()
-            close = {n for d in range(day - MATCH_DAYS, day + MATCH_DAYS + 1) for n in by_day.get(d, ())}
-            for n in sorted(close | set(by_sum.get(t.charged, ()))):
-                if found := self.of(i, self.receipts[n]):
+            day, (_, cur) = self.tx_days[i], t.charged
+            cands = set(by_sum.get(t.charged, ()))
+            for d in range(day - PARTLY_DAYS, day + PARTLY_DAYS + 1):
+                cands.update(by_day_cur.get((d, cur), ()))
+            if cur == t.currency and currencies - {cur}:
+                for d in range(day - MATCH_DAYS, day + MATCH_DAYS + 1):
+                    cands.update(by_day.get(d, ()))
+            for n in sorted(cands):
+                if found := self.of(i, n):
                     out[found[0]].append((found[1], i, n))
         return out
 
