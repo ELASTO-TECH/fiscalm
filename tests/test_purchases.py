@@ -599,8 +599,9 @@ def test_a_mail_that_is_no_copy_of_the_debits_receipt_is_not_filed(ledger, live,
     "domain, established, own",
     [
         ("curse.com", True, True),
-        ("mail.curse.com", True, True),
-        ("curse.com", False, False),  # no statement of the firm established this domain
+        ("pending.curse.com", True, True),
+        ("mail.curse.com", True, False),  # sibling subdomain of PENDING.CURSE.COM
+        ("curse.com", False, False),  # no card debit of the firm established this domain
         ("curse-unrelated.com", True, False),  # lookalike domain sharing the merchant prefix
         ("curse.net", True, False),  # different TLD from the established site
         ("bonuri.curseapp.co.uk", True, False),  # prefix-only domain, not the established one
@@ -620,41 +621,81 @@ def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(
 
 
 @pytest.mark.parametrize(
+    "established_said, debit_said, domain, own",
+    [
+        ("PENDING.CURSE.CO.UK", "CURSE *TRIP London", "curse.co.uk", True),
+        ("PENDING.CURSE.CO.UK", "CURSE *TRIP London", "vecin.curse.co.uk", False),  # sibling under .co.uk
+        ("ALICE.GITHUB.IO", "GITHUB *ORDER", "bob.github.io", False),  # shared-host peer tenant
+        ("ALICE.GITHUB.IO", "GITHUB *ORDER", "github.io", False),  # shared hosting suffix
+    ],
+)
+def test_two_part_tlds_and_shared_hosts_follow_exact_domain_ownership(
+    ledger, live, established_said, debit_said, domain, own
+):
+    _ride(ledger, 2, "10.00", said=established_said)
+    key = _ride(ledger, said=debit_said)
+    word = order_mail.merchant(debit_said)
+    _settle(ledger, _receipt(key), mails=[RIDE | {"sender": f"{word} <m@{domain}>", "domain": domain}])
+    assert bool(_rows(ledger)[key]["explanation"]) is own and len(mailed_receipts.taken(ledger)) == own
+
+
+@pytest.mark.parametrize(
     "lines, due, charges, accepted",
     [
         # Reused single written amount across two sellers (Codex reproduction)
         (
             "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nTotal: 30,00 lei",
             "20.00",
-            [("Atelier Unu", "10.00"), ("Casa Trei", "10.00")],
+            [("Atelier Unu", "10.00", False), ("Casa Trei", "10.00", False)],
             False,
         ),
         # Swapped sellers across sections
         (
             "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nTotal: 30,00 lei",
             "30.00",
-            [("Atelier Unu", "20.00"), ("Casa Trei", "10.00")],
+            [("Atelier Unu", "20.00", False), ("Casa Trei", "10.00", False)],
             False,
         ),
         # Positive written amount flipped into a negative discount
         (
             "Vândut de: Atelier Unu\n30,00 lei\n10,00 lei\nTotal: 20,00 lei",
             "20.00",
-            [("Atelier Unu", "30.00"), ("Atelier Unu", "-10.00")],
+            [("Atelier Unu", "30.00", False), ("Atelier Unu", "-10.00", False)],
             False,
         ),
         # Amount from another seller's section attributed when that seller is omitted
         (
             "Vândut de: Casa Trei\n20,00 lei\nVândut de: Atelier Unu\n10,00 lei\nTotal: 30,00 lei",
             "10.00",
-            [("Casa Trei", "10.00")],
+            [("Casa Trei", "10.00", False)],
+            False,
+        ),
+        # Single third-party seller claiming shop=True cannot steal another seller's amount
+        (
+            "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nTotal: 30,00 lei",
+            "10.00",
+            [("Casa Trei", "10.00", True)],
+            False,
+        ),
+        # Order total cannot be claimed as a seller's charge
+        (
+            "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nTotal: 30,00 lei",
+            "30.00",
+            [("Casa Trei", "30.00", False)],
+            False,
+        ),
+        # Repeated footer mention of a seller does not claim amounts outside its header section
+        (
+            "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nAtelier Unu\n50,00 lei",
+            "50.00",
+            [("Atelier Unu", "50.00", False)],
             False,
         ),
         # Equal amounts genuinely written under each seller pass
         (
             "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n10,00 lei\nTotal: 20,00 lei",
             "20.00",
-            [("Atelier Unu", "10.00"), ("Casa Trei", "10.00")],
+            [("Atelier Unu", "10.00", False), ("Casa Trei", "10.00", False)],
             True,
         ),
     ],
@@ -662,7 +703,7 @@ def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(
 def test_each_order_charge_needs_its_own_signed_amount_under_its_seller(lines, due, charges, accepted):
     mail = MAIL | {"lines": f"Comanda #{ORDER}\n{lines}"}
     got = order_mail.order(
-        {"order": ORDER, "charges": [{"seller": s, "amount": a, "shop": False} for s, a in charges]},
+        {"order": ORDER, "charges": [{"seller": s, "amount": a, "shop": shop} for s, a, shop in charges]},
         mail,
         {"id": "k", "company": "NORD"},
         Decimal(due),
@@ -670,8 +711,8 @@ def test_each_order_charge_needs_its_own_signed_amount_under_its_seller(lines, d
     )
     assert bool(got) is accepted
     # Two distinct sellers cannot both bypass seller-section checks by claiming shop=True
-    if len({s for s, _ in charges}) > 1 and not accepted:
-        both_shop = [{"seller": s, "amount": a, "shop": True} for s, a in charges]
+    if len({s for s, _, _ in charges}) > 1 and not accepted:
+        both_shop = [{"seller": s, "amount": a, "shop": True} for s, a, _ in charges]
         assert (
             order_mail.order(
                 {"order": ORDER, "charges": both_shop}, mail, {"id": "k", "company": "NORD"}, Decimal(due), "RON"

@@ -18,7 +18,31 @@ CHARGE = {
     "properties": {"seller": {"type": "string"}, "amount": {"type": "string"}, "shop": {"type": "boolean"}},
 }
 _TLD = "ro|com|net|eu|org|shop|store|online|app|dev|info|biz|cloud|site|tech|xyz|[a-z]{2}"
-_SITE = re.compile(rf"(?<![\w.-])(?:www\.)?((?:[a-z0-9-]+\.)*[a-z0-9-]{{3,}}\.(?:{_TLD}))(?!\.?[\w-])")
+_SECOND_LEVEL = {"co", "com", "org", "net", "gov", "edu"}
+_SITE = re.compile(
+    rf"(?<![\w.-])(?:www\.)?((?:[a-z0-9-]+\.)*[a-z0-9-]{{3,}}\.(?:(?:co|com|org|net)\.[a-z]{{2}}|{_TLD}))(?!\.?[\w-])"
+)
+# multi-tenant hosting suffixes: a debit to one tenant never establishes the suffix or another tenant
+_SHARED_HOSTS = {
+    "github.io",
+    "pages.dev",
+    "netlify.app",
+    "vercel.app",
+    "herokuapp.com",
+    "appspot.com",
+    "web.app",
+    "firebaseapp.com",
+    "blogspot.com",
+    "wordpress.com",
+    "wixsite.com",
+    "myshopify.com",
+    "squarespace.com",
+    "amazonaws.com",
+    "azurewebsites.net",
+    "cloudfront.net",
+    "googleapis.com",
+    "workers.dev",
+}
 # the words that may stand between "comanda" and its number, beside the shop's own name: never "cod produs"
 _BETWEEN = (
     r"[\s#:.,|()\[\]–-]|\b(?:nr|no|num[aă]r\w*|number|id|cu|de|la|pe|ta|dvs|dumneavoastr[aă]|your|is|este|online)\b"
@@ -29,7 +53,12 @@ _PAYERS = {d.split(".")[-2] for d in efactura.PROCESSOR_DOMAINS}  # they charge 
 _SELLER_HEADER = re.compile(
     r"(?i)\b(?:v[aâă]ndut\w*(?:\s+\S{2}\s+(?:livrat|facturat)\w*)?\s+de"
     r"|sold(?:\s+and\s+(?:shipped|delivered))?\s+by"
-    r"|v[aâă]nz[aă]tor|seller)\b"
+    r"|v[aâă]nz[aă]tor|seller)\b\s*:?"
+)
+_TOTAL = re.compile(r"(?i)(?:^|\n)[^\n\d]{0,30}\b(?:sub)?total(?:\s+[a-zA-ZăâîșțĂÂÎȘȚ]+){0,3}\s*[:\-–]?\s*$")
+_FEE = re.compile(
+    r"(?i)\b(?:livrare\w*|transport\w*|curier\w*|delivery|shipping|cost\w*|procesare\w*|servicii\w*"
+    r"|tax[aăe]\w*|fees?|handling|reducere\w*|voucher\w*|discount\w*)\b[^0-9\n]{0,40}\n?\s*$"
 )
 
 
@@ -44,12 +73,10 @@ def merchant(said: str | None) -> str:
     'PENDING.UBER.COM', the site's name when the text names one. A payment processor before it is skipped; "" for a word
     too short to name a merchant."""
     if host := site(said):
-        return host.split(".")[-2]
+        root = _root(host)
+        return root[0] if root else host.split(".")[-2]
     words = re.findall(r"[a-z0-9]+", (said or "").lower())
     return next((w for w in words if len(w) >= 4 and not w.isdigit() and w not in _PAYERS), "")
-
-
-_SECOND_LEVEL = {"co", "com", "org", "net", "gov", "edu"}
 
 
 def _root(domain: str) -> list[str]:
@@ -62,23 +89,32 @@ def _root(domain: str) -> list[str]:
     return parts[-need:] if len(parts) >= need else []
 
 
+def _same_site(own: list[str], host: str) -> bool:
+    """`own` is `host`, a subdomain of `host`, or `host`'s own parent domain (never a sibling or shared host)."""
+    host_root = _root(host)
+    if not host_root or ".".join(own[-2:]) in _SHARED_HOSTS and own != host.split("."):
+        return False
+    named = host.split(".")
+    shared = min(len(own), len(named))
+    return shared >= len(host_root) and own[-shared:] == named[-shared:]
+
+
 def sent_by(m: dict, said: str | None, known: Collection[str] = ()) -> bool:
     """The mail's domain is authenticated and established for the merchant: the site the bank's text names or the
-    domain that site is under ("pending.exemplu.com" and "exemplu.com"), never a sibling subdomain or lookalike;
-    without a site in the debit's own text, only a registered domain the firm's statements already establish for that
-    merchant word."""
+    domain that site is under ("pending.exemplu.com" and "exemplu.com"), never a sibling subdomain, shared-host peer,
+    or lookalike; without a site in the debit's own text, only a domain the firm's card debits already establish."""
     own = m["domain"].lower().strip(".").split(".")
     own_root = _root(m["domain"])
     if not own_root:
         return False
     if host := site(said):
-        named = host.split(".")
-        shared = min(len(own), len(named))
-        return shared >= len(_root(host)) and own[-shared:] == named[-shared:]
+        return _same_site(own, host)
+    if ".".join(own_root) in _SHARED_HOSTS:
+        return False
     word = merchant(said)
     if not word or own_root[0] != word:
         return False
-    return any(_root(host) == own_root for host in known)
+    return any(_same_site(own, host) and len(own) <= len(host.split(".")) for host in known)
 
 
 def text(m: dict) -> str:
@@ -118,34 +154,31 @@ def writes(m: dict, amount: Decimal, currency: str) -> bool:
 
 def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict | None:
     """The answer as an order the mail describes, or None: the mail writes its number, every seller and every signed
-    amount (each written charge used at most once, with non-shop charges attributed to their seller), and the charges
-    are the debit to the cent. The shop itself goes by its site when the mail doesn't write its name."""
+    charge amount (excluding totals/subtotals, each written amount used at most once, and attributed to its seller's
+    section), and the charges are the debit to the cent."""
     said, number, parts = text(m), answer["order"].strip().lstrip("#"), {}
     written = amounts(said, currency)
     if not _is_number(number) or not _written(number, said):
         return None
-    checked: list[tuple[str, Decimal, bool]] = []
-    spans: dict[str, list[tuple[int, int]]] = {}
+    checked: list[tuple[str, str, Decimal, bool]] = []
     for c in answer["charges"]:
         seller = " ".join(c["seller"].split())
         if not re.fullmatch(r"-?\d+\.\d\d", c["amount"]):
             return None
-        value = Decimal(c["amount"])
-        norm = efactura._norm(seller)
+        value, norm = Decimal(c["amount"]), efactura._norm(seller)
         hits = _spans(seller, said) if len(seller) <= 80 and norm else []
         if not hits:
             if not c["shop"]:
                 return None
             seller, norm = m["domain"], efactura._norm(m["domain"])
-        elif not c["shop"]:
-            spans[norm] = sorted(set(spans.get(norm, ())) | set(hits))
-        checked.append((norm, value, bool(c["shop"])))
+        checked.append((seller, norm, value, bool(c["shop"])))
         part = parts.setdefault(norm, {"seller": seller, "amount": Decimal(0)})
         part["amount"] += value
-    shop_norms = {norm for norm, _, is_shop in checked if is_shop}
-    if len(shop_norms) > 1 or shop_norms & set(spans):
+    shop_norms = {norm for _, norm, _, is_shop in checked if is_shop}
+    non_shop_norms = {norm for _, norm, _, is_shop in checked if not is_shop}
+    if len(shop_norms) > 1 or shop_norms & non_shop_norms:
         return None
-    if not checked or not _charges_match(said, checked, written, spans):
+    if not checked or not _charges_match(said, checked, written, m["domain"]):
         return None
     if sum(p["amount"] for p in parts.values()) != due or any(p["amount"] <= 0 for p in parts.values()):
         return None
@@ -161,48 +194,89 @@ def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict |
     }
 
 
+def _sections(said: str) -> list[tuple[int, int, str]]:
+    """Every seller-header section parsed from the mail: (header_start, name_end, seller_line)."""
+    out = []
+    for mt in _SELLER_HEADER.finditer(said):
+        tail = said[mt.end() :].lstrip(" \t\r\n")
+        line = tail.split("\n", 1)[0].strip()
+        name_end = mt.end() + (len(said[mt.end() :]) - len(tail)) + len(line)
+        out.append((mt.start(), name_end, line))
+    return out
+
+
+def _section_at(sections: list[tuple[int, int, str]], pos: int) -> tuple[int, int, str] | None:
+    """The seller section that immediately precedes `pos`, or None."""
+    found = None
+    for sec in sections:
+        if sec[1] <= pos:
+            found = sec
+        else:
+            break
+    return found
+
+
+def _is_total(said: str, pos: int) -> bool:
+    return bool(_TOTAL.search(said[max(0, pos - 60) : pos]))
+
+
+def _is_fee(said: str, pos: int) -> bool:
+    return bool(_FEE.search(said[max(0, pos - 60) : pos]))
+
+
+def _shop_matches(header_line: str, seller: str, domain: str) -> bool:
+    """The seller header names the shop itself (its legal name or its domain's brand word)."""
+    word = merchant(domain)
+    return bool(_spans(seller, header_line)) or bool(word and _spans(word, header_line))
+
+
 def _charges_match(
     said: str,
-    charges: list[tuple[str, Decimal, bool]],
+    charges: list[tuple[str, str, Decimal, bool]],
     written: list[tuple[int, int, Decimal]],
-    spans: dict[str, list[tuple[int, int]]],
+    domain: str,
 ) -> bool:
-    """Each charge matches a distinct written signed amount; non-shop charges must lie in their own seller's section."""
-    all_sellers = [(s, e, norm) for norm, hits in spans.items() for s, e in hits]
-    headers = [mt.start() for mt in _SELLER_HEADER.finditer(said)]
+    """Each charge matches a distinct non-total written signed amount owned by its seller."""
+    sections = _sections(said)
+    # A third-party seller named in a seller header cannot masquerade as shop=True
+    for seller, _, _, is_shop in charges:
+        if is_shop and any(_spans(seller, line) and not _shop_matches(line, domain, domain) for _, _, line in sections):
+            return False
+    charge_ams = [(s, e, v) for s, e, v in written if not _is_total(said, s)]
     eligible: list[list[int]] = []
-    for norm, value, is_shop in charges:
-        if is_shop:
-            opts = [i for i, (_, _, v) in enumerate(written) if v == value]
-        else:
-            opts = [
-                i
-                for i, (start, _, v) in enumerate(written)
-                if v == value and _in_section(norm, start, spans[norm], all_sellers, headers)
-            ]
+    for seller, _, value, is_shop in charges:
+        opts = [
+            i
+            for i, (s, _, v) in enumerate(charge_ams)
+            if v == value and _owns_amount(said, sections, charge_ams, i, seller, value, is_shop, domain)
+        ]
         if not opts:
             return False
         eligible.append(opts)
     return _distinct_match(eligible)
 
 
-def _in_section(
-    norm: str,
-    pos: int,
-    own_spans: list[tuple[int, int]],
-    all_sellers: list[tuple[int, int, str]],
-    headers: list[int],
+def _owns_amount(
+    said: str,
+    sections: list[tuple[int, int, str]],
+    ams: list[tuple[int, int, Decimal]],
+    idx: int,
+    seller: str,
+    value: Decimal,
+    is_shop: bool,
+    domain: str,
 ) -> bool:
-    """`pos` follows a mention of `norm` with no other charge's seller or new seller header in between."""
-    for _, end in own_spans:
-        if end > pos:
-            continue
-        if any(end <= s < pos and other != norm for s, _, other in all_sellers):
-            continue
-        if any(end <= h < pos for h in headers):
-            continue
-        return True
-    return False
+    pos = ams[idx][0]
+    sec = _section_at(sections, pos)
+    if is_shop:
+        if sec is None or _shop_matches(sec[2], seller, domain):
+            return True
+        return value < 0 or _is_fee(said, pos)
+    if sections:
+        return sec is not None and bool(_spans(seller, sec[2]))
+    prev_end = ams[idx - 1][1] if idx > 0 else 0
+    window = said[max(prev_end, pos - 80) : pos]
+    return "\n\n" not in window and bool(_spans(seller, window))
 
 
 def _distinct_match(eligible: list[list[int]]) -> bool:
