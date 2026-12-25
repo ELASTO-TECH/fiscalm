@@ -72,7 +72,9 @@ _OPERATOR_CTX = re.compile(
 
 def site(text: str | None) -> str:
     """The shop's host a line's merchant text names, whole ('PayU*eMAG.ro Bucuresti' -> 'emag.ro'), else ""."""
-    named = _SITE.findall(re.sub(r"\.\s+ro\b", ".ro", (text or "").lower().replace("*", " ")))
+    # the bank may break an address after its dot: "PIATA. ro/...", "CURSE. EU/..."
+    whole = re.sub(r"\.\s+(?=ro\b|(?:com|net|org|eu)/)", ".", (text or "").lower().replace("*", " "))
+    named = _SITE.findall(whole)
     return named[0] if len(set(named)) == 1 else ""
 
 
