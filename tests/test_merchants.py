@@ -89,9 +89,19 @@ def test_suppliers_differing_only_by_digits_do_not_share_a_cached_merchant_ident
     _record(ledger, "NORD", tx)
     _bill(ledger, "1", "85.00", supplier="X1 Labs SRL", cui="1011")
     _bill(ledger, "2", "85.00", supplier="X2 Labs SRL", cui="1012")
-    merchants.keep(ledger, "NORD", {merchants.pair(tx, "X1 Labs SRL"): "same"})
-    assert merchants.known(ledger, "NORD")(tx, "X1 Labs SRL") is True
-    assert merchants.known(ledger, "NORD")(tx, "X2 Labs SRL") is None
+    merchants.keep(
+        ledger,
+        "NORD",
+        {
+            merchants.pair(tx, "X1 Labs SRL"): "same",
+            merchants.pair(tx, "東京123"): "same",
+            merchants.pair(tx, "Alpha 1234567890123456"): "same",
+        },
+    )
+    check = merchants.known(ledger, "NORD")
+    assert check(tx, "X1 Labs SRL") is True and check(tx, "X2 Labs SRL") is None
+    assert check(tx, "東京123") is True and check(tx, "大阪123") is None
+    assert check(tx, "Alpha 3456") is None and check(tx, "Alpha 1234567890123456") is None
     # With only X1 known, a debit for a rival amount does not treat X2 as a full-name match
     _bill(ledger, "3", "95.00", supplier="X2 Labs SRL", cui="1012")
     _bill(ledger, "4", "95.00", supplier="Alt Furnizor SRL", cui="1013")

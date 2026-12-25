@@ -23,9 +23,11 @@ def words(text: str | None) -> str:
 
 
 def supplier_key(text: str | None) -> str:
-    """A supplier's normalized identity, keeping distinguishing digits ('X1 LABS SRL' vs 'X2 LABS SRL')."""
-    plain = unicodedata.normalize("NFKD", statements.masked(text or "")).encode("ascii", "ignore").decode().upper()
-    return " ".join(re.findall(r"[A-Z0-9]+", plain))
+    """A supplier's normalized identity, keeping distinguishing digits, Unicode letters, and mask markers."""
+    plain = "".join(
+        c for c in unicodedata.normalize("NFKD", statements.masked(text or "")) if not unicodedata.combining(c)
+    )
+    return " ".join(re.findall(r"[^\W_]+|•+[^\W_]*", plain)).upper()
 
 
 def pair(t: statements.Tx, supplier: str | None) -> str | None:
@@ -44,6 +46,14 @@ def keep(L: Ledger, company: str, found: dict[str, str]) -> None:
 
 
 def known(L: Ledger, company: str) -> Known:
-    """Whether a line's merchant is this supplier: True, False, or None when nobody was asked or it isn't clear."""
+    """Whether a line's merchant is this supplier: True, False, or None when nobody was asked or it isn't clear.
+    A masked supplier key (containing '•') never returns True because masking drops distinguishing digits."""
     kept = answers(L, company)
-    return lambda t, supplier: {"same": True, "different": False}.get(kept.get(pair(t, supplier) or "", ""))
+
+    def lookup(t: statements.Tx, supplier: str) -> bool | None:
+        key = pair(t, supplier) or ""
+        if "•" in key:
+            return None
+        return {"same": True, "different": False}.get(kept.get(key, ""))
+
+    return lookup
