@@ -115,6 +115,9 @@ class Extraction:
     payment: str = ""  # "card", "cash", "voucher" or "mixed" (several) when the document says how it was paid, else ""
     payment_said: str = ""  # the AI's own answer (one PAID way or ""): proof of payment needs it to agree
     card_amount: str = ""  # the part paid by card when vouchers paid the rest (_split), else ""
+    # what the AI read as paid each way, kept when they don't add up too: a second reading must say them again
+    card_said: str = ""
+    voucher_said: str = ""
 
 
 def money(whole: str, cents: str) -> Decimal | None:
@@ -133,7 +136,18 @@ def _total(value: str, text: str) -> str:
     if not re.fullmatch(r"\d{1,12}(?:\.\d{1,2})?", value):
         return ""
     v = Decimal(value)
-    return f"{v:.2f}" if v > 0 and (not text or v in amounts(text)) else ""
+    return f"{v:.2f}" if v > 0 and (not text or prints(v, text)) else ""
+
+
+def prints(value: Decimal, text: str) -> bool:
+    """The text writes this amount, with its cents or, when it has none, as a whole number ("7 431"), or with a third
+    decimal ("118,200")."""
+    whole, cents = f"{value:.2f}".split(".")
+    head = len(whole) % 3
+    groups = ([whole[:head]] if head else []) + [whole[i : i + 3] for i in range(head, len(whole), 3)]
+    rest = rf"[.,]{cents.rstrip('0')}0*" if int(cents) else r"(?:[.,]0+)?"
+    number = "[ .,'\u00a0]?".join(groups)
+    return re.search(rf"(?<![\d.,]){number}{rest}(?!\d|\s*%|[.,]\d)", text) is not None
 
 
 def _day(value: str, text: str) -> str:
@@ -176,7 +190,7 @@ def _card_printed(card: str, text: str) -> bool:
     return docs._card(text) == card or re.search(near, text, re.I) is not None
 
 
-def _words(text: str) -> str:
+def words(text: str) -> str:
     """Text as lower-case words, dots dropped (S.R.L. is SRL): a name stands in it only whole, word for word."""
     return " ".join(re.sub(r"\W+", " ", text.casefold().replace(".", "")).split())
 
@@ -198,9 +212,9 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
         "currency": currency if currency in docs.CURRENCIES else "",
         "card_last4": card if re.fullmatch(r"\d{4}", card) and (not text or _card_printed(card, text)) else "",
     }
-    words = _words(text)
+    page = words(text)
     names = {k: " ".join(s[k].split())[:200] for k in ("buyer_name", "seller_name")}
-    names = {k: v if not text or f" {_words(v)} " in f" {words} " else "" for k, v in names.items()}
+    names = {k: v if not text or f" {words(v)} " in f" {page} " else "" for k, v in names.items()}
     checked |= names  # a name the document doesn't print is never kept, nor matched to a bank line
     ids = {k: re.sub(r"\s+", "", s[k]).upper()[:20] for k in ("buyer_tax_id", "seller_tax_id")}
     checked |= {k: v if not text or printed_id(tax_token(v), text) else "" for k, v in ids.items()}
@@ -220,6 +234,8 @@ def check(raw: dict, firms: dict[str, companies.Company], text: str = "") -> Ext
         payment=payment,
         payment_said=s["payment"] if s["payment"] in PAID else "",
         card_amount=card_amount,
+        card_said=_total(s["card_amount"].strip(), text),
+        voucher_said=_total(s["voucher_amount"].strip(), text),
     )
 
 

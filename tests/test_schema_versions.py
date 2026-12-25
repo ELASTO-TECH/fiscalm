@@ -22,6 +22,7 @@ from test_invoicing import DATA, LINE, PARTY
 
 from fiscalm import __version__, backup, bnr, cli, migrations as m
 from fiscalm.api import state as api
+from fiscalm.efactura import inbox as efactura
 from fiscalm.invoicing import engine as invoicing, issued, ubl
 from fiscalm.ledger import Ledger
 
@@ -44,7 +45,7 @@ def test_fresh_schema_matches_dev_before_migrations(ledger):
     )
     # Core product schema, including removal of legacy mappings and per-firm account permissions; upgrades are checked separately.
     assert hashlib.sha256(json.dumps(rows).encode()).hexdigest() == (
-        "0e2b9936927a6c471e9c01f6820dc653ba2c7ad90eec7eda2eead7fcee204d0d"
+        "2613532fdee403bde87737b082031445bda54a325723b2e01f767d8674523826"
     )
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='user_firms'").fetchone()
     assert m.read_version(ledger.path) == m.SCHEMA_VERSION
@@ -122,7 +123,7 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             m.MIGRATIONS.index(m.receipt_headers) < version <= m.MIGRATIONS.index(m.receipt_reads_retried)
         ):  # refused TRIES times
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt',NULL,3,'2026-01-01')")
-        elif version > m.MIGRATIONS.index(m.receipt_reads_retried):  # kept as read without ever being shown to the AI
+        elif version == m.MIGRATIONS.index(m.uploads_read_again_and_checked):  # "read" without the AI ever seeing it
             db.execute("INSERT INTO receipt_headers VALUES('synthetic-receipt','{}',1,'2026-01-01')")
             db.execute(  # an upload read and filled, still flagged
                 "INSERT INTO documents(sha,company,month,kind,path,created_at,source,amount,doc_date,issues) VALUES"
@@ -142,6 +143,25 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
             "INSERT INTO efactura(message_id,company,raw_path,status,paid_at,paid_note,created_at) "
             "VALUES('9001','EXAMPLE','/synthetic.zip','paid','2026-01-02','user: already paid (page)','2026-01-01')"
         )
+        if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):
+            for mail, ids in ("imap:<a:b@x>", ["9001"]), ("imap:<two@x>", ["9001", "9002"]), ("imap:<no@x>", ["9003"]):
+                said = {
+                    "mail_key": mail,
+                    "message_ids": ids,
+                    "from": "Plati",
+                    "subject": "Plata",
+                    "reason": "plata",
+                }
+                said |= {"date": "2026-01-02", "print": "p"}  # no `conflict`: from before it was kept
+                db.execute("INSERT INTO meta VALUES(?,?)", ("ef-review:" + mail, json.dumps(said)))
+            db.execute("INSERT INTO meta VALUES('ef-review-no:EXAMPLE:imap:<no@x>','2026-01-03')")
+            db.execute(
+                "INSERT INTO meta VALUES('ef-review-no:EXAMPLE:imap:<alone@x>','2026-01-03')"
+            )  # its mail is gone
+            db.execute("INSERT INTO meta VALUES('ef-review-no:EXAMPLE','2026-01-03')")  # names no mail
+            listed, empty = (json.dumps(said | {"print": value}) for value in (["p"], []))
+            for n, damaged in enumerate(("{", "[]", "null", '{"message_ids": 7}', listed, empty)):
+                db.execute("INSERT INTO meta VALUES(?,?)", (f"ef-review:imap:<bad{n}@x>", damaged))
         if version >= 2:  # a person's explanation from before rules explained lines: still the person's
             db.execute(
                 "INSERT INTO tx_links(tx_key,id,company,kind,difference,at) "
@@ -172,6 +192,22 @@ def test_upgrade_preserves_previous_schemas_data(tmp_path, monkeypatch, version,
     }
     assert ledger.pack("EXAMPLE", "2026-01")["status"] == "built"
     assert not ledger.db.execute("SELECT 1 FROM sqlite_master WHERE name='client_reminders'").fetchone()
+    if version <= m.MIGRATIONS.index(m.payment_mails_ask_nobody):  # the answer holds for the firm that gave it alone
+        kept = {k: json.loads(v) for k, v in ledger.db.execute("SELECT key,value FROM meta WHERE key LIKE 'ef-%'")}
+        damaged = {f"ef-mail:imap:<bad{n}@x>": (True, True, []) for n in range(6)}
+        assert {k: (v["conflict"], v["others"], v["refused_by"]) for k, v in kept.items()} == damaged | {
+            "ef-mail:imap:<a:b@x>": (False, True, []),  # whether it fit another invoice was never stored
+            "ef-mail:imap:<two@x>": (False, True, []),
+            "ef-mail:imap:<no@x>": (False, True, ["EXAMPLE"]),
+            "ef-mail:imap:<alone@x>": (True, True, ["EXAMPLE"]),
+        }
+        assert not {"subject", "reason"} & set(kept["ef-mail:imap:<a:b@x>"])
+        assert set(efactura.payment_mails(ledger, "EXAMPLE")) == {"9001", "9002"}
+        assert set(efactura.payment_mails(ledger, "OTHER")) == {"9001", "9002", "9003"}
+        for damaged in "bad4", "bad5":
+            again = {"key": f"imap:<{damaged}@x>", "from": "Plati", "date": "2026-01-02"}
+            assert efactura._collides(ledger, again["key"], [again])
+            assert not efactura.note_payment(ledger, again, ["9001"])
     assert m.read_version(path) == m.SCHEMA_VERSION
     assert ledger.payment("synthetic")["amount"] == "12.34"
     assert ledger.payment("synthetic")["origin"] is None  # unknown: it waits for the statement like an automatic one
@@ -871,3 +907,16 @@ def test_statement_line_readings_start_empty_on_upgrade(tmp_path, monkeypatch):
     with closing(Ledger(path)) as ledger:
         assert [tuple(r) for r in ledger.db.execute("SELECT tx FROM statement_txs")] == [("{}",)]
         assert ledger.db.execute("SELECT * FROM statement_tx_readings").fetchall() == []
+
+
+def test_lines_are_asked_about_again_once_the_ai_can_name_a_missing_document(tmp_path, monkeypatch):
+    path = tmp_path / "previous.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(m, "SCHEMA_VERSION", m.MIGRATIONS.index(m.ai_missing_documents))
+        Ledger(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO tx_ai(tx_key,company,kind,at) VALUES('k','EXAMPLE','none','2026-10-01')")
+    with closing(Ledger(path)) as ledger:
+        assert ledger.ai_proposals("EXAMPLE") == {}
+        ledger.keep_ai_proposals("EXAMPLE", {"k": {"kind": "missing", "reason": "invoice", "number": "AA 1"}})
+        assert ledger.ai_proposals("EXAMPLE")["k"]["number"] == "AA 1"

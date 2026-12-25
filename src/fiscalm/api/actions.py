@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
-import stat
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -31,6 +29,7 @@ from fiscalm import (
     links,
     pack,
     rules,
+    scheduler,
     secrets,
     telemetry,
     updates,
@@ -83,21 +82,6 @@ def n_of(n: int, one: str, few: str) -> str:
 
 def _res(ok: bool, message: str, tab: str | None = None, at: str | None = None, done: dict | None = None) -> dict:
     return {"ok": ok, "message": message, "next": {"tab": tab, "at": at} if tab else None, "done": done}
-
-
-def _tick() -> None:
-    """Ask for a tick now: `fiscalm scheduler` polls for this file. A link, FIFO, socket, device or directory at that
-    name is refused (OSError): the request never blocks and never touches a file outside the installation."""
-    state = finance_home().resolve() / "state"
-    state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Non-blocking, so a FIFO at that name cannot hang the request; only a regular file counts as one.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    fd = os.open(state / "tick.request", flags, 0o600)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("state/tick.request is not a regular file")
-    finally:
-        os.close(fd)
 
 
 def _linked(L: Ledger, done: dict) -> str:
@@ -446,7 +430,7 @@ def _settlement_format_senders(L: Ledger, co: str, args: dict, ctx: Context) -> 
 def check(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     # Same tick as the schedule (safe in shadow too: the tick itself respects the mode).
     try:
-        _tick()
+        scheduler.request(scheduler.TICK)
     except OSError:
         ctx.log("web: manual check refused: the tick request could not be written")
         return _res(False, "Cererea de sincronizare nu a putut fi salvată.")
@@ -589,23 +573,6 @@ def credit_pick(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
     if ok:  # only an id the engine accepted reaches the log
         ctx.log(f"web: credit-pick {ctx.get('id')}")
     return _res(ok, "Răspunsul a fost salvat." if ok else "Stornarea nu mai așteaptă un răspuns.")
-
-
-def mail_proof(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
-    """A payment mail waiting for review: the person picks the invoice it paid, or says it is no payment."""
-    if not isinstance(args.get("target"), str) or not re.fullmatch(r"[0-9a-f]{20}", ctx.get("id")):
-        return _res(False, BAD)  # "" says it is no payment: never assumed from a missing field
-    done = efactura.resolve_review(L, co, ctx.get("id"), ctx.get("target"))
-    number = (L.efactura(done) or {"number": ""})["number"] if done else ""
-    ctx.log(f"web: mail-proof {ctx.get('id')[:20]}: {'nothing' if done is None else done or 'dismissed'}")
-    if done is None:
-        return _res(False, "E-mailul nu mai așteaptă un răspuns.")
-    return _res(
-        True,
-        f"Factura {number} este confirmată ca plătită, cu e-mailul ca dovadă."
-        if done
-        else "E-mailul nu mai apare în sarcini.",
-    )
 
 
 def card_owner(L: Ledger, co: str, args: dict, ctx: Context) -> dict:
@@ -1362,7 +1329,6 @@ ACTIONS = {
     'issued-unmark': Action(issued_unmark, 'id', public_description='id'),
     'resolve-debit': Action(resolve_debit, 'tx target', public_description='tx, target (one of its candidates[].id)'),
     'credit-pick': Action(credit_pick, 'id target', public_description='id: a received credit note with credit_question; target: one of its credit_question[].id, or "-" when it cancels none of them. The first answer stands; local operation.'),
-    'mail-proof': Action(mail_proof, 'id target', public_description='id (a mail_proofs[].id), target (one of its candidates[].id: the mail proves that invoice paid; "": it is no payment, the mail leaves this company\'s tasks)'),
     'card-owner': Action(card_owner, 'tx owner', public=False, actor=True, description='tx (an observed card transaction), owner (a companies[].key or personal); first answer wins, never confirms payment'),
     'tx-link': Action(tx_link, 'tx kind invoices payment reason note who holder was remember', public=False, actor=True, description='kind (documents, the default; label: Fără document, reason one of bank_fee, interest, personal, other and an optional note for the accountant, required for other, at most 200 characters; transfer: Transfer între conturi; advance: Avans, who the administrator or associate, 1 to 100 characters), tx (a transactions.rows[].id; for an explanation already made, its link.tx), invoices (comma-separated ids: issued[].id for a credit, invoices[].id for a debit) or payment (one payments.*[].item_id, debits only), reason ("" or one of rest, courier_fee, bank_fee, fx, other), note (other only, 1 to 200 characters), was (the row\'s explanation.link.id, "" for none), remember ("", or one of the row\'s remember keys: iban, card for a label only, name; never for a transfer)'),
     'tx-receipt': Action(tx_receipt, 'tx id', public=False, actor=True, description='tx (a card debit in transactions.rows[].id, not explained), id (documents[].id of an upload of this firm whose amount is still null): the upload is this debit\'s bon and takes its amount, day and card. Local bookkeeping; refused when the debit or the upload is already explained or the upload has data of its own.'),

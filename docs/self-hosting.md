@@ -85,7 +85,8 @@ credentials in `secrets`; scheduled snapshots use `/data/backups` in the data vo
 (mode 700); volumes created by an image before this requirement fix with
 `docker compose run --rm --no-deps --entrypoint chmod web 700 /data /secrets`.
 The scheduler (`fiscalm scheduler`) shares the data and credentials and runs `fiscalm tick`
-every `FISCALM_TICK_INTERVAL` seconds (six hours by default), and within five seconds of a manual check. Its tick lock
+every `FISCALM_TICK_INTERVAL` seconds (six hours by default), and within five seconds of a manual check. An uploaded
+receipt or invoice is read the same way, on its own, without waiting for a tick. Its tick lock
 prevents overlapping runs. The next due time survives restarts; a fresh scheduler
 waits one interval before its first automatic tick. Failed ticks log and wait
 until due again. Container shutdown forwards SIGTERM to a running tick and
@@ -520,10 +521,19 @@ It allows manual SPV/ANAF uploads only to ANAF TEST and refuses production uploa
 and payment-file generation/downloads. Local work retains every authorization and money guard. Read-only integrations can also contact external services in Sandbox; Sandbox is not
 an offline mode. ANAF reads, IMAP intake and bank reads use their respective credentials and
 configuration. Adding a firm by CUI contacts ANAF’s public service without credentials. The configured AI integration also works in Sandbox:
-its configuration by the administrator consents to document text being sent to that provider. AI only assists
-where rules cannot decide; checked answers never choose the firm or settle a payment. Statement lines the rules
-left to explain are sent with the firm's open invoices and partners (`tx-rules`, each tick); the answer is a proposal
-on the transaction's sheet, applied alone only as a Fără document label on a line no open document fits by amount.
+its configuration by the administrator consents to document text being sent to that provider. The engine checks every
+answer (the exact money, one use of a document, the state when it is written); an answer never chooses the firm. A
+document of a mail or of Drive whose text gave no total is sent once, to read it. Statement lines the rules left to
+explain are sent with the firm's open invoices and partners (`tx-rules`, each tick, one request after another
+for a few minutes). An answer the AI is sure of explains the line alone: the open invoices whose exact sum it is, or a
+Fără document label on a line no open document fits by amount. Any other is a proposal on the transaction's sheet, or
+the document that is missing. A merchant and a supplier whose payment and document agree in amount and day but not in
+name are sent as a pair, with the start of the document, to learn whether they are one business.
+For a card debit nothing explains, the mails its merchant sent around that day are sent whole (`tx-mails`, each tick, one
+request, a few looks per debit): the AI says which is its receipt, or the order it paid and who invoices each part. A
+receipt whose text writes the exact amount is filed as a PDF of the mail; an order settles its sellers' invoices only when
+the mail writes every amount and they are the debit to the cent. Only the mailbox's reading folder is searched, never a
+Microsoft account.
 
 Existing payment files encountered in Sandbox are journalled and moved to
 `.shadow/*.blocked` under the payment folder, preserving their bytes

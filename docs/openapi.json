@@ -4419,7 +4419,6 @@
                 "issued-unmark",
                 "resolve-debit",
                 "credit-pick",
-                "mail-proof",
                 "upload-link-create",
                 "upload-link-revoke",
                 "integration-add",
@@ -4574,7 +4573,6 @@
           "issued-unmark": "id Effect: local; allowed in shadow.",
           "resolve-debit": "tx, target (one of its candidates[].id) Effect: local; allowed in shadow.",
           "credit-pick": "id: a received credit note with credit_question; target: one of its credit_question[].id, or \"-\" when it cancels none of them. The first answer stands; local operation. Effect: local; allowed in shadow.",
-          "mail-proof": "id (a mail_proofs[].id), target (one of its candidates[].id: the mail proves that invoice paid; \"\": it is no payment, the mail leaves this company's tasks) Effect: local; allowed in shadow.",
           "upload-link-create": "label; optional all_firms (boolean), expires_in_days (1..365), max_files (positive integer). Write scope required; explicit upload-link routes are also available. Effect: local; allowed in shadow.",
           "upload-link-revoke": "id: upload link ID. Write scope required; explicit upload-link routes are also available. Effect: local; allowed in shadow.",
           "integration-add": "App authentication required; bearer requests return 403 app_required. Effect: local; allowed in shadow.",
@@ -10421,7 +10419,6 @@
     "issued-unmark": "local",
     "resolve-debit": "local",
     "credit-pick": "local",
-    "mail-proof": "local",
     "card-owner": "local",
     "tx-link": "local",
     "tx-receipt": "local",
@@ -10516,7 +10513,6 @@
     "issued-unmark": "member",
     "resolve-debit": "member",
     "credit-pick": "member",
-    "mail-proof": "member",
     "card-owner": "member",
     "tx-link": "member",
     "tx-receipt": "member",
@@ -11002,6 +10998,33 @@
             "type": "boolean",
             "description": "An unmatched received credit note; never payable."
           },
+          "payment_mail": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "others": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "from",
+                  "date",
+                  "others"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
+          },
           "covered": {
             "description": "Amount covered by explicit transaction links.",
             "type": "string",
@@ -11101,6 +11124,7 @@
           "credits",
           "credit_question",
           "credit_note",
+          "payment_mail",
           "covered",
           "left",
           "previous_iban_last4",
@@ -11576,6 +11600,111 @@
             ],
             "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
           },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "uploaded": {
+                    "type": "string"
+                  },
+                  "read": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "vendor": {
+                            "type": "string"
+                          },
+                          "date": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "currency": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "payment": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "card": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "amount": {
+                            "anyOf": [
+                              {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "card_amount": {
+                            "anyOf": [
+                              {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "voucher_amount": {
+                            "anyOf": [
+                              {
+                                "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                "type": "string",
+                                "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "vendor",
+                          "date",
+                          "currency",
+                          "payment",
+                          "card",
+                          "amount",
+                          "card_amount",
+                          "voucher_amount"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "uploaded",
+                  "read"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the firm's statements show). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -11673,6 +11802,7 @@
           "held",
           "copy_of",
           "unread",
+          "upload",
           "files",
           "mail",
           "links"
@@ -12508,6 +12638,45 @@
                           ]
                         },
                         {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "history",
+                              "description": "An invoice from before the firm's start (`history`), which stays without a payment state. Found by the engine; a person may explain the transaction otherwise (can_link)."
+                            },
+                            "invoice": {
+                              "type": "string"
+                            },
+                            "number": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "invoice",
+                            "number"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "refund",
+                              "description": "A payment its merchant returned whole: on the debit `transactions` are the credits that did, on a credit the payment. Found by the engine; a person may explain it otherwise (can_link)."
+                            },
+                            "transactions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "transactions"
+                          ]
+                        },
+                        {
                           "type": "null"
                         }
                       ]
@@ -12623,40 +12792,77 @@
                               "description": "The AI integration's checked proposal; never applied."
                             },
                             "as": {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "enum": [
-                                    "documents",
-                                    "label",
-                                    "transfer",
-                                    "advance"
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "enum": [
+                                        "documents",
+                                        "label",
+                                        "transfer",
+                                        "advance"
+                                      ]
+                                    },
+                                    "partner": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "reason": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "note": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "partner",
+                                    "reason",
+                                    "note"
                                   ]
                                 },
-                                "partner": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "reason": {
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
-                                },
-                                "note": {
-                                  "type": [
-                                    "string",
-                                    "null"
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "const": "missing",
+                                      "description": "The transaction's document isn't here: an invoice, by its number when the bank's text writes it, or a receipt; note: what it is for."
+                                    },
+                                    "document": {
+                                      "enum": [
+                                        "invoice",
+                                        "receipt"
+                                      ]
+                                    },
+                                    "number": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "note": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "document",
+                                    "number",
+                                    "note"
                                   ]
                                 }
-                              },
-                              "required": [
-                                "kind",
-                                "partner",
-                                "reason",
-                                "note"
                               ]
                             },
                             "invoices": {
@@ -12713,6 +12919,13 @@
                       ],
                       "description": "Aștept factura (tx-await): a debit still to explain whose invoice has not arrived."
                     },
+                    "order": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The online order a debit still to explain paid, as the shop's own mail describes it, with the sellers whose invoices are missing; null once an invoice explains it (then link.note)."
+                    },
                     "partner": {
                       "type": [
                         "string",
@@ -12747,6 +12960,7 @@
                     "proposal",
                     "bank_says",
                     "awaiting",
+                    "order",
                     "partner",
                     "can_link",
                     "remember"
@@ -13478,6 +13692,33 @@
                 "credit_note": {
                   "type": "boolean"
                 },
+                "payment_mail": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "others": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "date",
+                        "others"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
+                },
                 "covered": {
                   "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
                   "type": "string",
@@ -13589,6 +13830,7 @@
                 "credits",
                 "credit_question",
                 "credit_note",
+                "payment_mail",
                 "covered",
                 "left",
                 "previous_iban_last4",
@@ -14101,6 +14343,111 @@
                   ],
                   "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                 },
+                "upload": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "uploaded": {
+                          "type": "string"
+                        },
+                        "read": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "vendor": {
+                                  "type": "string"
+                                },
+                                "date": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "currency": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "payment": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "card": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "amount": {
+                                  "anyOf": [
+                                    {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "card_amount": {
+                                  "anyOf": [
+                                    {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "voucher_amount": {
+                                  "anyOf": [
+                                    {
+                                      "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                      "type": "string",
+                                      "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "vendor",
+                                "date",
+                                "currency",
+                                "payment",
+                                "card",
+                                "amount",
+                                "card_amount",
+                                "voucher_amount"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "uploaded",
+                        "read"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the firm's statements show). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+                },
                 "files": {
                   "type": "array",
                   "items": {
@@ -14179,6 +14526,7 @@
                 "held",
                 "copy_of",
                 "unread",
+                "upload",
                 "files",
                 "mail"
               ]
@@ -15595,44 +15943,6 @@
               "$ref": "#/components/schemas/AmbiguousDebit"
             }
           },
-          "mail_proofs": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "from": {
-                  "type": "string"
-                },
-                "subject": {
-                  "type": "string"
-                },
-                "date": {
-                  "type": "string"
-                },
-                "candidates": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                },
-                "candidate_count": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "id",
-                "from",
-                "subject",
-                "date",
-                "candidates",
-                "candidate_count"
-              ]
-            },
-            "description": "Payment mails the AI read as proof that settled nothing on their own: pick the invoice each paid, or none (mail-proof)."
-          },
           "unreadable": {
             "type": "array",
             "items": {
@@ -15755,7 +16065,6 @@
           "news",
           "bank_connections",
           "ambiguous",
-          "mail_proofs",
           "unreadable",
           "refused",
           "system",
@@ -16924,9 +17233,10 @@
               "saved",
               "bank",
               "transfer",
-              "ai"
+              "ai",
+              "order"
             ],
-            "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line (bank), or both ends of a transfer between the firm's accounts, one naming the other's account (transfer), or a Fără document label the AI integration was sure of on a line no open document fits by amount (ai). Undoing or changing it leaves the transaction to people."
+            "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line or a tax paid to the budget (bank), both ends of a transfer between the firm's accounts, one naming the other's account (transfer), what the AI integration was sure of and the engine checked: a Fără document label on a line no open document fits by amount, the open invoices whose exact sum it is or the mail that is its receipt (ai), or an online order this one debit paid, with the sellers' invoices found so far: `partner` is null and `note` names the order and the sellers whose invoice is missing (order). Undoing or changing it leaves the transaction to people."
           }
         },
         "required": [
@@ -17979,6 +18289,33 @@
                             "credit_note": {
                               "type": "boolean"
                             },
+                            "payment_mail": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "from": {
+                                      "type": "string"
+                                    },
+                                    "date": {
+                                      "type": "string"
+                                    },
+                                    "others": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "from",
+                                    "date",
+                                    "others"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
+                            },
                             "covered": {
                               "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
                               "type": "string",
@@ -18090,6 +18427,7 @@
                             "credits",
                             "credit_question",
                             "credit_note",
+                            "payment_mail",
                             "covered",
                             "left",
                             "previous_iban_last4",
@@ -18239,6 +18577,111 @@
                               ],
                               "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                             },
+                            "upload": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "uploaded": {
+                                      "type": "string"
+                                    },
+                                    "read": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "vendor": {
+                                              "type": "string"
+                                            },
+                                            "date": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "currency": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "payment": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "card": {
+                                              "type": [
+                                                "string",
+                                                "null"
+                                              ]
+                                            },
+                                            "amount": {
+                                              "anyOf": [
+                                                {
+                                                  "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                  "type": "string",
+                                                  "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "card_amount": {
+                                              "anyOf": [
+                                                {
+                                                  "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                  "type": "string",
+                                                  "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "voucher_amount": {
+                                              "anyOf": [
+                                                {
+                                                  "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                  "type": "string",
+                                                  "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "vendor",
+                                            "date",
+                                            "currency",
+                                            "payment",
+                                            "card",
+                                            "amount",
+                                            "card_amount",
+                                            "voucher_amount"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "uploaded",
+                                    "read"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the firm's statements show). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+                            },
                             "files": {
                               "type": "array",
                               "items": {
@@ -18317,6 +18760,7 @@
                             "held",
                             "copy_of",
                             "unread",
+                            "upload",
                             "files",
                             "mail"
                           ]
@@ -18509,6 +18953,33 @@
                                     "credit_note": {
                                       "type": "boolean"
                                     },
+                                    "payment_mail": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "from": {
+                                              "type": "string"
+                                            },
+                                            "date": {
+                                              "type": "string"
+                                            },
+                                            "others": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "from",
+                                            "date",
+                                            "others"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ],
+                                      "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the bank. Null for every other invoice."
+                                    },
                                     "covered": {
                                       "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
                                       "type": "string",
@@ -18620,6 +19091,7 @@
                                     "credits",
                                     "credit_question",
                                     "credit_note",
+                                    "payment_mail",
                                     "covered",
                                     "left",
                                     "previous_iban_last4",
@@ -18769,6 +19241,111 @@
                                       ],
                                       "description": "Why a held upload with no amount is not being read: no AI integration (no_ai), the integration could not answer at the last check (ai_unavailable: a CLI missing or logged out), or it was read without a usable answer or tried in full (unreadable: a person gives its date and amount with document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task."
                                     },
+                                    "upload": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "uploaded": {
+                                              "type": "string"
+                                            },
+                                            "read": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "vendor": {
+                                                      "type": "string"
+                                                    },
+                                                    "date": {
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "currency": {
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "payment": {
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "card": {
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "amount": {
+                                                      "anyOf": [
+                                                        {
+                                                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                          "type": "string",
+                                                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "card_amount": {
+                                                      "anyOf": [
+                                                        {
+                                                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                          "type": "string",
+                                                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "voucher_amount": {
+                                                      "anyOf": [
+                                                        {
+                                                          "description": "Exact decimal amount with two places; never binary floating point. Currency is a separate field.",
+                                                          "type": "string",
+                                                          "pattern": "^-?[0-9]+\\.[0-9]{2}$"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "vendor",
+                                                    "date",
+                                                    "currency",
+                                                    "payment",
+                                                    "card",
+                                                    "amount",
+                                                    "card_amount",
+                                                    "voucher_amount"
+                                                  ]
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "uploaded",
+                                            "read"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ],
+                                      "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the firm's statements show). Only for a person to recognise it by: the document's own fields stay empty. Null for every other document."
+                                    },
                                     "files": {
                                       "type": "array",
                                       "items": {
@@ -18847,6 +19424,7 @@
                                     "held",
                                     "copy_of",
                                     "unread",
+                                    "upload",
                                     "files",
                                     "mail"
                                   ]
@@ -19856,6 +20434,45 @@
                               ]
                             },
                             {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "history",
+                                  "description": "An invoice from before the firm's start (`history`), which stays without a payment state. Found by the engine; a person may explain the transaction otherwise (can_link)."
+                                },
+                                "invoice": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "invoice",
+                                "number"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "refund",
+                                  "description": "A payment its merchant returned whole: on the debit `transactions` are the credits that did, on a credit the payment. Found by the engine; a person may explain it otherwise (can_link)."
+                                },
+                                "transactions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "transactions"
+                              ]
+                            },
+                            {
                               "type": "null"
                             }
                           ]
@@ -19971,40 +20588,77 @@
                                   "description": "The AI integration's checked proposal; never applied."
                                 },
                                 "as": {
-                                  "type": "object",
-                                  "properties": {
-                                    "kind": {
-                                      "enum": [
-                                        "documents",
-                                        "label",
-                                        "transfer",
-                                        "advance"
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "enum": [
+                                            "documents",
+                                            "label",
+                                            "transfer",
+                                            "advance"
+                                          ]
+                                        },
+                                        "partner": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "reason": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "note": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "partner",
+                                        "reason",
+                                        "note"
                                       ]
                                     },
-                                    "partner": {
-                                      "type": [
-                                        "string",
-                                        "null"
-                                      ]
-                                    },
-                                    "reason": {
-                                      "type": [
-                                        "string",
-                                        "null"
-                                      ]
-                                    },
-                                    "note": {
-                                      "type": [
-                                        "string",
-                                        "null"
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "const": "missing",
+                                          "description": "The transaction's document isn't here: an invoice, by its number when the bank's text writes it, or a receipt; note: what it is for."
+                                        },
+                                        "document": {
+                                          "enum": [
+                                            "invoice",
+                                            "receipt"
+                                          ]
+                                        },
+                                        "number": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "note": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "document",
+                                        "number",
+                                        "note"
                                       ]
                                     }
-                                  },
-                                  "required": [
-                                    "kind",
-                                    "partner",
-                                    "reason",
-                                    "note"
                                   ]
                                 },
                                 "invoices": {
@@ -20061,6 +20715,13 @@
                           ],
                           "description": "Aștept factura (tx-await): a debit still to explain whose invoice has not arrived."
                         },
+                        "order": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The online order a debit still to explain paid, as the shop's own mail describes it, with the sellers whose invoices are missing; null once an invoice explains it (then link.note)."
+                        },
                         "partner": {
                           "type": [
                             "string",
@@ -20095,6 +20756,7 @@
                         "proposal",
                         "bank_says",
                         "awaiting",
+                        "order",
                         "partner",
                         "can_link",
                         "remember"
@@ -21113,9 +21775,6 @@
           "ambiguous": {
             "$ref": "#/components/schemas/State/properties/ambiguous"
           },
-          "mail_proofs": {
-            "$ref": "#/components/schemas/State/properties/mail_proofs"
-          },
           "unreadable": {
             "$ref": "#/components/schemas/State/properties/unreadable"
           },
@@ -21192,7 +21851,6 @@
           "news",
           "bank_connections",
           "ambiguous",
-          "mail_proofs",
           "unreadable",
           "refused",
           "system",

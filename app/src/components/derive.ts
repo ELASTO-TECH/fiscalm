@@ -1,5 +1,5 @@
 // Display helpers over the API state: lookups and words. Every rule about money comes from the engine.
-import type { Bank, CardInvoice, CardPayment, Expense, ExpenseSource, Invoice, Issued, PaidMethod, Refused, Report, ReportStatus, State, View } from "@/lib/types";
+import type { Bank, CardInvoice, CardPayment, Expense, ExpenseSource, Invoice, Issued, PaidMethod, Refused, Report, ReportStatus, State, Transaction, View } from "@/lib/types";
 import { parts } from "@/lib/types";
 import type { Ask } from "./Confirm";
 import { andList, dm, dueText, luna, previousMonth, nOf, phrase, type Tone } from "@/lib/format";
@@ -178,6 +178,10 @@ export const PAID_HOW: Record<PaidMethod, string> = {
   bank: "din contul firmei", card: "cu cardul", cash: "numerar", own: "din fonduri proprii", other: "prin altă metodă",
 };
 
+/** What a payment mail noted on an invoice says of it, after "Un e-mail din 17 dec". */
+export const mailSays = (m: { others: boolean }) => m.others
+  ? "arată o plată, dar poate fi a altei facturi." : "pare să confirme plata.";
+
 export function receivedState(r: Invoice, today: string, hold?: Hold): [Tone, string, string] {
   if (r.credit_note) return ["", "Factură de stornare, neasociată", ""];
   if (r.status === "skipped") return ["", r.credits?.length ? "Stornată" : "Nu se mai plătește", dm(r.paid_at, today)];
@@ -306,3 +310,6 @@ export function sourceText(sources: ExpenseSource[] = []): string {
 export function expenseSource(s: State, field: "invoice" | "document", id: string): string {
   return sourceText(s.expenses.find((e) => e[field] === id)?.sources) || "-";
 }
+
+/** The engine found what explains it and wrote nothing down: the user may explain it otherwise. */
+export const foundOnly = (t: Transaction) => t.explanation?.kind === "history" || t.explanation?.kind === "refund";

@@ -41,20 +41,37 @@ fallbacks and workflows when replacing them; do not preserve installation-specif
    An invoice the user marks paid stays "În curs de confirmare" until a statement or a mail proves it.
    A payment mail settles a received invoice on its own only when the AI reads it as sure proof, the engine finds
    that invoice alone fits it (supplier, exact total and currency, date window) and the mailbox's own provider
-   authenticated a payment processor's domain; anything less waits as a Sarcină, and the invoice's later bank debit
-   replaces the mail as proof (maintainer decision, 2026-11-25). An uploaded till receipt proves an e-Factura invoice
+   authenticated a payment processor's domain (maintainer decision, 2026-11-25); anything less settles nothing and
+   asks nobody: the invoice shows what the mail says and waits for its bank debit (maintainer decision, 2026-12-22).
+   The invoice's later bank debit replaces a mail as proof. An uploaded till receipt proves an e-Factura invoice
    paid at the till (`Ledger.link_bon`) on its own, without a confirmation, when its AI reading passed the engine's
    checks, shows card or cash, and the two fit only each other: same supplier, exact total and currency, invoice dated
-   within a week after the receipt (maintainer decision, #44, 2026-11-25). A wrong "paid" hides a debt, so any rule
-   that could settle the wrong item must refuse instead.
-3. **One statement transaction settles one item, or exactly the items of one verified settlement report.**
-   A debit pays one invoice or payment; a credit collects one issued invoice, or one complete batch.
+   within a week after the receipt (maintainer decision, #44, 2026-11-25). Automation is the default: a person is not
+   asked what the evidence already answers (maintainer decision, 2026-12-22). The AI reads and decides who is who and
+   what a line is; the engine checks the money, never the other way round: that a merchant and a supplier are one
+   business counts as the supplier's name on the line (`merchants.py`), and the open invoices it is sure of settle only
+   when they are the line's exact sum, or one invoice in lei rounded to whole lei, and no other open invoices of that
+   partner are too (`links.apply_ai_documents`). Prefer that to another text rule. A card belongs to the firm whose own
+   invoices at least three of its debits paid (`cards.py`) (maintainer decision, 2026-12-22). A wrong "paid" hides a
+   debt, so any rule that could settle the wrong item must refuse instead.
+3. **One statement transaction settles one item, or exactly the items of one verified settlement report or online order.**
+   A debit pays one invoice or payment, the one exact set of a supplier's open invoices the AI is sure it pays (rule 2;
+   maintainer decision, 2026-12-22), or the sellers' invoices of one online order (`purchases.py`): the AI reads
+   the order in the mails of the merchant the bank text names (authenticated domain) and says who invoices what; the engine
+   takes it only when that mail writes the order's number, every seller and every amount, and they are the debit to the
+   cent. Each seller's invoice is matched by exact amount and by its name or the order it says it is for (one cent of
+   rounding only with the order number), an ambiguous one settles nothing, the explanation names the missing ones, one
+   order takes one debit, and no other matcher or rule uses that debit. A mail the AI reads as the receipt of a debit, and
+   that writes its exact amount, is filed as a receipt document, one mail for one debit (maintainer decision, 2026-12-22);
+   a credit collects one issued invoice, or one complete batch.
    A credit collects the one open issued invoice it fits by exact amount: from its client, or, from a bank account
    that shows no other client, naming it or alone of its amount with no other credit of the statement fitting it
    too. A credit from an identified client that fits no single invoice collects the one exact set of that client's
    open invoices it names by whole identifier, or the only set of 2 to 5 of them (or all of them) summing to it;
    it is reserved once, collects the whole set or nothing, and an ambiguous set settles none (maintainer
    decision, 2026-11-25).
+   An invoice from before the firm's start (`history`) is never settled. A line that fits it and no other invoice or
+   payment is only shown as explained by it when the list is read (`history_matches.py`); nothing is written.
    A settlement is identified by firm + payer + report reference. The credit, report and every invoice
    belong to that same firm; a line naming another firm refuses the whole report.
    A batch requires an identified payer, a report from that payer dated within a fixed window before a trustworthy statement credit,

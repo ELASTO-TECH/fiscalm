@@ -22,7 +22,7 @@ from conftest import go_live
 from test_invoicing import DATA, LINE, PARTY
 
 from fiscalm import bnr, cli, companies, invoice_lines, pdftext
-from fiscalm.api import actions, details, lists, sessions, state as api, tokens, web
+from fiscalm.api import actions, details, lists, sessions, state as api, tasks, tokens, web
 from fiscalm.bank import statements
 from fiscalm.commerce import webhooks
 from fiscalm.efactura import client as anaf, inbox as efactura, public as anaf_public
@@ -71,7 +71,6 @@ TOP = {
     "refused",
     "unreadable",
     "ambiguous",
-    "mail_proofs",
     "partners",
     "inbox",
     "upload_tasks",
@@ -124,6 +123,7 @@ INVOICE = {
     "can_reopen",
     "proved",
     "bon",
+    "payment_mail",
 }
 ISSUED = {
     "order_id",
@@ -185,6 +185,7 @@ DOCUMENT = {
     "sent",
     "held",
     "unread",
+    "upload",
     "card",
     "card_amount",
     "voucher_amount",
@@ -266,7 +267,7 @@ def server(home, tmp_path, monkeypatch):
 def quiet(monkeypatch):
     """Records the ticks the actions ask the scheduler for."""
     calls = []
-    monkeypatch.setattr(actions, "_tick", lambda: calls.append("tick"))
+    monkeypatch.setattr(actions.scheduler, "request", calls.append)
     return calls
 
 
@@ -434,7 +435,7 @@ def test_state_shape_for_both_companies(ledger, world):
         set(d) == DOCUMENT for d in s["documents"]
     )
     assert s["documents"][2]["mail"]["number"] == "CL-2026-1042" and s["documents"][2]["amount"] == "49.01"
-    assert {d["currency"] for d in s["documents"]} == {"RON", "EUR"}
+    assert {d["currency"] for d in s["documents"]} == {"RON", "EUR", "USD"}
     lab = api.state(ledger, "STUDIO9")
     assert lab["statement_hold"]["count"] == 1  # a different file is missing; this invoice still needs its statement
     assert {p["ef_id"]: p["waits_statement"] for p in api.prepared_payments(ledger, "STUDIO9")["held"]} == {
@@ -977,46 +978,17 @@ def test_http_resolve_debit(ledger, world, server):
     assert not r["ok"] and ledger.efactura("203")["status"] == "open"
 
 
-def test_http_mail_proof_review(ledger, world, server):
-    """A payment mail judge left for a person: one tap makes it one invoice's proof, or takes it off the tasks."""
-    from fiscalm.api import tasks
-
-    mail = {"key": "imap:<pay@processor.example>", "from": "Plati <no@processor.example>", "date": "2026-10-21"}
+def test_a_payment_mail_that_proves_nothing_shows_on_its_invoice_and_asks_nobody(ledger, world):
     iban = "RO49AAAA1B31007593840000"  # the sender's text shown masked, whenever it was stored
-    efactura.set_review(ledger, mail | {"subject": f"Plata confirmata {iban}"}, ["203", "204"], "confirmare plata")
-    efactura.set_review(ledger, mail | {"key": "imap:<news@x.example>", "subject": "Oferta"}, ["203"], "plata?")
+    mail = {"key": "imap:<pay@processor.example>", "from": f"Plati {iban}", "date": "2026-10-21"}
+    before = [key for key, _, _ in tasks.references(api.state(ledger, "STUDIO9"))]
+    assert efactura.note_payment(ledger, mail, ["203"])
     s = api.state(ledger, "STUDIO9")
-    [_, m] = s["mail_proofs"]  # by key
-    rid = efactura.review_id(mail["key"])
-    assert (m["id"], [c["id"] for c in m["candidates"]]) == (rid, ["203", "204"])
-    assert iban not in json.dumps(s["mail_proofs"]) and mail["key"] not in json.dumps(s) and m["candidate_count"] == 2
-    assert "STUDIO9mp" + rid in [key for key, _, _ in tasks.references(s)]
-    assert api.state(ledger, "NORD")["mail_proofs"] == []
-    for body in (
-        {"co": "NORD", "id": rid, "target": "204"},
-        {"co": "STUDIO9", "id": rid, "target": "201"},
-    ):
-        code, r = _api(server, "mail-proof", body)
-        assert code == 200 and not r["ok"] and r["message"] == "E-mailul nu mai așteaptă un răspuns."
-    code, r = _api(server, "mail-proof", {"co": "STUDIO9", "id": rid})  # no answer is no dismissal
-    assert not r["ok"] and len(api.state(ledger, "STUDIO9")["mail_proofs"]) == 2
-    code, r = _api(server, "mail-proof", {"co": "STUDIO9", "id": rid, "target": "204"})
-    assert r["ok"] and r["message"] == "Factura CX-1010 este confirmată ca plătită, cu e-mailul ca dovadă."
-    assert ledger.paid_proofs("STUDIO9")["efactura 204"] == "ef-proof:" + mail["key"]
-    news = efactura.review_id("imap:<news@x.example>")
-    assert [x["id"] for x in api.state(ledger, "STUDIO9")["mail_proofs"]] == [news]
-    code, r = _api(server, "mail-proof", {"co": "STUDIO9", "id": rid, "target": "203"})
-    assert not r["ok"] and ledger.efactura("203")["status"] == "open"  # one mail proves one invoice
-    code, r = _api(server, "mail-proof", {"co": "STUDIO9", "id": news, "target": ""})
-    assert r["ok"] and api.state(ledger, "STUDIO9")["mail_proofs"] == [] and ledger.efactura("203")["status"] == "open"
-    efactura.set_review(ledger, mail | {"key": "imap:<news@x.example>", "subject": "Oferta"}, ["203"], "plata?")
-    assert api.state(ledger, "STUDIO9")["mail_proofs"] == []  # offered again by a later read: still no
-    code, r = _api(server, "mail-proof", {"co": "STUDIO9", "id": news, "target": "203"})
-    assert not r["ok"] and ledger.efactura("203")["status"] == "open"
-    other = mail | {"key": "imap:<twice@x.example>", "subject": "Plata 1"}
-    efactura.set_review(ledger, other, ["203"], "plata")
-    efactura.set_review(ledger, other | {"subject": "Plata 2", "from": "Alt <a@other.example>"}, ["203"], "plata")
-    assert api.state(ledger, "STUDIO9")["mail_proofs"] == []  # two mails, one Message-ID: neither proves
+    shown = {r["id"]: r["payment_mail"] for r in s["invoices"] if r["payment_mail"]}
+    assert set(shown) == {"203"} and shown["203"]["date"] == "2026-10-21" and iban not in json.dumps(s)
+    assert [key for key, _, _ in tasks.references(s)] == before and ledger.efactura("203")["status"] == "open"
+    assert ledger.mark_efactura_paid("203", "statement", "synthetic-debit")
+    assert not any(r["payment_mail"] for r in api.state(ledger, "STUDIO9")["invoices"])
 
 
 def test_withdraw_then_reopen_puts_the_row_back_in_the_file(ledger, world, server):
@@ -1119,7 +1091,7 @@ def test_http_issued_mark_and_unmark(ledger, world, server):
 
 def test_http_compose_check_and_mail_answer(ledger, world, server, quiet, monkeypatch):
     code, r = _api(server, "check", {"co": "STUDIO9"})
-    assert r["ok"] and quiet == ["tick"] and r["state"]["co"] == "STUDIO9"
+    assert r["ok"] and quiet == ["tick.request"] and r["state"]["co"] == "STUDIO9"
     for body in (
         {"who": "nobody"},
         {"who": "STUDIO9", "key": "0" * 64},

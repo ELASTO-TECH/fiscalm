@@ -14,7 +14,7 @@ from threading import Barrier
 import pytest
 import synthetic_world as scenario
 
-from fiscalm import companies, docs, links, recon, transactions
+from fiscalm import companies, docs, links, receipt_match, recon, transactions
 from fiscalm.api import lists, state as api, tasks
 from fiscalm.bank import statements
 from fiscalm.efactura import inbox as efactura
@@ -112,6 +112,7 @@ def test_rows_newest_first_only_this_company_s_in_the_window_with_details_and_no
         "proposal": None,
         "bank_says": None,
         "awaiting": None,
+        "order": None,
         "partner": None,
         "can_link": True,
         "remember": {},
@@ -190,13 +191,13 @@ def test_a_credit_is_explained_by_the_invoice_it_collected_or_its_settlement(led
 
 def test_a_card_debit_is_explained_by_its_receipt(ledger):
     """A bon that settled the shop's invoice uses up the card debit (Ledger.settle_bon_card); otherwise the receipt
-    matcher of Rapoarte (recon.match_receipts): the exact amount explains, the shop's name alone only proposes."""
+    matcher of Rapoarte (receipt_match.match_receipts): the exact amount explains, the shop's name with a tip on top only proposes."""
     till, exact, by_name, none = _record(
         ledger,
         "NORD",
         _card(51),
         _card(52, orig_amount=Decimal("9.00"), orig_currency="EUR"),
-        _card(53, who="FIGMA INC"),
+        _card(53, who="FIGMA INC", amount="16.00"),
         _card(54),
     )
     assert ledger.assign_card("NORD", till, "NORD")
@@ -204,7 +205,7 @@ def test_a_card_debit_is_explained_by_its_receipt(ledger):
     for sha, vendor, amount, currency in (
         ("a" * 64, "Shop51", "51.00", "RON"),
         ("b" * 64, "Hetzner", "9.00", "EUR"),
-        ("c" * 64, "Figma", "15.00", "EUR"),
+        ("c" * 64, "Figma", "15.00", "RON"),
     ):
         assert ledger.add_document(
             sha,
@@ -419,10 +420,10 @@ def test_the_bank_text_never_carries_a_full_account_or_card_number(ledger):
 
 @pytest.mark.parametrize("second_iban,days,receipt_day", [(NORD_RON, (10, 20), 15), (NORD_EUR, (12, 10), 11)])
 def test_a_receipt_goes_to_the_debit_rapoarte_gives_it(ledger, second_iban, days, receipt_day):
-    """Two debits of the same amount and one receipt between them: recon.match_receipts gives it to the first in the
-    statement's own order (Statement.txs, account after account), never by date; the list, newest first, follows it."""
-    first = _card(95, day=date(2026, 10, days[0]), amount="30.00")
-    second = _card(96, day=date(2026, 10, days[1]), amount="30.00", iban=second_iban)
+    """Two debits of the same shop and amount and one receipt as close to both: receipt_match.match_receipts gives it to the
+    first in the statement's own order (Statement.txs, account after account); the list, newest first, follows it."""
+    first = _card(95, day=date(2026, 10, days[0]), amount="30.00", who="MAGAZIN 95")
+    second = _card(96, day=date(2026, 10, days[1]), amount="30.00", who="MAGAZIN 96", iban=second_iban)
     accounts: dict[str, list] = {}
     for t in (first, second):
         accounts.setdefault(t.iban, []).append(t)
@@ -440,7 +441,9 @@ def test_a_receipt_goes_to_the_debit_rapoarte_gives_it(ledger, second_iban, days
         amount="30.00",
         currency="RON",
     )
-    assert list(recon.match_receipts(st.txs, recon._receipts(ledger, "NORD"))) == [0]  # Rapoarte: the first line
+    assert list(receipt_match.match_receipts(st.txs, recon._receipts(ledger, "NORD"))) == [
+        0
+    ]  # Rapoarte: the first line
     rows = _rows(ledger)
     assert rows[statements.tx_key(first)]["explanation"] == {"kind": "receipt", "invoices": [], "document": "f" * 64}
     assert rows[statements.tx_key(second)]["explanation"] is None

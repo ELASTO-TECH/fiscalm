@@ -82,6 +82,9 @@ export type Invoice = {
   payment_file?: { id: number; name: string; amount: string } | null;
   /** In a payment file whose row is no longer the invoice's net (a credit note since): check it in the bank. */
   amount_changed?: boolean;
+  /** Still to pay, though the AI read a mail that says it was paid: its sender, its day and whether it fits other invoices
+   * too. No proof: the invoice waits for its bank debit. */
+  payment_mail: { from: string; date: string; others: boolean } | null;
   item_id: string | null;
   paid_at: string | null;
   /** How the person who marked it said they paid (`mark-paid`), null when unsaid: a fact, never proof. */
@@ -136,6 +139,8 @@ export type CardInvoice = {
    * last check (a CLI missing or logged out), or it was read without a usable answer (unreadable: a person gives its
    * date and amount). Null when it is read or waits for its reading. */
   unread: "no_ai" | "ai_unavailable" | "unreadable" | null;
+  /** An uploaded file with no amount yet: the day it was uploaded and, once read, what the reading says it is. */
+  upload: { uploaded: string; read: { vendor: string; date: string | null; amount: string | null; currency: string | null; payment: string | null; card_amount: string | null; voucher_amount: string | null; card: string | null } | null } | null;
   /** The received e-Factura invoice this upload is a copy of: it stays out of the pack. Null otherwise. */
   copy_of: string | null;
   /** The card's last 4 digits, when known. */
@@ -578,8 +583,6 @@ export type State = {
   unreadable: { id: string; listed: string | null }[];
   /** Statement debits that fit several invoices and settled none: the user picks the one each paid (resolve-debit). */
   ambiguous: Ambiguous[];
-  /** Payment mails the AI read as proof that settled nothing on their own: the user picks the invoice each paid, or none (mail-proof). */
-  mail_proofs: MailProof[];
   /** Tranzacții: the statement transactions of the last 13 months, newest first, and how many have no explanation. */
   transactions: { rows: Transaction[]; to_explain: number; reasons: Record<Transaction["direction"], { less: Reason[]; more: Reason[] }>;
     remembered: Remembered[];
@@ -612,7 +615,11 @@ export type Explanation =
   | { kind: "receipt"; invoices: string[]; document: string | null; link?: TxLink }
   | { kind: "label"; label: Label; note: string | null; link: TxLink }
   | { kind: "advance"; who: string; link: TxLink }
-  | { kind: "transfer"; other: string | null; link: TxLink };
+  | { kind: "transfer"; other: string | null; link: TxLink }
+  /** An invoice from before the firm's start (`history[].id`), found by the engine; the user may explain it otherwise. */
+  | { kind: "history"; invoice: string; number: string }
+  /** A payment its merchant returned whole: the ids of the other side's transactions; the user may explain it otherwise. */
+  | { kind: "refund"; transactions: string[] };
 /** Fără document: what a transaction no document explains is (fiscalm.links.LABELS). */
 export type Label = "bank_fee" | "interest" | "personal" | "other";
 /** What the user says a transaction is (tx-link `kind`). */
@@ -638,20 +645,24 @@ export type TxLink = {
   /** What the parts and the difference are counted in: the documents' currency (for a card, maybe its original one). */
   currency: string;
   note: string;
-  /** Made by no person: a saved rule, the bank's own fee or interest line, or both ends of a transfer between the
-   * firm's accounts. Undoing it leaves the line to people. */
-  rule: "saved" | "bank" | "transfer" | "ai" | null;
+  /** Made by no person: a saved rule, the bank's own fee or interest line, both ends of a transfer between the firm's
+   * accounts, or an online order the debit paid (`note` names it and the invoices missing). Undoing it leaves the line
+   * to people. */
+  rule: "saved" | "bank" | "transfer" | "ai" | "order" | null;
   by: string;
   at: string;
 };
+type Remembering = { kind: LinkKind; partner: string | null; reason: string | null; note: string | null };
+/** The transaction's document isn't here: an invoice (its number when the bank's text writes it) or a receipt, and what it is for. */
+export type MissingDocument = { kind: "missing"; document: "invoice" | "receipt"; number: string | null; note: string | null };
 /** What the engine would suggest for a transaction without an explanation; never applied on its own. */
 export type Proposal =
   | { kind: "invoices"; invoices: string[] }
   | { kind: "receipt"; document: string }
   | { kind: "settlement"; settlement: string }
-  | { kind: "remembered"; memory: string; as: { kind: LinkKind; partner: string | null; reason: string | null; note: string | null } }
+  | { kind: "remembered"; memory: string; as: Remembering }
   /** The AI integration's checked proposal (ai_explain): never applied by the app; `invoices` only when they add up. */
-  | { kind: "ai"; as: { kind: LinkKind; partner: string | null; reason: string | null; note: string | null }; invoices: string[] };
+  | { kind: "ai"; as: Remembering | MissingDocument; invoices: string[] };
 /** What the user asked to be remembered (Ține minte): kept for an account, a card or a merchant. */
 export type Remembered = {
   id: string; by: MemoryKey; shown: string; kind: LinkKind; partner: string | null; reason: string | null; note: string;
@@ -681,6 +692,8 @@ export type Transaction = {
   bank_says: "bank_fee" | "interest" | null;
   /** Aștept factura (`tx-await`): a debit still to explain whose invoice has not arrived. */
   awaiting: { note: string; by: string; at: string } | null;
+  /** The online order this debit paid, while none of its sellers' invoices arrived. */
+  order: string | null;
   /** The user's explanation's partner, else the one the bank's text points to: Plătitor's default, never an explanation. */
   partner: string | null;
   /** Can be explained, or its explanation changed, on its sheet now (the engine decides). */
@@ -689,15 +702,6 @@ export type Transaction = {
   remember: Partial<Record<MemoryKey, string>>;
 };
 
-export type MailProof = {
-  id: string;
-  from: string;
-  subject: string;
-  date: string;
-  candidates: { id: string; number: string; supplier: string; amount: string; currency: string; date: string }[];
-  /** All of them; a task page carries at most 50. */
-  candidate_count: number;
-};
 export type Ambiguous = {
   candidate_count?: number;
   tx: string;

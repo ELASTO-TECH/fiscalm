@@ -289,6 +289,12 @@ def clean_text(value: str) -> str:
     )
 
 
+def printable(value: str) -> str:
+    """`value` without the characters the font can't print."""
+    glyphs = _font()[1]
+    return "".join(c for c in clean_text(value) if c.isspace() or glyphs.get(ord(c)))
+
+
 def validate_text(value: object) -> None:
     """Refuse text the invoice PDF cannot print before reserving a number."""
     if isinstance(value, str):

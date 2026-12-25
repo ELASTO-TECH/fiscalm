@@ -95,6 +95,12 @@ def schemas() -> dict:
         "credits": array(obj({"id": STRING, "number": STRING, "amount": MONEY, "date": NULL_STRING})),
         "credit_question": array(obj({"id": STRING, "number": STRING, "amount": MONEY, "date": NULL_STRING})),
         "credit_note": BOOL,
+        "payment_mail": {
+            "anyOf": [obj({**strings("from", "date"), "others": BOOL}), {"type": "null"}],
+            "description": "An invoice still to pay that a mail says was paid, by the AI's reading: its sender, its day "
+            "and whether the mail fits other invoices as well. It proves nothing: the invoice waits for its debit in the "
+            "bank. Null for every other invoice.",
+        },
         "covered": MONEY,
         "left": MONEY,
         "previous_iban_last4": STRINGS,
@@ -242,6 +248,36 @@ def schemas() -> dict:
             "read without a usable answer or tried in full (unreadable: a person gives its date and amount with "
             "document-correct). Null when it is read or waits for its reading. no_ai and unreadable raise a task.",
         },
+        "upload": {
+            "anyOf": [
+                obj(
+                    {
+                        "uploaded": STRING,
+                        "read": {
+                            "anyOf": [
+                                obj(
+                                    {
+                                        "vendor": STRING,
+                                        **nullable("date", "currency", "payment", "card"),
+                                        **{
+                                            k: {"anyOf": [MONEY, {"type": "null"}]}
+                                            for k in ("amount", "card_amount", "voucher_amount")
+                                        },
+                                    }
+                                ),
+                                {"type": "null"},
+                            ]
+                        },
+                    }
+                ),
+                {"type": "null"},
+            ],
+            "description": "What is known of an uploaded file with no amount yet: its upload day and, once read, what "
+            "the reading says it is (its shop, day, total, how it was paid: card, cash, voucher or mixed, "
+            "the part a card paid when vouchers paid the rest, and the last four digits of its card when it is one the "
+            "firm's statements show). Only for a "
+            "person to recognise it by: the document's own fields stay empty. Null for every other document.",
+        },
         "files": {
             **array(obj(strings("id", "type"))),
             "description": "The document's own file first, then the files of documents of the same supplier invoice "
@@ -364,10 +400,13 @@ def schemas() -> dict:
             "reason": {"enum": [None, *REASONS, *LABELS]},
             "difference": MONEY,
             "rule": {
-                "enum": [None, "saved", "bank", "transfer", "ai"],
-                "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line (bank), or "
-                "both ends of a transfer between the firm's accounts, one naming the other's account (transfer), or a Fără "
-                "document label the AI integration was sure of on a line no open document fits by amount (ai). "
+                "enum": [None, "saved", "bank", "transfer", "ai", "order"],
+                "description": "Made by no person: a saved rule (saved), the bank's own fee or interest line or a tax paid "
+                "to the budget (bank), both ends of a transfer between the firm's accounts, one naming the other's account "
+                "(transfer), what the AI integration was sure of and the engine checked: a Fără document label on a line "
+                "no open document fits by amount, the open invoices whose exact sum it is or the mail that is its receipt "
+                "(ai), or an online order this one debit paid, with the sellers' invoices found so far: `partner` is null "
+                "and `note` names the order and the sellers whose invoice is missing (order). "
                 "Undoing or changing it leaves the transaction to people.",
             },
         }
@@ -391,6 +430,27 @@ def schemas() -> dict:
             ),
             obj({"kind": {"const": "advance"}, "who": STRING, "link": ref("TxLink")}),
             obj({"kind": {"const": "transfer"}, "other": NULL_STRING, "link": ref("TxLink")}),
+            obj(
+                {
+                    "kind": {
+                        "const": "history",
+                        "description": "An invoice from before the firm's start (`history`), which stays without a "
+                        "payment state. Found by the engine; a person may explain the transaction otherwise (can_link).",
+                    },
+                    **strings("invoice", "number"),
+                }
+            ),
+            obj(
+                {
+                    "kind": {
+                        "const": "refund",
+                        "description": "A payment its merchant returned whole: on the debit `transactions` are the "
+                        "credits that did, on a credit the payment. Found by the engine; a person may explain it "
+                        "otherwise (can_link).",
+                    },
+                    "transactions": STRINGS,
+                }
+            ),
             {"type": "null"},
         ]
     }
@@ -409,7 +469,22 @@ def schemas() -> dict:
             obj(
                 {
                     "kind": {"const": "ai", "description": "The AI integration's checked proposal; never applied."},
-                    "as": obj({"kind": {"enum": list(KINDS)}, **nullable("partner", "reason", "note")}),
+                    "as": {
+                        "oneOf": [
+                            obj({"kind": {"enum": list(KINDS)}, **nullable("partner", "reason", "note")}),
+                            obj(
+                                {
+                                    "kind": {
+                                        "const": "missing",
+                                        "description": "The transaction's document isn't here: an invoice, by its "
+                                        "number when the bank's text writes it, or a receipt; note: what it is for.",
+                                    },
+                                    "document": {"enum": ["invoice", "receipt"]},
+                                    **nullable("number", "note"),
+                                }
+                            ),
+                        ]
+                    },
                     "invoices": {**STRINGS, "description": "Open invoices whose remaining total is the amount."},
                 }
             ),
@@ -434,6 +509,11 @@ def schemas() -> dict:
             "awaiting": {
                 "anyOf": [obj({**strings("note", "by", "at")}), {"type": "null"}],
                 "description": "Aștept factura (tx-await): a debit still to explain whose invoice has not arrived.",
+            },
+            "order": {
+                **NULL_STRING,
+                "description": "The online order a debit still to explain paid, as the shop's own mail describes it, "
+                "with the sellers whose invoices are missing; null once an invoice explains it (then link.note).",
             },
             "partner": NULL_STRING,
             "can_link": BOOL,
@@ -780,18 +860,6 @@ def schemas() -> dict:
         ),
         **{k: array(OBJECT) for k in ("to_check", "news", "bank_connections")},
         "ambiguous": array(ref("AmbiguousDebit")),
-        "mail_proofs": array(
-            obj(
-                {
-                    **strings("id", "from", "subject", "date"),
-                    "candidates": array(OBJECT),
-                    "candidate_count": INTEGER,
-                }
-            )
-        )
-        | {
-            "description": "Payment mails the AI read as proof that settled nothing on their own: pick the invoice each paid, or none (mail-proof)."
-        },
         "unreadable": array(obj({"id": STRING, "listed": NULL_STRING})),
         "refused": array(
             obj(

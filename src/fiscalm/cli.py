@@ -9,6 +9,8 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
+from collections import Counter
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from email.parser import BytesParser
@@ -18,9 +20,12 @@ from pathlib import Path
 from fiscalm import (
     PRODUCT,
     __version__,
+    ai,
     ai_explain,
+    ai_merchants,
     archive,
     backup,
+    cards,
     companies,
     docs,
     history,
@@ -28,6 +33,7 @@ from fiscalm import (
     integrations as ig,
     links,
     pack,
+    purchases,
     receipt_header,
     receipt_invoice,
     recon,
@@ -79,6 +85,19 @@ def cmd_update_check(a, L: Ledger) -> int:
     return 0
 
 
+def _read_uploads(L: Ledger, new: bool = False) -> None:
+    receipt_header.extract_pending(L, new)
+    upload_assignment.process_pending(L)
+    for co in companies.all(L):  # a receipt that came after its invoice (or before it) joins it: one expense
+        same_invoice.join(L, co)
+    receipt_invoice.associate(L, date.today())
+
+
+def cmd_doc_read(a, L: Ledger) -> int:
+    _read_uploads(L, new=True)
+    return 0
+
+
 def cmd_sync(a, L: Ledger) -> int:
     """Deterministic pipeline: fetch the accountant's and the bank's attachments, ingest, auto-reconcile, build payment files."""
     recover(L)
@@ -103,11 +122,7 @@ def cmd_sync(a, L: Ledger) -> int:
                 actions.append(
                     f"PACK: {co} {mo} ready for the accountant (fiscalm pack build --company {co} --month {mo})"
                 )
-    receipt_header.extract_pending(L)
-    upload_assignment.process_pending(L)
-    for co in companies.all(L):  # a receipt that came after its invoice (or before it) joins it: one expense
-        same_invoice.join(L, co)
-    receipt_invoice.associate(L, date.today())
+    _read_uploads(L)
     _out(
         {
             "mode": "live" if is_live() else "shadow",
@@ -1037,6 +1052,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("file", help="the receipt's path in the ledger (or its sha)")
     s.add_argument("text")
     s.set_defaults(fn=cmd_doc_note)
+    d.add_parser("read", help="read the new uploads with the AI and match them").set_defaults(fn=cmd_doc_read)
     s = d.add_parser("inspect", help="what fiscalm reads from a receipt PDF, without saving anything")
     s.add_argument("file")
     s.set_defaults(fn=cmd_doc_inspect)
@@ -1236,6 +1252,27 @@ def build_parser() -> argparse.ArgumentParser:
         return 0
 
     sy.set_defaults(fn=shopify_sync)
+    od = sub.add_parser(
+        "tx-mails", help="explain card debits by their merchants' mails: receipts, and orders with several sellers"
+    )
+
+    def tx_mails(a, L: Ledger) -> int:
+        start, firms, today, out = time.monotonic(), list(companies.all(L)), date.today(), {}
+        ask = (lambda s, p, sc: ai.ask_json(L, s, p, sc)) if ai_explain.enabled(L) else None
+        for co in ai_explain.in_turn(L, firms, purchases.TURN):
+            total, more = Counter(), True
+            while (
+                more
+            ):  # one request after another in the run's first ASKING seconds, as tx-rules; none after an outage
+                may = ask if time.monotonic() - start < ai_explain.ASKING else None
+                got = purchases.settle(L, co, api.state(L, co)["transactions"]["rows"], today, may)
+                total.update(got)
+                more = got["asked"]
+            out[co] = dict(total)
+        print(json.dumps(out))
+        return 0
+
+    od.set_defaults(fn=tx_mails)
     tr = sub.add_parser(
         "tx-rules", help="explain free statement lines by saved rules, the bank's own fee lines, transfers and the AI"
     )
@@ -1243,14 +1280,21 @@ def build_parser() -> argparse.ArgumentParser:
     def tx_rules(a, L: Ledger) -> int:
         # the rows as Tranzacții shows them: a rule explains only a row left with nothing else proposed; the AI
         # integration is asked about what the rules left (ai_explain)
-        firms = list(companies.all(L))
-        out = {co: {"rules": len(links.apply_rules(L, co, api.state(L, co)["transactions"]["rows"]))} for co in firms}
-        for co in (
-            ai_explain.in_turn(L, firms) if ai_explain.enabled(L) else []
-        ):  # one request a run: a slow provider delays no rule and no firm's turn
-            out[co] |= ai_explain.explain(L, co, api.state(L, co))
-            if out[co]["sent"]:
-                break
+        start, firms = time.monotonic(), list(companies.all(L))
+        cards.assign(L)  # a card its own purchases give to a firm opens its lines to everything below
+
+        def rows(co: str) -> list[dict]:
+            return api.state(L, co)["transactions"]["rows"]
+
+        out = {co: {"rules": len(links.apply_rules(L, co, rows(co)))} for co in firms}
+        if ai_explain.enabled(L):
+            for co in firms:
+                if time.monotonic() - start < ai_explain.ASKING:
+                    out[co]["merchants"] = ai_merchants.learn(L, co, rows(co))["same"]
+            # a merchant now known to be a supplier: the matchers go first on the next run, the AI on what they leave
+            left = [co for co in firms if not out[co].get("merchants")]
+            for co, done in ai_explain.explain_all(L, left, lambda co: api.state(L, co), start).items():
+                out[co] |= done
         print(json.dumps(out))
         return 0
 

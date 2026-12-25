@@ -24,7 +24,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -32,7 +32,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from fiscalm import ai, audit, companies, history_invoices, integrations
+from fiscalm import ai, audit, companies, history_invoices, integrations, merchants
 from fiscalm.bank import catalogue as banks, statements
 from fiscalm.efactura import client as anaf, partners as partner_anaf
 from fiscalm.efactura.credits import UNCLEAR_REFERENCE, blocking_issues, credit_number, credited, net_invoices
@@ -83,6 +83,8 @@ def awaiting(L: Ledger, company: str | None = None) -> list:
 
 
 EARLY_DAYS = 5  # a card payment can precede its invoice by a few days (_fits)
+LATE_DAYS = 180  # and this many days after it
+NAMED_DAYS = 730  # or this many, for a transfer that writes the invoice's whole reference
 DEBIT_DAYS = 7  # a card or account payment is on the statement within these days of the day it was marked
 
 
@@ -802,29 +804,35 @@ def number_of(n: str | None) -> str:
     return d if len(d) >= 3 else ""
 
 
-def _fits(r, t: statements.Tx) -> str:
+def _fits(r, t: statements.Tx, known: merchants.Known | None = None) -> str:
     """How a debit fits an e-Factura invoice ("iban", "full name", "number", "name", "amount"), "" when it doesn't. A
     transfer to another IBAN fits only when it names exactly this firm, or its payee is the firm's name cut short
     (_cut_short) and its text writes this invoice's whole reference, one with a letter in it (a supplier collects
     through an account its invoice doesn't list, and the bank shortens its name; a number alone could be a date or
     someone else's contract, a shared word another firm);
     a debit without an IBAN (a card payment, a direct debit) fits by its exact amount alone, its bank text often
-    naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals)."""
+    naming no supplier ('EPOS ... SHOPX7K2'): the matchers settle it only when it fits no other candidate (rivals).
+    `known` (merchants.known) says when the line's merchant is this supplier under another name, or somebody else."""
     if not _amount_matches(t, Decimal(r["total"]), r["currency"]):
         return ""
-    issued = date.fromisoformat(r["issue_date"])
-    if not (issued - timedelta(days=EARLY_DAYS) <= t.date <= issued + timedelta(days=180)):
+    days = (t.date - date.fromisoformat(r["issue_date"])).days
+    if days < -EARLY_DAYS or days > (
+        NAMED_DAYS if t.counterparty_iban and _names_reference(r["number"], t) else LATE_DAYS
+    ):
         return ""  # card payments can precede the invoice by a few days
     if t.counterparty_iban:
         if t.counterparty_iban in json.loads(r["ibans"] or "[]"):
             return "iban"
         # Paid to another account of the same firm (e.g. its bank account when the invoice lists only
         # the Treasury one): only when the transfer names exactly this supplier, or this very invoice.
-        if same_firm(r["supplier_name"], t.counterparty):
+        if same_firm(r["supplier_name"], t.counterparty) or (known and known(t, r["supplier_name"])):
             return "full name"
         named = _cut_short(r["supplier_name"], t.counterparty) and _names_reference(r["number"], t)
         return "number" if named else ""
-    return "name" if name_on(r["supplier_name"], f"{t.counterparty} {t.description}") else "amount"
+    if name_on(r["supplier_name"], f"{t.counterparty} {t.description}"):
+        return "name"
+    said = known(t, r["supplier_name"]) if known else None
+    return "" if said is False else "name" if said else "amount"
 
 
 def payment_fits(p, t: statements.Tx) -> bool:
@@ -870,7 +878,7 @@ def _payment_rival(p, t: statements.Tx) -> bool:
 def payment_number(p) -> str:
     if p["kind"] == "efactura":
         return number_of(p["doc_ref"])
-    m = re.fullmatch(r"[A-Z]+ ?(\d{3,})", p["doc_ref"] or "")  # 'AA 3384' -> '3384'; OPs carry no invoice number
+    m = re.fullmatch(r"[A-Z]+ ?(\d{3,})", p["doc_ref"] or "")  # 'AA 7150' -> '7150'; OPs carry no invoice number
     return m.group(1) if m else ""
 
 
@@ -896,14 +904,15 @@ def rivals(L: Ledger, company: str):
     items = L.payments(status=("pending", "exported"), company=company)
     refs = {ref for r in [*L.efactura_rows(company=company), *old] if (ref := _reference(r["number"]))}
     named = _naming(_known_numbers(L, company, old), refs)
-    cands = [(("efactura", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in invoices]
+    known = merchants.known(L, company)
+    cands = [(("efactura", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t, known)) for r in invoices]
     cands += [(("payment", p["item_id"]), {payment_number(p)}, lambda t, p=p: _payment_rival(p, t)) for p in items]
     cands += [
         (("efactura", r["message_id"]), _idents(r["number"]), lambda t, r=r: _bon_card_fits(r, t))
         for r in bon_paid(L, company)
     ]
-    cands += [(("history", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in old]
-    cands += [(("partial", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t)) for r in partial]
+    cands += [(("history", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t, known)) for r in old]
+    cands += [(("partial", r["message_id"]), _idents(r["number"]), lambda t, r=r: _fits(r, t, known)) for r in partial]
 
     own = companies.get(company, L=L).own_ibans
 
@@ -1070,7 +1079,7 @@ def _settle_debits(L: Ledger, st: statements.Statement) -> list[str]:
     }
     rows = {r["message_id"]: r for r in open_rows}
     bons = {r["message_id"] for r in bon_paid(L, st.company)}
-    fit, free = rivals(L, st.company), free_debit(L, st.company)
+    fit, free, known = rivals(L, st.company), free_debit(L, st.company), merchants.known(L, st.company)
     debits = [t for t in st.settlement_txs if free(t) and (t.counterparty_iban, t.amount) not in tracked]
 
     done: list[str] = []
@@ -1086,21 +1095,24 @@ def _settle_debits(L: Ledger, st: statements.Statement) -> list[str]:
         elif key[1] in rows:
             r = rows[key[1]]
             if L.mark_efactura_paid(
-                r["message_id"], f"statement {t.date} {_fits(r, t)} REF {t.ref}", tx_key(t), to_iban=t.counterparty_iban
+                r["message_id"],
+                f"statement {t.date} {_fits(r, t, known)} REF {t.ref}",
+                tx_key(t),
+                to_iban=t.counterparty_iban,
             ):
                 done.append(r["message_id"])
     return done
 
 
-def free_debit(L: Ledger, company: str) -> Callable[[statements.Tx], bool]:
+def free_debit(L: Ledger, company: str, unsettled: Collection[str] = ()) -> Callable[[statements.Tx], bool]:
     """A debit a person or a matcher may give to a supplier's invoice: unused, and not the bank's own line, a tax, nor
-    the owner's advance (stated or remembered)."""
+    the owner's advance (stated or remembered). `unsettled`: lines whose reservation, if any, settled nothing."""
     used, advance = L.used_txs(), remembered_advance(L, company)
 
     def free(t: statements.Tx) -> bool:
         return (
             t.direction == "debit"
-            and tx_key(t) not in used
+            and (tx_key(t) not in used or tx_key(t) in unsettled)
             and statements.classify_tx(t) not in (statements.TAX, statements.OWNER_ADVANCE)
             and not statements.pays_nothing(t)
             and not advance(t)
@@ -1185,7 +1197,8 @@ def resolve_debit(L: Ledger, co: str, key: str, target: str) -> tuple[str, str]:
 # processors confirm them by mail the same day. Reading those mails is judgment, not rules: fiscalm gathers
 # candidate mails per invoice (`evidence`), the AI reads them (`judge`), and the engine decides: a mail settles an
 # invoice on its own only when the AI is sure, that invoice alone fits it and the sender is authenticated;
-# anything less waits for a person (`reviews`). Their later bank debit confirms them (mail_proved).
+# anything less settles nothing and asks nobody: the invoice waits for its bank debit and says what the mail said
+# (`payment_mails`). A bank debit later confirms a mail's proof too (mail_proved).
 
 # Payment processors, and marketplaces whose order mails name the seller (eMAG: "vândute de Mobilier Exemplu").
 PROCESSORS = (
@@ -1243,7 +1256,7 @@ def evidence(L: Ledger, read=None) -> list[dict]:
         number = _norm(r["number"])
         for m in found:
             shown = _shown(m)
-            if _collides(L, m["key"], [shown]):  # before the read filter: a review of this key stops being answerable
+            if _collides(L, m["key"], [shown]):  # before the read filter: the key proves nothing from now on
                 _conflict(L, m["key"])
             if L.get_meta(_judged_key(r["message_id"], m["key"])):
                 continue
@@ -1382,10 +1395,10 @@ def judge(L: Ledger, ask: Callable | None = None, read: Callable | None = None) 
     """One AI reading of the payment mails of unpaid invoices, then the engine's decision (`_act`). Once the whole
     answer fits the schema, the mails of every invoice it answered are recorded as read for it: never sent again."""
     if ask is None and not ai.available(L):
-        return {"invoices": 0, "settled": [], "review": [], "skipped": "no AI provider"}
+        return {"invoices": 0, "settled": [], "noted": [], "skipped": "no AI provider"}
     ev = evidence(L, read=read)
     if not ev:
-        return {"invoices": 0, "settled": [], "review": []}
+        return {"invoices": 0, "settled": [], "noted": []}
     shown = [
         e | {"mails": [{k: m[k] for k in m if k not in ("firms", "whole", "collides", "digest")} for m in e["mails"]]}
         for e in ev
@@ -1396,16 +1409,12 @@ def judge(L: Ledger, ask: Callable | None = None, read: Callable | None = None) 
     decisions = _coherent(ev, answer["decisions"])
     answered = {d["message_id"] for d in decisions}
     with L.tx():  # every rival read, every proof and record written in one view and one commit
-        settled, review = _act(L, ev, decisions)
+        settled, noted = _act(L, ev, decisions)
         for e in ev:  # only what the AI answered clearly: the rest is read again next time
             if e["message_id"] in answered:
                 judged(L, e["message_id"], [m["key"] for m in e["mails"]])
     # ids only: mail text and the AI's words stay in the ledger, never in the command's output
-    return {
-        "invoices": len(ev),
-        "settled": settled,
-        "review": [{k: r[k] for k in ("mail_key", "message_ids")} for r in review],
-    }
+    return {"invoices": len(ev), "settled": settled, "noted": noted}
 
 
 def _coherent(ev: list[dict], decisions: list[dict]) -> list[dict]:
@@ -1423,33 +1432,35 @@ def _coherent(ev: list[dict], decisions: list[dict]) -> list[dict]:
     ]
 
 
-def _act(L: Ledger, ev: list[dict], decisions: list[dict]) -> tuple[list[str], list[dict]]:
+def _act(L: Ledger, ev: list[dict], decisions: list[dict]) -> tuple[list[str], list[str]]:
     """A paid decision names one of the mails shown for its invoice, else it is dropped. Its mail settles that invoice
     only when the AI is sure ("high"), names no other invoice with it, the engine finds that invoice alone fits the
     mail (_fits_mail) and the mailbox's own provider authenticated a payment processor's domain (_trusted);
-    otherwise the mail and every invoice of its mailbox's firms it fits wait for a person (set_review)."""
+    otherwise what it says is noted on the invoices the AI read it for (note_payment), also on one put in a payment file
+    meanwhile: its mails are not read again. Never for a firm that said the mail is no payment. Returns both, as ids."""
     mails = {(e["message_id"], m["key"]): m for e in ev for m in e["mails"]}
     for key in {k for _, k in mails}:  # every mail read, paid or not: one key, two different mails proves nothing
         if _collides(L, key, [m for (_, k), m in mails.items() if k == key]):
             _conflict(L, key)
     paid = [d for d in decisions if d["paid"] and d["confidence"] in ("high", "medium") and _key(d) in mails]
-    unpaid, open_to = _rivals(L), {r["message_id"]: r["company"] for r in _unpaid(L)}
-    settled, review = [], []
+    rivals, unpaid = _rivals(L), {r["message_id"] for r in _unpaid(L)}
+    firm = {e["message_id"]: e["company"] for e in ev}
+    settled, noted = [], []
     for key in dict.fromkeys(d["mail_key"] for d in paid):
-        eligible = {i: c for i, c in open_to.items() if not L.get_meta(_dismissed_key(c, key))}  # a firm said no
+        refused = _noted(L, key).get("refused_by", [])
         named = [d for d in paid if d["mail_key"] == key]
-        if _conflicted(L, key):  # marked above, or before
+        ids = {i for d in named if firm[i := d["message_id"]] not in refused}
+        if not ids or _conflicted(L, key):  # marked above, or before
             continue
         mail, one = mails[_key(named[0])], named[0]
-        fits = [r for r in unpaid if _fits_mail(r, mail)]  # any firm's: a twin elsewhere is doubt too
-        if len(named) == 1 and one["message_id"] in eligible and _sure(one, fits, mail) and _settle(L, one):
+        fits = [r for r in rivals if _fits_mail(r, mail)]  # any firm's: a twin elsewhere is doubt too
+        if len(named) == 1 and ids <= unpaid and _sure(one, fits, mail) and _settle(L, one):
             settled.append(one["message_id"])
-        elif not _mail_used(L, key):  # a person answers for the invoices still to pay of the mailbox's firms
-            ids = {d["message_id"] for d in named} | {r["message_id"] for r in fits}
-            ids = {i for i in ids if i in eligible and _covers(mail["firms"], eligible[i])}
-            if ids and not (item := set_review(L, mail, sorted(ids), one["reason"]))["conflict"]:
-                review.append(item)
-    return settled, review
+            continue
+        others = len(ids | {r["message_id"] for r in fits}) > 1
+        if not _mail_used(L, key) and note_payment(L, mail, sorted(ids), others=others):
+            noted += sorted(ids)
+    return settled, noted
 
 
 def _rivals(L: Ledger) -> list:
@@ -1530,12 +1541,17 @@ def _shows_total(text: str, total: str, currency: str) -> bool:
 
 def _trusted(mail: dict) -> bool:
     """The mailbox's provider authenticated the sender as a payment processor (imap.authenticated_domain). A supplier's
-    own domain is not known to fiscalm, so its mails always wait for a person."""
+    own domain is not known to fiscalm, so its mails settle nothing."""
     return mail["domain"] in PROCESSOR_DOMAINS
 
 
-def _review_key(mail_key: str) -> str:
-    return f"ef-review:{mail_key}"
+def _noted_key(mail_key: str) -> str:
+    return f"ef-mail:{mail_key}"
+
+
+def _noted(L: Ledger, mail_key: str) -> dict:
+    """What fiscalm noted of a mail (note_payment, _conflict); empty for one it never did."""
+    return json.loads(L.get_meta(_noted_key(mail_key)) or "{}")
 
 
 def _print(mail: dict) -> str:
@@ -1545,89 +1561,56 @@ def _print(mail: dict) -> str:
 
 
 def _collides(L: Ledger, mail_key: str, read: list[dict]) -> bool:
-    """The mails read under this key now, and the one a review recorded before, are not all the same mail."""
-    before = json.loads(L.get_meta(_review_key(mail_key)) or "{}")
+    """The mails read under this key now, and the one noted before, are not all the same mail."""
+    before = _noted(L, mail_key)
     prints = {_print(m) for m in read} | ({before["print"]} if before.get("print") else set())
     return before.get("conflict", False) or len(prints) > 1 or any(m.get("collides") for m in read)
 
 
 def _conflict(L: Ledger, mail_key: str) -> None:
-    """Two different mails under one key: the review stays, unanswerable, and the key proves nothing (confirm_by_mail)."""
-    before = json.loads(L.get_meta(_review_key(mail_key)) or "{}")
-    item = {"mail_key": mail_key, "message_ids": [], "reason": "", "from": "", "subject": "", "date": ""}
-    L.set_meta(_review_key(mail_key), json.dumps(item | before | {"conflict": True}, ensure_ascii=False))
+    """Two different mails under one key: it says and proves nothing (payment_mails, confirm_by_mail)."""
+    item = {"mail_key": mail_key, "message_ids": [], "from": "", "date": ""}
+    L.set_meta(_noted_key(mail_key), json.dumps(item | _noted(L, mail_key) | {"conflict": True}, ensure_ascii=False))
 
 
 def _conflicted(L: Ledger, mail_key: str) -> bool:
-    return json.loads(L.get_meta(_review_key(mail_key)) or "{}").get("conflict", False)
+    return _noted(L, mail_key).get("conflict", False)
 
 
-def set_review(L: Ledger, mail: dict, message_ids: list[str], reason: str) -> dict:
-    """A payment mail the AI read as proof that settled nothing on its own: kept with the invoices it may prove, for a
-    person to confirm one (confirm_by_mail) or dismiss it. Mail text stays out: a person opens the mail."""
-    before = json.loads(L.get_meta(_review_key(mail["key"])) or "{}")
-    ids = sorted(set(before.get("message_ids", [])) | set(message_ids))  # still to answer
-    said = {k: str(mail[k])[:200] for k in ("from", "subject", "date")} | {"print": _print(mail)}
-    # two different mails under one Message-ID: neither is shown, neither proves anything (one mail, one proof)
+def note_payment(L: Ledger, mail: dict, message_ids: list[str], *, others: bool = False) -> bool:
+    """A mail the AI read as these invoices' payment, without proving it: kept to be shown on them (payment_mails) and
+    to know the same mail again. `others`: it fits more invoices than one, or may. False when its key belongs to two different
+    mails. Its text and subject stay out."""
+    before, said = _noted(L, mail["key"]), {k: str(mail[k])[:200] for k in ("from", "date")} | {"print": _print(mail)}
     conflict = before.get("conflict", False) or bool(before) and before.get("print") != said["print"]
-    item = {"mail_key": mail["key"], "message_ids": ids, "reason": reason[:200], **said, "conflict": conflict}
-    L.set_meta(_review_key(mail["key"]), json.dumps(item, ensure_ascii=False))
-    return item
+    ids = sorted({*before.get("message_ids", []), *message_ids})
+    item = before | {"mail_key": mail["key"], "message_ids": ids, **said, "conflict": conflict}
+    item["others"] = others or before.get("others", False) or len(ids) > 1
+    L.set_meta(_noted_key(mail["key"]), json.dumps(item, ensure_ascii=False))
+    return not conflict
 
 
-def _dismissed_key(company: str, mail_key: str) -> str:
-    return f"ef-review-no:{company}:{mail_key}"
-
-
-def review_id(mail_key: str) -> str:
-    """What the app and the API call a review: the mail's own id (imap:<Message-ID>) is the sender's text."""
-    return hashlib.sha256(mail_key.encode()).hexdigest()[:20]
-
-
-def reviews(L: Ledger, company: str) -> list[dict]:
-    """The payment mails waiting for a person, with the invoices of `company` they may still prove (unpaid, or marked);
-    one whose mail proved something since, or none of whose invoices are still unpaid, is left out."""
-    stored = [json.loads(v) for v in L.meta_values("ef-review:")]
-    if not any(item["message_ids"] and not item.get("conflict") for item in stored):
-        return []  # nothing waits: no invoice read
-    unpaid = {r["message_id"] for r in _unpaid(L) if r["company"] == company}
-    out = []
-    for item in stored:
-        ids = [m for m in item["message_ids"] if m in unpaid]
-        dismissed = L.get_meta(_dismissed_key(company, item["mail_key"]))  # this firm said no once: it stays no
-        if ids and not dismissed and not item.get("conflict") and not _mail_used(L, item["mail_key"]):
-            out.append(item | {"message_ids": ids, "id": review_id(item["mail_key"])})
-    return out
-
-
-def resolve_review(L: Ledger, company: str, rid: str, target: str) -> str | None:
-    """A person answers a payment mail waiting for review: `target`, one of its invoices of `company`, was paid (the
-    mail becomes its proof, through the same guarded write as judge), or "" (it is no payment: it leaves this firm's
-    Sarcini, and the judge never offers or settles it for this firm again). `rid`: its review_id. Returns the invoice
-    confirmed, "" when dismissed, None when the mail no longer waits for that answer."""
-    with L.tx():  # read and answer in one view: two people answering at once settle at most one invoice
-        item = next((r for r in reviews(L, company) if r["id"] == rid), None)
-        if item is None or (target and target not in item["message_ids"]):
-            return None
-        mail_key = item["mail_key"]
-        if target:
-            judged(L, target, [mail_key])  # the proof's record (ledger _PROOFS)
-            note = "mail: payment confirmed by a person"  # fiscalm's words: the AI's never reach the invoice
-            return target if confirm_by_mail(L, target, mail_key, note) else None
-        L.set_meta(_dismissed_key(company, mail_key), now())
-        stored = json.loads(L.get_meta(_review_key(mail_key)))  # kept, emptied or not: its fingerprint still counts
-        kept = [m for m in stored["message_ids"] if m not in item["message_ids"]]
-        L.set_meta(_review_key(mail_key), json.dumps(stored | {"message_ids": kept}, ensure_ascii=False))
-        return ""
+def payment_mails(L: Ledger, company: str) -> dict[str, dict]:
+    """What the invoices of `company` show of their mails: the newest one noted for each, by invoice: who sent it, its
+    day, and whether it may be about another invoice instead (`others`). Never proof: only so that a person doesn't pay
+    the invoice again while its bank debit is on its way. A mail that proved one invoice says nothing of the others, and
+    one this firm called no payment says nothing here."""
+    noted = [item for v in L.meta_values("ef-mail:") if not (item := json.loads(v))["conflict"]]
+    noted = [item for item in noted if company not in item.get("refused_by", [])]
+    used, found = L.used_txs() if noted else set(), {}
+    for item in sorted(noted, key=lambda item: item["date"]):
+        if not _mail_used(L, item["mail_key"], used):
+            found |= {i: {k: item[k] for k in ("from", "date", "others")} for i in item["message_ids"]}
+    return found
 
 
 def _proof_key(mail_key: str) -> str:
     return f"ef-proof:{mail_key}"
 
 
-def _mail_used(L: Ledger, mail_key: str) -> bool:
-    """Reserved in settled_tx (and, for proofs recorded before that, in meta)."""
-    return _proof_key(mail_key) in L.used_txs() or bool(L.get_meta(_proof_key(mail_key)))
+def _mail_used(L: Ledger, mail_key: str, used: set[str] | None = None) -> bool:
+    """Reserved in settled_tx (`used`: Ledger.used_txs, already read) and, for proofs recorded before that, in meta."""
+    return _proof_key(mail_key) in (L.used_txs() if used is None else used) or bool(L.get_meta(_proof_key(mail_key)))
 
 
 def confirm_by_mail(L: Ledger, message_id: str, mail_key: str, note: str) -> bool:

@@ -410,8 +410,25 @@ def test_texts_and_sent_are_read_only_searches(ledger, fake):
         ("imap:inv-1@cloud.example", "Plata primita", "Lumen 486,00 lei")
     ]
     assert got[0]["complete"] and got[0]["firms"] == "all"  # fetched whole, dated: it may prove a payment
+    by = {"field": "FROM", "connect": plain_connect}  # the sender alone, for a shop's own mails
+    assert [len(imapread.texts(ledger, TODAY, TODAY, [w], **by)) for w in ("lumen.example", "486,00")] == [1, 0]
     account(ledger, fake, name="Second")  # the same mail seen through a second account is still one proof
     assert len(imapread.texts(ledger, TODAY - timedelta(days=7), TODAY, ["lumen"], connect=plain_connect)) == 1
+    rich = EmailMessage()  # each cell and link of an HTML mail stands on a line of its own
+    rich["From"], rich["Date"], rich["Message-ID"] = "shop@cells.example", "Mon, 02 Nov 2026 10:00:00 +0000", "<h@x>"
+    rich.set_content("<td>Sold\n by <a href='#'>Atelier&nbsp;Unu</a></td><td> 9,00 lei</td>", subtype="html")
+    fake.add(rich.as_bytes(), TODAY)
+    (got,) = imapread.texts(ledger, TODAY, TODAY, ["cells.example"], **by)
+    assert (got["text"], got["lines"]) == ("Sold by Atelier Unu 9,00 lei", "Sold by\nAtelier Unu\n9,00 lei")
+    assert (got["attached"], got["cut"]) == (False, False)
+    filed = EmailMessage()  # the plain part only says to open the other, and an invoice comes with it
+    filed["From"], filed["Date"], filed["Message-ID"] = "shop@filed.example", rich["Date"], "<f@x>"
+    filed.set_content("Open this mail in a browser")
+    filed.add_alternative("<p>Total 9,00 lei</p>", subtype="html")
+    filed.add_attachment(b"%PDF-", maintype="application", subtype="pdf", filename="factura.pdf")
+    fake.add(filed.as_bytes(), TODAY)
+    (got,) = imapread.texts(ledger, TODAY, TODAY, ["filed.example"], **by)
+    assert (got["lines"], got["attached"]) == ("Total 9,00 lei", True)
     two = EmailMessage()  # a confirmation, and a second text that _text never reads: never complete
     two["From"], two["Subject"], two["Date"] = "Lumen <shop@lumen.example>", "Plata", "Mon, 02 Nov 2026 10:00:00 +0000"
     two["Message-ID"] = "<two@lumen.example>"

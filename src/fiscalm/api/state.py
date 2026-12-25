@@ -296,31 +296,6 @@ def _redact(line: str) -> str:
     return _PATH.sub(lambda m: m.group(0).rstrip("/").rsplit("/", 1)[-1] or "…", line)
 
 
-def mail_proofs(L: Ledger, co: str) -> list[dict]:
-    """Payment mails the AI read as proof that settled nothing on their own (efactura.reviews): the mail's sender,
-    date and subject (IBANs and cards masked), and the invoices of this company it may prove, for a
-    person to pick one or dismiss it."""
-    out = []
-    for r in efactura.reviews(L, co):
-        rows = [x for m in r["message_ids"] if (x := L.efactura(m))]
-        cands = [
-            {
-                "id": x["message_id"],
-                "number": x["number"],
-                "supplier": x["supplier_name"],
-                "amount": money(x["total"]),
-                "currency": x["currency"] or "RON",
-                "date": x["issue_date"],
-            }
-            for x in rows
-        ]
-        said = {
-            k: statements.masked(r[k]) for k in ("from", "subject", "date")
-        }  # the AI's reason may name another firm's
-        out.append({"id": r["id"], **said, "candidates": cands, "candidate_count": len(cands)})
-    return out
-
-
 def ambiguous(L: Ledger, co: str, live: bool = False) -> list[dict]:
     """Statement debits that settled none and wait for a person (efactura.note_ambiguous), with their candidates."""
     used, fits_of, out = L.used_txs(), efactura.candidates(L, co), []
@@ -465,7 +440,7 @@ def _invoices(
                 (co,),
             )
         }
-    proofs = L.paid_proofs(co)
+    proofs, mails = L.paid_proofs(co), efactura.payment_mails(L, co)
     have = covered(L, co, "efactura")
     credits, questions = received_credits.links(L, co)
     grouped = {c["message_id"] for group in credits.values() for c in group}
@@ -496,6 +471,7 @@ def _invoices(
         owed = received_owed(status, ps)
         proof = proofs.get("efactura " + r["message_id"]) if status == "paid" else None
         part = have.get(r["message_id"], Decimal(0))  # what debits the user linked to it settle
+        mail = mails.get(r["message_id"]) if owed else None
         out.append(
             {
                 "id": r["message_id"],
@@ -546,6 +522,7 @@ def _invoices(
                 "unproved": status == "marked" and r["message_id"] in unproved,
                 "proved": proof is not None,
                 "bon": proof[4:] if proof and proof.startswith("bon:") else None,
+                "payment_mail": mail and mail | {"from": statements.masked(mail["from"])},
             }
         )
     return sorted(out, key=lambda x: (x["issue_date"] or "", x["number"] or ""), reverse=True)
@@ -699,6 +676,7 @@ def _documents(L: Ledger, co: str) -> list[dict]:
                 "sent": bool(d["sent_at"]),
                 "held": held,
                 "unread": None,  # set below, for uploads still to read
+                "upload": None,
                 "copy_of": invoice_copy(d),
                 "invoice": d["efactura_id"],
                 "card": d["card_last4"] or None,
@@ -710,8 +688,10 @@ def _documents(L: Ledger, co: str) -> list[dict]:
     waiting = [x for x in out if x["held"] and x["amount"] is None]
     if waiting:  # the configuration is read only when an upload waits on it
         reason, done = receipt_header.unread_reason(L), receipt_header.done(L)
+        known = receipt_header.unfilled(L, co)
         for x in waiting:  # read and refused, or out of tries: only a person can give it its date and amount now
             x["unread"] = "unreadable" if x["id"] in done else reason
+            x["upload"] = known.get(x["id"])
     return sorted(out, key=lambda x: (x["date"] or x["month"], x["vendor"]), reverse=True)
 
 
@@ -1335,6 +1315,10 @@ def _explained(x: dict | None, names: dict[str, str], direction: str) -> str:
         return "Avans de trezorerie" + (f": {x['who']}" if x.get("who") else "")
     if x["kind"] == "transfer":
         return "Transfer între conturile firmei"
+    if x["kind"] == "history":
+        return f"Factura {x['number']} din istoric"
+    if x["kind"] == "refund":
+        return "Plată returnată integral" if direction == "debit" else "Returnarea integrală a unei plăți"
     ids = x.get("invoices") or x.get("issued") or ([x["document"]] if x.get("document") else [])
     words = [names.get(i, "document") for i in ids]
     words += [" ".join(filter(None, [p["payee"], p["ref"]])) for p in x.get("payments") or []]
@@ -1765,7 +1749,6 @@ def _company(L: Ledger, co: str, now: datetime, registry: dict, entries: list[di
             if r["company"] == co
         ],
         "ambiguous": unclear,
-        "mail_proofs": mail_proofs(L, co),
         "transactions": txs,
     }
     for r in out["reports"]:  # a prepared pack is checked against the summary preparing it now would write
