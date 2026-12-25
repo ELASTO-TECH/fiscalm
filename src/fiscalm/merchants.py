@@ -12,7 +12,7 @@ from collections.abc import Callable
 from fiscalm.bank import statements
 from fiscalm.ledger import Ledger
 
-KEPT = "merchants:"  # meta, by firm: {"MERCHANT|SUPPLIER": "same" | "different" | "unsure"}
+KEPT = "merchants2:"  # meta, by firm: {"MERCHANT|SUPPLIER": "same" | "different" | "unsure"}
 Known = Callable[[statements.Tx, str], bool | None]
 
 
@@ -23,11 +23,9 @@ def words(text: str | None) -> str:
 
 
 def supplier_key(text: str | None) -> str:
-    """A supplier's normalized identity, keeping distinguishing digits, Unicode letters, and mask markers."""
-    plain = "".join(
-        c for c in unicodedata.normalize("NFKD", statements.masked(text or "")) if not unicodedata.combining(c)
-    )
-    return " ".join(re.findall(r"[^\W_]+|•+[^\W_]*", plain)).upper()
+    """A supplier's normalized identity, keeping distinguishing digits, Unicode marks, and mask markers."""
+    plain = unicodedata.normalize("NFKC", statements.masked(text or ""))
+    return " ".join(re.findall(r"[^\W_]+|•+[^\W_]*", plain)).casefold()
 
 
 def pair(t: statements.Tx, supplier: str | None) -> str | None:
