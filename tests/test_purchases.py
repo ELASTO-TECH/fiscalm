@@ -511,6 +511,8 @@ def test_two_connections_settle_one_order_once(ledger, live, monkeypatch):
     [
         ("PayU*Piata-Exemplu.ro Bucuresti", "piata-exemplu.ro"),
         ("PayU*PIATA. ro/marketplace Banca", "piata.ro"),
+        ("CURSE. EU/B/1234 Tallinn", "curse.eu"),
+        ("FIRMA. EU Tallinn", ""),  # without a path after it, not surely an address
         ("shop-a.gazduire-exemplu.com", "shop-a.gazduire-exemplu.com"),  # a tenant's host, never its neighbours'
         ("www.Piata.ro", "piata.ro"),
         ("S.C. FIRMA S.R.L. str. Lalelelor", ""),
@@ -628,6 +630,8 @@ def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(
         ("ALICE.GITHUB.IO", "GITHUB *ORDER", "bob.github.io", False),  # shared-host peer tenant
         ("ALICE.GITHUB.IO", "GITHUB *ORDER", "github.io", False),  # shared hosting suffix
         ("DOCS.EXEMPLU.IO", "DOCS.EXEMPLU.IO", "tenant.docs.exemplu.io", False),  # subdomain of explicit host
+        ("ALTUL.RO", "CURSE. EU/B/1234 Tallinn", "curse.eu", True),  # an address the bank broke in two
+        ("ALTUL.RO", "CURSE. EU/B/1234 Tallinn", "curse-unrelated.eu", False),
     ],
 )
 def test_two_part_tlds_and_shared_hosts_follow_exact_domain_ownership(
