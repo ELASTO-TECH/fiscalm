@@ -3,6 +3,25 @@
 Product versions describe fiscalm releases. The API and the ledger schema have their own
 version numbers. Back up before upgrading; see [self-hosting](docs/self-hosting.md).
 
+## 0.7.0 (2026-12-25)
+
+- Ledger schema 54, upgraded automatically at startup from schema 52. Back up first.
+- AI-assisted bank matching decides what a line is while the engine verifies exact money:
+  settling matching invoices (including lei invoices rounded to whole lei), linking
+  merchant-to-supplier names, explaining historical invoices without settling them, and
+  recognising refunds, budget taxes and firm cards. Missing documents are named on the
+  transaction line with a direct upload action; unpriced documents are read once on demand.
+- Card debits for multi-seller online orders and emailed receipts (rides, meals) are
+  explained from authenticated merchant emails when every amount agrees to the cent.
+- Uploaded receipts are read immediately instead of waiting for the next tick. Receipt
+  matching handles phone/watch card numbers, excludes cash and voucher-covered parts,
+  retries refused readings safely, and recognises paper copies with letter series.
+- Payment mails no longer raise confirmation tasks (`mail-proof` action removed):
+  authenticated processor mail that passes every check still settles its invoice on its
+  own, while anything less is noted on the invoice until its bank debit arrives.
+- Credit text parsing treats `S.R.L.`, `C.I.F.` and `C.U.I.` as words rather than invoice
+  series, and secret file cleanup preserves concurrently saved integration credentials.
+
 ## 0.6.0 (2026-12-21)
 
 - The ledger stays at schema 52.
