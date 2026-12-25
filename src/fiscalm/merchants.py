@@ -17,14 +17,20 @@ Known = Callable[[statements.Tx, str], bool | None]
 
 
 def words(text: str | None) -> str:
-    """A name's words, without numbers: a till's, a phone's and a branch's number change from one line to the next."""
+    """A merchant's words, without numbers: a till's, a phone's and a branch's number change from one line to the next."""
     plain = unicodedata.normalize("NFKD", statements.masked(text or "")).encode("ascii", "ignore").decode().upper()
     return " ".join(re.findall(r"[A-Z]+", plain))
 
 
+def supplier_key(text: str | None) -> str:
+    """A supplier's normalized identity, keeping distinguishing digits ('X1 LABS SRL' vs 'X2 LABS SRL')."""
+    plain = unicodedata.normalize("NFKD", statements.masked(text or "")).encode("ascii", "ignore").decode().upper()
+    return " ".join(re.findall(r"[A-Z0-9]+", plain))
+
+
 def pair(t: statements.Tx, supplier: str | None) -> str | None:
     """The key of a line's merchant and a supplier; None when either has no name."""
-    merchant, name = words(t.counterparty), words(supplier)
+    merchant, name = words(t.counterparty), supplier_key(supplier)
     return f"{merchant}|{name}" if len(merchant) >= 3 and len(name) >= 3 else None
 
 
