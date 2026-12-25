@@ -103,7 +103,8 @@ def settle(
     read = read or (lambda word, start, end: imap.texts(L, start, end, [word], field="FROM", newest=NEWEST))
     lines = [r for r in rows if r["direction"] == "debit" and _open(L, r)]
     free = [r for r in lines if not r["explanation"] and not _order(L, r["id"])]
-    sent, asked, filed = _read_mails(L, company, free, today, ask, read) if ask else (0, 0, 0)
+    known = {s for r in rows if r["direction"] == "debit" and r["card"] and (s := order_mail.site(_said(r)))}
+    sent, asked, filed = _read_mails(L, company, free, today, ask, read, known) if ask else (0, 0, 0)
     settled = sum(_apply(L, company, r, order) for r in lines if (order := _order(L, r["id"])))
     return {"sent": sent, "asked": asked, "filed": filed, "settled": settled}
 
@@ -144,11 +145,11 @@ def _paid(r: dict) -> tuple[Decimal, str]:
 
 
 def _read_mails(
-    L: Ledger, company: str, lines: list[dict], today: date, ask: Callable, read: Callable
+    L: Ledger, company: str, lines: list[dict], today: date, ask: Callable, read: Callable, known: set[str]
 ) -> tuple[int, int, int]:
     """Ask once which of its merchant's mails each debit is about, then keep the orders (meta `order:<tx>`) and file the
     receipts: (requests made, debits answered, receipts filed)."""
-    asked = _to_ask(L, company, lines, today, read)
+    asked = _to_ask(L, company, lines, today, read, known)
     if not asked:
         return 0, 0, 0
     L.set_meta(TURN, company)  # this firm's turn is taken even if what follows fails
@@ -184,7 +185,9 @@ def _keep(L: Ledger, r: dict, answer: dict, mail: dict) -> bool:
     return False
 
 
-def _to_ask(L: Ledger, company: str, lines: list[dict], today: date, read: Callable) -> list[tuple[dict, list[dict]]]:
+def _to_ask(
+    L: Ledger, company: str, lines: list[dict], today: date, read: Callable, known: set[str]
+) -> list[tuple[dict, list[dict]]]:
     """The debits to ask about, each with the mails to show for it, one merchant's month after another while they fit
     one request. A debit with nothing new to show spends a look."""
     out, size = [], 0
@@ -192,7 +195,7 @@ def _to_ask(L: Ledger, company: str, lines: list[dict], today: date, read: Calla
         days = [date.fromisoformat(r["date"]) for r in group]
         found = read(word, min(days) - timedelta(days=BEFORE), max(days) + timedelta(days=AFTER))
         for r in group:
-            mails = _candidates(L, company, r, found, few=len(group) <= FEW)
+            mails = _candidates(L, company, r, found, known, few=len(group) <= FEW)
             if {m["key"] for m in mails} <= set(_looks(L, r)["mails"]):
                 _looked(L, r, today, [])
                 continue
@@ -213,7 +216,7 @@ def _groups(L: Ledger, lines: list[dict], today: date) -> list[tuple[str, list[d
     return [(key[0], groups[key]) for key in sorted(groups, key=lambda key: (times[key], -len(groups[key]), key))]
 
 
-def _candidates(L: Ledger, company: str, r: dict, found: list[dict], *, few: bool) -> list[dict]:
+def _candidates(L: Ledger, company: str, r: dict, found: list[dict], known: set[str], *, few: bool) -> list[dict]:
     """The mails that may be about the debit, the closest first: whole, the merchant's own, read for this firm, naming no
     other one and not another debit's receipt. At least one must write money enough for it."""
     day, firms = date.fromisoformat(r["date"]), companies.all(L)
@@ -230,7 +233,7 @@ def _candidates(L: Ledger, company: str, r: dict, found: list[dict], *, few: boo
             and mine
             and near
             and m["key"] not in taken
-            and order_mail.sent_by(m, _said(r))
+            and order_mail.sent_by(m, _said(r), known)
             and not any(co.named_in(said) or co.tax_id_match(said) for co in others)
         )
 

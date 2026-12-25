@@ -596,19 +596,88 @@ def test_a_mail_that_is_no_copy_of_the_debits_receipt_is_not_filed(ledger, live,
 
 
 @pytest.mark.parametrize(
-    "domain, own",
+    "domain, established, own",
     [
-        ("curse.com", True),
-        ("bonuri.curseapp.co.uk", True),
-        ("curse.unrelated.example", False),  # a subdomain anybody can make
-        ("unrelated.example", False),  # the merchant is only the name shown
-        ("curse", False),
+        ("curse.com", True, True),
+        ("mail.curse.com", True, True),
+        ("curse.com", False, False),  # no statement of the firm established this domain
+        ("curse-unrelated.com", True, False),  # lookalike domain sharing the merchant prefix
+        ("curse.net", True, False),  # different TLD from the established site
+        ("bonuri.curseapp.co.uk", True, False),  # prefix-only domain, not the established one
+        ("curse.unrelated.example", True, False),  # a subdomain anybody can make
+        ("unrelated.example", True, False),  # the merchant is only the name shown
+        ("curse", True, False),
     ],
 )
-def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(ledger, live, domain, own):
+def test_without_a_site_in_the_banks_text_the_mail_is_from_the_merchants_domain(ledger, live, domain, established, own):
+    if established:
+        _ride(ledger, 2, "10.00", said="PENDING.CURSE.COM")
+    else:
+        _record(ledger, "NORD", _tx(2, "credit", "0.01", counterparty="PENDING.CURSE.COM"))
     key = _ride(ledger, said="CURSE *TRIP Amsterdam")
     _settle(ledger, _receipt(key), mails=[RIDE | {"sender": f"Curse <curse@{domain}>", "domain": domain}])
     assert bool(_rows(ledger)[key]["explanation"]) is own and len(mailed_receipts.taken(ledger)) == own
+
+
+@pytest.mark.parametrize(
+    "lines, due, charges, accepted",
+    [
+        # Reused single written amount across two sellers (Codex reproduction)
+        (
+            "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nTotal: 30,00 lei",
+            "20.00",
+            [("Atelier Unu", "10.00"), ("Casa Trei", "10.00")],
+            False,
+        ),
+        # Swapped sellers across sections
+        (
+            "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n20,00 lei\nTotal: 30,00 lei",
+            "30.00",
+            [("Atelier Unu", "20.00"), ("Casa Trei", "10.00")],
+            False,
+        ),
+        # Positive written amount flipped into a negative discount
+        (
+            "Vândut de: Atelier Unu\n30,00 lei\n10,00 lei\nTotal: 20,00 lei",
+            "20.00",
+            [("Atelier Unu", "30.00"), ("Atelier Unu", "-10.00")],
+            False,
+        ),
+        # Amount from another seller's section attributed when that seller is omitted
+        (
+            "Vândut de: Casa Trei\n20,00 lei\nVândut de: Atelier Unu\n10,00 lei\nTotal: 30,00 lei",
+            "10.00",
+            [("Casa Trei", "10.00")],
+            False,
+        ),
+        # Equal amounts genuinely written under each seller pass
+        (
+            "Vândut de: Atelier Unu\n10,00 lei\nVândut de: Casa Trei\n10,00 lei\nTotal: 20,00 lei",
+            "20.00",
+            [("Atelier Unu", "10.00"), ("Casa Trei", "10.00")],
+            True,
+        ),
+    ],
+)
+def test_each_order_charge_needs_its_own_signed_amount_under_its_seller(lines, due, charges, accepted):
+    mail = MAIL | {"lines": f"Comanda #{ORDER}\n{lines}"}
+    got = order_mail.order(
+        {"order": ORDER, "charges": [{"seller": s, "amount": a, "shop": False} for s, a in charges]},
+        mail,
+        {"id": "k", "company": "NORD"},
+        Decimal(due),
+        "RON",
+    )
+    assert bool(got) is accepted
+    # Two distinct sellers cannot both bypass seller-section checks by claiming shop=True
+    if len({s for s, _ in charges}) > 1 and not accepted:
+        both_shop = [{"seller": s, "amount": a, "shop": True} for s, a in charges]
+        assert (
+            order_mail.order(
+                {"order": ORDER, "charges": both_shop}, mail, {"id": "k", "company": "NORD"}, Decimal(due), "RON"
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize("first, then", [(_answer, _receipt), (_receipt, _answer)])

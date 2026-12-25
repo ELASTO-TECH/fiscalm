@@ -6,6 +6,7 @@ money and the names are checked. Mails are untrusted: nothing here follows what 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from decimal import Decimal
 
 from fiscalm.bank import statements
@@ -25,6 +26,11 @@ _BETWEEN = (
 _DIGITS = r"(\d{1,3}(?:[ \u00a0.,]\d{3})+|\d+)\s?[.,](\d{2})"
 _UNITS = {"RON": "lei|ron", "EUR": "eur|euro|€", "USD": r"usd|\$", "GBP": "gbp|£"}
 _PAYERS = {d.split(".")[-2] for d in efactura.PROCESSOR_DOMAINS}  # they charge for a merchant, they aren't one
+_SELLER_HEADER = re.compile(
+    r"(?i)\b(?:v[aâă]ndut\w*(?:\s+\S{2}\s+(?:livrat|facturat)\w*)?\s+de"
+    r"|sold(?:\s+and\s+(?:shipped|delivered))?\s+by"
+    r"|v[aâă]nz[aă]tor|seller)\b"
+)
 
 
 def site(text: str | None) -> str:
@@ -43,19 +49,36 @@ def merchant(said: str | None) -> str:
     return next((w for w in words if len(w) >= 4 and not w.isdigit() and w not in _PAYERS), "")
 
 
-def sent_by(m: dict, said: str | None) -> bool:
-    """The mail's domain is authenticated and the merchant's: the site the bank's text names or the domain that site is
-    under ("pending.exemplu.com" and "exemplu.com"), never another site beside it; without a site in the text, a domain
-    registered under the merchant's word ("exemplu.com", "exempluapp.com"), never a name only shown before the address
-    or a subdomain anybody can make. The AI is told to know the merchant's own domain."""
-    own, named = m["domain"].split("."), site(said).split(".")
-    if len(own) < 2:
+_SECOND_LEVEL = {"co", "com", "org", "net", "gov", "edu"}
+
+
+def _root(domain: str) -> list[str]:
+    """Registered domain labels ('bonuri.curse.co.uk' -> ['curse', 'co', 'uk'], 'curse.com' -> ['curse', 'com'])."""
+    parts = domain.lower().strip(".").split(".")
+    if len(parts) < 2 or any(not p for p in parts):
+        return []
+    two_part_tld = len(parts[-1]) == 2 and parts[-2] in _SECOND_LEVEL
+    need = 3 if two_part_tld else 2
+    return parts[-need:] if len(parts) >= need else []
+
+
+def sent_by(m: dict, said: str | None, known: Collection[str] = ()) -> bool:
+    """The mail's domain is authenticated and established for the merchant: the site the bank's text names or the
+    domain that site is under ("pending.exemplu.com" and "exemplu.com"), never a sibling subdomain or lookalike;
+    without a site in the debit's own text, only a registered domain the firm's statements already establish for that
+    merchant word."""
+    own = m["domain"].lower().strip(".").split(".")
+    own_root = _root(m["domain"])
+    if not own_root:
         return False
-    if named == [""]:
-        registered = own[-3] if len(own) > 2 and own[-2] in ("co", "com") else own[-2]
-        return bool(word := merchant(said)) and registered.startswith(word)
-    shared = min(len(own), len(named))
-    return shared >= 2 and own[-shared:] == named[-shared:]
+    if host := site(said):
+        named = host.split(".")
+        shared = min(len(own), len(named))
+        return shared >= len(_root(host)) and own[-shared:] == named[-shared:]
+    word = merchant(said)
+    if not word or own_root[0] != word:
+        return False
+    return any(_root(host) == own_root for host in known)
 
 
 def text(m: dict) -> str:
@@ -94,22 +117,36 @@ def writes(m: dict, amount: Decimal, currency: str) -> bool:
 
 
 def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict | None:
-    """The answer as an order the mail describes, or None: the mail writes its number, every seller and every amount,
-    and the charges are the debit to the cent. The shop itself goes by its site when the mail doesn't write its name."""
+    """The answer as an order the mail describes, or None: the mail writes its number, every seller and every signed
+    amount (each written charge used at most once, with non-shop charges attributed to their seller), and the charges
+    are the debit to the cent. The shop itself goes by its site when the mail doesn't write its name."""
     said, number, parts = text(m), answer["order"].strip().lstrip("#"), {}
-    written = {abs(value) for _, _, value in amounts(said, currency)}
+    written = amounts(said, currency)
     if not _is_number(number) or not _written(number, said):
         return None
+    checked: list[tuple[str, Decimal, bool]] = []
+    spans: dict[str, list[tuple[int, int]]] = {}
     for c in answer["charges"]:
         seller = " ".join(c["seller"].split())
-        if not re.fullmatch(r"-?\d+\.\d\d", c["amount"]) or abs(value := Decimal(c["amount"])) not in written:
+        if not re.fullmatch(r"-?\d+\.\d\d", c["amount"]):
             return None
-        if len(seller) > 80 or not (efactura._norm(seller) and _written(seller, said)):
+        value = Decimal(c["amount"])
+        norm = efactura._norm(seller)
+        hits = _spans(seller, said) if len(seller) <= 80 and norm else []
+        if not hits:
             if not c["shop"]:
                 return None
-            seller = m["domain"]
-        part = parts.setdefault(efactura._norm(seller), {"seller": seller, "amount": Decimal(0)})
+            seller, norm = m["domain"], efactura._norm(m["domain"])
+        elif not c["shop"]:
+            spans[norm] = sorted(set(spans.get(norm, ())) | set(hits))
+        checked.append((norm, value, bool(c["shop"])))
+        part = parts.setdefault(norm, {"seller": seller, "amount": Decimal(0)})
         part["amount"] += value
+    shop_norms = {norm for norm, _, is_shop in checked if is_shop}
+    if len(shop_norms) > 1 or shop_norms & set(spans):
+        return None
+    if not checked or not _charges_match(said, checked, written, spans):
+        return None
     if sum(p["amount"] for p in parts.values()) != due or any(p["amount"] <= 0 for p in parts.values()):
         return None
     return {
@@ -124,6 +161,67 @@ def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict |
     }
 
 
+def _charges_match(
+    said: str,
+    charges: list[tuple[str, Decimal, bool]],
+    written: list[tuple[int, int, Decimal]],
+    spans: dict[str, list[tuple[int, int]]],
+) -> bool:
+    """Each charge matches a distinct written signed amount; non-shop charges must lie in their own seller's section."""
+    all_sellers = [(s, e, norm) for norm, hits in spans.items() for s, e in hits]
+    headers = [mt.start() for mt in _SELLER_HEADER.finditer(said)]
+    eligible: list[list[int]] = []
+    for norm, value, is_shop in charges:
+        if is_shop:
+            opts = [i for i, (_, _, v) in enumerate(written) if v == value]
+        else:
+            opts = [
+                i
+                for i, (start, _, v) in enumerate(written)
+                if v == value and _in_section(norm, start, spans[norm], all_sellers, headers)
+            ]
+        if not opts:
+            return False
+        eligible.append(opts)
+    return _distinct_match(eligible)
+
+
+def _in_section(
+    norm: str,
+    pos: int,
+    own_spans: list[tuple[int, int]],
+    all_sellers: list[tuple[int, int, str]],
+    headers: list[int],
+) -> bool:
+    """`pos` follows a mention of `norm` with no other charge's seller or new seller header in between."""
+    for _, end in own_spans:
+        if end > pos:
+            continue
+        if any(end <= s < pos and other != norm for s, _, other in all_sellers):
+            continue
+        if any(end <= h < pos for h in headers):
+            continue
+        return True
+    return False
+
+
+def _distinct_match(eligible: list[list[int]]) -> bool:
+    """Every charge can claim its own distinct written amount occurrence."""
+    taken: dict[int, int] = {}
+
+    def assign(charge: int, seen: set[int]) -> bool:
+        for idx in eligible[charge]:
+            if idx in seen:
+                continue
+            seen.add(idx)
+            if idx not in taken or assign(taken[idx], seen):
+                taken[idx] = charge
+                return True
+        return False
+
+    return all(assign(i, set()) for i in range(len(eligible)))
+
+
 def _is_number(number: str) -> bool:
     """An order's number: short, with digits, and nothing the bank text rules would mask (an IBAN, a card)."""
     return bool(
@@ -133,6 +231,13 @@ def _is_number(number: str) -> bool:
     )
 
 
+def _spans(words: str, said: str) -> list[tuple[int, int]]:
+    parts = re.findall(r"\w+", words)
+    if not parts:
+        return []
+    found = r"\W+".join(map(re.escape, parts))
+    return [(m.start(), m.end()) for m in re.finditer(rf"(?i)(?<!\w){found}(?!\w)", said)]
+
+
 def _written(words: str, said: str) -> bool:
-    found = r"\W+".join(map(re.escape, re.findall(r"\w+", words)))
-    return re.search(rf"(?i)(?<!\w){found}(?!\w)", said) is not None
+    return bool(_spans(words, said))
