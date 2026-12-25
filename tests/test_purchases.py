@@ -640,10 +640,17 @@ def test_two_part_tlds_and_shared_hosts_follow_exact_domain_ownership(
     assert bool(_rows(ledger)[key]["explanation"]) is own and len(mailed_receipts.taken(ledger)) == own
 
 
-def test_shop_charge_does_not_adopt_a_casual_third_party_name_from_the_mail():
-    mail = MAIL | {"domain": "magazin.ro", "lines": f"Comanda #{ORDER}\nContact Casa Trei for help\nProdus: 10,00 lei"}
+@pytest.mark.parametrize(
+    "body, seller",
+    [
+        ("Contact Casa Trei for help\nProdus: 10,00 lei", "Casa Trei"),
+        ("Contact Casa Trei SRL for help\nCopyright Magazin\nProdus: 10,00 lei", "Casa Trei SRL"),
+    ],
+)
+def test_shop_charge_does_not_adopt_a_casual_third_party_name_from_the_mail(body, seller):
+    mail = MAIL | {"domain": "magazin.ro", "lines": f"Comanda #{ORDER}\n{body}"}
     got = order_mail.order(
-        {"order": ORDER, "charges": [{"seller": "Casa Trei", "amount": "10.00", "shop": True}]},
+        {"order": ORDER, "charges": [{"seller": seller, "amount": "10.00", "shop": True}]},
         mail,
         {"id": "k", "company": "NORD"},
         Decimal("10.00"),

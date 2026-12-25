@@ -61,9 +61,12 @@ _FEE = re.compile(
     r"(?i)\b(?:livrare\w*|transport\w*|curier\w*|delivery|shipping|cost\w*|procesare\w*|servicii\w*"
     r"|tax[aăe]\w*|fees?|handling|reducere\w*|voucher\w*|discount\w*)\b[^0-9\n]{0,40}\n?\s*$"
 )
+_OPERATOR_PREFIX = re.compile(
+    r"(?i)^(?:(?:©|copyright)\s*(?:\d{4}(?:\s*[-–]\s*\d{4})?\s*)?|s\.?c\.?\s+|operator\s*:\s*)?$"
+)
 _OPERATOR_CTX = re.compile(
     r"(?i)\b(?:c\.?u\.?i\.?|c\.?i\.?f\.?|j\d{2}/\d+|ro\s*\d{2}[a-z]{4}|ro\s*\d{6,10}"
-    r"|cod\s+fiscal|reg\w*\s+com|vat|str\.?|bd\.?|bulevard\w*|sos\.?|șos\.?|bucure[sș]ti|ilfov)\b|©|copyright"
+    r"|cod\s+fiscal|reg\w*\s+com|vat|str\.?|bd\.?|bulevard\w*|sos\.?|șos\.?|bucure[sș]ti|ilfov)\b"
 )
 
 
@@ -162,14 +165,22 @@ def writes(m: dict, amount: Decimal, currency: str) -> bool:
 
 def _is_shop_identity(seller: str, hits: list[tuple[int, int]], said: str, domain: str) -> bool:
     """A `shop=True` seller name may replace the shop's domain only when it names the shop's own domain brand or is a
-    legal company name written in the mail's operator/legal details (never a casual third-party mention)."""
+    legal company name starting an operator/legal line (never a casual third-party mention beside an unrelated footer)."""
     if not hits:
         return False
     if _shop_matches(seller, domain, domain):
         return True
     if not (set(companies.name_words(seller)) & companies.LEGAL_SUFFIXES):
         return False
-    return any(_OPERATOR_CTX.search(said[max(0, s - 150) : min(len(said), e + 150)]) for s, e in hits)
+    for s, e in hits:
+        ls = said.rfind("\n", 0, s) + 1
+        le = said.find("\n", e)
+        before, after = said[ls:s].strip(), said[e : len(said) if le == -1 else le]
+        if _OPERATOR_PREFIX.fullmatch(before) and (
+            _OPERATOR_CTX.search(after) or re.search(r"©|copyright", before, re.I)
+        ):
+            return True
+    return False
 
 
 def order(answer: dict, m: dict, r: dict, due: Decimal, currency: str) -> dict | None:
