@@ -77,18 +77,6 @@ class _Pairs:
             return known
         return True if vendor and efactura.name_on(vendor, f"{t.counterparty} {t.description or t.title}") else None
 
-    def _non_exact_kind(self, t: statements.Tx, size: Decimal, doc_currency: str, days: int) -> str | None:
-        amount, currency = t.charged
-        if currency == doc_currency:
-            if abs(days) <= PARTLY_DAYS and (size < amount <= size * TIP or amount < size):
-                return "near"
-            return None
-        if self._converted(t, size, doc_currency):
-            return "rate"
-        if currency == t.currency and not self.rate(doc_currency, currency, t.date):
-            return "near"
-        return None
-
     def of(self, i: int, n: int) -> tuple[str, int] | None:
         """(how, days apart): "exact" money with the name, "late" too but long after, "rate" converted with the name,
         "amount" exact without a name, "near" the name and an amount that only a person can judge; else None."""
@@ -104,13 +92,22 @@ class _Pairs:
         late = exact and currency != t.currency and MATCH_DAYS < days <= LATE_DAYS and r["doc_date"] >= self.first
         if not (near or late):
             return None
-        if not exact:
-            kind = self._non_exact_kind(t, size, r["currency"], days)
-            return (kind, abs(days)) if kind and self.named_one(i, r["vendor"] or "") else None
         named = self.named_one(i, r["vendor"] or "")
         if named is False or late and not named:
             return None
-        return ("late" if late else "exact" if named else "amount"), abs(days)
+        if exact:
+            return ("late" if late else "exact" if named else "amount"), abs(days)
+        if not named:
+            return None
+        if self._converted(t, size, r["currency"]):
+            return "rate", abs(days)
+        partly = (
+            currency == r["currency"] and abs(days) <= PARTLY_DAYS and (size < amount <= size * TIP or amount < size)
+        )
+        unknown = (
+            currency != r["currency"] and currency == t.currency and not self.rate(r["currency"], currency, t.date)
+        )
+        return ("near", abs(days)) if partly or unknown else None
 
     def _converted(self, t: statements.Tx, size: Decimal, currency: str) -> bool:
         if t.charged != (t.amount, t.currency) or currency == t.currency:
