@@ -7,8 +7,9 @@ import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -1372,7 +1373,9 @@ def test_an_upload_is_read_by_its_bytes_and_no_reading_is_never_final(ledger, mo
         intake.accept(ledger, upload_links.create(ledger, "NORD", "Phone")["path"][3:], [("", JPEG + b"untyped")])
 
 
-def test_an_upload_nothing_reads_is_counted_raised_and_completed_by_a_person(ledger):
+def test_an_upload_nothing_reads_is_counted_raised_and_completed_by_a_person(ledger, monkeypatch):
+    monkeypatch.setattr(upload_links, "timestamp", lambda: "2026-12-15T09:00:00+00:00")  # files an upload by month
+    monkeypatch.setattr(api, "clock", lambda: datetime(2026, 12, 15))
     sha = uploaded(ledger)  # no AI integration: nothing will read it
     state = api.state(ledger, "NORD")
     (shown,) = state["documents"]
@@ -2000,6 +2003,8 @@ def test_a_purchase_paid_at_the_till_never_reaches_the_autopay_rule(ledger, home
     sha = read_receipt(ledger, monkeypatch, day="2026-10-16", **paid)
     blobs = {"3002": anaf_zip(ubl(number="RMBU 2", supplier_cui=supplier))}  # issued 2026-10-20, 250.00
     _fake_anaf(monkeypatch, {NORD_CUI: [msg(m) for m in blobs]}, blobs)
+    october = partial(efactura.sync, now_dt=datetime(2026, 10, 21))  # a receipt looks for its invoice for 90 days
+    monkeypatch.setattr(efactura, "sync", october)
     cli.cmd_efactura_sync(argparse.Namespace(json=True), ledger)
     paid_at_till = (ledger.efactura("3002")["status"], ledger.efactura("3002")["paid_tx"]) == ("paid", f"bon:{sha}")
     assert paid_at_till is (supplier == "RO99999999")
