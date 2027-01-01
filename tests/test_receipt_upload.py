@@ -7,8 +7,9 @@ import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -1376,9 +1377,10 @@ def test_an_upload_nothing_reads_is_counted_raised_and_completed_by_a_person(led
     sha = uploaded(ledger)  # no AI integration: nothing will read it
     state = api.state(ledger, "NORD")
     (shown,) = state["documents"]
+    month = shown["month"]  # an upload is filed under the day it arrives, so the test follows the clock
     assert (shown["held"], shown["unread"], shown["can_correct"]) == (True, "no_ai", True)
-    assert pack.held(ledger, "NORD", "2026-12") == 1 and pack.pending_docs(ledger, "NORD", "2026-12") == []
-    assert next(r["held"] for r in state["reports"] if r["month"] == shown["month"]) == 1
+    assert pack.held(ledger, "NORD", month) == 1 and pack.pending_docs(ledger, "NORD", month) == []
+    assert next(r["held"] for r in state["reports"] if r["month"] == month) == 1
     assert "NORDdoc" + sha in [key for key, _, _ in tasks.references(state)]
     with pytest.raises(ValueError):  # an upload has no day of its own: the person gives it
         docs.correct(ledger, "NORD", sha, "86.40", "RON", "", "", "user synthetic")
@@ -1387,12 +1389,12 @@ def test_an_upload_nothing_reads_is_counted_raised_and_completed_by_a_person(led
     with pytest.raises(ValueError):
         docs.correct(ledger, "NORD", gone, "86.40", "RON", "2026-10-06", "", "user synthetic")
     Path(ledger.document(gone)["path"]).unlink()  # its file gone: still held, and no task a person could complete
-    assert pack.held(ledger, "NORD", "2026-12") == 2
+    assert pack.held(ledger, "NORD", month) == 2
     assert "NORDdoc" + gone not in [key for key, _, _ in tasks.references(api.state(ledger, "NORD"))]
     debit = card_debit(ledger)  # a card payment of the day and amount about to be typed
     docs.correct(ledger, "NORD", sha, "86.40", "RON", "2026-10-06", "", "user synthetic")
     state = api.state(ledger, "NORD")
-    assert pack.held(ledger, "NORD", "2026-12") == 1 and ledger.document(sha)["issues"] == "[]"
+    assert pack.held(ledger, "NORD", month) == 1 and ledger.document(sha)["issues"] == "[]"
     assert [d["sha"] for d in pack.pending_docs(ledger, "NORD", "2026-10")] == [sha]
     assert "NORDdoc" + sha not in [key for key, _, _ in tasks.references(state)]
     view = transactions.view(ledger, companies.get("NORD"), date(2026, 10, 27), settlements=[], ambiguous=[], live=True)
@@ -2000,6 +2002,8 @@ def test_a_purchase_paid_at_the_till_never_reaches_the_autopay_rule(ledger, home
     sha = read_receipt(ledger, monkeypatch, day="2026-10-16", **paid)
     blobs = {"3002": anaf_zip(ubl(number="RMBU 2", supplier_cui=supplier))}  # issued 2026-10-20, 250.00
     _fake_anaf(monkeypatch, {NORD_CUI: [msg(m) for m in blobs]}, blobs)
+    october = partial(efactura.sync, now_dt=datetime(2026, 10, 21))  # a receipt looks for its invoice for 90 days
+    monkeypatch.setattr(efactura, "sync", october)
     cli.cmd_efactura_sync(argparse.Namespace(json=True), ledger)
     paid_at_till = (ledger.efactura("3002")["status"], ledger.efactura("3002")["paid_tx"]) == ("paid", f"bon:{sha}")
     assert paid_at_till is (supplier == "RO99999999")
